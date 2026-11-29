@@ -40,8 +40,8 @@ export interface Sidecar {
   solvedEV?: number | null;
   placementNeedsFit: boolean;
   state: FrameState;
-  /** Develop: false once the photograph was given a film of its own; otherwise a picture the Develop Camera
-   *  already developed opens with no film at all (the host reads its EXIF Software). */
+  /** Develop: false once the photograph was given a film of its own; otherwise a JPEG, PNG or TIFF opens with no
+   *  film at all, as it is, until a film or paper is chosen for it. */
   noFilm?: false;
   /** Everything as read, for the keys the port carries but does not model. */
   raw: Record<string, unknown>;
