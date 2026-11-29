@@ -139,6 +139,10 @@ struct Session {
     uint32_t width = 0, height = 0;
     Metadata metadata;
     std::string output_space = "ProPhoto RGB";
+    // "No film": the picture is already developed (a Develop Camera JPEG), so `render` hands back the decoded
+    // frame itself (linear ProPhoto, kept here) instead of running the film and the paper over it again.
+    bool no_film = false;
+    FloatImage flat;
 };
 
 struct State {
@@ -220,6 +224,7 @@ Json metadata_json(const Metadata& m) {
     if (!m.make.empty()) j.set("make", str(m.make));
     if (!m.model.empty()) j.set("model", str(m.model));
     if (!m.lens.empty()) j.set("lens", str(m.lens));
+    if (!m.software.empty()) j.set("software", str(m.software));
     if (m.iso) j.set("iso", number(*m.iso));
     if (m.shutter_s) j.set("shutter_s", number(*m.shutter_s));
     if (m.aperture) j.set("aperture", number(*m.aperture));
@@ -809,6 +814,7 @@ Json open_reply(const Session& s, const Decoded& d, const Json& opened, double o
     r.set("width", number(d.frame.width));
     r.set("height", number(d.frame.height));
     r.set("kind", str(kind_name(d.probe.kind)));
+    r.set("no_film", Json(s.no_film));
     r.set("metadata", metadata_json(d.probe.metadata));
     r.set("params", opened.at("params"));
     r.set("detected_input", opened.at("detected_input"));
@@ -821,6 +827,40 @@ Json open_reply(const Session& s, const Decoded& d, const Json& opened, double o
     if (opened.at("scaled_for_gpu").is_object()) r.set("scaled_for_gpu", opened.at("scaled_for_gpu"));
     r.set("timings_ms", std::move(timings));
     return r;
+}
+
+// The frame of a no-film session as a render result would carry it: encoded ProPhoto RGBA16. The preview and
+// live tiers are the frame shrunk to 2048 on the long edge (in linear light, as the engine's own tiers are).
+struct FlatPixels {
+    uint32_t width = 0, height = 0;
+    std::vector<uint16_t> rgba16;
+};
+
+FlatPixels flat_pixels(const FloatImage& frame, const std::string& tier) {
+    FlatPixels out;
+    const float* src = frame.rgb.data();
+    uint32_t w = frame.width, h = frame.height;
+    std::vector<float> small;
+    const uint32_t edge = std::max(w, h);
+    if (tier != "full" && edge > 2048) {
+        const double k = 2048.0 / edge;
+        const uint32_t dw = std::max(1u, uint32_t(std::lround(w * k))), dh = std::max(1u, uint32_t(std::lround(h * k)));
+        resize_area(src, w, h, 3, dw, dh, small);
+        src = small.data();
+        w = dw;
+        h = dh;
+    }
+    out.width = w;
+    out.height = h;
+    out.rgba16.resize(size_t(w) * h * 4);
+    for (size_t i = 0, n = size_t(w) * h; i < n; ++i) {
+        for (int c = 0; c < 3; ++c) {
+            const float e = cctf_encode_mode(std::max(0.0f, src[i * 3 + c]), 1);   // ProPhoto
+            out.rgba16[i * 4 + c] = uint16_t(std::lround(std::clamp(e, 0.0f, 1.0f) * 65535.0f));
+        }
+        out.rgba16[i * 4 + 3] = 65535;
+    }
+    return out;
 }
 
 Json m_open(const Request& q) {
@@ -845,6 +885,15 @@ Json m_open(const Request& q) {
     s->height = d.frame.height;
     s->metadata = d.probe.metadata;
     s->output_space = output_space_of(opened.at("params"));
+    // A no-film session keeps its decoded frame; it needs the engine's ProPhoto output to hand it back as is.
+    // `no_film`: true, false, or "auto" (the file says it was developed already: Develop Camera's own JPEGs).
+    const Json& nf = q.params.at("no_film");
+    const bool developed = d.probe.kind != FileKind::Raw && d.probe.metadata.software.rfind("Develop Camera (developed)", 0) == 0;
+    const bool want_flat = nf.is_string() ? (nf.as_string() == "auto" && developed) : nf.as_bool(false);
+    if (want_flat && s->output_space == "ProPhoto RGB") {
+        s->no_film = true;
+        s->flat = std::move(d.frame);
+    }
     {
         std::lock_guard<std::mutex> lock(g.sessions_mutex);
         s->id = "s" + std::to_string(g.next_session++);
@@ -883,6 +932,7 @@ Json m_redecode(const Request& q) {
     s->height = d.frame.height;
     s->metadata = d.probe.metadata;
     s->output_space = output_space_of(opened.at("params"));
+    if (s->no_film) s->flat = d.frame;
     return open_reply(*s, d, opened, open_ms);
 }
 
@@ -984,6 +1034,29 @@ Json m_render(const Request& q, std::vector<uint8_t>& payload) {
     Running running(s->id, progress_id);
     progress_event(*s, progress_id, 0.0, "render");
     const auto t0 = Clock::now();
+    if (s->no_film) {
+        // Already developed: no film, no paper, no grain. The frame as decoded, in the session's output space.
+        const FlatPixels f = flat_pixels(s->flat, tier);
+        spk_result flat{};
+        flat.width = f.width;
+        flat.height = f.height;
+        flat.row_stride_px = f.width;
+        flat.rgba16 = f.rgba16.data();
+        Json image;
+        package_pixels(flat, s->output_space, q.params, image, payload);
+        Json r = Json::object();
+        r.set("image", std::move(image));
+        r.set("tier", str(tier));
+        r.set("reprinted", Json(false));
+        r.set("negative_was_cached", Json(true));
+        Json timings = Json::object();
+        timings.set("engine", number(0));
+        timings.set("render", number(ms_since(t0)));
+        timings.set("transform", number(0));
+        r.set("timings_ms", std::move(timings));
+        progress_event(*s, progress_id, 1.0, "done");
+        return r;
+    }
     Result result;
     bool reprinted = false;
     spk_status st = SPK_ERR_USER;
@@ -1144,8 +1217,17 @@ Json m_export_image(const Request& q) {
     Running running(s->id, progress_id);
     progress_event(*s, progress_id, 0.0, "render");
     Result result;
-    const spk_status st = spk_render(s->handle, "full", &result.r);
-    if (st != SPK_OK) engine_fail(st, "render full");
+    FlatPixels flat;
+    if (s->no_film) {
+        flat = flat_pixels(s->flat, "full");
+        result.r.width = flat.width;
+        result.r.height = flat.height;
+        result.r.row_stride_px = flat.width;
+        result.r.rgba16 = flat.rgba16.data();
+    } else {
+        const spk_status st = spk_render(s->handle, "full", &result.r);
+        if (st != SPK_OK) engine_fail(st, "render full");
+    }
     progress_event(*s, progress_id, 0.7, "encode");
     const OutputTransform& t = transform(s->output_space, space);
     std::vector<float> lin;

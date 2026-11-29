@@ -130,7 +130,7 @@ export function LayoutPage() {
         <span style={{ fontWeight: 700, fontSize: 'var(--fs-rail-title)' }}>{tz('Layout', '排版')}</span>
         <span className="bar-status">{status}</span>
         <button className="btn" disabled={busy} onClick={() => setPages({ layoutOpen: false })} style={{ marginRight: 8 }}>
-          {tz('Close', '关闭')}
+          {tz('OK', '确定')}
         </button>
         <button className="btn" disabled={busy || cells.every((c) => !c)} onClick={() => void runExport()}>
           {busy ? tz('Exporting…', '正在导出…') : tz('Export…', '导出…')}

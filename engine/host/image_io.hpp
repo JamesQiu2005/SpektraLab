@@ -28,6 +28,7 @@ namespace spkhost {
 
 struct Metadata {
     std::string make, model, lens, datetime_original;
+    std::string software;   // EXIF Software (0x0131)
     std::optional<double> iso, shutter_s, aperture, focal_mm;
     int orientation = 1;   // EXIF 1..8, of the file as stored
     // RAW only: the as-shot illuminant as Temperature/Tint (white_balance.hpp).

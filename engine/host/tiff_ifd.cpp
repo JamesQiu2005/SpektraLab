@@ -134,6 +134,7 @@ void read_exif_metadata(TiffBytes& tiff, uint32_t ifd0, Metadata& meta) {
     double v;
     if (tiff.text(root, 0x010F, s)) meta.make = s;
     if (tiff.text(root, 0x0110, s)) meta.model = s;
+    if (tiff.text(root, 0x0131, s)) meta.software = s;
     if (tiff.number(root, 0x0112, v) && v >= 1 && v <= 8) meta.orientation = int(v);
     if (tiff.text(root, 0x0132, s) && meta.datetime_original.empty()) meta.datetime_original = s;
     double exif_at = 0;

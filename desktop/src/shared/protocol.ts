@@ -121,6 +121,7 @@ export interface FileMetadata {
   make?: string;
   model?: string;
   lens?: string;
+  software?: string;
   iso?: number;
   shutter_s?: number;
   aperture?: number;
@@ -147,6 +148,8 @@ export interface OpenResult {
   height: number;
   /** `raw` | `tiff` | `jpeg` | `png`. */
   kind?: string;
+  /** Develop: the host rendered no film (an already-developed picture); the picture is the file as it is. */
+  no_film?: boolean;
   metadata: FileMetadata;
   params: WireParams;
   timings_ms?: { decode?: number; open?: number };

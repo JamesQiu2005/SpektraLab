@@ -103,6 +103,8 @@ export interface SessionState {
   /** The canvas in device px (the navigator draws the visible part from it). */
   canvasPx: { width: number; height: number };
   showingOriginal: boolean;
+  /** The open frame renders with no film (a picture Develop Camera developed already). */
+  noFilm: boolean;
   comparing: boolean;
   comparePosition: number;
   // edits
@@ -149,6 +151,7 @@ const INITIAL: SessionState = {
   canvasPx: { width: 1, height: 1 },
   view: { fit: true, zoom: 1, cx: 0.5, cy: 0.5 },
   showingOriginal: false,
+  noFilm: false,
   comparing: false,
   comparePosition: 0.5,
   undo: [],
@@ -372,6 +375,17 @@ function pushUndo() {
   set({ undo, redo: [] });
 }
 
+/** What `open` is told about film: a photograph with a film of its own gets it; any other is the host's call. */
+function noFilmAsk(): boolean | 'auto' {
+  return get().sidecar.noFilm === false ? false : 'auto';
+}
+
+/** Picking a film or a paper for a picture that opened with none: it gets that film, so it opens again with it. */
+function leaveNoFilm(path: string) {
+  set({ sidecar: { ...get().sidecar, noFilm: false }, noFilm: false });
+  void closeEngineSession().then(() => develop(path, ++openGen));
+}
+
 /** The single door for a Layer 1 edit. */
 export function setParams(fn: (p: FilmParams) => FilmParams) {
   const s = get();
@@ -386,6 +400,10 @@ export function setParams(fn: (p: FilmParams) => FilmParams) {
     !jsonEqual(doubleDecode(next), doubleDecode(s.sidecar.params));
   set({ sidecar: { ...get().sidecar, params: next, state: get().sidecar.state === 'processed' ? 'stale' : get().sidecar.state } });
   scheduleSave();
+  if (s.noFilm && s.selection && (next.filmStock !== s.sidecar.params.filmStock || next.printStock !== s.sidecar.params.printStock)) {
+    leaveNoFilm(s.selection);
+    return;
+  }
   // A film edge going on or off, or another format, cuts the picture to another gate: decode again.
   if (cutMoved) scheduleRedecode();
   else void requestPrint();
@@ -746,11 +764,11 @@ async function develop(path: string, gen: number) {
     const decode = decodeWire(get().sidecar.decode, isRawPath(path), filmEdgeCutAspect(get().sidecar.params, get().gate), pairDecode(get().sidecar.params), doubleDecode(get().sidecar.params));
     let r;
     try {
-      r = await host().open(path, wireParams(params), decode);
+      r = await host().open(path, wireParams(params), decode, noFilmAsk());
     } catch (e) {
       // A host without R2 refuses the decode key: open with the camera's own.
       if (!(decode && e instanceof HostCallError && e.code === 'unsupported')) throw e;
-      r = await host().open(path, wireParams(params));
+      r = await host().open(path, wireParams(params), undefined, noFilmAsk());
     }
     if (gen !== openGen) {
       void host().close(r.session).catch(() => {});
@@ -759,7 +777,7 @@ async function develop(path: string, gen: number) {
     sentParams = params;
     sentDecode = JSON.stringify(decode);
     forgetSceneLayers();
-    set({ engineSession: r.session, nativeSize: { width: r.width, height: r.height }, metadata: r.metadata, lensStatus: r.lens_correction ?? null, frameKind: r.kind ?? (isRawPath(path) ? 'raw' : null) });
+    set({ engineSession: r.session, nativeSize: { width: r.width, height: r.height }, metadata: r.metadata, lensStatus: r.lens_correction ?? null, frameKind: r.kind ?? (isRawPath(path) ? 'raw' : null), noFilm: r.no_film === true });
     noteAsShot();
     platform().log(
       'info',

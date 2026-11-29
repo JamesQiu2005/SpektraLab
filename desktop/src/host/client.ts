@@ -97,8 +97,10 @@ export class Host {
     const r = await this.call<{ image: ImageInfo; orientation?: number }>('thumbnail', { path, long_edge: longEdge }, 60_000);
     return rgba8(r.result.image, r.payload);
   }
-  async open(path: string, params: WireParams, decode?: object | null): Promise<OpenResult> {
-    return (await this.call<OpenResult>('open', decode ? { path, params, decode } : { path, params }, 300_000)).result;
+  async open(path: string, params: WireParams, decode?: object | null, noFilm?: boolean | 'auto'): Promise<OpenResult> {
+    const body: Record<string, unknown> = decode ? { path, params, decode } : { path, params };
+    if (noFilm !== undefined) body.no_film = noFilm;
+    return (await this.call<OpenResult>('open', body, 300_000)).result;
   }
   /** Decode the session's file again with other decode settings; params are kept (R2). */
   async redecode(session: string, decode: object): Promise<OpenResult> {

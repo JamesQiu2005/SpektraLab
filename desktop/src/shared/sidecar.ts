@@ -40,6 +40,9 @@ export interface Sidecar {
   solvedEV?: number | null;
   placementNeedsFit: boolean;
   state: FrameState;
+  /** Develop: false once the photograph was given a film of its own; otherwise a picture the Develop Camera
+   *  already developed opens with no film at all (the host reads its EXIF Software). */
+  noFilm?: false;
   /** Everything as read, for the keys the port carries but does not model. */
   raw: Record<string, unknown>;
 }
@@ -91,6 +94,7 @@ export function decodeSidecar(raw: unknown): Sidecar {
     solvedEV: typeof o.solvedEV === 'number' ? o.solvedEV : null,
     placementNeedsFit: o.placementNeedsFit === true,
     state: decodeState(o.state),
+    ...(o.noFilm === false ? { noFilm: false as const } : {}),
     raw: o,
   };
 }
@@ -108,6 +112,8 @@ export function encodeSidecar(s: Sidecar): Record<string, unknown> {
   else delete out.solvedEV;
   if (s.placementNeedsFit) out.placementNeedsFit = true;
   else delete out.placementNeedsFit;
+  if (s.noFilm === false) out.noFilm = false;
+  else delete out.noFilm;
   out.state = { [s.state]: {} };
   // `source` is written by the core from the file itself.
   return out;
