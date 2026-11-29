@@ -84,6 +84,10 @@ function stage(t) {
   const exe = join(t.hostDir, t.exe);
   if (!existsSync(exe)) die(`no engine host at ${exe}. Build it first (engine/host, see engine/WINDOWS.md / the backend's notes); refusing to package an app without its engine.`);
   if (!existsSync(join(t.hostDir, 'engine'))) die(`no engine resources at ${join(t.hostDir, 'engine')}`);
+  // Without liblensfun-dev the engine build quietly leaves Lens Correction out, and the .deb (which depends on
+  // liblensfun1) would ship a host that cannot correct any lens.
+  if (which === 'linux' && !/liblensfun/.test(execFileSync('ldd', [exe], { encoding: 'utf8' })))
+    die(`the engine host at ${exe} is built without lensfun (no Lens Correction). Install liblensfun-dev and liblensfun-data-v1, then rebuild it: engine/build-linux.sh --no-deps`);
   const bin = join(tauriDir, 'binaries');
   const staging = join(tauriDir, 'host-staging');
   rmSync(bin, { recursive: true, force: true });
