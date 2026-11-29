@@ -24,7 +24,7 @@ Develop is a Linux and Android fork of SpektraLab, whose engine is derived from 
 > film. It doesn't paint a film look over a photo with curves and LUTs: it exposes the film's dye layers
 > to the scene's light, develops them, and prints the negative onto paper, the way a darkroom does. What
 > comes out isn't an imitation of film. It's what that film would have made of the same light."*
-> **jegly**, photographer and author of Develop
+> **jegly**
 
 **Develop is an unofficial Linux fork of [SpektraLab](https://github.com/JamesQiu2005/SpektraLab)**,
 whose engine is derived from [spektrafilm](https://github.com/andreavolpato/spektrafilm) by Andrea
