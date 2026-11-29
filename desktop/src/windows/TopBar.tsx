@@ -79,7 +79,6 @@ export function TopBar() {
         {t('actionOriginal')}
       </button>
       <span className="bar-status" data-testid="status" title={status || info}>
-        {developing ? '⏳ ' : ''}
         {status || info}
       </span>
       <button className={'icon-btn' + (comparing ? ' active' : '')} style={{ width: 34 }} disabled={!selection} onClick={toggleCompare} title={t('helpBeforeAfter') + ' (Y)'}>

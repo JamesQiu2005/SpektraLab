@@ -208,13 +208,11 @@ function StatusLine() {
   const paper = useSession((s) => s.sidecar.params.printStock);
   const noFilm = useSession((s) => s.noFilm);
   const catalog = useSession((s) => s.catalog);
-  const developing = useSession((s) => s.developing);
   const status = useSession((s) => s.status);
   const name = (id: string) => catalog.stock(id)?.name.replace(/^(Kodak|Fujifilm) (Professional )?/, '') ?? id;
   return (
     <div className="compact-status" data-testid="status">
       <span className="compact-status-film">
-        {developing ? '⏳ ' : ''}
         {status || (noFilm ? tz('No film', '无胶片') : `${name(film)} · ${name(paper)}`)}
       </span>
       <span className="compact-status-file">{selection ? baseName(selection) : ''}</span>
