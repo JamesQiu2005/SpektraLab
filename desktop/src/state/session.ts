@@ -721,6 +721,10 @@ export async function select(path: string): Promise<void> {
   const raw = await platform().sidecarLoad(path).catch(() => null);
   if (gen !== openGen) return;
   const sidecar = raw ? decodeSidecar(raw) : newSidecar();
+  // A RAW opens metered to hold its highlights: the default "Balanced" meter lifted a Develop Camera DNG (a dark
+  // linear frame) about two stops over the camera's own JPEG, the sky blown. Measured on six DNGs against their
+  // JPEGs, "Protect highlights" came closest. A photograph with a sidecar keeps what its edit chose.
+  if (!raw && isRawPath(path)) sidecar.params = { ...sidecar.params, autoExposureMethod: 'protect_highlights' };
   set({
     selection: path,
     picked: get().picked.includes(path) ? get().picked : [path],
