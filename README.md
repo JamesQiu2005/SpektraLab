@@ -1,6 +1,24 @@
-# Develop
+<p align="center">
+  <img src="desktop/src-tauri/icons/icon.png" width="160" alt="Develop's icon: red, green and blue light overlapping">
+</p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/develop-wordmark-dark.svg">
+    <img src="docs/readme/develop-wordmark-light.svg" width="340" alt="Develop">
+  </picture>
+</p>
 
-**English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Português (Brasil)](README.pt-BR.md)
+<p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.es.md">Español</a> · <a href="README.de.md">Deutsch</a> · <a href="README.fr.md">Français</a> · <a href="README.pt-BR.md">Português (Brasil)</a></p>
+
+Develop is a film darkroom for Linux and Android. It does not apply a look with curves or LUTs. It simulates what film and paper physically do to light:
+
+1. Light: each pixel of the photo (RAW or JPEG) is converted into a light spectrum.
+2. Exposure: that light exposes the film's three emulsion layers, using each layer's measured spectral sensitivity from 380 to 780 nm.
+3. Development: each layer's exposure becomes dye density through the film's characteristic curves. DIR couplers model how the layers affect each other, and grain and halation come from the film's own data.
+4. Printing: the negative is projected through an enlarger with a colour filter pack onto paper, which has its own sensitivities, curves and dyes, and the print is viewed under a defined light.
+
+The 130 film and paper stocks come from measured profiles, 93 of them rebuilt from manufacturers' published data sheets. Everything runs on the GPU through Vulkan.
+Develop is a Linux and Android fork of SpektraLab, whose engine is derived from spektrafilm by Andrea Volpato.
 
 > *"I shoot both mirrorless and film, and I can honestly say the results from Develop look like real
 > film. It doesn't paint a film look over a photo with curves and LUTs: it exposes the film's dye layers
@@ -8,17 +26,13 @@
 > comes out isn't an imitation of film. It's what that film would have made of the same light."*
 > **jegly**, photographer and author of Develop
 
-A film-emulation darkroom for Linux. Open a RAW or a JPEG, pick a film and a paper, and get a
-physically modelled print: light traced through the film's dye layers and the paper's, with grain,
-halation, DIR couplers and the enlarger's filter pack, rendered on your GPU through Vulkan.
-
 **Develop is an unofficial Linux fork of [SpektraLab](https://github.com/JamesQiu2005/SpektraLab)**,
 whose engine is derived from [spektrafilm](https://github.com/andreavolpato/spektrafilm) by Andrea
 Volpato. It is not affiliated with or endorsed by either project. The film model, the measured
 profiles and the print and scan model are theirs; Develop is the Linux port and the app built on it.
 
 **On a Mac, iPhone or iPad? Use [SpektraLab](https://github.com/JamesQiu2005/SpektraLab).** Develop is for Linux and
-Android; SpektraLab is the original app, made for Apple's devices.
+Android; SpektraLab, the app Develop is forked from, is made for Apple's devices.
 
 ![Develop on Ubuntu: a street photo on Ilford Delta 100, printed on Ilford Multigrade IV RC](screenshots/develop.png)
 
@@ -193,3 +207,13 @@ which published data a profile was built from.
 
 SpektraLab™ and its icon belong to their owners. Develop uses its own name and icon, as SpektraLab's
 licence terms ask of published forks.
+
+## Samples
+
+![A mountain valley: left, the DNG as imported; right, on Kodak Portra 400 printed on Kodak Supra Endura](docs/readme/samples/valley_pixel6pro.jpg)
+
+![A sunset over water: left, the DNG as imported; right, on Kodak Portra 400 printed on Kodak Supra Endura](docs/readme/samples/sunset_pixel8pro.jpg)
+
+Left: the DNG as imported. Right: Kodak Portra 400, printed on Kodak Supra Endura. No further edits were applied.
+
+<sub>Sample photos from [raw.pixls.us](https://raw.pixls.us), public domain ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)): Google Pixel 6 Pro ([#5961](https://raw.pixls.us/getfile.php/5961/nice/Google%20-%20Pixel%206%20Pro%20-%2016bit%20(4:3).dng)) and Google Pixel 8 Pro ([#7751](https://raw.pixls.us/getfile.php/7751/nice/Google%20-%20Pixel%208%20Pro%20-%2016bit%20(4:3).dng)).</sub>
