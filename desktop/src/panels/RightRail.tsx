@@ -112,6 +112,7 @@ export function LatitudeSection() {
   const badge = useSession((s) => s.badge);
   const film = useSession((s) => s.sidecar.params.filmStock);
   const paper = useSession((s) => s.sidecar.params.printStock);
+  const noFilm = useSession((s) => s.noFilm);
   const catalog = useSession((s) => s.catalog);
   const [reply, setReply] = useState<LatitudeReply | null>(null);
   const [why, setWhy] = useState<string | null>(null);
@@ -140,7 +141,7 @@ export function LatitudeSection() {
   }, [sid, badge, film, paper]);
   const name = (id: string) => catalog.stock(id)?.name.replace(/^(Kodak|Fujifilm) (Professional )?/, '') ?? id;
   return (
-    <Section id="latitude" title={t('sectionLatitude')} trailing={`${name(film)} · ${name(paper)}`} unsupported={why}>
+    <Section id="latitude" title={t('sectionLatitude')} trailing={noFilm ? tz('No film', '无胶片') : `${name(film)} · ${name(paper)}`} unsupported={why}>
       <LatitudePlot reply={reply} />
     </Section>
   );

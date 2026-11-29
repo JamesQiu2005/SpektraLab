@@ -62,6 +62,8 @@ export interface UndoEntry {
   adjustments: Adjustments;
   geometry: Geometry;
   decode: DecodeSettings;
+  /** Whether the photograph had a film of its own (`Sidecar.noFilm === false`); absent in entries made before. */
+  filmOn?: boolean;
 }
 
 export interface SessionState {
@@ -371,7 +373,7 @@ function pushUndo() {
   if (now - lastUndoAt < 500) return;
   lastUndoAt = now;
   const sc = get().sidecar;
-  const undo = [...get().undo, { params: sc.params, adjustments: sc.adjustments, geometry: sc.geometry, decode: sc.decode }].slice(-60);
+  const undo = [...get().undo, { params: sc.params, adjustments: sc.adjustments, geometry: sc.geometry, decode: sc.decode, filmOn: sc.noFilm === false }].slice(-60);
   set({ undo, redo: [] });
 }
 
@@ -380,18 +382,35 @@ function noFilmAsk(): boolean | 'auto' {
   return get().sidecar.noFilm === false ? false : 'auto';
 }
 
-/** Picking a film or a paper for a picture that opened with none: it gets that film, so it opens again with it. */
-function leaveNoFilm(path: string) {
-  set({ sidecar: { ...get().sidecar, noFilm: false }, noFilm: false });
+/** The sidecar with its film switched on (a film of its own) or off (the photograph as it is). */
+function withFilm(sc: Sidecar, on: boolean): Sidecar {
+  const { noFilm: _was, ...rest } = sc;
+  return on ? { ...rest, noFilm: false } : rest;
+}
+
+/** The film went on or off: the host opens the photograph again, with or without it (`open.no_film`). */
+function reopenFrame(path: string) {
+  set({ noFilm: false });
   void closeEngineSession().then(() => develop(path, ++openGen));
 }
 
-/** The single door for a Layer 1 edit. */
-export function setParams(fn: (p: FilmParams) => FilmParams) {
+/**
+ * The single door for a Layer 1 edit. `pick`: the edit is a film or paper chosen from a list, which gives a
+ * photograph that opened with no film that film, even the one its settings already name.
+ */
+export function setParams(fn: (p: FilmParams) => FilmParams, opts: { pick?: boolean } = {}) {
   const s = get();
   if (s.batchExporting) return;
   // A leak's first switch-on in this photo draws its own frame seed (`withFrameSeed`).
   const next = withFrameSeed(fn(s.sidecar.params));
+  const stockMoved = next.filmStock !== s.sidecar.params.filmStock || next.printStock !== s.sidecar.params.printStock;
+  if (s.noFilm && s.selection && (opts.pick || stockMoved)) {
+    pushUndo();
+    set({ sidecar: { ...withFilm(get().sidecar, true), params: next, state: get().sidecar.state === 'processed' ? 'stale' : get().sidecar.state } });
+    scheduleSave();
+    reopenFrame(s.selection);
+    return;
+  }
   if (jsonEqual(next, s.sidecar.params)) return;
   pushUndo();
   const cutMoved =
@@ -400,10 +419,6 @@ export function setParams(fn: (p: FilmParams) => FilmParams) {
     !jsonEqual(doubleDecode(next), doubleDecode(s.sidecar.params));
   set({ sidecar: { ...get().sidecar, params: next, state: get().sidecar.state === 'processed' ? 'stale' : get().sidecar.state } });
   scheduleSave();
-  if (s.noFilm && s.selection && (next.filmStock !== s.sidecar.params.filmStock || next.printStock !== s.sidecar.params.printStock)) {
-    leaveNoFilm(s.selection);
-    return;
-  }
   // A film edge going on or off, or another format, cuts the picture to another gate: decode again.
   if (cutMoved) scheduleRedecode();
   else void requestPrint();
@@ -508,9 +523,13 @@ export function beginGesture() {
 function restore(e: UndoEntry) {
   const s = get();
   const decodeMoved = !jsonEqual(e.decode, s.sidecar.decode);
-  set({ sidecar: { ...s.sidecar, params: e.params, adjustments: e.adjustments, geometry: e.geometry, decode: e.decode } });
+  const filmOn = s.sidecar.noFilm === false;
+  const filmMoved = e.filmOn !== undefined && e.filmOn !== filmOn;
+  const base = filmMoved ? withFilm(s.sidecar, !!e.filmOn) : s.sidecar;
+  set({ sidecar: { ...base, params: e.params, adjustments: e.adjustments, geometry: e.geometry, decode: e.decode } });
   scheduleSave();
-  if (decodeMoved) scheduleRedecode();
+  if (filmMoved && s.selection) reopenFrame(s.selection);
+  else if (decodeMoved) scheduleRedecode();
   else void requestPrint();
 }
 
@@ -519,7 +538,7 @@ export function undo() {
   if (s.batchExporting || !s.selection) return;
   const prev = s.undo[s.undo.length - 1];
   if (!prev) return;
-  const cur = { params: s.sidecar.params, adjustments: s.sidecar.adjustments, geometry: s.sidecar.geometry, decode: s.sidecar.decode };
+  const cur = { params: s.sidecar.params, adjustments: s.sidecar.adjustments, geometry: s.sidecar.geometry, decode: s.sidecar.decode, filmOn: s.sidecar.noFilm === false };
   set({ undo: s.undo.slice(0, -1), redo: [...s.redo, cur] });
   lastUndoAt = 0;
   restore(prev);
@@ -531,7 +550,7 @@ export function redo() {
   if (s.batchExporting || !s.selection) return;
   const next = s.redo[s.redo.length - 1];
   if (!next) return;
-  const cur = { params: s.sidecar.params, adjustments: s.sidecar.adjustments, geometry: s.sidecar.geometry, decode: s.sidecar.decode };
+  const cur = { params: s.sidecar.params, adjustments: s.sidecar.adjustments, geometry: s.sidecar.geometry, decode: s.sidecar.decode, filmOn: s.sidecar.noFilm === false };
   set({ redo: s.redo.slice(0, -1), undo: [...s.undo, cur] });
   lastUndoAt = 0;
   restore(next);

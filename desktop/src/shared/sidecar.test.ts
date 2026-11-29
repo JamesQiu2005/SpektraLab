@@ -60,3 +60,19 @@ describe('sidecar', () => {
     expect(back.geometry).toEqual({ ...s.geometry });
   });
 });
+
+describe('sidecar: no film until one is chosen', () => {
+  it('a new photograph has no film of its own, and keeps none through a save', () => {
+    const s = newSidecar();
+    expect(s.noFilm).toBeUndefined();
+    const back = decodeSidecar(JSON.parse(JSON.stringify(encodeSidecar(s))));
+    expect(back.noFilm).toBeUndefined();
+    expect('noFilm' in encodeSidecar(s)).toBe(false);
+  });
+  it('a film chosen for it is kept through a save', () => {
+    const s = { ...newSidecar(), noFilm: false as const };
+    const out = encodeSidecar(s);
+    expect(out.noFilm).toBe(false);
+    expect(decodeSidecar(JSON.parse(JSON.stringify(out))).noFilm).toBe(false);
+  });
+});

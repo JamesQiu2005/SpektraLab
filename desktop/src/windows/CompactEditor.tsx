@@ -206,6 +206,7 @@ function StatusLine() {
   const selection = useSession((s) => s.selection);
   const film = useSession((s) => s.sidecar.params.filmStock);
   const paper = useSession((s) => s.sidecar.params.printStock);
+  const noFilm = useSession((s) => s.noFilm);
   const catalog = useSession((s) => s.catalog);
   const developing = useSession((s) => s.developing);
   const status = useSession((s) => s.status);
@@ -214,7 +215,7 @@ function StatusLine() {
     <div className="compact-status" data-testid="status">
       <span className="compact-status-film">
         {developing ? '⏳ ' : ''}
-        {status || `${name(film)} · ${name(paper)}`}
+        {status || (noFilm ? tz('No film', '无胶片') : `${name(film)} · ${name(paper)}`)}
       </span>
       <span className="compact-status-file">{selection ? baseName(selection) : ''}</span>
     </div>

@@ -189,6 +189,7 @@ export function ClipboardSection() {
 export function FilmSection() {
   const catalog = useSession((s) => s.catalog);
   const film = useSession((s) => s.sidecar.params.filmStock);
+  const noFilm = useSession((s) => s.noFilm);
   const rows = catalog.filmGroups().flatMap((g) => [
     { id: '__g' + g.title, name: g.title === 'Positive' ? t('filmGroupPositive') : t('filmGroupNegative'), header: true },
     ...g.films.map((f) => ({
@@ -210,14 +211,15 @@ export function FilmSection() {
           disabled: !catalog.stock(film)?.targetPrint,
           onSelect: () => {
             const tp = catalog.stock(film)?.targetPrint;
-            if (tp) setParams((p) => ({ ...p, printStock: tp, scanFilm: false }));
+            if (tp) setParams((p) => ({ ...p, printStock: tp, scanFilm: false }), { pick: true });
           },
         },
       ]}
     >
       <StockList
         rows={rows}
-        selected={film}
+        // A photograph with no film has none selected: picking any film, the one its settings name too, gives it that film.
+        selected={noFilm ? '' : film}
         // Selecting a film brings its recommended paper and is scanned if it is a slide
         // (Stock.swift `FilmParams.load(film:)`); a later explicit paper choice is kept.
         onSelect={(id) =>
@@ -227,7 +229,7 @@ export function FilmSection() {
             scanFilm: catalog.isSlide(id),
             printStock: catalog.ownPaper(id) ?? catalog.paperPrinting(id, p.printStock),
             digitalIntermediate: false,
-          }))
+          }), { pick: true })
         }
         testId="film-list"
       />
@@ -475,6 +477,7 @@ const DIGITAL_ID = '__digital';
 export function PrintSection() {
   const catalog = useSession((s) => s.catalog);
   const p = useSession((s) => s.sidecar.params);
+  const noFilm = useSession((s) => s.noFilm);
   const gate = useSession((s) => s.gate);
   const positive = catalog.isPositive(p.filmStock);
   const positiveReason = t('reasonPositiveFilmDisablesPaper');
@@ -502,13 +505,13 @@ export function PrintSection() {
     <Section id="print" title={t('sectionPrint')}>
       <StockList
         rows={rows}
-        selected={selected}
+        selected={noFilm ? '' : selected}
         testId="paper-list"
         onSelect={(id) => {
-          if (id === POSITIVE_ID) setParams((q) => ({ ...q, scanFilm: true, digitalIntermediate: false }));
-          else if (id === DIGITAL_ID) setParams((q) => ({ ...q, scanFilm: false, digitalIntermediate: true }));
+          if (id === POSITIVE_ID) setParams((q) => ({ ...q, scanFilm: true, digitalIntermediate: false }), { pick: true });
+          else if (id === DIGITAL_ID) setParams((q) => ({ ...q, scanFilm: false, digitalIntermediate: true }), { pick: true });
           else if (!positive && catalog.canPrint(p.filmStock, id))
-            setParams((q) => ({ ...q, printStock: id, scanFilm: false, digitalIntermediate: false }));
+            setParams((q) => ({ ...q, printStock: id, scanFilm: false, digitalIntermediate: false }), { pick: true });
         }}
       />
       <ToggleRow label={t('printEffects')} on={p.printEffects} onChange={(v) => setParams((q) => ({ ...q, printEffects: v }))} />
