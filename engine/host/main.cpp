@@ -886,10 +886,10 @@ Json m_open(const Request& q) {
     s->metadata = d.probe.metadata;
     s->output_space = output_space_of(opened.at("params"));
     // A no-film session keeps its decoded frame; it needs the engine's ProPhoto output to hand it back as is.
-    // `no_film`: true, false, or "auto" (any file that is not a RAW: a JPEG, PNG or TIFF is a picture already,
-    // so it opens as it is until a film is chosen for it).
+    // `no_film`: true, false, or "auto" (every file: a photograph opens as it is, as in any editor, until a film
+    // is chosen for it).
     const Json& nf = q.params.at("no_film");
-    const bool want_flat = nf.is_string() ? (nf.as_string() == "auto" && d.probe.kind != FileKind::Raw) : nf.as_bool(false);
+    const bool want_flat = nf.is_string() ? nf.as_string() == "auto" : nf.as_bool(false);
     if (want_flat && s->output_space == "ProPhoto RGB") {
         s->no_film = true;
         s->flat = std::move(d.frame);
