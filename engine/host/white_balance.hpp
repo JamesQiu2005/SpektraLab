@@ -7,7 +7,8 @@
 // Image's CIRAWFilter use, so a value means roughly what it means on macOS.
 //
 // The camera side is LibRaw's own XYZ->camera matrix (`cam_xyz`, the
-// DNG/Adobe ColorMatrix for D65), applied to the illuminant's XYZ: the
+// Adobe ColorMatrix for D65; for a DNG, which leaves `cam_xyz` empty, the
+// file's own ColorMatrix calibrated for D65), applied to the illuminant's XYZ: the
 // neutral's camera response, whose reciprocal is the multiplier set. One
 // matrix, not the DNG SDK's interpolation between two calibration
 // illuminants, so far from D65 the mapping is an approximation; As Shot is

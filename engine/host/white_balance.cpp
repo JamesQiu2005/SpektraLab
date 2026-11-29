@@ -41,15 +41,41 @@ bool invert3(const double m[9], double out[9]) {
     return true;
 }
 
-bool camera_matrix(const LibRaw& raw, double m[9]) {
-    if (raw.imgdata.idata.colors != 3) return false;
+// One XYZ->camera matrix (3x3, row-major); false when it is empty or not finite.
+bool take_matrix(const float (*rows)[3], double m[9]) {
     double sum = 0;
     for (int r = 0; r < 3; ++r)
         for (int c = 0; c < 3; ++c) {
-            m[r * 3 + c] = raw.imgdata.color.cam_xyz[r][c];
+            m[r * 3 + c] = rows[r][c];
             sum += std::fabs(m[r * 3 + c]);
         }
     return sum > 0 && std::isfinite(sum);
+}
+
+bool camera_matrix(const LibRaw& raw, double m[9]) {
+    if (raw.imgdata.idata.colors != 3) return false;
+    // LibRaw's own matrix (its Adobe table, D65): every camera it knows.
+    if (take_matrix(raw.imgdata.color.cam_xyz, m)) return true;
+    // A DNG carries its matrices itself and LibRaw leaves cam_xyz empty: take the file's ColorMatrix
+    // calibrated for D65 (CalibrationIlluminant 21), the same matrix cam_xyz holds for other cameras;
+    // failing that the other calibration (a Pixel DNG has Standard A and D65).
+    const auto& dng = raw.imgdata.color.dng_color;
+    for (int i = 0; i < 2; ++i)
+        if (dng[i].illuminant == 21 && take_matrix(dng[i].colormatrix, m)) return true;
+    for (int i = 0; i < 2; ++i)
+        if (take_matrix(dng[i].colormatrix, m)) return true;
+    return false;
+}
+
+// The camera's own white balance: its as-shot multipliers, or for a DNG that gives its white as a point
+// (AsShotWhiteXY) and so has none, the multipliers LibRaw derived from that point (pre_mul). A camera that is
+// not a DNG and has no as-shot multipliers has no As Shot: its pre_mul is only daylight.
+const float* as_shot_multipliers(const LibRaw& raw) {
+    const auto& c = raw.imgdata.color;
+    const auto ok = [](const float* m) { return m[0] > 0.00001f && m[1] > 0 && m[2] > 0.00001f; };
+    if (ok(c.cam_mul)) return c.cam_mul;
+    if (raw.imgdata.idata.dng_version && ok(c.pre_mul)) return c.pre_mul;
+    return nullptr;
 }
 
 }  // namespace
@@ -110,8 +136,8 @@ void xy_to_temperature_tint(double x, double y, double& temperature, double& tin
 bool as_shot_temperature_tint(const LibRaw& raw, double& temperature, double& tint) {
     double m[9], inv[9];
     if (!camera_matrix(raw, m) || !invert3(m, inv)) return false;
-    const float* mul = raw.imgdata.color.cam_mul;
-    if (!(mul[0] > 0 && mul[1] > 0 && mul[2] > 0)) return false;
+    const float* mul = as_shot_multipliers(raw);
+    if (!mul) return false;
     const double neutral[3] = {1.0 / mul[0], 1.0 / mul[1], 1.0 / mul[2]};
     double xyz[3];
     for (int r = 0; r < 3; ++r) xyz[r] = inv[r * 3] * neutral[0] + inv[r * 3 + 1] * neutral[1] + inv[r * 3 + 2] * neutral[2];

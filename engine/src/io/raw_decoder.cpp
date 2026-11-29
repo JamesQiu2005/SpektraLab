@@ -76,6 +76,27 @@ void configure_compatible(libraw_output_params_t& params) {
     params.camera_profile = nullptr;
 }
 
+bool valid_multipliers(const float* m) {
+    for (unsigned c = 0; c < 3; ++c)
+        if (!std::isfinite(m[c]) || m[c] <= 0.00001f) return false;
+    return std::isfinite(m[3]);
+}
+
+// A DNG may give its as-shot white as a white point (AsShotWhiteXY, 50729: Pixel 8 Pro "RAW-02" files)
+// instead of AsShotNeutral. LibRaw then leaves cam_mul empty and folds that white point into the colour
+// matrix it derives pre_mul from, so pre_mul is the file's own white balance. But dcraw_process with
+// use_camera_wb and no camera multipliers does not use it: it falls back to grey-world auto WB (measured:
+// equal channel means). Such a file's white balance is therefore passed as user multipliers, from pre_mul.
+// Only a DNG: another camera's pre_mul is LibRaw's daylight table, not what the camera recorded.
+bool dng_white_point_multipliers(const LibRaw& raw, std::array<float, 4>& mul) {
+    const auto& color = raw.imgdata.color;
+    if (!raw.imgdata.idata.dng_version || valid_multipliers(color.cam_mul) || !valid_multipliers(color.pre_mul))
+        return false;
+    const float g = color.pre_mul[1];
+    mul = {color.pre_mul[0] / g, 1.0f, color.pre_mul[2] / g, color.pre_mul[3] > 0.0f ? color.pre_mul[3] / g : 1.0f};
+    return true;
+}
+
 bool capture_source_metadata(const LibRaw& raw, RawMetadata& metadata,
                              std::string& error) {
     const auto& data = raw.imgdata;
@@ -83,14 +104,15 @@ bool capture_source_metadata(const LibRaw& raw, RawMetadata& metadata,
     // reads its source WB and white-level metadata from the same structure.
     const auto& color = data.rawdata.color;
     const auto& sizes = data.sizes;
+    // The camera's white balance: its as-shot multipliers, or a DNG's white point (dng_white_point_multipliers).
+    std::array<float, 4> point{};
+    const bool from_point = !valid_multipliers(color.cam_mul) && dng_white_point_multipliers(raw, point);
+    if (!valid_multipliers(color.cam_mul) && !from_point) {
+        error = "RAW metadata: valid camera/as-shot RGB white balance is required";
+        return false;
+    }
     for (unsigned c = 0; c < 4; ++c) {
-        const float wb = color.cam_mul[c];
-        // LibRaw falls back to auto WB when red <= 1e-5, even if the value
-        // is positive. Do not report that fallback as camera/as-shot WB.
-        if (!std::isfinite(wb) || (c < 3 && wb <= 0.00001f)) {
-            error = "RAW metadata: valid camera/as-shot RGB white balance is required";
-            return false;
-        }
+        const float wb = from_point ? point[c] : color.cam_mul[c];
         metadata.camera_whitebalance[c] = wb;
         const std::uint64_t black = std::uint64_t(color.black) + color.cblack[c];
         if (black > std::numeric_limits<std::uint32_t>::max()) {
@@ -130,6 +152,12 @@ bool capture_source_metadata(const LibRaw& raw, RawMetadata& metadata,
 
 bool supported_headroom_source(LibRaw& raw, std::string& error) {
     const auto& data = raw.imgdata;
+    std::array<float, 4> point{};
+    if (dng_white_point_multipliers(raw, point)) {
+        // Its white balance is a white point LibRaw's headroom path would replace with grey-world auto WB.
+        error = "RAW headroom: a DNG whose white balance is a white point (AsShotWhiteXY) is not supported";
+        return false;
+    }
     if (data.idata.colors != 3 || data.idata.filters <= 1000 ||
         data.idata.is_foveon || raw.is_floating_point() ||
         raw.is_sraw() || raw.is_nikon_sraw() ||
@@ -245,6 +273,12 @@ bool decode_raw_compatible(const std::filesystem::path& source, const std::array
         decoded.timings.open_ms = elapsed_ms(start);
         if (!libraw_ok(open_status, "RAW open", error)) return false;
         if (!supported_compression(*raw, error)) return false;
+        std::array<float, 4> point{};
+        if (!user_mul && dng_white_point_multipliers(*raw, point)) {
+            // The file's own white point, not LibRaw's grey-world fallback (dng_white_point_multipliers).
+            for (unsigned c = 0; c < 4; ++c) raw->imgdata.params.user_mul[c] = point[c];
+            raw->imgdata.params.use_camera_wb = 0;
+        }
 
         start = Clock::now();
         const int unpack_status = raw->unpack();
