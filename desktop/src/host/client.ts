@@ -109,8 +109,10 @@ export class Host {
   async close(session: string): Promise<void> {
     await this.call('close', { session });
   }
-  async setParams(session: string, delta: WireParams): Promise<WireParams> {
-    return (await this.call<{ params: WireParams }>('set_params', { session, delta })).result.params;
+  async setParams(session: string, delta: WireParams, opts: { filmOn?: true } = {}): Promise<WireParams> {
+    const body: Record<string, unknown> = { session, delta };
+    if (opts.filmOn) body.no_film = false;
+    return (await this.call<{ params: WireParams }>('set_params', body)).result.params;
   }
   async solve(session: string, target = 'both'): Promise<Record<string, unknown>> {
     return (await this.call<Record<string, unknown>>('solve', { session, target }, 120_000)).result;

@@ -955,6 +955,12 @@ Json m_set_params(const Request& q) {
     auto s = find_session(q.params);
     const Json& delta = q.params.at("delta");
     if (!delta.is_object()) throw HostError{"bad_request", "delta must be an object"};
+    // `no_film: false` (Develop): a film was chosen for a photograph that opened with none. The engine already
+    // holds the decoded frame, so the session simply starts rendering it through the film: no new decode.
+    if (q.params.has("no_film") && !q.params.at("no_film").as_bool(true)) {
+        s->no_film = false;
+        s->flat = FloatImage{};
+    }
     char* reply = nullptr;
     const spk_status st = spk_set_params(s->handle, delta.dump().c_str(), &reply);
     if (st != SPK_OK) { if (reply) spk_string_free(reply); engine_fail(st, "set_params"); }

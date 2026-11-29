@@ -180,6 +180,8 @@ const set = (p: Partial<SessionState>) => sessionStore.setState(p);
 // 400 ms after the last edit and is dropped if anything moved meanwhile.
 
 let sentParams: FilmParams | null = null;
+/** A film was chosen for a photograph that opened with none: the next params send tells the host (`no_film: false`). */
+let filmOnPending = false;
 let wantedGen = 0;
 let inFlight = false;
 let fullTimer: ReturnType<typeof setTimeout> | null = null;
@@ -265,8 +267,10 @@ export async function requestPrint(): Promise<void> {
       // The local exposure layers' masks reach the host before any params that name them.
       await ensureSceneLayers(sid, want);
       const d = sentParams ? paramsDelta(want, sentParams, s.gate) : { delta: wireParams(want), layers: new Set(['shoot']) };
-      if (Object.keys(d.delta).length) {
-        await host().setParams(sid, d.delta);
+      if (Object.keys(d.delta).length || filmOnPending) {
+        const filmOn = filmOnPending;
+        await host().setParams(sid, d.delta, filmOn ? { filmOn: true } : {});
+        if (filmOn) filmOnPending = false;
         sentParams = want;
       }
       const reprint = d.layers.size === 1 && d.layers.has('print');
@@ -404,20 +408,17 @@ export function setParams(fn: (p: FilmParams) => FilmParams, opts: { pick?: bool
   // A leak's first switch-on in this photo draws its own frame seed (`withFrameSeed`).
   const next = withFrameSeed(fn(s.sidecar.params));
   const stockMoved = next.filmStock !== s.sidecar.params.filmStock || next.printStock !== s.sidecar.params.printStock;
-  if (s.noFilm && s.selection && (opts.pick || stockMoved)) {
-    pushUndo();
-    set({ sidecar: { ...withFilm(get().sidecar, true), params: next, state: get().sidecar.state === 'processed' ? 'stale' : get().sidecar.state } });
-    scheduleSave();
-    reopenFrame(s.selection);
-    return;
-  }
-  if (jsonEqual(next, s.sidecar.params)) return;
+  // A film chosen for a photograph with none: the open session switches to the film (no new decode).
+  const filmOn = s.noFilm && !!s.engineSession && (!!opts.pick || stockMoved);
+  if (!filmOn && jsonEqual(next, s.sidecar.params)) return;
   pushUndo();
+  if (filmOn) filmOnPending = true;
   const cutMoved =
     filmEdgeCutAspect(next, s.gate) !== filmEdgeCutAspect(s.sidecar.params, s.gate) ||
     !jsonEqual(pairDecode(next), pairDecode(s.sidecar.params)) ||
     !jsonEqual(doubleDecode(next), doubleDecode(s.sidecar.params));
-  set({ sidecar: { ...get().sidecar, params: next, state: get().sidecar.state === 'processed' ? 'stale' : get().sidecar.state } });
+  const base = filmOn ? withFilm(get().sidecar, true) : get().sidecar;
+  set({ sidecar: { ...base, params: next, state: get().sidecar.state === 'processed' ? 'stale' : get().sidecar.state }, ...(filmOn ? { noFilm: false } : {}) });
   scheduleSave();
   // A film edge going on or off, or another format, cuts the picture to another gate: decode again.
   if (cutMoved) scheduleRedecode();
@@ -679,6 +680,7 @@ async function closeEngineSession() {
   const sid = get().engineSession;
   set({ engineSession: null, rendering: false });
   sentParams = null;
+  filmOnPending = false;
   sentDecode = null;
   wantedGen++;
   if (fullTimer) clearTimeout(fullTimer);
@@ -740,10 +742,6 @@ export async function select(path: string): Promise<void> {
   const raw = await platform().sidecarLoad(path).catch(() => null);
   if (gen !== openGen) return;
   const sidecar = raw ? decodeSidecar(raw) : newSidecar();
-  // A RAW opens metered to hold its highlights: the default "Balanced" meter lifted a Develop Camera DNG (a dark
-  // linear frame) about two stops over the camera's own JPEG, the sky blown. Measured on six DNGs against their
-  // JPEGs, "Protect highlights" came closest. A photograph with a sidecar keeps what its edit chose.
-  if (!raw && isRawPath(path)) sidecar.params = { ...sidecar.params, autoExposureMethod: 'protect_highlights' };
   set({
     selection: path,
     picked: get().picked.includes(path) ? get().picked : [path],
