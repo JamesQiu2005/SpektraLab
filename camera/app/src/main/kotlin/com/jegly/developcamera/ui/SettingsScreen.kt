@@ -40,6 +40,7 @@ data class AppSettings(
     val cleanSensorNoise: Boolean = false, // off: RAW frames developed exactly as before
     val filmGrain: Boolean = true,
     val volumeShutter: Boolean = true,     // either volume button takes the picture (held: a burst)
+    val multiFrame: Boolean = false,       // 13 / 23 / 104 too shot as a burst and merged (35 / 50 always are)
 )
 
 /** Settings, laid out as in the mockup: a page of short rows with small toggles, grouped. */
@@ -82,6 +83,10 @@ fun SettingsScreen(
                 }
                 ToggleRow("Clean sensor noise", s.cleanSensorNoise, "Lightly, before the film: helps the 13 mm lens indoors") {
                     onChange(s.copy(cleanSensorNoise = it))
+                }
+                ToggleRow("Multi-frame capture", s.multiFrame,
+                    "13, 23 and 104 mm: 6 frames merged, much cleaner, a few seconds slower to develop. Hold still a moment. 35 and 50 mm always do") {
+                    onChange(s.copy(multiFrame = it))
                 }
             }
             SectionLabel("Photos")

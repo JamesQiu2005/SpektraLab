@@ -302,8 +302,8 @@ object PhotoSaver {
     }
 
     /**
-     * The Develop and Format sheets' choices that differ from the film as it comes, short: "6×4.5 · Pro-Mist 1/4 ·
-     * Halation 2 · Push +1 · Helios 44". Empty for a plain frame.
+     * The Develop and Format sheets' choices that differ from the film as it comes, short and ASCII: "6x4.5 /
+     * Pro-Mist 1/4 / Halation 2 / Push +1 / Helios 44". Empty for a plain frame.
      */
     fun developSummary(film: Film, s: DevelopSettings): String {
         val parts = mutableListOf<String>()
@@ -330,7 +330,8 @@ object PhotoSaver {
         if (s.leak != Leak.OFF) parts += "Light leak (${s.leak.label.lowercase()})"
         if (s.filmEdge) parts += "Film edge"
         if (s.dateBack) parts += "Date back"
-        return parts.joinToString(" · ")
+        // EXIF's user comment holds ASCII here: "6×4.5" came back "6?4.5" (Pixel Fold, 2026-11-30).
+        return parts.joinToString(" / ").replace('×', 'x').replace('−', '-')
     }
 
     private fun exifOrientation(degrees: Int) = when (degrees) {

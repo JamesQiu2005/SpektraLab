@@ -80,7 +80,8 @@ object PhotoStore {
             PhotoSaver.SOFTWARE_QUICK -> false
             else -> null
         }
-        val develop = exif.getAttribute(ExifInterface.TAG_USER_COMMENT)?.trim { it <= ' ' }.orEmpty()
+        // Stored as ASCII with " / " between items (PhotoSaver.developSummary); shown with the viewer's " · ".
+        val develop = exif.getAttribute(ExifInterface.TAG_USER_COMMENT)?.trim { it <= ' ' }.orEmpty().replace(" / ", " · ")
         return PhotoInfo(exif.getAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION), parts.joinToString(" · "), developed, develop)
     }
 

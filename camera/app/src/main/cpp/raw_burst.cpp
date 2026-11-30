@@ -440,10 +440,32 @@ std::vector<float> raw_burst_to_prophoto(const RawInput& in, int& ow, int& oh, s
         ox = fx * xc + s * yc + cx;
         oy = fy * yc + cy;
     };
-    const float srcW = float(cw), srcH = float(ch);
-    // Up to 2x the sensor's sampling, and no more pixels than the engine takes (or 12 MP).
+    // A whole lens (Settings > Multi-frame capture on the 13 / 23 / 104): raw_to_prophoto's trim, so the
+    // straightened frame's edges stay on the sensor (and the outermost, noisiest sites are left out). A virtual lens
+    // is well inside the sensor and needs none.
+    float margin = 0.0f;
+    if (in.zoom <= 1.001f) {
+        for (; margin < 0.2f; margin += 0.0025f) {
+            const float bw = cw * (1 - margin), bh = ch * (1 - margin), bx = (W - bw) / 2, by = (H - bh) / 2;
+            bool inside = true;
+            for (int i = 0; i <= 64 && inside; ++i) {
+                const float f = i / 64.0f;
+                const float pts[4][2] = {{bx + f * bw, by}, {bx + f * bw, by + bh}, {bx, by + f * bh}, {bx + bw, by + f * bh}};
+                for (const auto& pt : pts) {
+                    float ox, oy;
+                    lens(pt[0], pt[1], ox, oy);
+                    if (ox < 1.0f || oy < 1.0f || ox > W - 2.0f || oy > H - 2.0f) { inside = false; break; }
+                }
+            }
+            if (inside) break;
+        }
+        margin = std::min(0.25f, margin + 0.012f);
+    }
+    const float srcW = cw * (1 - margin), srcH = ch * (1 - margin);
+    // Up to 2x the sensor's sampling, and no more pixels than the engine takes (or 12 MP): a whole lens already
+    // has more sites than that, so it comes out a little under the sensor's sampling, as raw_to_prophoto does.
     const double limit = std::min(double(in.maxPixels), 12.0e6);
-    const double sr = std::clamp(std::sqrt(limit / (double(srcW) * srcH)), 1.0, 2.0);
+    const double sr = std::clamp(std::sqrt(limit / (double(srcW) * srcH)), 0.25, 2.0);
     ow = std::max(1, int(srcW * sr)); oh = std::max(1, int(srcH * sr));
     const float x0 = (W - srcW) / 2, y0 = (H - srcH) / 2, step = srcW / ow;
 

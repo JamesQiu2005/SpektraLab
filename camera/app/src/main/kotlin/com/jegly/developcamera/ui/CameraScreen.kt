@@ -171,6 +171,7 @@ fun CameraScreen() {
                 peaking = prefs.getBoolean("peaking", false), histogram = prefs.getBoolean("histogram", false),
                 cleanSensorNoise = prefs.getBoolean("clean_sensor_noise", false), filmGrain = prefs.getBoolean("film_grain", true),
                 volumeShutter = prefs.getBoolean("volume_shutter", true),
+                multiFrame = prefs.getBoolean("multi_frame", false),
             ).also { DevelopEngine.cleanSensorNoise = it.cleanSensorNoise; DevelopEngine.filmGrain = it.filmGrain }
         )
     }
@@ -268,7 +269,8 @@ fun CameraScreen() {
         prefs.edit().putBoolean("shutter_sound", a.shutterSound).putBoolean("shutter_haptic", a.shutterHaptic)
             .putBoolean("grid", a.grid).putBoolean("level", a.level).putBoolean("peaking", a.peaking)
             .putBoolean("histogram", a.histogram).putBoolean("clean_sensor_noise", a.cleanSensorNoise)
-            .putBoolean("film_grain", a.filmGrain).putBoolean("volume_shutter", a.volumeShutter).apply()
+            .putBoolean("film_grain", a.filmGrain).putBoolean("volume_shutter", a.volumeShutter)
+            .putBoolean("multi_frame", a.multiFrame).apply()
         DevelopEngine.cleanSensorNoise = a.cleanSensorNoise
         DevelopEngine.filmGrain = a.filmGrain
     }
@@ -413,10 +415,12 @@ fun CameraScreen() {
         val medianNow = meterMedian
         val evNow = exposure.evThirds
         val lensNow = lens
-        // A virtual lens in Single mode on a one-shot format: a short RAW burst after the shot, merged when it is
-        // developed (raw_burst.cpp). Not inside a continuous burst, which must stay fast.
-        val superRes = lensNow.virtual && lensNow.raw && !burst && develop.frames == 1
-        val burstFrames = if (!superRes) 0 else if (lensNow.zoom > 1.8f) 7 else 5   // 8 frames for a 50, 6 for a 35
+        // A virtual lens (always) or a back lens with Settings > Multi-frame capture, in Single mode on a one-shot
+        // format: a short RAW burst after the shot, merged when it is developed (raw_burst.cpp). Not inside a
+        // continuous burst, which must stay fast, and not the selfie camera.
+        val superRes = (lensNow.virtual || app.multiFrame) && !lensNow.front && lensNow.raw && !burst && develop.frames == 1
+        // 8 frames for a 50, 6 for a 35 and for a whole lens (each a full 24 MB sensor frame there).
+        val burstFrames = if (!superRes) 0 else if (lensNow.zoom > 1.8f) 7 else 5
         if (superRes) note = "Hold still"
         controller.capture(
             withRaw = lens.raw,   // always: every picture is made from the RAW data; the chip decides if the DNG is kept
