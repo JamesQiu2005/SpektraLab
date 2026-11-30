@@ -38,6 +38,13 @@ class RawFrame(
 )
 
 /**
+ * One more frame of a virtual lens's burst: a window of the sensor (uint16 Bayer samples, direct), its top-left
+ * (ox, oy) on the full sensor, even so the colour filter's pattern lines up. Merged with the shot's own RawFrame
+ * in raw_burst.cpp.
+ */
+class RawWindow(val data: ByteBuffer, val ox: Int, val oy: Int, val width: Int, val height: Int, val rowStride: Int)
+
+/**
  * Develop's engine (GPL-3.0-or-later; app/src/main/cpp/develop) on the phone's GPU through Vulkan. One engine
  * for the app's life, used only from [dispatcher]'s single thread.
  */
@@ -106,6 +113,34 @@ object DevelopEngine {
                     h, raw.data, raw.width, raw.height, raw.rowStride, raw.cfa, raw.black, raw.white, raw.neutral,
                     raw.forward, raw.shading, raw.shadingW, raw.shadingH, raw.distortion, raw.intrinsics,
                     raw.noise?.takeIf { cleanSensorNoise }, cropAspect.toFloat(), zoom, max.toInt(), gain, previewMedian, params,
+                )
+            } catch (e: RuntimeException) {
+                if (attempt == 2 || e.message?.contains("maxStorageBufferRange") != true) throw e
+                max = (max * 0.64).toLong()
+            }
+        }
+        error("unreachable")
+    }
+
+    /**
+     * A virtual lens's burst developed (raw_burst.cpp): [raw] (the shot itself) and [burst] aligned and merged
+     * onto a finer grid, then the engine. Call on [dispatcher]. Throws if the merge fails (the caller falls back).
+     */
+    fun developRawBurst(context: Context, raw: RawFrame, burst: List<RawWindow>, cropAspect: Double, limit: Long,
+                        gain: Float, previewMedian: Float, params: String, zoom: Float): Bitmap {
+        val h = start(context)
+        val data = burst.map { it.data }.toTypedArray()
+        val geom = IntArray(burst.size * 5).also { g ->
+            burst.forEachIndexed { i, b -> g[i * 5] = b.ox; g[i * 5 + 1] = b.oy; g[i * 5 + 2] = b.width; g[i * 5 + 3] = b.height; g[i * 5 + 4] = b.rowStride }
+        }
+        var max = limit
+        repeat(3) { attempt ->
+            try {
+                return nativeDevelopRawBurst(
+                    h, raw.data, raw.width, raw.height, raw.rowStride, raw.cfa, raw.black, raw.white, raw.neutral,
+                    raw.forward, raw.shading, raw.shadingW, raw.shadingH, raw.distortion, raw.intrinsics,
+                    raw.noise?.takeIf { cleanSensorNoise }, data, geom, raw.noise, cropAspect.toFloat(), zoom, max.toInt(),
+                    gain, previewMedian, params,
                 )
             } catch (e: RuntimeException) {
                 if (attempt == 2 || e.message?.contains("maxStorageBufferRange") != true) throw e
@@ -218,6 +253,13 @@ object DevelopEngine {
         neutral: FloatArray, forward: FloatArray, shading: FloatArray, gw: Int, gh: Int, distortion: FloatArray?,
         intrinsics: FloatArray?, noise: FloatArray?, cropAspect: Float, zoom: Float, maxPixels: Int, gain: Float,
         previewMedian: Float, params: String,
+    ): Bitmap
+    private external fun nativeDevelopRawBurst(
+        engine: Long, raw: ByteBuffer, w: Int, h: Int, rowStride: Int, cfa: Int, black: FloatArray, white: Float,
+        neutral: FloatArray, forward: FloatArray, shading: FloatArray, gw: Int, gh: Int, distortion: FloatArray?,
+        intrinsics: FloatArray?, noise: FloatArray?, burstData: Array<ByteBuffer>, burstGeom: IntArray,
+        burstNoise: FloatArray?, cropAspect: Float, zoom: Float, maxPixels: Int, gain: Float, previewMedian: Float,
+        params: String,
     ): Bitmap
     private external fun nativeRawToBitmap(
         raw: ByteBuffer, w: Int, h: Int, rowStride: Int, cfa: Int, black: FloatArray, white: Float, neutral: FloatArray,

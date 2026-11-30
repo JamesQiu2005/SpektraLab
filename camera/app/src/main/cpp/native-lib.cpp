@@ -161,6 +161,44 @@ Java_com_jegly_developcamera_engine_DevelopEngine_nativeDevelopRaw(
     return develop(env, reinterpret_cast<spk_engine*>(handle), outpx.data(), uint32_t(ow), uint32_t(oh), text(env, params));
 }
 
+// A virtual lens's burst (raw_burst.cpp): the reference frame as nativeDevelopRaw takes it, then the other frames as
+// windows of the sensor: burstData[i] their samples, burstGeom 5 ints each (ox, oy, w, h, rowStride). burstNoise:
+// the reference's noise model (8 floats), always, for telling motion from noise. Merged, then the engine.
+JNIEXPORT jobject JNICALL
+Java_com_jegly_developcamera_engine_DevelopEngine_nativeDevelopRawBurst(
+    JNIEnv* env, jobject, jlong handle, jobject raw, jint w, jint h, jint rowStride, jint cfa, jfloatArray jblack,
+    jfloat white, jfloatArray jneutral, jfloatArray jforward, jfloatArray jshading, jint gw, jint gh,
+    jfloatArray jdistortion, jfloatArray jintrinsics, jfloatArray jnoise, jobjectArray burstData, jintArray burstGeom,
+    jfloatArray jburstNoise, jfloat cropAspect, jfloat zoom, jint maxPixels, jfloat gain, jfloat previewMedian,
+    jstring params) {
+    RawInput in;
+    in.base = static_cast<const uint8_t*>(env->GetDirectBufferAddress(raw));
+    in.w = w; in.h = h; in.rowStride = rowStride; in.cfa = cfa;
+    in.black = floats(env, jblack); in.white = white; in.neutral = floats(env, jneutral); in.fwd = floats(env, jforward);
+    in.shading = floats(env, jshading); in.gw = gw; in.gh = gh;
+    in.dist = floats(env, jdistortion); in.intr = floats(env, jintrinsics);
+    in.noise = floats(env, jnoise);
+    in.burstNoise = floats(env, jburstNoise);
+    in.cropAspect = cropAspect; in.zoom = zoom; in.maxPixels = maxPixels; in.gain = gain; in.previewMedian = previewMedian;
+    if (!(gain > 0 && previewMedian > 0)) in.targetMedian = 0.18f;
+    const jsize n = burstData ? env->GetArrayLength(burstData) : 0;
+    std::vector<jint> geom(burstGeom ? size_t(env->GetArrayLength(burstGeom)) : 0);
+    if (!geom.empty()) env->GetIntArrayRegion(burstGeom, 0, jsize(geom.size()), geom.data());
+    for (jsize i = 0; i < n && size_t(i) * 5 + 4 < geom.size(); ++i) {
+        jobject b = env->GetObjectArrayElement(burstData, i);
+        BurstFrame f;
+        f.base = static_cast<const uint8_t*>(env->GetDirectBufferAddress(b));
+        f.ox = geom[i * 5]; f.oy = geom[i * 5 + 1]; f.w = geom[i * 5 + 2]; f.h = geom[i * 5 + 3]; f.rowStride = geom[i * 5 + 4];
+        env->DeleteLocalRef(b);
+        if (f.base) in.burst.push_back(f);
+    }
+    int ow = 0, oh = 0;
+    std::string error;
+    std::vector<float> outpx = raw_burst_to_prophoto(in, ow, oh, error);
+    if (outpx.empty()) { raise(env, error); return nullptr; }
+    return develop(env, reinterpret_cast<spk_engine*>(handle), outpx.data(), uint32_t(ow), uint32_t(oh), text(env, params));
+}
+
 // The same RAW frame, metered and straightened, as an sRGB picture (no film): the quick version's input and
 // the frames of multi-shot formats. cropAspect 0 keeps the whole sensor.
 JNIEXPORT jobject JNICALL

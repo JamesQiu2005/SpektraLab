@@ -14,7 +14,7 @@ list(TRANSFORM CORE APPEND .cpp)
 list(TRANSFORM PIPE PREPEND ${D}/src/pipeline/)
 list(TRANSFORM PIPE APPEND .cpp)
 
-add_library(developcamera SHARED native-lib.cpp raw_develop.cpp ${CORE} ${PIPE} ${D}/src/gpu/vulkan_gpu.cpp ${D}/third_party/volk/volk.c)
+add_library(developcamera SHARED native-lib.cpp raw_develop.cpp raw_burst.cpp ${CORE} ${PIPE} ${D}/src/gpu/vulkan_gpu.cpp ${D}/third_party/volk/volk.c)
 # The engine's pinned Vulkan headers (1.4.341, C headers only, vulkan-headers/) before the NDK's own.
 target_include_directories(developcamera BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/vulkan-headers)
 target_include_directories(developcamera PRIVATE

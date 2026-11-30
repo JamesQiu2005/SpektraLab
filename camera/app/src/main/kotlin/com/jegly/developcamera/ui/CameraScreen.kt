@@ -413,12 +413,20 @@ fun CameraScreen() {
         val medianNow = meterMedian
         val evNow = exposure.evThirds
         val lensNow = lens
+        // A virtual lens in Single mode on a one-shot format: a short RAW burst after the shot, merged when it is
+        // developed (raw_burst.cpp). Not inside a continuous burst, which must stay fast.
+        val superRes = lensNow.virtual && lensNow.raw && !burst && develop.frames == 1
+        val burstFrames = if (!superRes) 0 else if (lensNow.zoom > 1.8f) 7 else 5   // 8 frames for a 50, 6 for a 35
+        if (superRes) note = "Hold still"
         controller.capture(
             withRaw = lens.raw,   // always: every picture is made from the RAW data; the chip decides if the DNG is kept
             makeDng = raw,        // ... and a DNG nobody keeps is not written (it costs a burst ~0.1 s a frame)
+            burstFrames = burstFrames,
+            burstZoom = lensNow.zoom,
             deviceDegrees = deviceDegrees[0],
             onShot = { shot ->
                 capturing = false
+                if (note == "Hold still") note = null
                 shot.gain = gainNow
                 shot.previewMedian = medianNow
                 shot.evThirds = evNow
@@ -444,7 +452,7 @@ fun CameraScreen() {
                     }
                 }
             },
-            onError = { capturing = false; note = it },
+            onError = { capturing = false; note = it },   // replaces "Hold still" too
         )
         return true
     }
@@ -924,10 +932,8 @@ private fun LensRow(lenses: List<Lens>, current: Lens, onPick: (Lens) -> Unit) {
         for (l in lenses) {
             val on = l == current
             Box(
-                Modifier.padding(horizontal = 4.dp).size(40.dp).clip(CircleShape)
+                Modifier.padding(horizontal = 5.dp).size(40.dp).clip(CircleShape)
                     .background(if (on) Vintage.Mustard else Vintage.BrownRaised)
-                    // A virtual lens (cut from a wider one) has a ring, as a lens on the body would not.
-                    .then(if (l.virtual && !on) Modifier.border(1.dp, Vintage.Sand.copy(alpha = 0.6f), CircleShape) else Modifier)
                     .clickable { onPick(l) },
                 contentAlignment = Alignment.Center,
             ) {
