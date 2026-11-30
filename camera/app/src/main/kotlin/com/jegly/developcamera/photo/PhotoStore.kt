@@ -20,8 +20,8 @@ data class StoredPhoto(
     val dng: Uri?,
 )
 
-/** What the viewer shows under a photo, read from its EXIF. */
-data class PhotoInfo(val film: String?, val exposure: String, val developed: Boolean?)
+/** What the viewer shows under a photo, read from its EXIF. [develop]: PhotoSaver.developSummary, or empty. */
+data class PhotoInfo(val film: String?, val exposure: String, val developed: Boolean?, val develop: String = "")
 
 /**
  * The app's own photos in DCIM/Develop Camera. Android lets an app see the media it created without any photo
@@ -80,7 +80,9 @@ object PhotoStore {
             PhotoSaver.SOFTWARE_QUICK -> false
             else -> null
         }
-        return PhotoInfo(exif.getAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION), parts.joinToString(" · "), developed)
+        // Stored as ASCII with " / " between items (PhotoSaver.developSummary); shown with the viewer's " · ".
+        val develop = exif.getAttribute(ExifInterface.TAG_USER_COMMENT)?.trim { it <= ' ' }.orEmpty().replace(" / ", " · ")
+        return PhotoInfo(exif.getAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION), parts.joinToString(" · "), developed, develop)
     }
 
     /** Decodes a photo upright (EXIF orientation applied), its long side at most [maxSide] px, or full size. */

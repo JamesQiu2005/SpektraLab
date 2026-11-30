@@ -123,6 +123,8 @@ fun PhotoViewer(
                     when (i?.developed) { true -> "developed"; false -> "quick colour only"; null -> null },
                 ).joinToString(" · ")
                 Text(line, color = Vintage.Sand, fontSize = 12.sp)
+                // How it was developed: diffusion, halation, push, paper, lens character...
+                i?.develop?.takeIf { it.isNotEmpty() }?.let { Text(it, color = Vintage.Sand, fontSize = 12.sp) }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Action("Open in…") { onOpenElsewhere(photo) }

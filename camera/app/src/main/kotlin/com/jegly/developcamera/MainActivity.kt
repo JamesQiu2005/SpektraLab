@@ -3,6 +3,7 @@ package com.jegly.developcamera
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -29,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.jegly.developcamera.camera.ShutterKeys
 import com.jegly.developcamera.ui.CameraScreen
 import com.jegly.developcamera.ui.theme.DevelopCameraTheme
 
@@ -44,6 +46,13 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    // The volume buttons as a shutter (camera/ShutterKeys.kt); everywhere else they change the volume as usual.
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
+        ShutterKeys.onKey(keyCode, down = true) || super.onKeyDown(keyCode, event)
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+        ShutterKeys.onKey(keyCode, down = false) || super.onKeyUp(keyCode, event)
 }
 
 @Composable

@@ -29,6 +29,8 @@ class FilmPreviewRenderer(
     @Volatile private var pendingLut: FilmLut? = null
     @Volatile private var lutChanged = false
     @Volatile var mirror = false
+    /** A virtual lens: the viewfinder shows the centre 1/zoom of the camera's frame (and the meter reads only it). */
+    @Volatile var zoom = 1f
     /** The display's rotation in quarter turns (Display.getRotation()). */
     @Volatile var quarterTurns = 0
     @Volatile var peaking = false
@@ -173,6 +175,7 @@ class FilmPreviewRenderer(
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uLutSize"), lutSize)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uUseLut"), if (lutSize > 0f) 1f else 0f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uMirror"), if (mirror) 1f else 0f)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uZoom"), zoom.coerceAtLeast(1f))
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uPeaking"), if (withPeaking) 1f else 0f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uMeter"), if (meter) 1f else 0f)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uGain"), gain)
@@ -214,11 +217,12 @@ in vec2 aPos;
 uniform mat4 uTexMatrix;
 uniform mat2 uTurn;
 uniform float uMirror;
+uniform float uZoom;
 out vec2 vTex;
 void main() {
     vec2 uv = aPos * 0.5 + 0.5;
     if (uMirror > 0.5) uv.x = 1.0 - uv.x;
-    uv = uTurn * (uv - 0.5) + 0.5;
+    uv = uTurn * (uv - 0.5) / uZoom + 0.5;
     vTex = (uTexMatrix * vec4(uv, 0.0, 1.0)).xy;
     gl_Position = vec4(aPos, 0.0, 1.0);
 }"""

@@ -18,6 +18,7 @@ import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.hardware.camera2.params.TonemapCurve
 import com.jegly.developcamera.engine.RawFrame
+import com.jegly.developcamera.engine.RawWindow
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import android.media.ExifInterface
@@ -30,6 +31,7 @@ import android.util.Size
 import android.view.Surface
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executor
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.pow
@@ -48,9 +50,16 @@ data class Lens(
     val shutterMinNs: Long,
     val shutterMaxNs: Long,
     val sensorOrientation: Int,
+    /**
+     * A virtual lens: the centre 1/[zoom] of the physical lens's frame (1 = the lens itself). The crop is made by the
+     * app (viewfinder shader, RAW develop, JPEG fallback), never by the camera, because Camera2 does not crop
+     * RAW_SENSOR and every picture is developed from the RAW. The DNG keeps the whole sensor.
+     */
+    val zoom: Float = 1f,
 ) {
     val label: String get() = if (front) "Selfie" else "$equivMm"
     val apertureLabel: String get() = "ƒ" + "%.1f".format(aperture).removeSuffix(".0")
+    val virtual: Boolean get() = zoom > 1.001f
 }
 
 /**
@@ -59,7 +68,8 @@ data class Lens(
  */
 class Shot(
     val jpeg: ByteArray,
-    val dng: ByteArray?,
+    /** Dropped once written to the phone (a burst would otherwise hold ~25 MB per waiting frame). */
+    @Volatile var dng: ByteArray?,
     val raw: RawFrame?,
     val timeMillis: Long,
     val lens: Lens,
@@ -70,6 +80,11 @@ class Shot(
     var previewMedian = 0f
     /** Exposure compensation (thirds) in Auto, for a picture Develop meters itself (no RAW). */
     var evThirds = 0
+    /** The lens chosen when it was taken: a virtual lens's crop ([Lens.zoom]) and its 35 mm equivalent. */
+    var zoom = 1f
+    var equivMm = 0
+    /** A virtual lens's extra RAW frames (windows of the sensor), merged with [raw] when it is developed. */
+    @Volatile var burst: List<RawWindow> = emptyList()
 }
 
 /**
@@ -96,8 +111,26 @@ class CameraController(context: Context) {
     @Volatile var exposure = Exposure()
         private set
 
-    /** The back lenses (from the logical back camera's physical cameras), widest first, then the front camera. */
-    val lenses: List<Lens> = findLenses()
+    /**
+     * The back lenses (from the logical back camera's physical cameras) and the virtual 35 cut from them,
+     * widest first, then the front camera.
+     */
+    val lenses: List<Lens> = findLenses().let { it + virtualLenses(it) }.sortedWith(compareBy<Lens> { it.front }.thenBy { it.equivMm })
+
+    /**
+     * The classic primes the phone has no lens for ([VIRTUAL_PRIMES_MM]), each cut from the longest physical back
+     * lens shorter than it (on the Pixel Fold's 13 / 23 / 104: the 35 from the 23). None where a physical lens is
+     * within 10 % already, and none past [MAX_VIRTUAL_ZOOM], where too few of the sensor's pixels would be left.
+     */
+    private fun virtualLenses(physical: List<Lens>): List<Lens> {
+        val back = physical.filter { !it.front && it.equivMm > 0 }
+        return VIRTUAL_PRIMES_MM.mapNotNull { mm ->
+            if (back.any { abs(it.equivMm - mm) <= mm * 0.1 }) return@mapNotNull null
+            val base = back.filter { it.equivMm < mm }.maxByOrNull { it.equivMm } ?: return@mapNotNull null
+            val zoom = mm.toFloat() / base.equivMm
+            if (zoom > MAX_VIRTUAL_ZOOM) null else base.copy(equivMm = mm, zoom = zoom)
+        }
+    }
 
     private fun findLenses(): List<Lens> {
         val out = mutableListOf<Lens>()
@@ -182,8 +215,9 @@ class CameraController(context: Context) {
     ) {
         jpegReader?.close(); rawReader?.close()
         jpegReader = largest(lens, ImageFormat.JPEG)?.let { ImageReader.newInstance(it.width, it.height, ImageFormat.JPEG, 2) }
+        // 3 RAW buffers: a virtual lens's burst arrives a frame every ~33 ms, each copied out and closed at once.
         rawReader = if (withRaw) largest(lens, ImageFormat.RAW_SENSOR)
-            ?.let { ImageReader.newInstance(it.width, it.height, ImageFormat.RAW_SENSOR, 2) } else null
+            ?.let { ImageReader.newInstance(it.width, it.height, ImageFormat.RAW_SENSOR, 3) } else null
         val outs = listOfNotNull(surface, jpegReader?.surface, rawReader?.surface).map { s ->
             OutputConfiguration(s).apply { lens.physicalId?.let { setPhysicalCameraId(it) } }
         }
@@ -281,8 +315,13 @@ class CameraController(context: Context) {
     /**
      * Takes one shot: JPEG, plus a DNG when [withRaw] and the session has RAW. [deviceDegrees] is how the phone
      * is held (0, 90, 180, 270, clockwise from upright), for the photo's orientation. Callbacks on the main thread.
+     * [makeDng] false: the RAW frame is still read (every picture develops from it) but no DNG is written.
+     * [burstFrames] > 0 (a virtual lens): after the shot, that many more RAW frames at its exposure and focus, each
+     * kept as the centre 1/[burstZoom] of the sensor plus a margin for the hand's movement (Shot.burst); onShot
+     * comes once they are in (or after 2.5 s with what came).
      */
-    fun capture(withRaw: Boolean, deviceDegrees: Int, onShot: (Shot) -> Unit, onError: (String) -> Unit) {
+    fun capture(withRaw: Boolean, deviceDegrees: Int, onShot: (Shot) -> Unit, onError: (String) -> Unit,
+                makeDng: Boolean = true, burstFrames: Int = 0, burstZoom: Float = 1f) {
         handler.post {
             val s = session; val d = device; val l = lens; val jr = jpegReader
             if (s == null || d == null || l == null || jr == null) { main.post { onError("Camera not ready") }; return@post }
@@ -301,7 +340,7 @@ class CameraController(context: Context) {
                 val dng = raw?.let { image ->
                     try {
                         frame = rawFrame(image, chars(l), r)
-                        ByteArrayOutputStream(image.width * image.height * 2 + 65536).use { os ->
+                        if (!makeDng) null else ByteArrayOutputStream(image.width * image.height * 2 + 65536).use { os ->
                             DngCreator(chars(l), r).use { dc ->
                                 dc.setOrientation(exifOrientation(rotation))
                                 dc.writeImage(os, image)
@@ -316,7 +355,15 @@ class CameraController(context: Context) {
                     }
                 }
                 val shot = Shot(jpeg!!, dng, frame, System.currentTimeMillis(), l, rotation)
-                main.post { onShot(shot) }
+                val exposureNs = r.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: Long.MAX_VALUE
+                if (burstFrames > 0 && rr != null && frame != null && exposureNs <= PREVIEW_MAX_NS) {
+                    burst(s, d, rr, r, frame!!.width, frame!!.height, burstFrames, burstZoom) { windows ->
+                        shot.burst = windows
+                        main.post { onShot(shot) }
+                    }
+                } else {
+                    main.post { onShot(shot) }
+                }
             }
             jr.setOnImageAvailableListener({ r ->
                 r.acquireNextImage()?.use { im ->
@@ -346,6 +393,62 @@ class CameraController(context: Context) {
                 }
             }, handler)
         }
+    }
+
+    /**
+     * A virtual lens's burst (camera thread): [count] RAW frames with the shot's exposure, sensitivity and focus
+     * held (AE and AF off, so every frame matches), each copied out as the window the lens needs and closed at once.
+     * [done] gets what arrived, on the camera thread.
+     */
+    private fun burst(s: CameraCaptureSession, d: CameraDevice, rr: ImageReader, shotResult: CaptureResult,
+                      sensorW: Int, sensorH: Int, count: Int, zoom: Float, done: (List<RawWindow>) -> Unit) {
+        // The lens's crop of the sensor plus BURST_MARGIN each side for the hand moving; even so CFA phase holds.
+        val ww = minOf(sensorW, ((sensorW / zoom).roundToInt() + 2 * BURST_MARGIN)) and 1.inv()
+        val wh = minOf(sensorH, ((sensorH / zoom).roundToInt() + 2 * BURST_MARGIN)) and 1.inv()
+        val ox = ((sensorW - ww) / 2) and 1.inv()
+        val oy = ((sensorH - wh) / 2) and 1.inv()
+        val got = ArrayList<RawWindow>(count)
+        var finished = false
+        fun deliver() {
+            if (finished) return
+            finished = true
+            rr.setOnImageAvailableListener(null, null)
+            done(got.toList())
+        }
+        rr.setOnImageAvailableListener({ reader ->
+            reader.acquireNextImage()?.use { im ->
+                if (!finished && got.size < count) {
+                    val plane = im.planes[0]
+                    val src = plane.buffer
+                    val out = ByteBuffer.allocateDirect(ww * wh * 2).order(ByteOrder.nativeOrder())
+                    for (y in 0 until wh) {
+                        val from = (oy + y) * plane.rowStride + ox * 2
+                        out.put(src.duplicate().apply { position(from); limit(from + ww * 2) })
+                    }
+                    out.rewind()
+                    got += RawWindow(out, ox, oy, ww, wh, ww * 2)
+                }
+            }
+            if (got.size >= count) deliver()
+        }, handler)
+        val request = d.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+            addTarget(rr.surface)
+            set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
+            set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+            shotResult.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { set(CaptureRequest.SENSOR_EXPOSURE_TIME, it) }
+            shotResult.get(CaptureResult.SENSOR_SENSITIVITY)?.let { set(CaptureRequest.SENSOR_SENSITIVITY, it) }
+            shotResult.get(CaptureResult.SENSOR_FRAME_DURATION)?.let { set(CaptureRequest.SENSOR_FRAME_DURATION, it) }
+            set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+            shotResult.get(CaptureResult.LENS_FOCUS_DISTANCE)?.let { set(CaptureRequest.LENS_FOCUS_DISTANCE, it) }
+            set(CaptureRequest.CONTROL_AWB_LOCK, true)
+        }.build()
+        try {
+            s.captureBurst(List(count) { request }, null, handler)
+        } catch (e: Exception) {
+            deliver()
+            return
+        }
+        handler.postDelayed({ deliver() }, 2500)
     }
 
     /** The Bayer data and this frame's corrections, copied out before the Image is closed. */
@@ -401,6 +504,19 @@ class CameraController(context: Context) {
     }
 
     private companion object {
+        /**
+         * The virtual primes, 35 mm equivalent. Third-party apps get only the binned 12 MP (no
+         * ULTRA_HIGH_RESOLUTION_SENSOR, no SENSOR_PIXEL_MODE; Google's com.google.internal SensorBinningMode /
+         * IsCameraApp1P changed nothing but streaked the viewfinder), and so does Google Camera: its own 2.16x DNG is
+         * a 1854 x 1390 crop (2026-11-30). Single crops looked soft (a 50 is 2.3 MP), so a 35 and a 50 are shot as
+         * bursts and merged (raw_burst.cpp). An 85 (0.8 MP) was dropped.
+         */
+        val VIRTUAL_PRIMES_MM = listOf(35, 50)
+        /** 50 from the Fold's 23 is 2.2x; past that even a burst has too few sites to work from. */
+        const val MAX_VIRTUAL_ZOOM = 2.3f
+        /** Sites of margin around a burst frame's window: the hand moves a few tens of sites in a quarter second. */
+        const val BURST_MARGIN = 96
+
         /** The longest exposure the viewfinder uses (1/15 s); longer manual shutters are matched with gain. */
         const val PREVIEW_MAX_NS = 66_666_667L
 

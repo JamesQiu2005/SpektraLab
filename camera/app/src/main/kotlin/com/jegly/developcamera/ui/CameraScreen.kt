@@ -14,6 +14,7 @@ import android.net.Uri
 import android.opengl.GLSurfaceView
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.OrientationEventListener
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -22,6 +23,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -57,8 +59,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,11 +74,16 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -87,6 +96,7 @@ import com.jegly.developcamera.camera.CameraController
 import com.jegly.developcamera.camera.Exposure
 import com.jegly.developcamera.camera.Lens
 import com.jegly.developcamera.camera.Shot
+import com.jegly.developcamera.camera.ShutterKeys
 import com.jegly.developcamera.camera.Stops
 import com.jegly.developcamera.camera.WhiteBalance
 import com.jegly.developcamera.develop.DevelopSettings
@@ -104,7 +114,10 @@ import com.jegly.developcamera.ui.theme.SheetTheme
 import com.jegly.developcamera.ui.theme.Vintage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -112,6 +125,30 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 private enum class Dial { EV, SHUTTER, ISO, WB }
+
+/**
+ * Single or continuous shooting. In a continuous mode holding the shutter (on screen or a volume button) keeps
+ * taking pictures, at most [fps] a second (0 = as fast as the camera delivers RAW + JPEG). A new shot never starts
+ * before the last one has arrived, so the real rate is whichever is slower. Only for one-shot formats; a half pair,
+ * triptych or multiple exposure still takes one frame per press.
+ */
+private enum class Drive(val id: String, val label: String, val fps: Int) {
+    SINGLE("single", "Single", 0), C3("c3", "3 fps", 3), C5("c5", "5 fps", 5), MAX("max", "Max fps", 0);
+
+    val continuous: Boolean get() = this != SINGLE
+    val intervalMs: Long get() = if (fps > 0) 1000L / fps else 0L
+    fun next() = entries[(ordinal + 1) % entries.size]
+
+    companion object {
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: SINGLE
+    }
+}
+
+/**
+ * Pictures taken but not yet developed, past which a burst waits. Each holds its RAW frame (~25 MB on the Fold's
+ * 23 mm) until Develop's engine has developed it, and the engine takes about a second a picture.
+ */
+private const val MAX_BURST_BACKLOG = 8
 
 @Composable
 fun CameraScreen() {
@@ -133,6 +170,8 @@ fun CameraScreen() {
                 grid = prefs.getBoolean("grid", true), level = prefs.getBoolean("level", false),
                 peaking = prefs.getBoolean("peaking", false), histogram = prefs.getBoolean("histogram", false),
                 cleanSensorNoise = prefs.getBoolean("clean_sensor_noise", false), filmGrain = prefs.getBoolean("film_grain", true),
+                volumeShutter = prefs.getBoolean("volume_shutter", true),
+                multiFrame = prefs.getBoolean("multi_frame", false),
             ).also { DevelopEngine.cleanSensorNoise = it.cleanSensorNoise; DevelopEngine.filmGrain = it.filmGrain }
         )
     }
@@ -149,7 +188,17 @@ fun CameraScreen() {
     val lutCache = remember { LutCache() }
     val shownFilm = previewFilm ?: film
     var raw by remember { mutableStateOf(prefs.getBoolean("raw", true)) }
+    var drive by remember { mutableStateOf(Drive.of(prefs.getString("drive", null))) }
     var capturing by remember { mutableStateOf(false) }
+    // The shutter (on screen or a volume button) is held down; in a continuous mode that is a burst.
+    var shutterHeld by remember { mutableStateOf(false) }
+    var burstShots by remember { mutableIntStateOf(0) }
+    val lastShotAt = remember { longArrayOf(0L) }
+    // Pictures taken whose save and development have not finished (a burst waits past MAX_BURST_BACKLOG).
+    var waiting by remember { mutableIntStateOf(0) }
+    // One quick save at a time: each holds a full-size picture or two, and a burst would start them all at once.
+    val saveLock = remember { Mutex() }
+    var flashPeak by remember { mutableFloatStateOf(0.9f) }
     var lastPhoto by remember { mutableStateOf<SavedPhoto?>(null) }
     var developing by remember { mutableIntStateOf(0) }
     var viewer by remember { mutableStateOf<List<StoredPhoto>?>(null) }
@@ -181,6 +230,7 @@ fun CameraScreen() {
     val view = LocalView.current
     val quarterTurns = remember(configuration) { view.display?.rotation ?: 0 }
     renderer.quarterTurns = quarterTurns
+    renderer.zoom = lens.zoom
     renderer.peaking = app.peaking
     renderer.gain = meterGain
     // Calibrated on a developed photo (Portra 400, grain 1: 4.4 levels std at full size, 2.6 seen whole on the
@@ -219,13 +269,15 @@ fun CameraScreen() {
         prefs.edit().putBoolean("shutter_sound", a.shutterSound).putBoolean("shutter_haptic", a.shutterHaptic)
             .putBoolean("grid", a.grid).putBoolean("level", a.level).putBoolean("peaking", a.peaking)
             .putBoolean("histogram", a.histogram).putBoolean("clean_sensor_noise", a.cleanSensorNoise)
-            .putBoolean("film_grain", a.filmGrain).apply()
+            .putBoolean("film_grain", a.filmGrain).putBoolean("volume_shutter", a.volumeShutter)
+            .putBoolean("multi_frame", a.multiFrame).apply()
         DevelopEngine.cleanSensorNoise = a.cleanSensorNoise
         DevelopEngine.filmGrain = a.filmGrain
     }
 
-    // The camera follows the GL surface (recreated after every pause) and the chosen lens.
-    LaunchedEffect(surfaceTexture, lens) {
+    // The camera follows the GL surface (recreated after every pause) and the chosen lens's camera: a virtual lens
+    // (the 35) and the lens it is cut from share one stream, so moving between them only changes the crop.
+    LaunchedEffect(surfaceTexture, lens.cameraId, lens.physicalId) {
         val st = surfaceTexture ?: return@LaunchedEffect
         renderer.mirror = lens.front
         controller.previewSize(lens).let { renderer.bufferWidth = it.width; renderer.bufferHeight = it.height }
@@ -236,6 +288,7 @@ fun CameraScreen() {
     // Switching Auto/Manual closes whatever value strip was open (it belonged to the other mode).
     LaunchedEffect(exposure.manual) { dial = null }
     LaunchedEffect(raw) { prefs.edit().putBoolean("raw", raw).apply() }
+    LaunchedEffect(drive) { prefs.edit().putString("drive", drive.id).apply() }
     LaunchedEffect(develop) { develop.save(prefs) }
     // Loading a film, or pushing/pulling it, sets the manual ISO to the speed it is shot at.
     LaunchedEffect(film, develop.push) {
@@ -268,7 +321,7 @@ fun CameraScreen() {
         if (lut == null) note = "No LUT for ${f.short}"
     }
     LaunchedEffect(flashTick) {
-        if (flashTick > 0) { flash.snapTo(0.9f); flash.animateTo(0f, tween(220)) }
+        if (flashTick > 0) { flash.snapTo(flashPeak); flash.animateTo(0f, tween(220)) }
     }
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
@@ -276,6 +329,7 @@ fun CameraScreen() {
             when (event) {
                 Lifecycle.Event.ON_RESUME -> glView.value?.onResume()
                 Lifecycle.Event.ON_PAUSE -> {
+                    shutterHeld = false   // a burst stops when the app goes away (the button's release never comes)
                     controller.close()
                     surfaceTexture = null
                     glView.value?.onPause()
@@ -318,47 +372,70 @@ fun CameraScreen() {
         val settingsNow = develop
         val frameNumber = (prefs.getInt("frame", 0) % (if (settingsNow.format.medium) 12 else 36)) + 1
         prefs.edit().putInt("frame", frameNumber).apply()
+        val keepDng = raw
+        waiting++
         scope.launch {
-            val quick = try {
-                PhotoSaver.save(context, shots, filmNow, settingsNow, keepDng = raw)
-            } catch (t: Throwable) {
-                note = "Not saved: ${t.message}"
-                return@launch
-            }
-            lastPhoto = quick
-            note = null
-            developing++
             try {
-                val developed = withContext(DevelopEngine.dispatcher) {
-                    PhotoSaver.develop(context, shots, filmNow, settingsNow, quick.uri, frameNumber)
+                val quick = try {
+                    saveLock.withLock { PhotoSaver.save(context, shots, filmNow, settingsNow, keepDng = keepDng) }
+                } catch (t: Throwable) {
+                    note = "Not saved: ${t.message}"
+                    return@launch
                 }
-                if (lastPhoto?.uri == quick.uri) lastPhoto = developed
-            } catch (t: Throwable) {
-                note = "Kept the quick version: ${t.message}"
+                lastPhoto = quick
+                if (!shutterHeld) note = null
+                developing++
+                try {
+                    val developed = withContext(DevelopEngine.dispatcher) {
+                        PhotoSaver.develop(context, shots, filmNow, settingsNow, quick.uri, frameNumber)
+                    }
+                    if (lastPhoto?.uri == quick.uri) lastPhoto = developed
+                } catch (t: Throwable) {
+                    note = "Kept the quick version: ${t.message}"
+                } finally {
+                    developing--
+                }
             } finally {
-                developing--
+                waiting--
             }
         }
     }
 
-    fun shoot() {
-        if (capturing) return
+    /** Takes one shot; false if the last one has not arrived yet. [burst]: a later frame of a burst. */
+    fun shoot(burst: Boolean = false): Boolean {
+        if (capturing) return false
         capturing = true
         if (app.shutterHaptic) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         if (app.shutterSound) sound.play(MediaActionSound.SHUTTER_CLICK)
+        // A burst keeps the viewfinder: a faint blink per frame instead of the near-black one.
+        flashPeak = if (burst) 0.3f else 0.9f
         flashTick++
         // The meter as the viewfinder shows it now: this picture gets exactly that.
         val gainNow = meterGain
         val medianNow = meterMedian
         val evNow = exposure.evThirds
+        val lensNow = lens
+        // A virtual lens (always) or a back lens with Settings > Multi-frame capture, in Single mode on a one-shot
+        // format: a short RAW burst after the shot, merged when it is developed (raw_burst.cpp). Not inside a
+        // continuous burst, which must stay fast, and not the selfie camera.
+        val superRes = (lensNow.virtual || app.multiFrame) && !lensNow.front && lensNow.raw && !burst && develop.frames == 1
+        // 8 frames for a 50, 6 for a 35 and for a whole lens (each a full 24 MB sensor frame there).
+        val burstFrames = if (!superRes) 0 else if (lensNow.zoom > 1.8f) 7 else 5
+        if (superRes) note = "Hold still"
         controller.capture(
             withRaw = lens.raw,   // always: every picture is made from the RAW data; the chip decides if the DNG is kept
+            makeDng = raw,        // ... and a DNG nobody keeps is not written (it costs a burst ~0.1 s a frame)
+            burstFrames = burstFrames,
+            burstZoom = lensNow.zoom,
             deviceDegrees = deviceDegrees[0],
             onShot = { shot ->
                 capturing = false
+                if (note == "Hold still") note = null
                 shot.gain = gainNow
                 shot.previewMedian = medianNow
                 shot.evThirds = evNow
+                shot.zoom = lensNow.zoom
+                shot.equivMm = lensNow.equivMm
                 pending += shot
                 if (pending.size >= develop.frames) {
                     val shots = pending.toList()
@@ -379,9 +456,54 @@ fun CameraScreen() {
                     }
                 }
             },
-            onError = { capturing = false; note = it },
+            onError = { capturing = false; note = it },   // replaces "Hold still" too
         )
+        return true
     }
+
+    // ------------------------------------------------------------------ the shutter: screen button and volume keys
+
+    val bursting = shutterHeld && drive.continuous && develop.frames == 1
+
+    /** The shutter goes down: the first (or only) frame at once. Repeated downs while held (key repeat) do nothing. */
+    fun shutterDown() {
+        if (shutterHeld) return
+        shutterHeld = true
+        lastShotAt[0] = SystemClock.uptimeMillis()
+        burstShots = if (shoot()) 1 else 0
+    }
+
+    fun shutterUp() {
+        shutterHeld = false
+    }
+
+    // Held in a continuous mode: the next frame once the last has arrived, the rate's interval has passed and the
+    // engine is not too far behind. Letting go cancels this.
+    LaunchedEffect(bursting) {
+        if (!bursting) return@LaunchedEffect
+        while (true) {
+            snapshotFlow { capturing }.first { !it }
+            if (waiting >= MAX_BURST_BACKLOG) {
+                note = "Burst waits while $waiting develop"
+                snapshotFlow { waiting }.first { it < MAX_BURST_BACKLOG }
+                note = null
+            }
+            val wait = drive.intervalMs - (SystemClock.uptimeMillis() - lastShotAt[0])
+            if (wait > 0) delay(wait)
+            lastShotAt[0] = SystemClock.uptimeMillis()
+            if (shoot(burst = true)) burstShots++ else delay(10)
+        }
+    }
+
+    // The volume buttons (either one) are a shutter too, while the camera itself is on screen: in Settings, a sheet
+    // or the photo viewer they change the volume as usual. MainActivity hands the keys here.
+    SideEffect {
+        ShutterKeys.handler = { down ->
+            if (!app.volumeShutter || (down && (sheet != null || viewer != null))) false
+            else { if (down) shutterDown() else shutterUp(); true }
+        }
+    }
+    DisposableEffect(Unit) { onDispose { ShutterKeys.handler = null } }
 
     // ------------------------------------------------------------------ the viewfinder and the controls
 
@@ -411,6 +533,7 @@ fun CameraScreen() {
                 FilmChip(shownFilm, Modifier.align(Alignment.BottomStart).padding(10.dp))
                 histogram?.takeIf { app.histogram }?.let { Histogram(it, Modifier.align(Alignment.BottomEnd).padding(10.dp)) }
                 if (status.isNotEmpty()) Chip(status, Modifier.align(Alignment.TopStart).padding(10.dp))
+                if (bursting && burstShots > 0) Chip("● $burstShots", Modifier.align(Alignment.TopEnd).padding(10.dp))
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = flash.value)))
             }
         }
@@ -444,8 +567,15 @@ fun CameraScreen() {
             RoundButton({ sheet = "film" }) { CanisterIcon(Vintage.Cream) }
             Box(
                 Modifier.size(70.dp).clip(RoundedCornerShape(24.dp))
-                    .background(if (capturing) Vintage.Brick else Vintage.BurntOrange)
-                    .clickable(enabled = !capturing, onClick = ::shoot),
+                    .background(if (capturing || bursting) Vintage.Brick else Vintage.BurntOrange)
+                    // Down takes the picture (and, held in a continuous mode, keeps taking them); up ends a burst.
+                    .pointerInput(Unit) {
+                        detectTapGestures(onPress = {
+                            shutterDown()
+                            try { tryAwaitRelease() } finally { shutterUp() }
+                        })
+                    }
+                    .semantics { role = Role.Button; contentDescription = "Shutter" },
                 contentAlignment = Alignment.Center,
             ) {
                 Box(Modifier.size(54.dp).border(2.dp, Vintage.Cream, RoundedCornerShape(18.dp)))
@@ -467,6 +597,7 @@ fun CameraScreen() {
         val top: @Composable () -> Unit = {
             TopBar(
                 raw = raw, rawPossible = lens.raw, onRaw = { raw = !raw },
+                drive = drive.label, onDrive = { drive = drive.next() },
                 format = if (develop.format == Format.MULTIPLE) "${develop.exposures}× exposure" else develop.format.label,
                 onFormat = { sheet = "format" }, onSettings = { sheet = "settings" },
             )
@@ -600,7 +731,10 @@ private fun GalleryRow(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun TopBar(raw: Boolean, rawPossible: Boolean, onRaw: () -> Unit, format: String, onFormat: () -> Unit, onSettings: () -> Unit) {
+private fun TopBar(
+    raw: Boolean, rawPossible: Boolean, onRaw: () -> Unit, drive: String, onDrive: () -> Unit,
+    format: String, onFormat: () -> Unit, onSettings: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -618,6 +752,15 @@ private fun TopBar(raw: Boolean, rawPossible: Boolean, onRaw: () -> Unit, format
         }
         Surface(onClick = onFormat, shape = RoundedCornerShape(12.dp), color = Vintage.BrownRaised) {
             Text(format, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = Vintage.Cream, fontSize = 12.sp)
+        }
+        // Single / continuous: tap to step through.
+        val continuous = drive != "Single"
+        Surface(onClick = onDrive, shape = RoundedCornerShape(12.dp), color = if (continuous) Vintage.Mustard else Vintage.BrownRaised) {
+            Text(
+                drive, Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                color = if (continuous) Vintage.Ink else Vintage.Cream, fontSize = 12.sp,
+                fontWeight = if (continuous) FontWeight.Medium else FontWeight.Normal,
+            )
         }
         Spacer(Modifier.weight(1f))
         IconButton(onClick = onSettings) { GearIcon(Vintage.Cream) }
@@ -794,7 +937,8 @@ private fun LensRow(lenses: List<Lens>, current: Lens, onPick: (Lens) -> Unit) {
             val on = l == current
             Box(
                 Modifier.padding(horizontal = 5.dp).size(40.dp).clip(CircleShape)
-                    .background(if (on) Vintage.Mustard else Vintage.BrownRaised).clickable { onPick(l) },
+                    .background(if (on) Vintage.Mustard else Vintage.BrownRaised)
+                    .clickable { onPick(l) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(l.label, color = if (on) Vintage.Ink else Vintage.Cream, fontSize = 12.sp, fontWeight = FontWeight.Medium)

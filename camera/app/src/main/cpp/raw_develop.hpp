@@ -6,6 +6,14 @@
 #include <string>
 #include <vector>
 
+// One more RAW frame of a burst (raw_burst.cpp): uint16 Bayer samples of a window of the sensor, (ox, oy) its
+// top-left on the full sensor (even, so the CFA phase is the full frame's), w x h sites, rowStride bytes per row.
+// Its levels, white balance, shading and colour are the burst's first frame's (same exposure, AE/AWB held).
+struct BurstFrame {
+    const uint8_t* base = nullptr;
+    int ox = 0, oy = 0, w = 0, h = 0, rowStride = 0;
+};
+
 struct RawInput {
     const uint8_t* base = nullptr;   // uint16 Bayer samples
     int w = 0, h = 0, rowStride = 0, cfa = 0;
@@ -18,6 +26,8 @@ struct RawInput {
     std::vector<float> dist;         // k1 k2 k3 p1 p2, or empty
     std::vector<float> intr;         // fx fy cx cy s, or empty
     float cropAspect = 0;
+    // A virtual lens (a 35 or 50 from a wider one): only the centre 1/zoom of the (aspect-cropped) frame is kept.
+    float zoom = 1;
     int maxPixels = 0;
     float targetMedian = 0;          // >0: scale so the median luminance is this (linear)
     // The app's film meter: the viewfinder showed (preview linear) x gain. With previewMedian (the preview's
@@ -29,7 +39,17 @@ struct RawInput {
     // 8 floats, (S, O) for each 2x2 position (row * 2 + column), where a site's noise is sqrt(S x + O) for x its
     // signal from black (0) to white (1). Empty = no cleanup.
     std::vector<float> noise;
+    // The burst path only: the frames after this one (this one, the whole sensor, is the reference), and this
+    // frame's noise model whether or not Settings cleans noise (the merge uses it to tell motion from noise).
+    std::vector<BurstFrame> burst;
+    std::vector<float> burstNoise;
 };
+
+// Multi-frame super-resolution for a virtual lens (raw_burst.cpp): the reference frame (this RawInput) and
+// in.burst, aligned tile by tile and merged straight from their Bayer samples onto a grid up to 2x finer than
+// the sensor's (kernel regression, which demosaics too), moving things taken from the reference only. Then as
+// raw_to_prophoto: colour, the lens straightened, the crop, the exposure. Same output, same errors.
+std::vector<float> raw_burst_to_prophoto(const RawInput& in, int& ow, int& oh, std::string& error);
 
 // The cleanup on its own (exposed for the desktop test): `m` holds the mosaic's signals from black (0) to white (1),
 // +infinity at saturated sites, which are left alone and never used. Each site becomes an average of the nearby

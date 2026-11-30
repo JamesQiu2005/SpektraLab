@@ -51,6 +51,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- A camera app: what the phone's camera shortcuts open (on a Pixel, double-pressing the power button,
+                 when the phone is unlocked), if Develop Camera is chosen for them. Apps cannot use the power
+                 button itself as a shutter. -->
+            <intent-filter>
+                <action android:name="android.media.action.STILL_IMAGE_CAMERA" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
     </application>
 </manifest>

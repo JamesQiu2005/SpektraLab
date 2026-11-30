@@ -6,32 +6,14 @@
 #include <limits>
 #include <thread>
 
-namespace {
-// Camera2's CFA arrangements: which colour sits at (x & 1, y & 1). 0 R, 1 G, 2 B.
-int cfa_colour(int cfa, int x, int y) {
-    static const int kLayout[4][4] = {  // [cfa][(y&1)*2 + (x&1)]
-        {0, 1, 1, 2},   // RGGB
-        {1, 0, 2, 1},   // GRBG
-        {1, 2, 0, 1},   // GBRG
-        {2, 1, 1, 0},   // BGGR
-    };
-    return kLayout[cfa & 3][(y & 1) * 2 + (x & 1)];
-}
+#include "raw_common.hpp"
 
-// Marks a saturated site in the mosaic (signals can be a little below 0: noise around black).
-constexpr float kSaturated = std::numeric_limits<float>::infinity();
+namespace {
+using rawcommon::cfa_colour;
+using rawcommon::kSaturated;
+using rawcommon::rows_in_parallel;
 // How far the cleanup moves each site to its neighbours' average (clean_sensor_noise).
 constexpr float kCleanAmount = 0.5f;
-
-// Rows [0, h) shared among the phone's cores.
-template <class F>
-void rows_in_parallel(int h, F f) {
-    const int n = std::clamp(int(std::thread::hardware_concurrency()), 1, 8);
-    std::vector<std::thread> t;
-    for (int i = 1; i < n; ++i) t.emplace_back([=] { f(h * i / n, h * (i + 1) / n); });
-    f(0, h / n);
-    for (auto& x : t) x.join();
-}
 }  // namespace
 
 void clean_sensor_noise(std::vector<float>& m, int w, int h, const std::vector<float>& noise, float amount) {
@@ -197,8 +179,7 @@ std::vector<float> raw_to_prophoto(const RawInput& in, int& ow, int& oh, std::st
     std::vector<float>().swap(m);
 
     // 3. Camera RGB -> XYZ D50 (forward matrix) -> linear ProPhoto (D50), one matrix.
-    static const float kXyzToProPhoto[9] = {1.3459433f, -0.2556075f, -0.0511118f, -0.5445989f, 1.5081673f, 0.0205351f,
-                                            0.0f, 0.0f, 1.2118128f};
+    using rawcommon::kXyzToProPhoto;
     float k[9];
     for (int r = 0; r < 3; ++r)
         for (int c = 0; c < 3; ++c)
@@ -208,6 +189,13 @@ std::vector<float> raw_to_prophoto(const RawInput& in, int& ow, int& oh, std::st
     int cw = w, ch = h;
     if (cropAspect > 0) {
         if (float(w) / float(h) > cropAspect) cw = int(std::lround(h * cropAspect)); else ch = int(std::lround(w / cropAspect));
+    }
+    // A virtual lens: the centre of that frame. Its edges are well inside the straightened sensor, so the trim below
+    // finds no margin and the extra 1.2 % is not taken (it would make a 35 a 35.4).
+    const bool zoomed = in.zoom > 1.001f;
+    if (zoomed) {
+        cw = std::max(8, int(std::lround(cw / in.zoom)));
+        ch = std::max(8, int(std::lround(ch / in.zoom)));
     }
     const bool straighten = dist.size() == 5 && intr.size() == 5 && intr[0] > 0 && intr[1] > 0;
     // Where an output point samples the sensor once the lens is straightened (Camera2's LENS_DISTORTION model).
@@ -239,7 +227,7 @@ std::vector<float> raw_to_prophoto(const RawInput& in, int& ow, int& oh, std::st
         }
         if (inside) break;
     }
-    margin = std::min(0.25f, margin + 0.012f);
+    margin = std::min(0.25f, margin + (zoomed ? 0.0f : 0.012f));
     const float srcW = cw * (1 - margin), srcH = ch * (1 - margin);
     double scale = std::min(1.0, std::sqrt(double(maxPixels) / (double(srcW) * srcH)));
     ow = std::max(1, int(srcW * scale)); oh = std::max(1, int(srcH * scale));

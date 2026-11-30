@@ -12,11 +12,16 @@ import android.graphics.Rect
 import android.media.ExifInterface
 import android.net.Uri
 import android.provider.MediaStore
+import android.util.Log
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.jegly.developcamera.camera.Shot
 import com.jegly.developcamera.develop.DevelopSettings
 import com.jegly.developcamera.develop.Format
+import com.jegly.developcamera.develop.GrainSize
+import com.jegly.developcamera.develop.Leak
+import com.jegly.developcamera.develop.PAPERS
+import com.jegly.developcamera.develop.strengthLabel
 import com.jegly.developcamera.engine.DevelopEngine
 import com.jegly.developcamera.film.Film
 import com.jegly.developcamera.film.LutLoader
@@ -76,12 +81,14 @@ object PhotoSaver {
             picture.setPixels(px, 0, picture.width, 0, 0, picture.width, picture.height)
             val encoded = encode(picture)
             val uri = write(context, "$base.jpg", "image/jpeg", encoded, first.timeMillis) {
-                writeExif(context, it, original, film, first.rotation, developed = false)
+                writeExif(context, it, original, film, s, first, developed = false)
             }
             if (keepDng) shots.forEachIndexed { i, shot ->
                 val name = if (shots.size == 1) "$base.dng" else "${base}_${i + 1}.dng"
                 shot.dng?.let { write(context, name, "image/x-adobe-dng", it, shot.timeMillis) {} }
             }
+            // Written (or not wanted): the develop step needs only the RAW frame, so let the bytes go.
+            shots.forEach { it.dng = null }
             SavedPhoto(uri, thumbnail(picture, first.rotation).asImageBitmap()).also { picture.recycle() }
         }
 
@@ -97,8 +104,20 @@ object PhotoSaver {
         val raw = first.raw
         val developed = if (shots.size == 1 && raw != null) {
             // One frame with RAW: straight from the sensor into the engine, metered as the viewfinder showed it.
-            DevelopEngine.developRaw(context, raw, s.format.aspect, limit, first.gain, first.previewMedian,
-                DevelopEngine.params(film, s, rawInput = true, frameNumber = frameNumber, taken = first.timeMillis))
+            val params = DevelopEngine.params(film, s, rawInput = true, frameNumber = frameNumber, taken = first.timeMillis)
+            // A virtual lens's burst: merged for the detail one crop lacks; if the merge fails, the single frame.
+            val merged = first.burst.takeIf { it.isNotEmpty() }?.let { burst ->
+                BurstDump.maybeSave(context, raw, burst, s.format.aspect, first)
+                runCatching {
+                    val t0 = System.nanoTime()
+                    DevelopEngine.developRawBurst(context, raw, burst, s.format.aspect, limit, first.gain,
+                        first.previewMedian, params, first.zoom)
+                        .also { Log.i("DevelopCamera", "burst of ${burst.size + 1} merged + developed in ${(System.nanoTime() - t0) / 1_000_000} ms, ${it.width}x${it.height}") }
+                }.onFailure { Log.w("DevelopCamera", "burst merge failed, single frame instead: ${it.message}") }.getOrNull()
+            }
+            first.burst = emptyList()
+            merged ?: DevelopEngine.developRaw(context, raw, s.format.aspect, limit, first.gain, first.previewMedian,
+                params, zoom = first.zoom)
         } else {
             val picture = compose(shots, s)
             val (w, h) = DevelopEngine.fit(picture.width, picture.height, limit)
@@ -112,7 +131,7 @@ object PhotoSaver {
             } finally { input.recycle() }
         }
         context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(encode(developed)) } ?: error("Cannot rewrite the photo")
-        writeExif(context, uri, original, film, first.rotation, developed = true)
+        writeExif(context, uri, original, film, s, first, developed = true)
         return SavedPhoto(uri, thumbnail(developed, first.rotation).asImageBitmap()).also { developed.recycle() }
     }
 
@@ -197,9 +216,19 @@ object PhotoSaver {
      * bright top made the band nearly black, 2026-11-23).
      */
     private fun frame(shot: Shot, aspect: Double): Bitmap {
-        val raw = shot.raw ?: return sensorOriented(shot, 1)
-        return runCatching { DevelopEngine.rawToBitmap(raw, shot.gain, shot.previewMedian, aspect.toFloat()) }
-            .getOrElse { sensorOriented(shot, 1) }
+        val raw = shot.raw ?: return zoomed(sensorOriented(shot, 1), shot.zoom)
+        return runCatching { DevelopEngine.rawToBitmap(raw, shot.gain, shot.previewMedian, aspect.toFloat(), shot.zoom) }
+            .getOrElse { zoomed(sensorOriented(shot, 1), shot.zoom) }
+    }
+
+    /** A virtual lens on the camera's JPEG: the centre 1/[zoom] of [b] (the RAW path crops in raw_develop.cpp). */
+    private fun zoomed(b: Bitmap, zoom: Float): Bitmap {
+        if (zoom <= 1.001f) return b
+        val w = (b.width / zoom).roundToInt().coerceIn(1, b.width)
+        val h = (b.height / zoom).roundToInt().coerceIn(1, b.height)
+        val out = Bitmap.createBitmap(b, (b.width - w) / 2, (b.height - h) / 2, w, h)
+        if (out !== b) b.recycle()
+        return out
     }
 
     /**
@@ -253,16 +282,56 @@ object PhotoSaver {
     }
 
     /** The camera's facts (never location), the turn, the app and the film, into the JPEG at [uri]. */
-    private fun writeExif(context: Context, uri: Uri, original: ExifInterface, film: Film, rotation: Int, developed: Boolean) {
+    private fun writeExif(context: Context, uri: Uri, original: ExifInterface, film: Film, s: DevelopSettings, shot: Shot,
+                          developed: Boolean) {
         context.contentResolver.openFileDescriptor(uri, "rw")?.use { fd ->
             val exif = ExifInterface(fd.fileDescriptor)
             for (tag in COPIED_TAGS) original.getAttribute(tag)?.let { exif.setAttribute(tag, it) }
-            exif.setAttribute(ExifInterface.TAG_ORIENTATION, exifOrientation(rotation).toString())
+            exif.setAttribute(ExifInterface.TAG_ORIENTATION, exifOrientation(shot.rotation).toString())
+            // The lens's 35 mm equivalent, always (the Pixel's JPEG has none, so 13 / 23 / 104 showed no focal
+            // length in the viewer); a virtual lens's also the crop that made it (the real focal length stays).
+            if (shot.equivMm > 0) exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, shot.equivMm.toString())
+            if (shot.zoom > 1.001f) exif.setAttribute(ExifInterface.TAG_DIGITAL_ZOOM_RATIO, "${(shot.zoom * 1000).roundToInt()}/1000")
+            // How it was developed (the viewer's third line; other apps see it as the user comment).
+            developSummary(film, s).takeIf { it.isNotEmpty() }?.let { exif.setAttribute(ExifInterface.TAG_USER_COMMENT, it) }
             // "quick" = the film's LUT colour only; "developed" = Develop's engine (grain, halation, paper).
             exif.setAttribute(ExifInterface.TAG_SOFTWARE, if (developed) SOFTWARE_DEVELOPED else SOFTWARE_QUICK)
             exif.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, film.name)
             exif.saveAttributes()
         }
+    }
+
+    /**
+     * The Develop and Format sheets' choices that differ from the film as it comes, short and ASCII: "6x4.5 /
+     * Pro-Mist 1/4 / Halation 2 / Push +1 / Helios 44". Empty for a plain frame.
+     */
+    fun developSummary(film: Film, s: DevelopSettings): String {
+        val parts = mutableListOf<String>()
+        when (s.format) {
+            Format.FULL -> {}
+            Format.MULTIPLE -> parts += "${s.exposures}× exposure"
+            else -> parts += s.format.label
+        }
+        if (s.push != 0) parts += if (s.push > 0) "Push +${s.push}" else "Pull ${s.push}"
+        s.diffusion?.let { parts += "${it.label} ${strengthLabel(s.diffusionStrength)}" }
+        fun num(v: Double) = "%.2f".format(Locale.ROOT, v).trimEnd('0').trimEnd('.')
+        if (s.halation != 1.0) parts += if (s.halation == 0.0) "No halation" else "Halation ${num(s.halation)}"
+        if (!DevelopEngine.filmGrain || s.grain == 0.0) parts += "No grain"
+        else {
+            val size = if (s.grainSize != GrainSize.FINE) s.grainSize.label.lowercase() else null
+            if (s.grain != 1.0 || size != null) parts += listOfNotNull("Grain ${num(s.grain)}", size).joinToString(", ")
+        }
+        if (film.print != null && s.paper != null) {
+            val paper = DevelopEngine.paperFor(film, s.paper)
+            if (paper != film.print) PAPERS.firstOrNull { it.id == paper }?.let { parts += it.label }
+        }
+        if (film.kind.startsWith("b&w")) s.bwFilter?.let { parts += "${it.label} filter" }
+        s.lens?.let { parts += it.label }
+        if (s.leak != Leak.OFF) parts += "Light leak (${s.leak.label.lowercase()})"
+        if (s.filmEdge) parts += "Film edge"
+        if (s.dateBack) parts += "Date back"
+        // EXIF's user comment holds ASCII here: "6×4.5" came back "6?4.5" (Pixel Fold, 2026-11-30).
+        return parts.joinToString(" / ").replace('×', 'x').replace('−', '-')
     }
 
     private fun exifOrientation(degrees: Int) = when (degrees) {
