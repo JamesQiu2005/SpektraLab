@@ -18,6 +18,8 @@ struct RawInput {
     std::vector<float> dist;         // k1 k2 k3 p1 p2, or empty
     std::vector<float> intr;         // fx fy cx cy s, or empty
     float cropAspect = 0;
+    // A virtual lens (a 35 from a wider one): only the centre 1/zoom of the (aspect-cropped) frame is kept.
+    float zoom = 1;
     int maxPixels = 0;
     float targetMedian = 0;          // >0: scale so the median luminance is this (linear)
     // The app's film meter: the viewfinder showed (preview linear) x gain. With previewMedian (the preview's

@@ -97,7 +97,7 @@ object DevelopEngine {
      * are the film meter at the shot. Call on [dispatcher].
      */
     fun developRaw(context: Context, raw: RawFrame, cropAspect: Double, limit: Long, gain: Float, previewMedian: Float,
-                   params: String): Bitmap {
+                   params: String, zoom: Float = 1f): Bitmap {
         val h = start(context)
         var max = limit
         repeat(3) { attempt ->
@@ -105,7 +105,7 @@ object DevelopEngine {
                 return nativeDevelopRaw(
                     h, raw.data, raw.width, raw.height, raw.rowStride, raw.cfa, raw.black, raw.white, raw.neutral,
                     raw.forward, raw.shading, raw.shadingW, raw.shadingH, raw.distortion, raw.intrinsics,
-                    raw.noise?.takeIf { cleanSensorNoise }, cropAspect.toFloat(), max.toInt(), gain, previewMedian, params,
+                    raw.noise?.takeIf { cleanSensorNoise }, cropAspect.toFloat(), zoom, max.toInt(), gain, previewMedian, params,
                 )
             } catch (e: RuntimeException) {
                 if (attempt == 2 || e.message?.contains("maxStorageBufferRange") != true) throw e
@@ -116,13 +116,16 @@ object DevelopEngine {
     }
 
     /** A RAW frame as an sRGB picture, metered and straightened, without film (any thread). */
-    /** [cropAspect]: the frame's shape on the sensor (0 = all of it); the meter's median is matched over it. */
-    fun rawToBitmap(raw: RawFrame, gain: Float, previewMedian: Float, cropAspect: Float = 0f): Bitmap {
+    /**
+     * [cropAspect]: the frame's shape on the sensor (0 = all of it); the meter's median is matched over it.
+     * [zoom]: a virtual lens's crop of that frame (1 = none).
+     */
+    fun rawToBitmap(raw: RawFrame, gain: Float, previewMedian: Float, cropAspect: Float = 0f, zoom: Float = 1f): Bitmap {
         library
         return nativeRawToBitmap(
             raw.data, raw.width, raw.height, raw.rowStride, raw.cfa, raw.black, raw.white, raw.neutral, raw.forward,
             raw.shading, raw.shadingW, raw.shadingH, raw.distortion, raw.intrinsics, raw.noise?.takeIf { cleanSensorNoise },
-            cropAspect, Int.MAX_VALUE, gain, previewMedian,
+            cropAspect, zoom, Int.MAX_VALUE, gain, previewMedian,
         )
     }
 
@@ -213,13 +216,13 @@ object DevelopEngine {
     private external fun nativeDevelopRaw(
         engine: Long, raw: ByteBuffer, w: Int, h: Int, rowStride: Int, cfa: Int, black: FloatArray, white: Float,
         neutral: FloatArray, forward: FloatArray, shading: FloatArray, gw: Int, gh: Int, distortion: FloatArray?,
-        intrinsics: FloatArray?, noise: FloatArray?, cropAspect: Float, maxPixels: Int, gain: Float, previewMedian: Float,
-        params: String,
+        intrinsics: FloatArray?, noise: FloatArray?, cropAspect: Float, zoom: Float, maxPixels: Int, gain: Float,
+        previewMedian: Float, params: String,
     ): Bitmap
     private external fun nativeRawToBitmap(
         raw: ByteBuffer, w: Int, h: Int, rowStride: Int, cfa: Int, black: FloatArray, white: Float, neutral: FloatArray,
         forward: FloatArray, shading: FloatArray, gw: Int, gh: Int, distortion: FloatArray?, intrinsics: FloatArray?,
-        noise: FloatArray?, cropAspect: Float, maxPixels: Int, gain: Float, previewMedian: Float,
+        noise: FloatArray?, cropAspect: Float, zoom: Float, maxPixels: Int, gain: Float, previewMedian: Float,
     ): Bitmap
 }
 

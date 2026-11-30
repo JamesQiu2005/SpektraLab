@@ -30,6 +30,7 @@ import android.util.Size
 import android.view.Surface
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executor
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.pow
@@ -48,9 +49,16 @@ data class Lens(
     val shutterMinNs: Long,
     val shutterMaxNs: Long,
     val sensorOrientation: Int,
+    /**
+     * A virtual lens: the centre 1/[zoom] of the physical lens's frame (1 = the lens itself). The crop is made by the
+     * app (viewfinder shader, RAW develop, JPEG fallback), never by the camera, because Camera2 does not crop
+     * RAW_SENSOR and every picture is developed from the RAW. The DNG keeps the whole sensor.
+     */
+    val zoom: Float = 1f,
 ) {
     val label: String get() = if (front) "Selfie" else "$equivMm"
     val apertureLabel: String get() = "ƒ" + "%.1f".format(aperture).removeSuffix(".0")
+    val virtual: Boolean get() = zoom > 1.001f
 }
 
 /**
@@ -59,7 +67,8 @@ data class Lens(
  */
 class Shot(
     val jpeg: ByteArray,
-    val dng: ByteArray?,
+    /** Dropped once written to the phone (a burst would otherwise hold ~25 MB per waiting frame). */
+    @Volatile var dng: ByteArray?,
     val raw: RawFrame?,
     val timeMillis: Long,
     val lens: Lens,
@@ -70,6 +79,9 @@ class Shot(
     var previewMedian = 0f
     /** Exposure compensation (thirds) in Auto, for a picture Develop meters itself (no RAW). */
     var evThirds = 0
+    /** The lens chosen when it was taken: a virtual lens's crop ([Lens.zoom]) and its 35 mm equivalent. */
+    var zoom = 1f
+    var equivMm = 0
 }
 
 /**
@@ -96,8 +108,26 @@ class CameraController(context: Context) {
     @Volatile var exposure = Exposure()
         private set
 
-    /** The back lenses (from the logical back camera's physical cameras), widest first, then the front camera. */
-    val lenses: List<Lens> = findLenses()
+    /**
+     * The back lenses (from the logical back camera's physical cameras) and the virtual 35 cut from them,
+     * widest first, then the front camera.
+     */
+    val lenses: List<Lens> = findLenses().let { it + virtualLenses(it) }.sortedWith(compareBy<Lens> { it.front }.thenBy { it.equivMm })
+
+    /**
+     * The classic primes the phone has no lens for ([VIRTUAL_PRIMES_MM]), each cut from the longest physical back
+     * lens shorter than it (on the Pixel Fold's 13 / 23 / 104: the 35 from the 23). None where a physical lens is
+     * within 10 % already, and none past [MAX_VIRTUAL_ZOOM], where too few of the sensor's pixels would be left.
+     */
+    private fun virtualLenses(physical: List<Lens>): List<Lens> {
+        val back = physical.filter { !it.front && it.equivMm > 0 }
+        return VIRTUAL_PRIMES_MM.mapNotNull { mm ->
+            if (back.any { abs(it.equivMm - mm) <= mm * 0.1 }) return@mapNotNull null
+            val base = back.filter { it.equivMm < mm }.maxByOrNull { it.equivMm } ?: return@mapNotNull null
+            val zoom = mm.toFloat() / base.equivMm
+            if (zoom > MAX_VIRTUAL_ZOOM) null else base.copy(equivMm = mm, zoom = zoom)
+        }
+    }
 
     private fun findLenses(): List<Lens> {
         val out = mutableListOf<Lens>()
@@ -281,8 +311,10 @@ class CameraController(context: Context) {
     /**
      * Takes one shot: JPEG, plus a DNG when [withRaw] and the session has RAW. [deviceDegrees] is how the phone
      * is held (0, 90, 180, 270, clockwise from upright), for the photo's orientation. Callbacks on the main thread.
+     * [makeDng] false: the RAW frame is still read (every picture develops from it) but no DNG is written.
      */
-    fun capture(withRaw: Boolean, deviceDegrees: Int, onShot: (Shot) -> Unit, onError: (String) -> Unit) {
+    fun capture(withRaw: Boolean, deviceDegrees: Int, onShot: (Shot) -> Unit, onError: (String) -> Unit,
+                makeDng: Boolean = true) {
         handler.post {
             val s = session; val d = device; val l = lens; val jr = jpegReader
             if (s == null || d == null || l == null || jr == null) { main.post { onError("Camera not ready") }; return@post }
@@ -301,7 +333,7 @@ class CameraController(context: Context) {
                 val dng = raw?.let { image ->
                     try {
                         frame = rawFrame(image, chars(l), r)
-                        ByteArrayOutputStream(image.width * image.height * 2 + 65536).use { os ->
+                        if (!makeDng) null else ByteArrayOutputStream(image.width * image.height * 2 + 65536).use { os ->
                             DngCreator(chars(l), r).use { dc ->
                                 dc.setOrientation(exifOrientation(rotation))
                                 dc.writeImage(os, image)
@@ -401,6 +433,16 @@ class CameraController(context: Context) {
     }
 
     private companion object {
+        /**
+         * The virtual primes, 35 mm equivalent. Only a 35: tried on the Pixel 11 Pro Fold (2026-11-30), a 50 and an 85
+         * from its 12 MP 23 mm came out at 2.3 and 0.8 MP and looked soft. Third-party apps get only the binned 12 MP
+         * (no ULTRA_HIGH_RESOLUTION_SENSOR, no SENSOR_PIXEL_MODE), and Google's own com.google.internal
+         * SensorBinningMode / IsCameraApp1P keys changed nothing but streaked the viewfinder's edges.
+         */
+        val VIRTUAL_PRIMES_MM = listOf(35)
+        /** 35 from the Fold's 23 is 1.5x (4.6 MP left). Past 2x too few pixels are left for a lens worth having. */
+        const val MAX_VIRTUAL_ZOOM = 2f
+
         /** The longest exposure the viewfinder uses (1/15 s); longer manual shutters are matched with gain. */
         const val PREVIEW_MAX_NS = 66_666_667L
 

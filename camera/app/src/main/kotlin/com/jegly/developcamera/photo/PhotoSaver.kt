@@ -76,12 +76,14 @@ object PhotoSaver {
             picture.setPixels(px, 0, picture.width, 0, 0, picture.width, picture.height)
             val encoded = encode(picture)
             val uri = write(context, "$base.jpg", "image/jpeg", encoded, first.timeMillis) {
-                writeExif(context, it, original, film, first.rotation, developed = false)
+                writeExif(context, it, original, film, first, developed = false)
             }
             if (keepDng) shots.forEachIndexed { i, shot ->
                 val name = if (shots.size == 1) "$base.dng" else "${base}_${i + 1}.dng"
                 shot.dng?.let { write(context, name, "image/x-adobe-dng", it, shot.timeMillis) {} }
             }
+            // Written (or not wanted): the develop step needs only the RAW frame, so let the bytes go.
+            shots.forEach { it.dng = null }
             SavedPhoto(uri, thumbnail(picture, first.rotation).asImageBitmap()).also { picture.recycle() }
         }
 
@@ -98,7 +100,8 @@ object PhotoSaver {
         val developed = if (shots.size == 1 && raw != null) {
             // One frame with RAW: straight from the sensor into the engine, metered as the viewfinder showed it.
             DevelopEngine.developRaw(context, raw, s.format.aspect, limit, first.gain, first.previewMedian,
-                DevelopEngine.params(film, s, rawInput = true, frameNumber = frameNumber, taken = first.timeMillis))
+                DevelopEngine.params(film, s, rawInput = true, frameNumber = frameNumber, taken = first.timeMillis),
+                zoom = first.zoom)
         } else {
             val picture = compose(shots, s)
             val (w, h) = DevelopEngine.fit(picture.width, picture.height, limit)
@@ -112,7 +115,7 @@ object PhotoSaver {
             } finally { input.recycle() }
         }
         context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(encode(developed)) } ?: error("Cannot rewrite the photo")
-        writeExif(context, uri, original, film, first.rotation, developed = true)
+        writeExif(context, uri, original, film, first, developed = true)
         return SavedPhoto(uri, thumbnail(developed, first.rotation).asImageBitmap()).also { developed.recycle() }
     }
 
@@ -197,9 +200,19 @@ object PhotoSaver {
      * bright top made the band nearly black, 2026-11-23).
      */
     private fun frame(shot: Shot, aspect: Double): Bitmap {
-        val raw = shot.raw ?: return sensorOriented(shot, 1)
-        return runCatching { DevelopEngine.rawToBitmap(raw, shot.gain, shot.previewMedian, aspect.toFloat()) }
-            .getOrElse { sensorOriented(shot, 1) }
+        val raw = shot.raw ?: return zoomed(sensorOriented(shot, 1), shot.zoom)
+        return runCatching { DevelopEngine.rawToBitmap(raw, shot.gain, shot.previewMedian, aspect.toFloat(), shot.zoom) }
+            .getOrElse { zoomed(sensorOriented(shot, 1), shot.zoom) }
+    }
+
+    /** A virtual lens on the camera's JPEG: the centre 1/[zoom] of [b] (the RAW path crops in raw_develop.cpp). */
+    private fun zoomed(b: Bitmap, zoom: Float): Bitmap {
+        if (zoom <= 1.001f) return b
+        val w = (b.width / zoom).roundToInt().coerceIn(1, b.width)
+        val h = (b.height / zoom).roundToInt().coerceIn(1, b.height)
+        val out = Bitmap.createBitmap(b, (b.width - w) / 2, (b.height - h) / 2, w, h)
+        if (out !== b) b.recycle()
+        return out
     }
 
     /**
@@ -253,11 +266,16 @@ object PhotoSaver {
     }
 
     /** The camera's facts (never location), the turn, the app and the film, into the JPEG at [uri]. */
-    private fun writeExif(context: Context, uri: Uri, original: ExifInterface, film: Film, rotation: Int, developed: Boolean) {
+    private fun writeExif(context: Context, uri: Uri, original: ExifInterface, film: Film, shot: Shot, developed: Boolean) {
         context.contentResolver.openFileDescriptor(uri, "rw")?.use { fd ->
             val exif = ExifInterface(fd.fileDescriptor)
             for (tag in COPIED_TAGS) original.getAttribute(tag)?.let { exif.setAttribute(tag, it) }
-            exif.setAttribute(ExifInterface.TAG_ORIENTATION, exifOrientation(rotation).toString())
+            exif.setAttribute(ExifInterface.TAG_ORIENTATION, exifOrientation(shot.rotation).toString())
+            // A virtual lens: the focal length it stands for, and the crop that made it (the real focal length stays).
+            if (shot.zoom > 1.001f) {
+                if (shot.equivMm > 0) exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, shot.equivMm.toString())
+                exif.setAttribute(ExifInterface.TAG_DIGITAL_ZOOM_RATIO, "${(shot.zoom * 1000).roundToInt()}/1000")
+            }
             // "quick" = the film's LUT colour only; "developed" = Develop's engine (grain, halation, paper).
             exif.setAttribute(ExifInterface.TAG_SOFTWARE, if (developed) SOFTWARE_DEVELOPED else SOFTWARE_QUICK)
             exif.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, film.name)

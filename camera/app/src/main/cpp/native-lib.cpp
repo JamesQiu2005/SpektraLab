@@ -137,13 +137,13 @@ Java_com_jegly_developcamera_engine_DevelopEngine_nativeDevelopBitmap(JNIEnv* en
 // (row * 2 + column). neutral: as-shot camera neutral (3). forward: camera (white balanced) -> XYZ D50, row-major.
 // shading: gw x gh x 4 gains (Camera2 LensShadingMap order R, G even row, G odd row, B), or empty.
 // distortion: k1 k2 k3 p1 p2 (Camera2 LENS_DISTORTION), intrinsics: fx fy cx cy s, either may be empty.
-// cropAspect: the frame's long/short side along the sensor's long side. maxPixels: the output's limit.
+// cropAspect: the frame's long/short side along the sensor's long side. zoom: a virtual lens's crop (1 = none). maxPixels: the output's limit.
 // gain, previewMedian: the app's film meter (raw_develop.hpp RawInput); without a reading the median goes to mid grey.
 JNIEXPORT jobject JNICALL
 Java_com_jegly_developcamera_engine_DevelopEngine_nativeDevelopRaw(
     JNIEnv* env, jobject, jlong handle, jobject raw, jint w, jint h, jint rowStride, jint cfa, jfloatArray jblack,
     jfloat white, jfloatArray jneutral, jfloatArray jforward, jfloatArray jshading, jint gw, jint gh,
-    jfloatArray jdistortion, jfloatArray jintrinsics, jfloatArray jnoise, jfloat cropAspect, jint maxPixels, jfloat gain,
+    jfloatArray jdistortion, jfloatArray jintrinsics, jfloatArray jnoise, jfloat cropAspect, jfloat zoom, jint maxPixels, jfloat gain,
     jfloat previewMedian, jstring params) {
     RawInput in;
     in.base = static_cast<const uint8_t*>(env->GetDirectBufferAddress(raw));
@@ -152,7 +152,7 @@ Java_com_jegly_developcamera_engine_DevelopEngine_nativeDevelopRaw(
     in.shading = floats(env, jshading); in.gw = gw; in.gh = gh;
     in.dist = floats(env, jdistortion); in.intr = floats(env, jintrinsics);
     in.noise = floats(env, jnoise);   // null: no noise cleanup (Settings)
-    in.cropAspect = cropAspect; in.maxPixels = maxPixels; in.gain = gain; in.previewMedian = previewMedian;
+    in.cropAspect = cropAspect; in.zoom = zoom; in.maxPixels = maxPixels; in.gain = gain; in.previewMedian = previewMedian;
     if (!(gain > 0 && previewMedian > 0)) in.targetMedian = 0.18f;   // no meter reading: median to mid grey
     int ow = 0, oh = 0;
     std::string error;
@@ -167,7 +167,7 @@ JNIEXPORT jobject JNICALL
 Java_com_jegly_developcamera_engine_DevelopEngine_nativeRawToBitmap(
     JNIEnv* env, jobject, jobject raw, jint w, jint h, jint rowStride, jint cfa, jfloatArray jblack, jfloat white,
     jfloatArray jneutral, jfloatArray jforward, jfloatArray jshading, jint gw, jint gh, jfloatArray jdistortion,
-    jfloatArray jintrinsics, jfloatArray jnoise, jfloat cropAspect, jint maxPixels, jfloat gain, jfloat previewMedian) {
+    jfloatArray jintrinsics, jfloatArray jnoise, jfloat cropAspect, jfloat zoom, jint maxPixels, jfloat gain, jfloat previewMedian) {
     RawInput in;
     in.base = static_cast<const uint8_t*>(env->GetDirectBufferAddress(raw));
     in.w = w; in.h = h; in.rowStride = rowStride; in.cfa = cfa;
@@ -175,7 +175,7 @@ Java_com_jegly_developcamera_engine_DevelopEngine_nativeRawToBitmap(
     in.shading = floats(env, jshading); in.gw = gw; in.gh = gh;
     in.dist = floats(env, jdistortion); in.intr = floats(env, jintrinsics);
     in.noise = floats(env, jnoise);   // null: no noise cleanup (Settings)
-    in.cropAspect = cropAspect; in.maxPixels = maxPixels; in.gain = gain; in.previewMedian = previewMedian;
+    in.cropAspect = cropAspect; in.zoom = zoom; in.maxPixels = maxPixels; in.gain = gain; in.previewMedian = previewMedian;
     if (!(gain > 0 && previewMedian > 0)) in.targetMedian = 0.18f;
     int ow = 0, oh = 0;
     std::string error;

@@ -209,6 +209,13 @@ std::vector<float> raw_to_prophoto(const RawInput& in, int& ow, int& oh, std::st
     if (cropAspect > 0) {
         if (float(w) / float(h) > cropAspect) cw = int(std::lround(h * cropAspect)); else ch = int(std::lround(w / cropAspect));
     }
+    // A virtual lens: the centre of that frame. Its edges are well inside the straightened sensor, so the trim below
+    // finds no margin and the extra 1.2 % is not taken (it would make a 35 a 35.4).
+    const bool zoomed = in.zoom > 1.001f;
+    if (zoomed) {
+        cw = std::max(8, int(std::lround(cw / in.zoom)));
+        ch = std::max(8, int(std::lround(ch / in.zoom)));
+    }
     const bool straighten = dist.size() == 5 && intr.size() == 5 && intr[0] > 0 && intr[1] > 0;
     // Where an output point samples the sensor once the lens is straightened (Camera2's LENS_DISTORTION model).
     auto lens = [&](float sx, float sy, float& ox, float& oy) {
@@ -239,7 +246,7 @@ std::vector<float> raw_to_prophoto(const RawInput& in, int& ow, int& oh, std::st
         }
         if (inside) break;
     }
-    margin = std::min(0.25f, margin + 0.012f);
+    margin = std::min(0.25f, margin + (zoomed ? 0.0f : 0.012f));
     const float srcW = cw * (1 - margin), srcH = ch * (1 - margin);
     double scale = std::min(1.0, std::sqrt(double(maxPixels) / (double(srcW) * srcH)));
     ow = std::max(1, int(srcW * scale)); oh = std::max(1, int(srcH * scale));

@@ -39,6 +39,7 @@ data class AppSettings(
     val histogram: Boolean = false,
     val cleanSensorNoise: Boolean = false, // off: RAW frames developed exactly as before
     val filmGrain: Boolean = true,
+    val volumeShutter: Boolean = true,     // either volume button takes the picture (held: a burst)
 )
 
 /** Settings, laid out as in the mockup: a page of short rows with small toggles, grouped. */
@@ -63,6 +64,9 @@ fun SettingsScreen(
             Group {
                 ToggleRow("Shutter sound", s.shutterSound) { onChange(s.copy(shutterSound = it)) }
                 ToggleRow("Vibrate on shutter", s.shutterHaptic) { onChange(s.copy(shutterHaptic = it)) }
+                ToggleRow("Volume buttons take the picture", s.volumeShutter, "Either button; hold for a burst in a continuous mode") {
+                    onChange(s.copy(volumeShutter = it))
+                }
             }
             SectionLabel("Viewfinder")
             Group {
