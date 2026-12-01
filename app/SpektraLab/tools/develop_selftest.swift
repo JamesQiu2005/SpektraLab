@@ -551,8 +551,14 @@ func silverChecks(_ c: inout Checker, _ rules: Rules, catalog: StockCatalog) {
     guard let silver = silverPapers.first, let negative = negatives.first, let colour = colourPapers.first, silverFilms.count >= 3 else { return }
     let pack = silver.neutralPack ?? []
     c.expect(pack.count == 3, "\(silver.shortName) carries its filter pack: the enlarger's C, M and Y")
+    // A negative, every one. Still, but for Eastman Double-X 5222 (PR #143, 2026-11-19), the one cine black-and-white
+    // stock: filed under Kodak with the CINE pill and on the B&W shelf alone (`stock_previews_selftest`), printed on the
+    // silver paper like the rest (below). A new cine silver film joins this list once its print rules are seen to hold.
+    let cineSilver = ["kodak_double_x_5222"]
+    c.expect(silverFilms.filter(\.isCine).map(\.id) == cineSilver,
+             "the cine black-and-white films are \(cineSilver) -- \(silverFilms.filter(\.isCine).map(\.id))")
     for film in silverFilms {
-        c.expect(!film.isPositive && !film.isCine, "\(film.shortName) is a still negative")
+        c.expect(!film.isPositive, "\(film.shortName) is a negative")
         c.expect(film.targetPrint == silver.id, "\(film.shortName) is made for \(silver.shortName)")
         c.expect(film.grain.map { $0 != 1 && EffectStrengths.grainRange.contains($0) } == true,
                  "\(film.shortName) has a grain of its own, inside the wire's range: \(film.grain.map { "\($0)" } ?? "none")")
@@ -561,12 +567,21 @@ func silverChecks(_ c: inout Checker, _ rules: Rules, catalog: StockCatalog) {
         c.expect(stock.monochrome == nil && stock.neutralPack == nil,
                  "\(stock.shortName), a colour stock, carries nothing of black and white's")
     }
-    // Every colour film's own grain (2026-11-11, `COLOUR_GRAIN`): one of its own, inside the wire's range and
-    // near the engine's 1 (the datasheets and the speed fit put every one within 0.6–1.3); a paper has none.
-    for film in colourFilms {
-        c.expect(film.grain.map { (0.6...1.3).contains($0) } == true,
-                 "\(film.shortName) has a grain of its own near the engine's 1: \(film.grain.map { "\($0)" } ?? "none")")
+    // Every colour film's own grain (2026-11-11, `COLOUR_GRAIN`): one of its own, above 0 and under the wire's ceiling,
+    // so the Grain ruler can move it both ways; a paper has none. Until PR #143 every one was within 0.6–1.3 (the 28
+    // films' sheets and the speed fit); the 121 films' own figures, each with its method in `gen_catalog.py`, run from
+    // 0.32 (Superia 100) to the ceiling, and are taken as they are (D3, 2026-11-24 default).
+    // KNOWN: two colour films sit at the ceiling itself, 2.0 -- Ektachrome P1600 (its sheet's 34 at EI 1600) and Vision2
+    // 500T -- where `grain_amount` is clamped (`StockCatalog.silver`): their Grain ruler adds nothing above 1. Whether
+    // their figure was clipped there is the owner's to say. Strict: the list must stay exactly this, so a film leaving
+    // the ceiling (or another reaching it) is seen and this line is moved.
+    let atCeiling = ["kodak_ektachrome_p1600", "kodak_vision2_500t"]
+    for film in colourFilms where !atCeiling.contains(film.id) {
+        c.expect(film.grain.map { $0 > 0 && $0 < EffectStrengths.grainRange.upperBound } == true,
+                 "\(film.shortName) has a grain of its own, above 0 and under the wire's ceiling: \(film.grain.map { "\($0)" } ?? "none")")
     }
+    c.expect(colourFilms.filter { $0.grain == EffectStrengths.grainRange.upperBound }.map(\.id).sorted() == atCeiling,
+             "KNOWN: the colour films at the grain ceiling are \(atCeiling) -- \(colourFilms.filter { $0.grain == EffectStrengths.grainRange.upperBound }.map(\.id))")
     for paper in colourPapers { c.expect(paper.grain == nil, "\(paper.shortName), a paper, has no grain of its own") }
     // The speed tells the films apart where only the speed is known: faster is grainier, within a maker's line.
     let own = { (id: String) in catalog.stock(id)?.grain ?? 0 }

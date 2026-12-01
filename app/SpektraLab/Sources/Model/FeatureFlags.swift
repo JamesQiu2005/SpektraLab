@@ -69,4 +69,15 @@ enum FeatureFlags {
     /// `MaskSeams` deleted. Off, the panel is as it was before M1; the layers an edit holds still apply wherever the frame
     /// is shown.
     static let maskLayers = true
+
+    /// **LUTs** (DESIGN 2.5.0 §7): Edit's LUT tool, its manager in Edit Combinations, its Copy Settings group. The Mac's
+    /// (the iPad's pages are unchanged in 2.5.0); a self-test compiled for macOS has them, as the Mac app does. An edit
+    /// that carries a LUT draws it on every platform that reads it.
+    static var luts: Bool {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        return false
+        #else
+        return true
+        #endif
+    }
 }

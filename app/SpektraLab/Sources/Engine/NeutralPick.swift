@@ -92,11 +92,11 @@ enum NeutralPick {
     static func decodeBalance(url: URL, settings: DecodeSettings, at p: CGPoint,
                               start: (temperature: Double, tint: Double)) -> DecodeBalance? {
         // LibRaw's decode (Settings' RAW decoder): one decode, and its camera calibration inverted in closed form — eight
-        // Newton steps would be some twenty-five decodes of a second each. A decode that came back Core Image's (a file
-        // LibRaw cannot read) has no calibration, and is balanced as every Core Image decode is, below.
-        if RawDecoderChoice.current == .libraw,
-           let prepared = RawExposure.prepare(url, settings: settings, longEdge: measureEdge),
-           let calibration = prepared.calibration {
+        // Newton steps would be some twenty-five decodes of a second each. A file LibRaw does not decode has no pick (2.5.0:
+        // it is no longer Core Image's decode under LibRaw's name, whose balance would not be LibRaw's).
+        if RawDecoderChoice.forFile(url) == .libraw {
+            guard let prepared = RawExposure.prepare(url, settings: settings, longEdge: measureEdge, decoder: .libraw),
+                  let calibration = prepared.calibration else { return nil }
             let image = prepared.image, e = image.extent
             let x = e.minX + p.x * e.width, y = e.minY + (1 - p.y) * e.height
             let patch = CGRect(x: (x - 3).rounded(.down), y: (y - 3).rounded(.down), width: 7, height: 7).intersection(e)

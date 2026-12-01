@@ -19,10 +19,17 @@ enum WorkspaceSnapshots {
             SnapshotPage("V5-presets", "V5 · Presets") { model in
                 PresetSheet(session: model.session(for: DarkroomSnapshots.upright(model)))
             },
+            // 编辑's Save Preset popover's content (DESIGN 2.5.0 §6), drawn alone: a popover is a window of its own that
+            // a check at the login window cannot put up.
+            SnapshotPage("V5-edit-preset-save", "V5 · Edit › Save Preset") { model in
+                let session = model.session(for: Layer2Snapshots.edited(DarkroomSnapshots.upright(model), model))
+                return EditPresetSavePopover(session: session, store: model.editPresets) {}
+                    .background(Theme.card)
+            },
             SnapshotPage("V5-X1-adjust", "V5 · Adjust, its strip") { model in
                 DevelopPane(frameID: Layer2Snapshots.edited(DarkroomSnapshots.upright(model), model), opening: DevelopOpening(surface: .edit, editTool: .adjust))
             },
-        ] + AdjustTool.allCases.map { tool in
+        ] + AdjustTool.stripCases.map { tool in
             SnapshotPage("V5-A-\(tool.rawValue)", "V5 · Adjust · \(tool.rawValue)") { model in
                 DevelopPane(frameID: Layer2Snapshots.edited(DarkroomSnapshots.upright(model), model),
                               opening: DevelopOpening(surface: .edit, editTool: .adjust, adjustTool: tool,

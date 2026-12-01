@@ -1284,7 +1284,8 @@ bool negative_for(spk_session* session, const Tier& tier, Progress* progress, Im
         // are included. Session identity pins the source and loaded resources.
         Json prefix = Json::object();
         for (const auto& kv : key.fields()) {
-            if (kv.first != "grain_amount" && kv.first != "grain_active" && kv.first != "grain_sublayers_active")
+            if (kv.first != "grain_amount" && kv.first != "grain_active" && kv.first != "grain_sublayers_active"
+                && kv.first != "grain_softness_um")
                 prefix.set(kv.first, kv.second);
         }
         prefix.set("tier", Json(std::string(tier.name)));
@@ -2174,7 +2175,8 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
 #ifdef __APPLE__
     bool only_grain = !delta.fields().empty();
     for (const auto& kv : delta.fields())
-        if (kv.first != "grain_amount" && kv.first != "grain_active" && kv.first != "grain_sublayers_active") only_grain = false;
+        if (kv.first != "grain_amount" && kv.first != "grain_active" && kv.first != "grain_sublayers_active"
+                && kv.first != "grain_softness_um") only_grain = false;
     if (only_grain) {
         session->checkpoint_after_grain_edit = true;
     } else if (!delta.fields().empty()) {

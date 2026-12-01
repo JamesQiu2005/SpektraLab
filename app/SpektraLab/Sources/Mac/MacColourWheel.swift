@@ -25,7 +25,7 @@
 //    value 明度's slider below shows; both stay, in step, since both are the model's one number.
 //
 //  The mouse: a press on the disc puts the puck there and a drag moves it; a press on an arc puts its
-//  tick there and a drag runs along it; ⌥ held moves a quarter as far, from where the value is (a press
+//  tick there and a drag runs along it; dragging the hue tick turns the puck at its current reach. ⌥ held moves a quarter as far, from where the value is (a press
 //  with ⌥ does not jump). A double click resets what it is on: the disc the hue and strength, an arc
 //  its value. One drag is one step of Undo (`beganEdit` / `changeEdit` / `endedEdit`, as the pad's).
 //  The pointer is a crosshair over the disc and an up-down arrow over an arc.
@@ -59,6 +59,13 @@ enum MacColourWheel {
     }
 
     // MARK: Strength ↔ the disc and the left arc
+
+    static let hueTickLength: CGFloat = 7
+
+    /// Advance by the pointer's shortest angular step, including over the 0° seam.
+    static func advanceHueAngle(_ angle: Double, from previous: Double, to current: Double, scale: Double) -> Double {
+        wrap(angle + scale * signed(current - previous))
+    }
 
     /// The puck's distance out, 0…1 of the ring's radius: the pad's square root.
     static func reach(_ saturation: Double) -> Double { min(max(saturation, 0), 1).squareRoot() }
@@ -103,7 +110,7 @@ enum MacColourWheel {
 
     /// The parts of a large wheel of `size`: the ring, and the two arcs on a circle just outside it.
     struct Layout {
-        enum Part: Equatable { case disc, strength, lightness }
+        enum Part: Equatable { case disc, hue, strength, lightness }
         let centre: CGPoint
         let ring: CGFloat
         let arc: CGFloat
@@ -126,16 +133,19 @@ enum MacColourWheel {
             return (hypot(dx, dy), MacColourWheel.wrap(atan2(Double(dy), Double(dx)) * 180 / .pi))
         }
 
-        /// What a press at `p` takes: the disc (with a little slack past the ring), an arc (its span and
-        /// a little more, from the ring out), or nothing.
-        func part(at p: CGPoint) -> Part? {
+        /// The hue tick takes its own drag. The arc ticks take their inner ends ahead of the disc's hit padding.
+        func part(at p: CGPoint, hue: Double? = nil) -> Part? {
             let (r, a) = polar(p)
-            if r <= ring + 7 { return .disc }
-            guard r <= arc + 18 else { return nil }
-            let slack = MacColourWheel.arcHalfSpan + 12
-            if abs(a - 180) <= slack { return .strength }
-            if abs(MacColourWheel.signed(a)) <= slack { return .lightness }
-            return nil
+            if let hue, r >= ring - MacColourWheel.hueTickLength - 3, r <= ring + MacColourWheel.hueTickLength + 1 {
+                let difference = MacColourWheel.signed(a - MacColourWheel.angle(hue: hue)) * .pi / 180
+                if cos(difference) > 0, abs(r * sin(difference)) <= 4 { return .hue }
+            }
+            if (arc - 11...arc + 18).contains(r) {
+                let slack = MacColourWheel.arcHalfSpan + 12
+                if abs(a - 180) <= slack { return .strength }
+                if abs(MacColourWheel.signed(a)) <= slack { return .lightness }
+            }
+            return r <= ring + 7 ? .disc : nil
         }
     }
 }
@@ -178,10 +188,10 @@ struct MacColourWheelControl: View {
                 .onContinuousHover { phase in
                     switch phase {
                     case .active(let p):
-                        let part = layout.part(at: p)
+                        let part = layout.part(at: p, hue: value.saturation > 0 ? value.hue : nil)
                         if part != hover { hover = part }
                         switch part {
-                        case .disc: MacCursor.crosshair()
+                        case .disc, .hue: MacCursor.crosshair()
                         case .strength, .lightness: MacCursor.resize(sideways: false)
                         case nil: MacCursor.arrow()
                         }
@@ -205,7 +215,8 @@ struct MacColourWheelControl: View {
         let fine = flags.contains(.alternate)
         switch state {
         case .began:
-            guard let part = layout.part(at: p) else { press = nil; return }
+            let value = session.shownAdjustments.colorBalance[zone]
+            guard let part = layout.part(at: p, hue: value.saturation > 0 ? value.hue : nil) else { press = nil; return }
             if let c = lastClick, Date().timeIntervalSince(c.at) < Self.doubleClick, c.part == part,
                hypot(p.x - c.point.x, p.y - c.point.y) < 6 {
                 lastClick = nil
@@ -221,7 +232,7 @@ struct MacColourWheelControl: View {
             guard var pr = press, !pr.spent else { return }
             if hypot(p.x - pr.start.x, p.y - pr.start.y) > 3 { pr.moved = true }
             if fine != pr.fine { pr.fine = fine; pr = anchored(pr, at: p) }
-            move(pr, to: p, layout)
+            move(&pr, to: p, layout)
             press = pr
         case .ended, .cancelled, .failed:
             guard let pr = press else { return }
@@ -238,7 +249,12 @@ struct MacColourWheelControl: View {
         let z = session.shownAdjustments.colorBalance[zone]
         pr.anchor = p
         pr.anchorPuck = MacColourWheel.puck(z)
-        pr.anchorValue = pr.part == .lightness ? z.luminance : MacColourWheel.reach(z.saturation)
+        switch pr.part {
+        case .disc: break
+        case .hue: pr.anchorValue = MacColourWheel.angle(hue: z.hue)
+        case .strength: pr.anchorValue = MacColourWheel.reach(z.saturation)
+        case .lightness: pr.anchorValue = z.luminance
+        }
         return pr
     }
 
@@ -249,18 +265,24 @@ struct MacColourWheelControl: View {
         case .disc:
             let u = Double(r / layout.ring), rad = a * .pi / 180
             apply(.disc, puck: CGPoint(x: u * cos(rad), y: u * sin(rad)))
+        case .hue: break // A press on the tick keeps its hue until the drag moves.
         case .strength: apply(.strength, value: MacColourWheel.reach(strengthAngle: a))
         case .lightness: apply(.lightness, value: MacColourWheel.luminance(lightnessAngle: a))
         }
     }
 
     /// A drag: from the anchor, as far as the pointer went (a quarter as far with ⌥).
-    private func move(_ pr: Press, to p: CGPoint, _ layout: MacColourWheel.Layout) {
+    private func move(_ pr: inout Press, to p: CGPoint, _ layout: MacColourWheel.Layout) {
         let k: Double = pr.fine ? 0.25 : 1
         switch pr.part {
         case .disc:
             let dx = Double(p.x - pr.anchor.x) / Double(layout.ring), dy = Double(pr.anchor.y - p.y) / Double(layout.ring)
             apply(.disc, puck: CGPoint(x: Double(pr.anchorPuck.x) + k * dx, y: Double(pr.anchorPuck.y) + k * dy))
+        case .hue:
+            pr.anchorValue = MacColourWheel.advanceHueAngle(pr.anchorValue, from: layout.polar(pr.anchor).angle,
+                                                         to: layout.polar(p).angle, scale: k)
+            pr.anchor = p
+            apply(.hue, value: MacColourWheel.hue(angle: pr.anchorValue))
         case .strength:
             let d = MacColourWheel.reach(strengthAngle: layout.polar(p).angle) - MacColourWheel.reach(strengthAngle: layout.polar(pr.anchor).angle)
             apply(.strength, value: pr.anchorValue + k * d)
@@ -275,6 +297,7 @@ struct MacColourWheelControl: View {
         var next = now
         switch part {
         case .disc: next = MacColourWheel.zone(now, puck: puck)
+        case .hue: next.hue = MacColourWheel.wrap((value * 10).rounded() / 10)
         case .strength: next.saturation = (MacColourWheel.saturation(reach: value) * 10_000).rounded() / 10_000
         case .lightness: next.luminance = (min(max(value, -1), 1) * 100).rounded() / 100
         }
@@ -286,6 +309,7 @@ struct MacColourWheelControl: View {
         var z = session.shownAdjustments.colorBalance[zone]
         switch part {
         case .disc: z.hue = 0; z.saturation = 0
+        case .hue: z.hue = 0
         case .strength: z.saturation = 0
         case .lightness: z.luminance = 0
         }
@@ -343,7 +367,7 @@ struct MacColourWheelFace: View {
             circle(l.centre, 5.5).stroke(target, lineWidth: neutral ? 2 : 1)
             circle(l.centre, 1.6).fill(target)
             if !neutral {
-                tick(l, angle: MacColourWheel.angle(hue: zone.hue), at: l.ring, length: 7)
+                tick(l, angle: MacColourWheel.angle(hue: zone.hue), at: l.ring, length: MacColourWheel.hueTickLength)
                 let p = MacColourWheel.puck(zone)
                 let k = CGPoint(x: l.centre.x + p.x * l.ring, y: l.centre.y - p.y * l.ring)
                 let r: CGFloat = active == .disc ? 7.5 : 6.5

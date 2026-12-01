@@ -53,6 +53,16 @@ struct RootView: View {
         .onAppear { MacHistoryCheck.startIfAsked(model: model) }         // the Mac: `--history-check <dir>` (Sources/Mac/History)
         .onAppear { MacHDRChoiceCheck.startIfAsked(model: model) }       // the Mac: `--hdr-choice-check <dir>` (Enable HDR remembered)
         .onAppear { MacEditRefreshCheck.startIfAsked(model: model) }     // the Mac: `--edit-refresh-check <dir>` (issue #123)
+        .onAppear { MacEditPresetsCheck.startIfAsked(model: model) }     // the Mac: `--edit-presets-check <dir>` (2.5.0 §6)
+        .onAppear { MacFilmOffCheck.startIfAsked(model: model) }         // the Mac: `--film-off-check <dir>` (2.5.0 §9)
+        .onAppear { MacExportPreviewCheck.startIfAsked(model: model) }   // the Mac: `--export-preview-check <dir>` (issue #148)
+        .onAppear { MacPrintLayoutCheck.startIfAsked(model: model) }     // the Mac: `--print-layout-check <dir>` (Print Layout)
+        .onAppear { MacBatchDevelopCheck.startIfAsked(model: model) }    // the Mac: `--batch-develop-check <dir>` (Develop with Defaults)
+        .onAppear { MacRelinkCheck.startIfAsked(model: model) }          // the Mac: `--relink-check <dir>` (Locate Missing Originals)
+        #endif
+        #if targetEnvironment(macCatalyst)
+        // The film and paper browser's cost (`--stock-perf-check <dir>`), in Release as in Debug: a scratch home only.
+        .onAppear { MacStockPerfCheck.startIfAsked(model: model) }
         #endif
         #if SPK_LOG_UPLOAD
         .modifier(ShareLogAsk())                                          // the log: may it be shared? (a testers' build's)

@@ -64,6 +64,10 @@ struct LensResolution: Equatable, Sendable {
         case chosenMissing = "The chosen lens is not in the lens database"
         case noProfile = "macOS has no profile for this lens"
         case profileWithoutDistortion = "The profile has no distortion model"
+        case cameraDefault = "The lens database's profile set as this camera's default"
+        case camera = "The lens database's profile of this camera"
+        case libRawNoCoreImage = "LibRaw's decode: macOS does not correct it, and no other profile matches"
+        case microscope = "Microscope mode: the file's own parameters are not verified"
         var text: String { rawValue }
     }
 
@@ -94,6 +98,8 @@ struct LensResolution: Equatable, Sendable {
     var distortion: Double
     var lightFalloff: Double
     var hideDistortedAreas: Bool
+    /// 色差 on or off (`DecodeSettings.lensChromaticAberration`).
+    var chromaticAberration: Bool
     /// Whether the file's black is repaired at its decode (`RawBlack.found`): not the lens's, but the other answer a
     /// RAW's decode takes per file, carried with this one so that every key of its pixels and the decode read the same
     /// (`EngineHost.Request.lens`, `DecodeAsk.lens`). False for every file the repair does not find.
@@ -112,6 +118,11 @@ struct LensResolution: Equatable, Sendable {
     var adjustsHideDistortedAreas: Bool { adjustsDistortion }
     /// 光衰减 is live: a database lens whose profile has a vignette the app may apply.
     var adjustsLightFalloff: Bool { on && base.corrector == .database && base.lightFalloffAvailable }
+    /// 色差 is live: the app corrects, and its profile carries a lateral chromatic aberration the app applies under this
+    /// decoder (`LensCorrection.appliesChromaticAberration`: the reader or `database` leaves it out where it does not).
+    var adjustsChromaticAberration: Bool {
+        appCorrects && (base.profile.map { $0.redScale != nil || $0.blueScale != nil } ?? false)
+    }
 
     /// The word of everything that moves the picture's geometry: who corrects with what, 畸变 and 隐藏畸变区域 where
     /// they are live. "" where Core Image or nobody corrects; for the file's own at rest, what 2.4.0's first stage
@@ -128,16 +139,19 @@ struct LensResolution: Equatable, Sendable {
     var word: String {
         var w = geometryWord
         if adjustsLightFalloff, lightFalloff != DecodeSettings.defaultLensLightFalloff { w += ",v=" + DecodeSettings.amountWord(lightFalloff) }
+        // The aberration, where it is applied: a picture made before the app applied any (every one before this word) is
+        // never taken for one with it. Not the geometry's: green, which a mask is drawn on, does not move.
+        if adjustsChromaticAberration, chromaticAberration { w += ",ca" }
         if rawBlack { w += "|black=" + RawBlack.version }
         return w
     }
 
-    /// The amounts the app's step is handed: shares of 0–1, the CA off (not built: Core Image's decode shows none),
-    /// the light falloff the database's only.
+    /// The amounts the app's step is handed: shares of 0–1, the CA where it is live and on (a profile carries one only
+    /// where the decoder needs it: `LensCorrection.appliesChromaticAberration`), the light falloff the database's only.
     var amounts: LensCorrection.Amounts {
         LensCorrection.Amounts(distortion: adjustsDistortion ? distortion / 100 : 1,
                                vignetting: base.corrector == .database ? (adjustsLightFalloff ? lightFalloff / 100 : 0) : 1,
-                               chromaticAberration: false,
+                               chromaticAberration: adjustsChromaticAberration && chromaticAberration,
                                hideDistortedAreas: adjustsHideDistortedAreas ? hideDistortedAreas : true)
     }
 
@@ -145,7 +159,7 @@ struct LensResolution: Equatable, Sendable {
     /// light falloff), so the step is not installed and the decode is the uncorrected one bit for bit.
     static func step(_ profile: LensProfile, _ a: LensCorrection.Amounts) -> LensProfile? {
         var p = profile
-        p.redScale = nil; p.blueScale = nil
+        if !a.chromaticAberration { p.redScale = nil; p.blueScale = nil }
         if a.distortion <= 0 { p.distortion = nil }
         if a.vignetting <= 0 { p.vignetting = nil }
         return p.corrects ? p : nil
@@ -157,6 +171,7 @@ struct LensResolution: Equatable, Sendable {
         distortion = decode.lensDistortion
         lightFalloff = decode.lensLightFalloff
         hideDistortedAreas = decode.lensHideDistortedAreas
+        chromaticAberration = decode.lensChromaticAberration
     }
 
     static func off(_ decode: DecodeSettings, isRAW: Bool) -> LensResolution {
@@ -174,10 +189,13 @@ enum LensResolver {
     static var database: LensDatabase? { configured.withLock { $0.database } }
     static var databaseFile: URL? { configured.withLock { $0.database?.url } }
 
-    /// Sets the database and where `CoreImageVerdicts` keeps its verdicts (`LensProfiles/` beside the database).
-    static func configure(database: LensDatabase?, verdicts: URL? = nil) {
+    /// Sets the database, where `CoreImageVerdicts` keeps its verdicts and where the person's defaults per camera are
+    /// kept (`LensDefaults`; both in `LensProfiles/` beside the database).
+    static func configure(database: LensDatabase?, verdicts: URL? = nil, defaults: URL? = nil) {
         configured.withLock { $0 = (database, verdicts) }
-        CoreImageVerdicts.load(from: verdicts ?? database.map { $0.url.deletingLastPathComponent().appendingPathComponent("core-image-verdicts.json") })
+        let folder = database.map { $0.url.deletingLastPathComponent() }
+        CoreImageVerdicts.load(from: verdicts ?? folder?.appendingPathComponent("core-image-verdicts.json"))
+        LensDefaults.load(from: defaults ?? folder?.appendingPathComponent("camera-defaults.json"))
         forgetAll()
     }
     private static let configured = Locked<(database: LensDatabase?, verdicts: URL?)>((nil, nil))
@@ -186,8 +204,10 @@ enum LensResolver {
 
     /// One answer a file and a choice: `path|auto`, `path|lens=<key>`.
     private static let kept = Locked<[String: LensResolution.Base]>([:])
+    /// The decoder is part of it (`RawDecoderChoice.keyWord`): automatic is another answer under LibRaw's decode, which
+    /// Core Image does not correct.
     private static func keptKey(_ url: URL, _ pick: DecodeSettings.LensPick?) -> String {
-        url.standardizedFileURL.path + (pick.map { "|lens=" + $0.key } ?? "|auto")
+        url.standardizedFileURL.path + (pick.map { "|lens=" + $0.key } ?? "|auto") + RawDecoderChoice.of(url).keyWord
     }
 
     /// Every kept answer dropped: the database changed (a profile installed or removed), or the checks start over.
@@ -258,6 +278,11 @@ enum LensResolver {
 
     /// Today's rule, without the filter: the file's own where its name says it is a Sony's, or a DNG's OpcodeList3 has a
     /// vignette and no warp (what Core Image's support is); else Core Image's or nobody's, decided at the decode.
+    ///
+    /// Under LibRaw's decode (`RawDecoderChoice`), which Core Image does not correct: the file's own parameters where it
+    /// has them (an ORF's, a DNG's warp; read from the file as a DNG's opcodes are: a mapped header, once a session),
+    /// else nobody — never
+    /// Core Image's, which would name a correction nothing makes. A file that is away keeps the word of its name only.
     static func provisional(_ url: URL?, fileName: String? = nil) -> LensResolution.Base {
         let ext = (url?.pathExtension ?? (fileName as NSString?)?.pathExtension ?? "").lowercased()
         if LensCorrection.sonyExtensions.contains(ext) {
@@ -265,6 +290,12 @@ enum LensResolver {
         }
         if ext == "dng", let url, let p = LensCorrection.profile(url), p.distortion == nil, p.vignetting != nil {
             return .init(corrector: .embedded, why: .embedded, profile: p, source: LensProfile.Source.dngOpcodes.rawValue)
+        }
+        if RawDecoderChoice.of(url) == .libraw {
+            if let url, let p = LensCorrection.profile(url, libRaw: true), p.corrects {
+                return .init(corrector: .embedded, why: .embedded, profile: p, source: p.source.rawValue)
+            }
+            return .init(corrector: .nobody, why: .libRawNoCoreImage)
         }
         return .init(corrector: .coreImage, why: .coreImageUnresolved)
     }
@@ -274,11 +305,14 @@ enum LensResolver {
     static func chosen(_ pick: DecodeSettings.LensPick, url: URL) -> LensResolution.Base {
         guard let file = databaseFile else { return .init(corrector: .nobody, why: .chosenMissing, settled: true) }
         let frame = facts(url)
-        guard let made = LensDatabase.profileNow(file: file, lens: pick.key, for: frame, terms: LCP.Terms(vignetting: true)) else {
+        guard let made = LensDatabase.profileNow(file: file, lens: pick.key, for: frame, terms: terms) else {
             return .init(corrector: .nobody, why: .chosenMissing, settled: true)
         }
         return database(made, why: .chosen, url: url)
     }
+
+    /// The terms a database profile is made with: every term the app may apply (`database` drops the ones it may not).
+    static let terms = LCP.Terms(vignetting: true, chromaticAberration: true)
 
     /// Whether a database profile's light falloff (Adobe's vignette model) may be applied. **Not verified, so off**:
     /// 光衰减 is never live in this build. Measured 2026-11-13 on the four wide-open samples Adobe has a profile of
@@ -293,36 +327,59 @@ enum LensResolver {
         var profile = made.profile
         let falloff = lightFalloffVerified && profile.vignetting != nil && !LensCorrection.vignettesItself(url)
         if !falloff { profile.vignetting = nil }
+        if !LensCorrection.appliesChromaticAberration(profile.source) { profile.redScale = nil; profile.blueScale = nil }
         return .init(corrector: profile.corrects ? .database : .nobody, why: profile.corrects ? why : .profileWithoutDistortion,
                      profile: profile, lens: made.lens,
                      source: made.word, lightFalloffAvailable: falloff, settled: true)
     }
 
     /// Automatic's order (the file's header comment). `frame`: the file's facts (its EXIF, by default; a check hands
-    /// a camera and lens no sample is of).
+    /// a camera and lens no sample is of). Under LibRaw's decode Core Image's correction is never the answer: nothing
+    /// corrects LibRaw's pixels but the app's step, so the file's own (an ORF's among them), then the database.
     static func automatic(_ url: URL, frame given: LensDatabase.Frame? = nil, measure: Bool) async -> LensResolution.Base {
         if alreadyCorrected(url) { return .init(corrector: .nobody, why: .alreadyCorrected, settled: true) }
         let frame = given ?? facts(url)
-        guard let verdict = CoreImageVerdicts.lookup(frame) ?? (measure ? CoreImageVerdicts.measure(url, frame) : nil) else {
-            return provisional(url)
+        let libRaw = RawDecoderChoice.of(url) == .libraw
+        // The person's default for this camera (and lens): their choice, before any other.
+        if let pick = LensDefaults.lookup(frame), let file = databaseFile,
+           let made = LensDatabase.profileNow(file: file, lens: pick.key, for: frame, terms: terms) {
+            let base = Self.database(made, why: .cameraDefault, url: url)
+            if base.corrector == .database { return base }
         }
-        if verdict.supported && verdict.corrects {
-            return .init(corrector: .coreImage, why: .coreImage, coreImageSupported: true, settled: true)
+        var verdict: CoreImageVerdicts.Verdict?
+        if !libRaw {
+            guard let v = CoreImageVerdicts.lookup(frame) ?? (measure ? CoreImageVerdicts.measure(url, frame) : nil) else {
+                return provisional(url)
+            }
+            if v.supported && v.corrects {
+                return .init(corrector: .coreImage, why: .coreImage, coreImageSupported: true, settled: true)
+            }
+            verdict = v
         }
-        if let own = LensCorrection.profile(url), own.corrects {
+        if let own = LensCorrection.profile(url, libRaw: libRaw), own.corrects {
             return .init(corrector: .embedded, why: .embedded, profile: own,
                          source: own.source.rawValue,
-                         coreImageSupported: verdict.supported, settled: true)
+                         coreImageSupported: verdict?.supported, settled: true)
         }
-        if let database, let match = (try? await database.recommended(for: frame))?.first(where: { $0.match == .exif }),
-           let made = try? await database.profile(lens: match.lens.key, for: frame, terms: LCP.Terms(vignetting: true)),
-           Self.database(made, why: .exif, url: url).corrector == .database {
-            var base = Self.database(made, why: .exif, url: url)
-            base.coreImageSupported = verdict.supported
-            return base
+        // The database: a lens whose recorded EXIF name is the frame's; where the frame names no lens (a fixed-lens
+        // camera), the one lens profiled on exactly this make and model (`LensDatabase.Match.camera`).
+        if let database, let found = try? await database.recommended(for: frame),
+           let match = found.first(where: { $0.match == .exif }) ?? found.first(where: { $0.match == .camera }),
+           let made = try? await database.profile(lens: match.lens.key, for: frame, terms: terms) {
+            var base = Self.database(made, why: match.match == .exif ? .exif : .camera, url: url)
+            if base.corrector == .database {
+                base.coreImageSupported = verdict?.supported
+                return base
+            }
         }
-        return .init(corrector: .nobody, why: verdict.supported ? .coreImageChangesNothing : .noProfile,
-                     coreImageSupported: verdict.supported, settled: true)
+        if libRaw {
+            let microscope = url.pathExtension.lowercased() == "orf"
+                && LensProfileReader.tiff(url).flatMap(LensProfileReader.olympusParameters)?.macroMode == 2
+            return .init(corrector: .nobody, why: microscope ? .microscope : .libRawNoCoreImage, settled: true)
+        }
+        let supported = verdict?.supported ?? false
+        return .init(corrector: .nobody, why: supported ? .coreImageChangesNothing : .noProfile,
+                     coreImageSupported: supported, settled: true)
     }
 
     /// The file's EXIF facts, kept by path for the session (`LensDatabase.Frame.read`, ImageIO, no RAW filter).
@@ -447,5 +504,72 @@ enum CoreImageVerdicts {
         var d = 0.0, m = 0.0
         for i in 0..<a.px.count where i % 4 != 3 { d += Double(abs(a.px[i] - b.px[i])); m += Double(abs(a.px[i])) }
         return d / max(m, 1e-9)
+    }
+}
+
+
+// MARK: - the person's default lens for a camera
+
+/// A database lens the person made the default for a camera — its make and model, and its lens where the EXIF names
+/// one (an interchangeable lens's default is per lens; a fixed-lens camera's, per body): automatic's first answer for
+/// every photograph of it (`LensResolver.automatic`), before Core Image's, the file's own and the database's matches.
+/// Set and removed from 编辑 › 镜头's popup (`LensCorrectionPart`). Kept in `LensProfiles/camera-defaults.json`, beside
+/// the database, so it survives a relaunch and goes with the library's storage; a default whose lens the database no
+/// longer has is passed over (automatic goes on to its next answer), not dropped.
+enum LensDefaults {
+    struct Entry: Codable, Equatable, Sendable {
+        enum CodingKeys: String, CodingKey { case make = "make", model = "model", lens = "lens", pick = "pick" }
+        /// As the frame's EXIF wrote them (shown); matched by `key`.
+        var make: String
+        var model: String
+        var lens: String
+        var pick: DecodeSettings.LensPick
+    }
+
+    private struct Store: Codable {
+        enum CodingKeys: String, CodingKey { case version = "version", defaults = "defaults" }
+        var version = 1
+        var defaults: [Entry]
+    }
+
+    /// The camera's key: the make's first word and the model normalised (`LensDatabase.makeKey`, `matchKey`), and the
+    /// lens's name lower-cased ("" for a body whose EXIF names none). Nil for a frame with no make or model.
+    static func key(make: String, model: String, lens: String) -> String? {
+        let m = LensDatabase.makeKey(make), n = LensDatabase.matchKey(model)
+        guard !m.isEmpty, !n.isEmpty else { return nil }
+        return m + "|" + n + "|" + lens.trimmingCharacters(in: .whitespaces).lowercased()
+    }
+    static func key(_ f: LensDatabase.Frame) -> String? { key(make: f.make, model: f.model, lens: f.lens) }
+
+    private static let store = Locked<(file: URL?, entries: [String: Entry])>((nil, [:]))
+
+    /// Reads the kept defaults from `file` (nil: none kept, nothing written).
+    static func load(from file: URL?) {
+        var entries: [String: Entry] = [:]
+        if let file, let data = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(Store.self, from: data) {
+            for e in s.defaults { if let k = key(make: e.make, model: e.model, lens: e.lens) { entries[k] = e } }
+        }
+        store.withLock { $0 = (file, entries) }
+    }
+
+    static func lookup(_ f: LensDatabase.Frame) -> DecodeSettings.LensPick? { entry(f)?.pick }
+    static func entry(_ f: LensDatabase.Frame) -> Entry? { key(f).flatMap { k in store.withLock { $0.entries[k] } } }
+    static var all: [Entry] { store.withLock { Array($0.entries.values) }.sorted { ($0.make, $0.model, $0.lens) < ($1.make, $1.model, $1.lens) } }
+
+    /// Makes `pick` the default for `f`'s camera (and lens); nil removes it. False where the frame names no camera.
+    /// The caller forgets the kept resolutions (`AppServices.lensDefaultsChanged`).
+    @discardableResult
+    static func set(_ pick: DecodeSettings.LensPick?, for f: LensDatabase.Frame) -> Bool {
+        guard let k = key(f) else { return false }
+        let (file, all) = store.withLock { s -> (URL?, [Entry]) in
+            if let pick { s.entries[k] = Entry(make: f.make, model: f.model, lens: f.lens, pick: pick) } else { s.entries[k] = nil }
+            return (s.file, Array(s.entries.values))
+        }
+        guard let file else { return true }
+        let sorted = all.sorted { ($0.make, $0.model, $0.lens) < ($1.make, $1.model, $1.lens) }
+        guard let data = try? JSONEncoder().encode(Store(defaults: sorted)) else { return true }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: file, options: .atomic)
+        return true
     }
 }

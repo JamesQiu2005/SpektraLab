@@ -99,12 +99,12 @@ import SQLite3
         expect(try! await store.append(f, step(photo(ev: 0), photo(ev: 0))) == nil, "\(kind): no step where nothing changed")
         try! await store.append(f, step(photo(ev: 0), photo(ev: 1), at: 1))
         try! await store.append(f, step(photo(ev: 1), photo(ev: 2), .paste, .paste(from: "DSCF1201"), at: 2))
-        let cursor = try! await store.append(f, step(photo(ev: 2), photo(ev: 3), .preset, .preset("Night"), at: 3))
+        let cursor = try! await store.append(f, step(photo(ev: 2), photo(ev: 3), .combination, .combination("Night"), at: 3))
         expect(cursor == 3, "\(kind): three steps, the cursor on the third")
         let l = try! await store.listing(f)!
         expect(l.base.seq == 0 && l.steps.map(\.seq) == [1, 2, 3] && l.cursorSeq == 3 && !l.baseIsEarlier, "\(kind): the listing")
-        expect(l.base.label == HistoryCodec.original && l.steps.map(\.origin) == [.develop, .paste, .preset], "\(kind): origins kept")
-        expect(l.steps[1].label == .paste(from: "DSCF1201") && l.steps[2].label == .preset("Night"), "\(kind): labels kept as key and args")
+        expect(l.base.label == HistoryCodec.original && l.steps.map(\.origin) == [.develop, .paste, .combination], "\(kind): origins kept")
+        expect(l.steps[1].label == .paste(from: "DSCF1201") && l.steps[2].label == .combination("Night"), "\(kind): labels kept as key and args")
         expect(l.steps[2].at == t0.addingTimeInterval(3) && l.bytes > 0, "\(kind): times and sizes kept")
         let s1 = try! await store.state(f, seq: 1), s0 = try! await store.state(f, seq: 0)
         expect(s1 == photo(ev: 1) && s0 == photo(ev: 0), "\(kind): a state reads back")
@@ -337,11 +337,19 @@ import SQLite3
 
     /// A step and its cursor in one transaction (PRD-F §7.3): the writer killed (SIGKILL) at random moments; each
     /// time the file opens, is whole, its cursor is on its last state, and at most the step in flight is lost.
+    ///
+    /// The file is the same one every round, so the writer resumes where the last left it. Each round waits for the
+    /// writer's first "committed" line before its random delay starts (2026-11-25): under `gate.py selftest`'s eight
+    /// at once the child could be killed before it had opened the store, said nothing, and the round then compared the
+    /// cursor every earlier round had left (3770) with "said 0" and failed with the store intact. A round whose writer
+    /// says nothing in 60 s is a failure of its own, never a pass; and what was said is held to the cursor the round
+    /// started from as well as to the said numbers, so a store that dropped earlier rounds' steps is still caught.
     static func killed(_ scratch: URL) async {
         let url = scratch.appendingPathComponent("killed.sqlite")
         let me = URL(fileURLWithPath: CommandLine.arguments[0])
         let f = UUID(uuidString: "00000000-0000-0000-0000-00000000F00D")!
         var kills = 0, lost = 0
+        var before = 0      // the cursor the file held when the round's writer started
         for round in 0..<12 {
             let child = Process()
             child.executableURL = me
@@ -349,12 +357,24 @@ import SQLite3
             let pipe = Pipe()
             child.standardOutput = pipe
             try! child.run()
+            // Until the writer has committed once: every read is what the writer printed, unbuffered.
+            var said = ""
+            let waited = ContinuousClock.now
+            let reader = pipe.fileHandleForReading
+            while !said.contains("committed "), ContinuousClock.now - waited < .seconds(60) {
+                let chunk = reader.availableData
+                if chunk.isEmpty { break }                      // the writer ended: nothing more will come
+                said += String(decoding: chunk, as: UTF8.self)
+            }
+            expect(said.contains("committed "), "kill \(round): the writer committed a step within 60 s (it said \(said.count) bytes)")
             usleep(useconds_t(150_000 + (round * 37_000) % 200_000))
             kill(child.processIdentifier, SIGKILL)
             child.waitUntilExit()
             kills += 1
-            let said = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            let lastSaid = said.split(separator: "\n").compactMap { $0.split(separator: " ").last.flatMap { Int($0) } }.max() ?? 0
+            said += String(decoding: reader.readDataToEndOfFile(), as: UTF8.self)
+            let numbers = said.split(separator: "\n").compactMap { $0.split(separator: " ").last.flatMap { Int($0) } }
+            expect(numbers.allSatisfy { $0 > before }, "kill \(round): the writer resumed after the cursor it found (\(before))")
+            let lastSaid = numbers.max() ?? before
             // The file, as the next launch finds it.
             var db: OpaquePointer?, stmt: OpaquePointer?
             sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil)
@@ -370,6 +390,7 @@ import SQLite3
             expect(l.cursorSeq >= lastSaid && l.cursorSeq <= lastSaid + 1,
                    "kill \(round): every committed step is there, at most the one in flight besides (\(l.cursorSeq) vs said \(lastSaid))")
             if l.cursorSeq == lastSaid { lost += 0 } else { lost += 1 }
+            before = l.cursorSeq
         }
         print("  kill: \(kills) writers killed mid-run; \(lost) times the step in flight had committed before the kill")
     }

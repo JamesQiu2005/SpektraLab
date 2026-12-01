@@ -4,9 +4,9 @@
 #
 #   tools/found_mask_selftest.sh [--self-test]
 #
-# --self-test: the same checks compiled against mutants of the sources, each breaking one rule (the finder's tag, the
-# sweep's names, the history's names, the age guard, immutability, the damaged-file check, the baker's read of the
-# files); each mutant must go red, or the check that should have caught it cannot fail.
+# --self-test: the same checks compiled against mutants of the sources, each breaking one rule (the finder's tag, its
+# decoder, the sweep's names, the history's names, the age guard, immutability, the damaged-file check, the baker's read
+# of the files); each mutant must go red, or the check that should have caught it cannot fail.
 set -euo pipefail
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 src="$here/Sources"
@@ -41,6 +41,7 @@ if [ "${1:-}" = "--self-test" ]; then
   # Each mutant: <file> <python expression of the text replaced> -- the rule it breaks.
   mutants=(
     "Engine/SubjectFinder.swift|if let focused, focused != tag { throw Failure.dropped }|_ = focused|a late result is taken"
+    "Engine/SubjectFinder.swift|decoder: isRAW ? decoder : .system)|decoder: .system)|the tag carries no decoder"
     "Engine/MaskStore.swift|guard Self.isAsset(asset), !keeping.contains(asset),|guard Self.isAsset(asset),|the sweep ignores the names"
     "Services/FoundMaskKeeping.swift|named.formUnion(h)|_ = h|the history's names are not counted"
     "Services/FoundMaskKeeping.swift|if let layersFile, let data = try? Data(contentsOf: layersFile) { named.formUnion(assets(inJSON: data)) }||layers.json's text is not read"

@@ -26,6 +26,12 @@ struct FrameView: View {
     /// The frame as decoded, before the film (develop's *Original*). Falls back
     /// to the developed picture when there is no original to show.
     var showsOriginal = false
+    /// The pass of a develop page open on this frame (`MacShownFrame.live`), where one is: the develop is then
+    /// drawn with Edit's layer as that page's canvas draws it (`Layer2Picture`), not from an edited copy. A copy
+    /// is of the library's kept develop and is made once the page has closed (`Layer2Copies`); the page's own
+    /// develop has none, so a surface over an open page — the Export page's preview — drew the develop without
+    /// Edit's layer: darker and duller than the canvas and than the file it then wrote (issue #148).
+    var live: Layer2Live? = nil
 
     var body: some View {
         let g = geometry ?? frame.pictureGeometry
@@ -35,15 +41,13 @@ struct FrameView: View {
             // Edit's layer on it, its edited copy (`Layer2Copies`). One whose
             // file is missing (`DevelopedPicture.isMissing`) is drawn as no
             // develop is, from the camera's preview, until it is made again.
-            let shown = FramePicture(picture: Layer2Copies.shared.served(frame) ?? developed.picture, pointSize: pointSize, contentMode: contentMode)
             if frame.edit.printCrop.isIdentity || frame.isPair || developed.size.width <= 0 {
-                shown
+                developedPicture(developed, pointSize: pointSize, contentMode: contentMode)
             } else {
                 // Edit's crop, of the finished picture (2026-10-20).
                 let base = CGSize(width: developed.size.width, height: developed.size.height)
                 GeometryPicture(geometry: frame.edit.printCrop.onFinished(base), imageSize: base, contentMode: contentMode) { points in
-                    FramePicture(picture: Layer2Copies.shared.served(frame) ?? developed.picture,
-                                 pointSize: max(points, pointSize), contentMode: .fit)
+                    developedPicture(developed, pointSize: max(points, pointSize), contentMode: .fit)
                 }
             }
         } else if g.isIdentity {
@@ -51,6 +55,20 @@ struct FrameView: View {
         } else {
             CroppedPicture(picture: picture, pointSize: pointSize, contentMode: contentMode, geometry: g,
                            sourceSize: CGSize(width: frame.originalSize.width, height: frame.originalSize.height))
+        }
+    }
+}
+
+extension FrameView {
+    /// The develop with Edit's layer on it: the open page's pass over the page's develop where the frame has one
+    /// (`live`, and its picture is this develop), else the frame's edited copy, else the develop as made.
+    @ViewBuilder fileprivate func developedPicture(_ developed: DevelopedPicture, pointSize: CGFloat, contentMode: ContentMode) -> some View {
+        if let live, live.picture == developed.picture {
+            Layer2Picture(live: live, pointSize: pointSize, contentMode: contentMode) {
+                FramePicture(picture: developed.picture, pointSize: pointSize, contentMode: contentMode)
+            }
+        } else {
+            FramePicture(picture: Layer2Copies.shared.served(frame) ?? developed.picture, pointSize: pointSize, contentMode: contentMode)
         }
     }
 }

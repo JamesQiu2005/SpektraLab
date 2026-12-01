@@ -194,10 +194,12 @@ enum PanelY {
     }
 
     enum Effects {
-        /// Basic: three strengths, a rule, and Scene Placement's row.
-        static let strengths: [CGFloat] = [23, 79, 135]
-        static let rule: CGFloat = 182.5
-        static let placementRow: CGFloat = 202
+        /// Basic: grain, its softness, halation, glare, then Scene Placement.
+        static let strengths: [CGFloat] = [23, 79, 135, 191]
+        static let rule: CGFloat = 238.5
+        static let placementRow: CGFloat = 258
+        static let basicHeight: CGFloat = PanelY.height + 56
+        static let grainHeight: CGFloat = PanelY.height + 50
         /// Scene Placement's own page: the way back, the rule, Highlight, the note.
         static let back: CGFloat = 27
         static let backRule: CGFloat = 44.5
@@ -211,8 +213,8 @@ enum PanelY {
         static let noteAfterOne: CGFloat = 128
         static let noteAfterTwo: CGFloat = 178
         /// Grain's Sub-layers: its label, and the switch's top.
-        static let subLayers: CGFloat = 188
-        static let subLayersSwitch: CGFloat = 168
+        static let subLayers: CGFloat = 238
+        static let subLayersSwitch: CGFloat = 218
         static let switchHeight: CGFloat = 31
     }
 
@@ -459,7 +461,7 @@ enum PanelState: Hashable, Sendable {
                     B.label("the slide's line", PanelY.Print.slideTitle),
                     B.note("the slide's note", PanelY.Print.slideNote, lines: max(PanelNotes.slide.count, PanelNotes.scanned.count))]
         case .effects:
-            return zip(["Grain", "Halation", "Glare"], PanelY.Effects.strengths).flatMap { B.ruler($0, $1) }
+            return zip(["Grain", "Grain Softness", "Halation", "Glare"], PanelY.Effects.strengths).flatMap { B.ruler($0, $1) }
                 + [B.box("the rule", top: PanelY.Effects.rule, height: 1), B.label("Scene Placement", PanelY.Effects.placementRow)]
         case .placement:
             return [B.label("the way back", PanelY.Effects.back), B.box("the rule", top: PanelY.Effects.backRule, height: 1)]
@@ -469,8 +471,8 @@ enum PanelState: Hashable, Sendable {
             var out = [B.box("the effects' chips", top: PanelY.Effects.chips, height: PanelY.Effects.chipHeight)]
             switch page {
             case .grain:
-                out += B.ruler("Grain", PanelY.Effects.first)
-                out.append(B.note("Grain's note", PanelY.Effects.noteAfterOne,
+                out += B.ruler("Grain", PanelY.Effects.first) + B.ruler("Grain Softness", PanelY.Effects.second)
+                out.append(B.note("Grain's note", PanelY.Effects.noteAfterTwo,
                                   lines: PanelNotes.grain(film: Self.film, size: Self.size).count))
                 out.append(B.label("Sub-layers", PanelY.Effects.subLayers, lane: "sublayers"))
                 out.append(B.box("the switch", top: PanelY.Effects.subLayersSwitch, height: PanelY.Effects.switchHeight, lane: "sublayers"))
@@ -508,7 +510,14 @@ enum PanelState: Hashable, Sendable {
 
     /// What is wrong with this panel as it is laid out: a part outside the
     /// panel, or two parts over each other. Empty when nothing is.
-    func conflicts(height: CGFloat = PanelY.height, blocks given: [PanelBlock]? = nil) -> [String] {
+    func conflicts(height: CGFloat? = nil, blocks given: [PanelBlock]? = nil) -> [String] {
+        let panelHeight: CGFloat
+        switch self {
+        case .effects: panelHeight = PanelY.Effects.basicHeight
+        case .effectsPro(.grain): panelHeight = PanelY.Effects.grainHeight
+        default: panelHeight = PanelY.height
+        }
+        let height = height ?? panelHeight
         let parts = given ?? blocks
         var out: [String] = []
         for p in parts {

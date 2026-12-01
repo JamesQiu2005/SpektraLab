@@ -98,6 +98,9 @@ final class FullView {
     @ObservationIgnored private var zoomed = false
     @ObservationIgnored private var again: Task<Void, Never>?
     @ObservationIgnored private let log = Logger(subsystem: "com.spektralab.mac", category: "fullview")
+    /// 修复 owns the page's canvas (`OpenFrameSession.heldRepairs`): the repairs the zoom's render is of meanwhile — the
+    /// page's picture's — so a mark asks for no full render and the detail on screen stays; nil, the edit's own.
+    @ObservationIgnored private var heldRepairs: [RepairLayer]?
 
     init(frameID: LibraryFrame.ID, library: FrameCatalog, scheduler: RenderQueue, darkroom: EngineRouter?) {
         self.frameID = frameID
@@ -124,7 +127,9 @@ final class FullView {
     /// asked for. Again and again as the canvas settles: asked once a render.
     func want() {
         zoomed = true
-        guard let darkroom, let frame = library.frame(frameID), let made = FullRenderJobs.made(frame, darkroom: darkroom) else {
+        guard let darkroom, var frame = library.frame(frameID) else { state = .off; return }
+        if let heldRepairs { frame.edit.repairs = heldRepairs }
+        guard let made = FullRenderJobs.made(frame, darkroom: darkroom) else {
             state = .off
             return
         }
@@ -194,6 +199,16 @@ final class FullView {
             guard !Task.isCancelled, let self, self.zoomed else { return }
             self.want()
         }
+    }
+
+    /// 修复 took the canvas (`repairs`), moved what it holds (Develop Now), or gave it back (nil): where that moves what the
+    /// render is of, it is asked again as for an edit (`editChanged`); a mark made meanwhile moves nothing here.
+    func holdRepairs(_ repairs: [RepairLayer]?) {
+        guard repairs != heldRepairs else { return }
+        let was = heldRepairs
+        heldRepairs = repairs
+        let own = library.frame(frameID)?.edit.repairs ?? []
+        if (was ?? own) != (repairs ?? own) { editChanged() }
     }
 
     /// The page closed: everything goes but the file.
@@ -324,6 +339,13 @@ final class FullDetail: @unchecked Sendable {
     /// the host's turn — where the vignette is read — through `FinishedLayers.matrix(turnsAfter:)`.
     private let localPipeline: MTLComputePipelineState
     private let setup: OutputTransformer.Setup
+    /// The same two kernels with Edit's LUT as Layer 2's last step (`Layer2Kernel.lutDefine`), compiled the first time a
+    /// LUT is zoomed into; by `local`. Until 2026-11-25 the detail had no LUT step at all, so zooming past the preview
+    /// showed the frame without its LUT while the fit view, the copies and the export had it.
+    private var lutPipelines: [Bool: MTLComputePipelineState] = [:]
+    private let lutLock = NSLock()
+    /// Where the LUT's table and block go: after the local kernel's planes (`L2_LUT_ARGS(17, 18)`), as `Layer2Export`.
+    static let lutIndex = 17
 
     @MainActor private static var made: FullDetail?
     @MainActor private static var making: Task<FullDetail, Error>?
@@ -365,6 +387,21 @@ final class FullDetail: @unchecked Sendable {
                                            + "\n" + Self.kernel + "\n" + Self.localKernel, options: Layer2Kernel.options())
         guard let lf = local.makeFunction(name: "spkFullDetailLocal") else { throw EngineError.failed("the detail's local kernel is missing") }
         localPipeline = try device.makeComputePipelineState(function: lf)
+    }
+
+    /// The LUT's variant of the detail's kernel (`local`: of the local one), compiled once.
+    private func lutState(local: Bool) throws -> MTLComputePipelineState {
+        lutLock.lock(); defer { lutLock.unlock() }
+        if let made = lutPipelines[local] { return made }
+        let text = Layer2Kernel.lutDefine + OutputTransformer.source + "\n" + Layer2Kernel.functions
+            + (local ? "\n" + Layer2Local.functions : "") + "\n" + Self.kernel + (local ? "\n" + Self.localKernel : "")
+        let library = try device.makeLibrary(source: text, options: Layer2Kernel.options())
+        guard let function = library.makeFunction(name: local ? "spkFullDetailLocal" : "spkFullDetail") else {
+            throw EngineError.failed("the detail's kernel with a LUT is missing")
+        }
+        let made = try device.makeComputePipelineState(function: function)
+        lutPipelines[local] = made
+        return made
     }
 
     /// The part `rect` (normalised, of the finished picture) of the render
@@ -426,7 +463,12 @@ final class FullDetail: @unchecked Sendable {
               let commands = queue.makeCommandBuffer(), let encoder = commands.makeComputeCommandEncoder() else {
             throw EngineError.resource("no memory for the detail")
         }
-        let state = local == nil ? pipeline : localPipeline
+        // Edit's LUT, the last step of Layer 2 here as on every surface (`Layer2LUTPass`); nil: today's kernels.
+        var lut = applies ? Layer2LUTPass.resolve(adjustments, device: device) : nil
+        #if DEBUG
+        if Layer2LUT.brokenZoom { lut = nil }        // `tools/lut_check.sh --self-test`: a zoom that drops the LUT
+        #endif
+        let state = try lut != nil ? lutState(local: local != nil) : local == nil ? pipeline : localPipeline
         encoder.setComputePipelineState(state)
         encoder.setBuffer(region, offset: 0, index: 0)
         encoder.setBytes(setup.uniforms, length: setup.uniforms.count, index: 1)
@@ -436,6 +478,7 @@ final class FullDetail: @unchecked Sendable {
         encoder.setBuffer(curves, offset: 0, index: 5)
         encoder.setBytes(map, length: map.count, index: 6)
         local?.bind(encoder, at: 7)
+        lut?.bind(encoder, at: Self.lutIndex)
         let tw = state.threadExecutionWidth, th = max(1, state.maxTotalThreadsPerThreadgroup / tw)
         encoder.dispatchThreadgroups(MTLSize(width: (ow + tw - 1) / tw, height: (oh + th - 1) / th, depth: 1),
                                      threadsPerThreadgroup: MTLSize(width: tw, height: th, depth: 1))
@@ -495,6 +538,7 @@ final class FullDetail: @unchecked Sendable {
                               constant Layer2Uniforms &u [[buffer(4)]],
                               device const float *curves [[buffer(5)]],
                               constant FullDetailMap &m [[buffer(6)]],
+                              L2_LUT_ARGS(17, 18)
                               uint2 gid [[thread_position_in_grid]])
     {
         if (gid.x >= m.outW || gid.y >= m.outH) return;
@@ -522,7 +566,10 @@ final class FullDetail: @unchecked Sendable {
         float3 p = spkTransformed(working, toPage, cmax);
         p = select(p, float3(0.0f), isnan(p));
         p = floor(saturate(p) * 65535.0f + 0.5f) / 65535.0f;
-        if (m.layer2 != 0u) p = l2Apply(p, c / float2(m.renderW, m.renderH), u, curves);
+        if (m.layer2 != 0u) {
+            p = l2Apply(p, c / float2(m.renderW, m.renderH), u, curves);
+            L2_LUT_STEP(p, u)
+        }
         uint o = (gid.y * m.outW + gid.x) * 4u;
         dst[o]      = to16(p.x);
         dst[o + 1u] = to16(p.y);
@@ -543,6 +590,7 @@ final class FullDetail: @unchecked Sendable {
                                    constant FullDetailMap &m [[buffer(6)]],
                                    constant Layer2LocalBlock &L [[buffer(7)]],
                                    L2_PLANE_PARAMS(8, 9, 10, 11, 12, 13, 14, 15),
+                                   L2_LUT_ARGS(17, 18)
                                    uint2 gid [[thread_position_in_grid]])
     {
         if (gid.x >= m.outW || gid.y >= m.outH) return;
@@ -571,7 +619,10 @@ final class FullDetail: @unchecked Sendable {
         p = select(p, float3(0.0f), isnan(p));
         p = floor(saturate(p) * 65535.0f + 0.5f) / 65535.0f;
         float2 uv = c / float2(m.renderW, m.renderH);
-        if (m.layer2 != 0u) p = l2LocalApply(p, uv, uv, u, curves, L, L2_PLANES);
+        if (m.layer2 != 0u) {
+            p = l2LocalApply(p, uv, uv, u, curves, L, L2_PLANES);
+            L2_LUT_STEP(p, u)
+        }
         uint o = (gid.y * m.outW + gid.x) * 4u;
         dst[o]      = to16(p.x);
         dst[o + 1u] = to16(p.y);

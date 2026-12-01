@@ -55,6 +55,19 @@ enum MacOpenPanel {
         }
     }
 
+    /// One folder, for Locate Missing Originals' Choose Folder… (`MacRelink.choose`): folders only, packages closed (a
+    /// catalog is never a folder of originals).
+    static func chooseFolder() async -> URL? {
+        guard let cls = NSClassFromString("NSOpenPanel") as? NSObject.Type,
+              let panel = cls.perform(NSSelectorFromString("openPanel"))?.takeUnretainedValue() as? NSObject else { return nil }
+        panel.setValue(false, forKey: "canChooseFiles")
+        panel.setValue(true, forKey: "canChooseDirectories")
+        panel.setValue(false, forKey: "allowsMultipleSelection")
+        panel.setValue(false, forKey: "treatsFilePackagesAsDirectories")
+        panel.setValue(L("Choose"), forKey: "prompt")
+        return await present(panel)?.first
+    }
+
     /// One Adobe lens profile (`.lcp`) for 镜头校正's Add .lcp File… and Settings' Add .lcp…: files only, filtered to
     /// the extension (Adobe registers no type for it, so it is matched by name).
     static func chooseLensProfile() async -> URL? {

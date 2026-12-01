@@ -5,9 +5,10 @@
 //  do a full redo on the settings, most ideally a separate page just like import / export."
 //
 //  - **Every way in is this page.** `CoverRoute.settings` shows it on the Mac (`CoverContent`): ⌘,
-//    (`AppMenuCommands`), the Mac library's "+" › Settings and › Sources (`MacLibrarySidebar`), Develop's
+//    (`AppMenuCommands`), the Mac library's "+" › Settings and › Library Settings (`MacLibrarySidebar`), Develop's
 //    actions menu, a disk banner's Sources. `SettingsRequest` names the window page asked for; it opens the
-//    section that holds it. The window's and the reference device's Settings (`SettingsScreen`) are as they were.
+//    section that holds it (the window's Sources is the Mac's Library). The window's and the reference device's
+//    Settings (`SettingsScreen`) are as they were.
 //  - **A preferences window's shape, in v2's language**: the title bar (Done at its trailing edge, and
 //    Escape), the sections in a column at the left (the import page's column, the library sidebar's
 //    rows and its white selection), the chosen section's groups at the right, every setting of it on
@@ -15,8 +16,10 @@
 //    *Supporters* (`MacSettingsSupporters`), which holds no setting: it takes General's place, under a
 //    way back.
 //  - **Eight sections**, from what the settings are: General (language, about and licences),
-//    Appearance (the mode, the background, the interface scale: AppearancePage.swift, 2026-10-24), Develop (what new frames develop with, the preview size, lens correction, the film edge's body),
-//    Export (the recipes, edited in place), Watermarks (水印's library, 2.4.1: `MacSettingsWatermarks`), Sources (the Mac library's catalogs, sessions and folders),
+//    Appearance (the mode, the background, the interface scale: AppearancePage.swift, 2026-10-24), Library (the Mac
+//    library's catalogs, sessions and folders; Sources until 2.5.0, `MacSettingsSources`), Develop (what new frames
+//    develop with, the preview size, lens correction, the film edge's body),
+//    Export (the recipes, edited in place), Watermarks (水印's library, 2.4.1: `MacSettingsWatermarks`),
 //    Storage (what the app keeps, the three budgets and their usage), Diagnostics (the log, what it
 //    holds, this build).
 //  - **What the Mac leaves out of the window's Settings** is `MacSettingsCoverage`'s table, each with its
@@ -25,17 +28,19 @@
 
 import SwiftUI
 
+/// The sections, in the sidebar's order (2.5.0 DESIGN §2): the window's mode row first — the app, then 图库, 冲洗,
+/// 导出 — and then the app's plumbing.
 enum MacSettingsSection: String, CaseIterable, Hashable {
-    case general, appearance, develop, export, watermarks, sources, storage, diagnostics
+    case general, appearance, library, develop, export, watermarks, storage, diagnostics
 
     var title: String {
         switch self {
         case .general: L("General")
         case .appearance: L("Appearance")
+        case .library: L("Library")
         case .develop: L("Develop")
         case .export: L("Export")
         case .watermarks: L("Watermarks")
-        case .sources: L("Sources")
         case .storage: L("Storage")
         case .diagnostics: L("Diagnostics")
         }
@@ -48,16 +53,17 @@ enum MacSettingsSection: String, CaseIterable, Hashable {
         case .develop: "camera.filters"
         case .export: "square.and.arrow.up"
         case .watermarks: "signature"
-        case .sources: "books.vertical"
+        case .library: "books.vertical"
         case .storage: "internaldrive"
         case .diagnostics: "stethoscope"
         }
     }
 
-    /// The section that holds a window page a way in asked for (`SettingsRequest`).
+    /// The section that holds a window page a way in asked for (`SettingsRequest`). The window's Sources page is the
+    /// Mac's Library (2.5.0): every way in that asked for Sources — the library's "+", a disk banner — lands there.
     init(_ page: SettingsPage?) {
         switch page {
-        case .sources?: self = .sources
+        case .sources?: self = .library
         case .storage?, .workingLimit?, .previewLimit?: self = .storage
         case .newFrames?, .previewSize?: self = .develop
         case .recipe?, .recipeEdit?: self = .export
@@ -200,7 +206,7 @@ struct SettingsWindowRoot: View {
                 case .develop: MacSettingsDevelop()
                 case .export: MacSettingsRecipes()
         case .watermarks: MacSettingsWatermarks()
-                case .sources: MacSettingsSources(close: { router.dismissCover() })
+                case .library: MacSettingsSources(close: { router.dismissCover() })
                 case .storage: MacSettingsStorage()
                 case .diagnostics: MacSettingsDiagnostics()
                 }

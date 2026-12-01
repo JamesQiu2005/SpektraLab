@@ -8,8 +8,8 @@
 //
 //  - the film strip is every film, by maker and then by name (2026-11-16, `StockPreviewGrid.swift`: the makers in
 //    alphabetical order, a number in a name by its value, a push card straight after its film, a cine stock under
-//    its maker wearing the CINE pill), each on the paper it was made for, a slide scanned, the four black-and-white
-//    films on the silver paper;
+//    its maker wearing the CINE pill), each on the paper it was made for, a slide scanned, the black-and-white films
+//    on the silver paper (121 films since PR #143; its KNOWN recommendations are named where they are pinned);
 //  - the paper strip leads with No Paper and the Digital Intermediate, under no maker; the papers follow by maker;
 //  - the desktop's grid: its columns are its width's, and each strip's height is as dragged, held between a
 //    header over one row and its cards and what the column shows at once; a strip nobody dragged fits the room
@@ -68,6 +68,8 @@ enum Broken: String, CaseIterable {
     case shelvesOverlap = "shelves-overlap"
     /// The film strip in the catalogue's order: no maker's cards together.
     case catalogueOrder = "catalogue-order"
+    /// A field of the edit added with no decision for the card (`StockPreviewRules.cardFields` missing one).
+    case fieldUndecided = "field-undecided"
     /// The No Paper card taken for a paper by name: a negative printed on "no_paper", not scanned.
     case noPaperAsPaper = "no-paper-as-paper"
     /// The card shown only while the setting is on: a scanned negative's chosen state vanishes with it.
@@ -111,6 +113,26 @@ enum Broken: String, CaseIterable {
 
 func run(_ broken: Broken, catalog: StockCatalog, quiet: Bool) -> Checker {
     var c = Checker(quiet: quiet)
+
+    // The card's edit (D4) against every stored field of the edit, by name: a field added later has a decision, kept or
+    // dropped, or this fails — the key is safe only while every field that changes a card's picture is still in it.
+    do {
+        var table = StockPreviewRules.cardFields
+        if broken == .fieldUndecided { table["frameSeed"] = nil }
+        let fields = Set(Mirror(reflecting: FrameEdit.default).children.compactMap(\.label))
+        let undecided = fields.subtracting(table.keys).sorted(), stale = Set(table.keys).subtracting(fields).sorted()
+        c.expect(undecided.isEmpty && stale.isEmpty,
+                 "every field of FrameEdit is kept or dropped for a card: undecided \(undecided), named but gone \(stale)")
+        // What the table calls dropped is what cardEdit clears, and nothing it keeps is cleared.
+        var e = FrameEdit.default
+        e.solvedEV = 0.7
+        e.adjustments.exposure = 0.4
+        e.params.exposureCompensationEV = 0.3
+        e.frameSeed = 1234
+        let card = StockPreviewRules.cardEdit(e)
+        c.expect(card.solvedEV == nil && card.adjustments == Adjustments() && card.params.exposureCompensationEV == 0.3
+                 && card.frameSeed == 1234, "the card's edit clears what is dropped and keeps the film's settings")
+    }
 
     func filmStrip() -> [StockPreviewCard] {
         let strip = StockPreviewRules.filmStrip(catalog)
@@ -213,17 +235,33 @@ func run(_ broken: Broken, catalog: StockCatalog, quiet: Bool) -> Checker {
         return card.strip == .film ? .film(card.film) : card.paper.map(StockPick.paper)
     }
 
+    // KNOWN (PR #143, 2026-11-19; D3, the owner's to decide): eighteen Kodak still negatives the rule below, written for
+    // the 28 films, would send to Supra Endura recommend Portra Endura instead: the profile's own `target_print`, which
+    // `ownPaper` falls back to for every film it names no paper for (Gold 200 and Ektar 100 are named Supra Endura,
+    // Ultramax 400 Ultra Endura). Nothing is wrong in either: which paper a consumer Kodak negative should bring is a
+    // product choice. Pinned strictly: each must recommend Portra Endura and the rule must still say otherwise, so the
+    // day `ownPaper` names a paper for one of them (or the rule moves) this list goes red and is moved.
+    let portraEnduraByProfile: Set<String> = [
+        "kodak_ultra_color_100uc", "kodak_ultra_color_400uc", "kodak_ektapress_pj100", "kodak_ektapress_pj800", "kodak_pro_100",
+        "kodak_pro_400mc", "kodak_supra_200", "kodak_supra_400", "kodak_royal_supra_200", "kodak_royal_supra_400",
+        "kodak_royal_gold_100", "kodak_royal_gold_200", "kodak_royal_gold_400", "kodak_profoto_100", "kodak_vericolor_iii",
+        "kodak_high_definition_200", "kodak_high_definition_400", "kodak_pro_image_100"]
+    c.expect(portraEnduraByProfile.allSatisfy { catalog.stock($0)?.isFilm == true },
+             "KNOWN: the eighteen Portra Endura recommendations are all films of the catalogue")
     // Product recommendations are independent of the calibration profile's target_print.
     for film in catalog.films where !film.isPositive {
-        let expected: String
-        if film.isMonochrome { expected = "ilford_multigrade_iv_rc" }
-        else if film.isCine { expected = "kodak_2383" }
+        let rule: String
+        if film.isMonochrome { rule = "ilford_multigrade_iv_rc" }
+        else if film.isCine { rule = "kodak_2383" }
         // CineStill 800T is a still film the catalogue declares printed on 2383, as the Mac has listed it.
-        else if film.id == "cinestill_800t" { expected = "kodak_2383" }
-        else if film.id.hasPrefix("fujifilm_") { expected = "fujifilm_crystal_archive_typeii" }
-        else if film.id.hasPrefix("kodak_portra_") { expected = "kodak_portra_endura" }
-        else if film.id == "kodak_ultramax_400" { expected = "kodak_ultra_endura" }
-        else { expected = "kodak_supra_endura" }
+        else if film.id == "cinestill_800t" { rule = "kodak_2383" }
+        else if film.id.hasPrefix("fujifilm_") { rule = "fujifilm_crystal_archive_typeii" }
+        else if film.id.hasPrefix("kodak_portra_") { rule = "kodak_portra_endura" }
+        else if film.id == "kodak_ultramax_400" { rule = "kodak_ultra_endura" }
+        else { rule = "kodak_supra_endura" }
+        let known = portraEnduraByProfile.contains(film.id)
+        let expected = known ? "kodak_portra_endura" : rule
+        if known { c.expect(rule != expected, "KNOWN: \(film.id) recommends Portra Endura where the rule says \(rule): remove it from the list") }
         c.expect(catalog.ownPaper(of: film.id) == expected, "recommended paper: \(film.id)")
         c.expect(catalog.papers.filter { catalog.isRecommendedPairing(film: film.id, paper: $0.id) }.map(\.id) == [expected],
                  "one recommendation dot for \(film.id), on \(expected)")
@@ -257,13 +295,26 @@ func run(_ broken: Broken, catalog: StockCatalog, quiet: Bool) -> Checker {
     c.expect(filmGroups.map(\.brand) == ["CineStill", "Fujifilm", "Ilford", "Kodak"],
              "film strip: the makers in alphabetical order, each once -- \(filmGroups.map(\.brand))")
     c.expect(filmGroups.flatMap(\.cards) == films, "film strip: the groups are the strip, in its order")
-    c.expect(filmGroups.first { $0.brand == "Fujifilm" }.map { names($0.cards) } == ["Acros 100 II", "C200", "Pro 400H", "Provia 100F", "Velvia 100", "X-Tra 400"],
-             "film strip: Fujifilm's films by name -- \(filmGroups.first { $0.brand == "Fujifilm" }.map { names($0.cards) } ?? [])")
+    // The 28-film catalogue's order, written out by hand before PR #143 (121 films): those films keep it among the
+    // new ones (the independent half: no rule of the app's is used to say it), and every maker's cards are in order
+    // by name with a number read by its value, a push card straight after its film (the rule, as Foundation's
+    // numeric compare states it).
+    func keepsOrder(_ got: [String], _ old: [String]) -> Bool { got.filter(old.contains) == old }
+    let fujifilm = filmGroups.first { $0.brand == "Fujifilm" }.map { names($0.cards) } ?? []
+    c.expect(keepsOrder(fujifilm, ["Acros 100 II", "C200", "Pro 400H", "Provia 100F", "Velvia 100", "X-Tra 400"]),
+             "film strip: Fujifilm's films by name -- \(fujifilm)")
     let kodak = filmGroups.first { $0.brand == "Kodak" }.map { names($0.cards) } ?? []
-    c.expect(kodak == ["Ektachrome 100", "Ektar 100", "Gold 200", "Kodachrome 64", "Portra 160", "Portra 160NC", "Portra 160VC",
-                       "Portra 400", "Portra 400NC", "Portra 400VC", "Portra 800", "Portra 800 +1", "Portra 800 +2", "T-Max 100",
-                       "Tri-X 400", "Ultramax 400", "Verita 200D", "Vision3 50D", "Vision3 200T", "Vision3 250D", "Vision3 500T"],
+    c.expect(keepsOrder(kodak, ["Ektachrome 100", "Ektar 100", "Gold 200", "Kodachrome 64", "Portra 160", "Portra 160NC", "Portra 160VC",
+                                "Portra 400", "Portra 400NC", "Portra 400VC", "Portra 800", "Portra 800 +1", "Portra 800 +2", "T-Max 100",
+                                "Tri-X 400", "Ultramax 400", "Verita 200D", "Vision3 50D", "Vision3 200T", "Vision3 250D", "Vision3 500T"]),
              "film strip: Kodak's films by name, a number by its value, a push after its film -- \(kodak)")
+    for group in filmGroups {
+        for (a, b) in zip(group.cards, group.cards.dropFirst()) where catalog.push(of: b.film).level == 0 {
+            let x = names([a])[0], y = names([b])[0]
+            c.expect(x.compare(y, options: [.caseInsensitive, .numeric], range: nil, locale: Locale(identifier: "en_US_POSIX")) != .orderedDescending,
+                     "film strip: \(group.brand)'s \(x) before \(y), by name")
+        }
+    }
     for film in catalog.films {
         let push = catalog.push(of: film.id)
         guard push.level > 0, let at = films.firstIndex(where: { $0.film == film.id }), let base = films.firstIndex(where: { $0.film == push.base }) else { continue }
@@ -275,14 +326,18 @@ func run(_ broken: Broken, catalog: StockCatalog, quiet: Bool) -> Checker {
         c.expect(stock.id.hasPrefix(stock.brand.lowercased() + "_"), "brand: \(stock.id) is \(stock.brand)'s")
     }
     // A cine stock is filed under its maker and wears the CINE pill: no group of its own.
+    // 26 since PR #143 (5 before): 24 colour negatives, Ektachrome 100D 7294 (a reversal) and Double-X 5222 (silver),
+    // from Fujifilm and Kodak. A count, as before, so a stock that joins or leaves the cine films is seen here.
     let cineFilms = films.filter { catalog.stock($0.film)?.isCine == true }
-    c.expect(cineFilms.count == 5 && cineFilms.allSatisfy(wearsCinePill) && films.filter(wearsCinePill) == cineFilms,
-             "cine: the five cine negatives wear the CINE pill, and no other film")
+    c.expect(cineFilms.count == 26 && cineFilms.allSatisfy(wearsCinePill) && films.filter(wearsCinePill) == cineFilms,
+             "cine: the 26 cine films wear the CINE pill, and no other film -- \(cineFilms.count)")
     c.expect(cineFilms.allSatisfy { card in filmGroups.first { $0.cards.contains(card) }?.brand == catalog.stock(card.film)?.brand }
              && !filmGroups.contains { $0.brand.lowercased() == "cine" },
              "cine: each is filed under its maker, in no group of its own")
-    c.expect(StockShelf.cine.cards(films, catalog) == cineFilms && groups(cineFilms).map(\.brand) == ["Kodak"],
-             "cine: the Cine shelf holds them alone, under their maker")
+    // The Cine shelf holds them, the slide among them (one shelf a film: below), but for the silver one, on B&W.
+    let cineShelved = cineFilms.filter { catalog.stock($0.film)?.isMonochrome != true }
+    c.expect(StockShelf.cine.cards(films, catalog) == cineShelved && cineShelved.count == 25 && groups(cineShelved).map(\.brand) == ["Fujifilm", "Kodak"],
+             "cine: the Cine shelf holds them alone, the silver one aside, under their makers -- \(groups(cineShelved).map(\.brand))")
     for card in films {
         guard let film = catalog.stock(card.film) else { continue }
         if film.isPositive {
@@ -295,7 +350,7 @@ func run(_ broken: Broken, catalog: StockCatalog, quiet: Bool) -> Checker {
         c.expect(card.strip == .film && card.stock == card.film && card.slot == "film:" + card.film, "film strip: \(film.shortName)'s card is the film's")
     }
     let silver = catalog.films.filter(\.isMonochrome)
-    c.expect(silver.count == 4, "film strip: the four black-and-white films are in the catalogue")
+    c.expect(silver.count == 18, "film strip: the 18 black-and-white films are in the catalogue (4 before PR #143) -- \(silver.count)")
     for film in silver {
         let card = films.first { $0.film == film.id }
         c.expect(card?.paper.map(catalog.isMonochrome) ?? false, "film strip: \(film.shortName) is on the silver paper")
@@ -535,8 +590,13 @@ func run(_ broken: Broken, catalog: StockCatalog, quiet: Bool) -> Checker {
         func place(_ i: Int, _ offset: Double) -> StripPlacement {
             .of(minX: minX(i, offset), maxX: minX(i, offset) + Row.card, width: width)
         }
+        /// The card under `x`, or nil between cards. By arithmetic, not by asking every card: asking each was this test's
+        /// whole run time at 121 films (3 s at 29, 24 s at 121: count² for each width and offset; 2026-11-24).
         func card(at x: Double, _ offset: Double) -> Int? {
-            (0..<count).first { x >= minX($0, offset) && x < minX($0, offset) + Row.card }
+            let p = x + offset - Row.margin, pitch = Row.card + Row.gap
+            guard p >= 0 else { return nil }
+            let i = Int((p / pitch).rounded(.down))
+            return i < count && p < Double(i) * pitch + Row.card ? i : nil
         }
         /// Where the row rests after the move (`ScrollViewReader.scrollTo`, clamped as a scroll view is).
         func offset(after move: StripReveal, to i: Int, from offset: Double) -> Double {
@@ -712,9 +772,14 @@ func run(_ broken: Broken, catalog: StockCatalog, quiet: Bool) -> Checker {
     func content(_ cards: [StockPreviewCard], _ width: Double) -> Double {
         StockGridRule.contentHeight(groups: groups(cards).map { (headed: !$0.brand.isEmpty, count: $0.cards.count) }, width: width)
     }
-    // Four makers' headers and 1 + 2 + 1 + 5 rows at five across, 8 pt between the 13 lines.
+    // Four makers' headers and their rows at five across, 8 pt between the lines: 1 + 8 + 2 + 15 = 26 rows since PR #143
+    // (CineStill 1, Fujifilm 38, Ilford 9, Kodak 73 films), 1 + 2 + 1 + 5 = 9 before it (961 pt). The arithmetic is
+    // this check's own, with the rule's numbers written out, over the strip's group sizes.
     let filmTall = content(films, 393), paperTall = content(shelfFor(porta), 393)
-    c.expect(filmTall == 961.0, "grid: the film strip's cards at 393 pt are 961 pt tall (4 + 4 x 22 + 9 x 85 + 12 x 8 + 8) -- \(filmTall)")
+    let filmRows = groups(films).reduce(0) { $0 + ($1.cards.count + 4) / 5 }, filmHeaders = groups(films).filter { !$0.brand.isEmpty }.count
+    let filmExpected = Double(4 + filmHeaders * 22 + filmRows * 85 + (filmHeaders + filmRows - 1) * 8 + 8)
+    c.expect(filmHeaders == 4 && filmRows == 26 && filmTall == filmExpected,
+             "grid: the film strip's cards at 393 pt are \(filmExpected) pt tall (4 + \(filmHeaders) x 22 + \(filmRows) x 85 + \(filmHeaders + filmRows - 1) x 8 + 8) -- \(filmTall)")
     c.expect(paperTall == 559.0, "grid: the paper strip's at 393 pt, 559 (4 + 3 x 22 + 5 x 85 + 7 x 8 + 8) -- \(paperTall)")
     let noCards = content([], 393), noPaperAlone = content([StockPreviewRules.noPaperCard(under: porta)], 393)
     c.expect(noCards == 0.0 && noPaperAlone == 97.0, "grid: no cards, no height; No Paper alone, one row and no header -- \(noCards), \(noPaperAlone)")
@@ -724,8 +789,8 @@ func run(_ broken: Broken, catalog: StockCatalog, quiet: Bool) -> Checker {
         StockGridLayout(groups: groups(cards).map { (headed: !$0.brand.isEmpty, count: $0.cards.count) }, width: width)
     }
     let paperLaid = layout(shelfFor(porta), 393), filmLaid = layout(films, 393)
-    c.expect(paperLaid.content == paperTall && filmLaid.content == filmTall && paperLaid.rows.count == 5 && filmLaid.rows.count == 9,
-             "layout: as tall as the cards (\(filmLaid.content), \(paperLaid.content)), 9 rows of film and 5 of paper at 393 pt")
+    c.expect(paperLaid.content == paperTall && filmLaid.content == filmTall && paperLaid.rows.count == 5 && filmLaid.rows.count == filmRows,
+             "layout: as tall as the cards (\(filmLaid.content), \(paperLaid.content)), \(filmRows) rows of film and 5 of paper at 393 pt")
     c.expect(paperLaid.rows.map(\.top) == [4, 127, 250, 373, 466] && paperLaid.names == [97, 220, 343],
              "layout: the paper's rows and its makers' names where they are laid -- \(paperLaid.rows.map(\.top)), \(paperLaid.names)")
     c.expect(paperLaid.rows.indices.map(paperLaid.rest) == [0, 97, 220, 343, 436],
@@ -801,7 +866,10 @@ func run(_ broken: Broken, catalog: StockCatalog, quiet: Bool) -> Checker {
     c.expect(toVision == filmLaid.rest(visionRow) && filmLaid.rows[visionRow].top - toVision == 30 && gone(filmLaid, at: toVision, window: 127) == visionRow,
              "rest: Vision3 500T, chosen off screen, stands 30 pt down a 127 pt strip, under KODAK, and no row above it is drawn -- at \(toVision)")
     let held = filmLaid.shown(at: toVision, window: 127)
-    c.expect(held.held == 3 && held.push == 0 && held.rows == visionRow..<(visionRow + 1), "rest: there the fourth maker's name is held, and the one row is asked for -- \(held)")
+    // Its row and, where one follows (since PR #143 the Vision and Vision2 films do), the next: it stands at 30 + 85 + 8
+    // = 123 pt, inside the 127 pt window. Before PR #143 Vision3 500T was the strip's last row and stood alone.
+    let visionRows = visionRow..<(visionRow + (visionRow + 1 < filmLaid.rows.count ? 2 : 1))
+    c.expect(held.held == 3 && held.push == 0 && held.rows == visionRows, "rest: there the fourth maker's name is held, and the rows in the window are asked for -- \(held)")
     let pushing = paperLaid.shown(at: 97 + 110, window: 127)
     c.expect(pushing.held == 0 && pushing.push == -9, "names: the next maker's name, 13 pt under the top, has pushed the held one 9 pt out -- \(pushing)")
 

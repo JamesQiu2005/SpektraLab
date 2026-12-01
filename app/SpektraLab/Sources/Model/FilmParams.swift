@@ -535,11 +535,14 @@ struct SceneLatitudeSettings: Codable, Equatable, Sendable {
 struct EffectStrengths: Codable, Equatable, Sendable {
     /// The keys as they are written: renaming a property must not move its key.
     enum CodingKeys: String, CodingKey {
-        case grain = "grain", grainLayered = "grainLayered", halation = "halation", scatter = "scatter",
+        case grain = "grain", grainSoftnessUM = "grainSoftnessUM", grainLayered = "grainLayered", halation = "halation", scatter = "scatter",
             couplersActive = "couplersActive", couplers = "couplers", glare = "glare"
     }
     /// `grain_amount`: the grained density mixed over the clean one.
     var grain = 1.0                // 0…2
+    /// `grain_softness_um` (2.5.0): the grain deviation's own blur, in film micrometres (0…16). 0 is the film's own
+    /// grain, and is not written (`encode(to:)`), so every edit from before the field re-encodes byte for byte.
+    var grainSoftnessUM = 0.0
     /// `grain_sublayers_active`, which the Grain switch used to set too: the
     /// three-sub-layer model against the single-layer one.
     var grainLayered = true
@@ -557,6 +560,7 @@ struct EffectStrengths: Codable, Equatable, Sendable {
     var glare = 1.0                // 0…30
 
     static let grainRange = 0.0...2.0
+    static let grainSoftnessRange = 0.0...16.0
     static let halationRange = 0.0...4.0
     static let scatterRange = 0.0...1.0
     /// Not the wire's 0…4. Above ≈1.736 the coupler inverse's exposure axis
@@ -583,12 +587,28 @@ struct EffectStrengths: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = EffectStrengths()
         grain = try c.decodeIfPresent(Double.self, forKey: .grain) ?? d.grain
+        grainSoftnessUM = try c.decodeIfPresent(Double.self, forKey: .grainSoftnessUM) ?? d.grainSoftnessUM
         grainLayered = try c.decodeIfPresent(Bool.self, forKey: .grainLayered) ?? d.grainLayered
         halation = try c.decodeIfPresent(Double.self, forKey: .halation) ?? d.halation
         scatter = try c.decodeIfPresent(Double.self, forKey: .scatter) ?? d.scatter
         couplersActive = try c.decodeIfPresent(Bool.self, forKey: .couplersActive) ?? d.couplersActive
         couplers = try c.decodeIfPresent(Double.self, forKey: .couplers) ?? d.couplers
         glare = try c.decodeIfPresent(Double.self, forKey: .glare) ?? d.glare
+    }
+
+    /// The synthesized encoding, in its order, except that Grain Softness is written only while it is not 0: a 2.4.2
+    /// edit (no `grainSoftnessUM`) is the same JSON after a save (`tools/persisted_check.swift`,
+    /// `tools/grain_softness_selftest.swift`), as `LeakSettings.edge` and `tintAsShot` are.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(grain, forKey: .grain)
+        if grainSoftnessUM != 0 { try c.encode(grainSoftnessUM, forKey: .grainSoftnessUM) }
+        try c.encode(grainLayered, forKey: .grainLayered)
+        try c.encode(halation, forKey: .halation)
+        try c.encode(scatter, forKey: .scatter)
+        try c.encode(couplersActive, forKey: .couplersActive)
+        try c.encode(couplers, forKey: .couplers)
+        try c.encode(glare, forKey: .glare)
     }
 }
 
@@ -954,6 +974,7 @@ struct FilmParams: Codable, Equatable, Sendable {
             // miss the cache once).
             ("halation_amount", .double(effects.halation.clamped(to: EffectStrengths.halationRange)), .shoot),
             ("halation_scatter_amount", .double(effects.scatter.clamped(to: EffectStrengths.scatterRange)), .shoot),
+            ("grain_softness_um", .double(effects.grainSoftnessUM.clamped(to: EffectStrengths.grainSoftnessRange)), .shoot),
             ("grain_amount", .double(effects.grain.clamped(to: EffectStrengths.grainRange)), .shoot),
             ("dir_couplers_active", .bool(effects.couplersActive), .shoot),
             ("dir_couplers_amount", .double(effects.couplers.clamped(to: EffectStrengths.couplersRange)), .shoot),

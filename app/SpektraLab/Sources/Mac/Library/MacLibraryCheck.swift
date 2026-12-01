@@ -32,6 +32,8 @@ enum MacLibraryCheck {
         // `--variant-check` (PRD-G, 2026-11-13): a variant is a frame of its own, from the same hook.
         MacVariantCheck.startIfAsked(model: model, arguments: arguments)
         MacVariantActsCheck.startIfAsked(model: model, arguments: arguments)
+        // `--pair-entry-check` (2.5.0 DESIGN §4): a half-frame pair's second frame, the picker's scope and the drop.
+        MacPairEntryCheck.startIfAsked(model: model, arguments: arguments)
         guard let i = arguments.firstIndex(of: "--library-check"), i + 1 < arguments.count else { return }
         let out = URL(fileURLWithPath: arguments[i + 1])
         let c1 = arguments.firstIndex(of: "--library-check-c1").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }

@@ -60,8 +60,10 @@ enum LensCorrection {
     static func prepare(_ filter: CIRAWFilter, url: URL, decode: DecodeSettings, coreImageAlways: Bool,
                         resolution: LensResolution? = nil) -> Corrector {
         let r = resolution ?? LensResolver.current(url, decode: decode)
-        applied.withLock { $0[url.standardizedFileURL.path] = r.word }
+        let path = url.standardizedFileURL.path
+        applied.withLock { $0[path] = r.word }
         let supported = filter.isLensCorrectionSupported
+        appleSupport.withLock { $0[path] = supported }
         func coreImage(_ on: Bool) { if coreImageAlways || supported { filter.isLensCorrectionEnabled = on } }
         guard r.on else { coreImage(false); return .nobody }
         switch (r.base.corrector, r.settled) {
@@ -93,6 +95,19 @@ enum LensCorrection {
     /// corrector it was decoded with).
     static let applied = Locked<[String: String]>([:])
 
+    /// A RAW's own filter decides whether Apple corrects it. The measured verdict is shared by
+    /// camera, lens and focal length, so the proxy asks the file when it needs this distinction.
+    static func appleSupportsLens(_ url: URL) -> Bool {
+        let path = url.standardizedFileURL.path
+        if let supported = appleSupport.withLock({ $0[path] }) { return supported }
+        guard let filter = CIRAWFilter(imageURL: url) else { return false }
+        let supported = filter.isLensCorrectionSupported
+        appleSupport.withLock { $0[path] = supported }
+        return supported
+    }
+
+    private static let appleSupport = Locked<[String: Bool]>([:])
+
     /// Installs the step of `profile` at `amounts`; false (nothing installed) where the amounts leave it nothing to do.
     private static func install(_ profile: LensProfile, on filter: CIRAWFilter, amounts: Amounts) -> Bool {
         guard let profile = LensResolution.step(profile, amounts) else { return false }
@@ -123,17 +138,48 @@ enum LensCorrection {
     }
     private static let vignettes = Locked<[String: Bool]>([:])
 
-    /// The profile the app reads from `url`, kept by path for the session (a file that cannot be read is not kept,
-    /// so a volume that comes back is read again).
-    static func profile(_ url: URL) -> LensProfile? {
-        let key = url.standardizedFileURL.path
+    /// The profile the app reads from `url` for the decoder (`libRaw`: an ORF's own as well,
+    /// `LensProfileReader.profile`), kept by path for the session (a file that cannot be read is not kept, so a volume
+    /// that comes back is read again).
+    static func profile(_ url: URL, libRaw: Bool = RawDecoderChoice.keying == .libraw) -> LensProfile? {
+        let key = url.standardizedFileURL.path + (libRaw ? "|libraw" : "")
         if let kept = profiles.withLock({ $0[key] }) { return kept }
-        guard FileManager.default.isReadableFile(atPath: key) else { return nil }
-        let read = LensProfileReader.profile(url)
+        guard FileManager.default.isReadableFile(atPath: url.standardizedFileURL.path) else { return nil }
+        var read = LensProfileReader.profile(url, libRaw: libRaw)
+        if let p = read, !appliesChromaticAberration(p.source, libRaw: libRaw) { read?.redScale = nil; read?.blueScale = nil }
         profiles.withLock { $0[key] = .some(read) }
         return read
     }
     private static let profiles = Locked<[String: LensProfile?]>([:])
+
+    /// Whether the app applies a profile's lateral chromatic aberration (red's and blue's scale) from `source` under
+    /// the decoder (`libRaw`). The hazard is a second correction: a decode that already removed it would get a fringe
+    /// back. Decided by measurement (red–green and blue–green displacement at the frame's corners, before and after,
+    /// under each decoder: `tools/lens_profile_selftest.swift`'s aberration case), and written down per source:
+    ///
+    /// - **Olympus / OM System (0x150C): not applied** (2026-11-20). On the TG-7 sample, LibRaw's decode has blue–green
+    ///   +0.06 px at r ≥ 0.7 (4000 px wide) — no blue fringe to remove — and 0x150C's blue numbers read as red's are
+    ///   (`1 + c0 + c1 r² + c2 r⁴`, source over green) make one of −1.34 px; read the other way, +1.38. Red–green is
+    ///   +1.35 px at r 0.55 in LibRaw's decode, and the reading takes it only part of the way. Against the camera's own
+    ///   JPEG (which is CA-corrected: Core Image's corrected decode keeps red +0.67 px off it), no reading of the six
+    ///   numbers (constant or r²-led, either sign) brings both red and blue within 0.4 px. A fringe that was not there
+    ///   is worse than one that was: `LensProfileReader.olympusCAVerified` stays false until a reading verifies.
+    /// - **Sony (0x7035): not applied**, as before (`LensProfileReader.sonyProfile`): its reading was never verified.
+    /// - **A DNG's WarpRectilinear planes**: only where Core Image cannot correct the file, and none of the samples is such
+    ///   a DNG with three planes; not applied until one verifies.
+    /// - **An LCP's ChromaticRedGreen/BlueGreen models: not applied.** No sample's lens has an Adobe RAW profile with
+    ///   them (841 of Adobe's RAW profiles on this Mac carry one; none is of a sample's lens), so nothing here verifies
+    ///   the reading; the maths is read and kept (`LCP.profile`, `Terms.chromaticAberration`).
+    ///
+    /// So 色差 (`DecodeSettings.lensChromaticAberration`) is greyed on every frame in this build, and the panel says why
+    /// (`LensWords.aberration`); the switch, its word and the step's CA are wired and held by the self-test with a
+    /// profile that carries one, so a reading that verifies needs only its line here.
+    static func appliesChromaticAberration(_ source: LensProfile.Source, libRaw: Bool = RawDecoderChoice.keying == .libraw) -> Bool {
+        switch source {
+        case .olympusEmbedded: return libRaw && LensProfileReader.olympusCAVerified
+        case .sonyEmbedded, .dngOpcodes, .file: return false
+        }
+    }
 
     // MARK: the word
 

@@ -51,6 +51,7 @@ extension LensProfileSelftest {
         let moves: [(String, (inout DecodeSettings) -> Void)] = [
             ("lensProfile", { $0.lensProfile = pick }), ("lensDistortion", { $0.lensDistortion = 50 }),
             ("lensLightFalloff", { $0.lensLightFalloff = 40 }), ("lensHideDistortedAreas", { $0.lensHideDistortedAreas = false }),
+            ("lensChromaticAberration", { $0.lensChromaticAberration = false }),
         ]
         for (name, move) in moves {
             var d = on; move(&d)

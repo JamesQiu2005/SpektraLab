@@ -68,6 +68,7 @@ import Foundation
         e.leak.kind = .allCases.last!
         e.leak.seed = 7
         e.leak.edge = 1.5
+        e.params.effects.grainSoftnessUM = 2.5   // Grain Softness (2.5.0), written only once moved off 0
         e.lens.filter = .allCases.first
         e.lens.character = .allCases.first
         e.adjustments.vibrance = 5
@@ -75,12 +76,14 @@ import Foundation
         func lensMoved(_ d: inout DecodeSettings) {
             d.lensProfile = .init(key: "Canon/Canon RF 45mm F1.2 STM", name: "Canon RF 45mm F1.2 STM")
             d.lensDistortion = 50; d.lensLightFalloff = 20; d.lensHideDistortedAreas = false
+            d.lensChromaticAberration = false   // 色差 (2.4.3)
             // 色调's own As Shot (2.4.1), written only where it is not the white balance's.
             d.tintAsShotOverride = true
         }
         lensMoved(&e.decode)
         e.adjustments.hsl.red.saturation = 10
         e.adjustments.channelMixer.red.green = 10
+        e.adjustments.lut = LUTReference(id: String(repeating: "b", count: 32), name: "A LUT", intensity: 70)
         // PRD-E's mask layers: one layer with every field written, and one part carrying every kind's fields, so the
         // walk sees each of them (a real part carries only its kind's).
         var part = MaskPart(kind: .brush,
@@ -104,6 +107,14 @@ import Foundation
         // 水印 (PRD-8): one placement, every field set, its eye off so the Mac's `on` is written too.
         e.watermarks = [WatermarkPlacement(mark: UUID(), stage: .full, anchor: .tr, dx: 0.1, dy: 0.12, size: 0.2, rotation: 0.3,
                                            opacity: 0.8, on: false, fill: "#2F6FDE")]
+        // 修复: one layer, every field set (a found spot with its shift, a line, a find of each kind), its eye off.
+        var repair = RepairLayer(name: "Repair 1", madeOn: MaskMadeOn(lensCorrection: true, lensWord: "w"))
+        repair.on = false
+        repair.spots = [RepairSpot(centre: MaskPoint(0.2, 0.3), radius: 0.003, shift: RepairShift(0.01, 0.02), found: true)]
+        repair.lines = [RepairLine(points: [MaskPoint(0.1, 0.1), MaskPoint(0.4, 0.2)], radius: 0.001, shift: RepairShift(0, 0.01), found: true)]
+        repair.dust = RepairFind(sensitivity: 40, found: 1, capped: true, finder: 1)
+        repair.scratches = RepairFind(sensitivity: 60, found: 1, capped: true, finder: 1)
+        e.repairs = [repair]
         var p = HalfFramePair()
         p.origin = UUID()
         for side in HalfFramePair.Side.allCases {
@@ -264,6 +275,8 @@ import Foundation
         "edit.layers.items[].parts[].found.what": ["subject", "people"],
         // A stroke's packed points (base64): another valid packing.
         "edit.layers.items[].parts[].brush.strokes[].points": [BrushStroke.pack([MaskPoint(0.5, 0.5)]).base64EncodedString()],
+        // A repair line's packed points, the same.
+        "edit.repairs[].lines[].points": [BrushStroke.pack([MaskPoint(0.5, 0.5), MaskPoint(0.6, 0.6)]).base64EncodedString()],
     ]
 
     static func covers(_ prefix: String, _ path: String) -> Bool {

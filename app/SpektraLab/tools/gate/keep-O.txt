@@ -3,7 +3,12 @@
 #   lens_profile_selftest   lens_resolution_selftest.swift: "a resolved frame is kept" is `ms < 50`; RAW decodes
 #   scheduler_selftest      `Date().timeIntervalSince(started) < 1`
 #   raw_samples_check       RAW decodes: 150 s at -Onone under load against 55 s at -O
+#   repair_heal_selftest    the healing's search over real frames: 283 s at -Onone under load 66 against 1.6 s at -O (2026-11-20)
+#   repair_seam_selftest    the same pass through Core Image's cuts: 213 s at -Onone under load against 25 s at -O
 # lens_profile_selftest at -Onone ran 47 min at 1,200 % CPU (90 s at -O) and loaded the Mac to 85: never take it out.
 lens_profile_selftest
 scheduler_selftest
 raw_samples_check
+repair_heal_selftest
+repair_seam_selftest
+repair_find_selftest

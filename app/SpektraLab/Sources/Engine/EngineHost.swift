@@ -126,6 +126,9 @@ final class EngineHost: FrameSource, @unchecked Sendable {
         /// opened from the page's kept clean decode as it is, and that decode kept for the lift's develop (the owner's
         /// hand test, 2026-11-16: the old place of a dragged 底片 mark stayed in the picture under the overlay).
         var keepsBaseSource = false
+        /// 修复's repairs (`RepairPass`), healed into this job's source before its 底片 marks and before the engine opens it:
+        /// a single photograph's. In `sourceKey` (other pixels for the engine), never in `decodeKey`.
+        var repair: RepairPass.Ask? = nil
         var frameID: UUID
         /// The file to develop from: the original — a Photos frame's working copy of it.
         var source: URL
@@ -191,6 +194,29 @@ final class EngineHost: FrameSource, @unchecked Sendable {
         /// under a key that names another. Nil (a piece's, whose pictures carry their own; a request no key named a
         /// lens for) asks the resolver.
         var lens: LensResolution? = nil
+        /// Settings' RAW decoder as this request's keys name it (`stamp`, `sourceKey`, `pixelsKey`, its proxy's name, all of
+        /// which read `RawDecoderChoice.current` as the request is made): taken then, and every decode of the request is
+        /// made with it (`DecodeAsk.decoder`). Read at the decode instead, a develop asked under Apple that ran after the
+        /// switch to LibRaw kept LibRaw's picture, and its proxy on disk, under Apple's keys (2026-11-24, the export
+        /// preview check's R4 and R5).
+        var decoder = RawDecoderChoice.keying
+        /// **The same request under Apple's keys** (2.5.0), made with it where LibRaw has not been asked about its RAW yet
+        /// (`EngineRouter`, `LibRawVerdicts.known`): if LibRaw refuses the file, the job goes on as this — Apple's decode,
+        /// Apple's stamp, proxy and keys — instead of failing; the refusal is remembered, so the next request of the file is
+        /// Apple's from the start. Never for a helper that is missing or failed (`LibRawFailure.missing`, `.helper`).
+        var ifRefused: Twin? = nil
+        final class Twin: @unchecked Sendable {
+            let request: Request
+            init(_ request: Request) { self.request = request }
+        }
+        /// The decoder the request's decodes are made with: `decoder`.
+        var decodesWith: RawDecoderChoice {
+            #if DEBUG
+            // `--export-preview-check-break decoder`: 2.4.2's, Settings as it stands when the decode runs.
+            if EngineHost.readsDecoderLate { return .current }
+            #endif
+            return decoder
+        }
 
         /// Whether this request hands the engine (or Apple's decode) the 场景 set its wire names, as `sceneLayers(_:)`
         /// and `digital(_:device:)` will read it (`SceneLayerWire.carries`): a piece is handed none.
@@ -223,8 +249,11 @@ final class EngineHost: FrameSource, @unchecked Sendable {
         var decodeKey: String {
             piece?.key ?? Self.sourceKey(source: source, isRAW: isRAW, decode: decode, longEdge: longEdge, cut: cut, lens: lens)
         }
-        /// What the engine is handed: the decode, and the 底片 marks laid in it (`Base.sourceWord`; nothing without).
-        var sourceKey: String { decodeKey + (base?.sourceWord(wire: wire) ?? "") }
+        /// What the engine is handed: the decode, the repairs healed in it, and the 底片 marks laid in it (`Base.sourceWord`;
+        /// nothing without).
+        var sourceKey: String { decodeKey + (repair?.sourceWord ?? "") + (base?.sourceWord(wire: wire) ?? "") }
+        /// Whether anything is laid into the decode before the engine: repairs or 底片 marks.
+        var laysSource: Bool { base != nil || repair != nil }
     }
 
     enum Delivery: @unchecked Sendable {
@@ -276,6 +305,9 @@ final class EngineHost: FrameSource, @unchecked Sendable {
     }
     private var slideMaps: [UUID: SlideMap] = [:]
     private let decoder: FrameDecoder
+    /// 修复's decode made ahead (`keepPageSource`), off the engine's queue: a decoder of its own, and one at a time.
+    private let aheadDecoder: FrameDecoder
+    private let aheadLock = NSLock()
     private var transformer: OutputTransformer?
     /// The export's Layer 2 pass, made when an export first carries an edit.
     private var layer2: Layer2Export?
@@ -288,6 +320,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
     init(device: MTLDevice) {
         self.device = device
         decoder = FrameDecoder(device: device)
+        aheadDecoder = FrameDecoder(device: device)
     }
 
     // MARK: the requests (any thread)
@@ -303,6 +336,16 @@ final class EngineHost: FrameSource, @unchecked Sendable {
         #endif
     }
 
+    /// The request registered for `jobID` (`EngineRouter.withTwin` reads the Apple one it just made).
+    func registeredRequest(_ jobID: UUID) -> Request? { request(jobID) }
+
+    /// The Apple twin of `jobID`'s request (`Request.ifRefused`), attached once the file's own request is registered.
+    func attachTwin(_ jobID: UUID, _ twin: Request) {
+        lock.lock()
+        if requests[jobID] != nil { requests[jobID]?.ifRefused = Request.Twin(twin) }
+        lock.unlock()
+    }
+
     #if DEBUG
     /// A check's: told of every request as it is registered, before its job can start (`MacLensCheck` settles a lens
     /// resolution there, the moment the model stage's race needs).
@@ -312,11 +355,16 @@ final class EngineHost: FrameSource, @unchecked Sendable {
     /// **What `job`'s 底片 pass holds** (`WatermarkComposite.held`, the scheduler's `marks` hook): its marks on its picture,
     /// and the copy of a kept decode it lays them into — a card's of the strip's, the page's of its own. 0 without marks.
     func baseBytes(_ job: RenderJob) -> UInt64 {
-        guard let r = request(job.id), let base = r.base else { return 0 }
+        guard let r = request(job.id), r.laysSource else { return 0 }
         let copies: Bool
         switch r.purpose {
         case .canvas, .card: copies = true
         default: copies = false
+        }
+        guard let base = r.base else {
+            // 修复 alone: the copy of a kept decode it heals (a canvas's, a card's), 16 B a pixel; the pass's own arrays are
+            // a repair's box at a time (kilobytes).
+            return copies ? UInt64(job.pricedOpen.width) * UInt64(job.pricedOpen.height) * 16 : 0
         }
         return WatermarkComposite.held(base.marks.placements, meters: WatermarkComposite.meters(r.wire), canvas: job.pricedOpen,
                                        copies: copies ? job.pricedOpen : nil)
@@ -387,8 +435,38 @@ final class EngineHost: FrameSource, @unchecked Sendable {
 
     // MARK: FrameSource (the engine's queue)
 
+    /// `r`'s frame decoded; where LibRaw refuses the file and the request has its Apple twin, the job becomes the twin
+    /// (registered in its place, so its delivery carries Apple's stamp) and the frame is Apple's decode.
+    private func decodeFrame(_ job: RenderJob, _ r: inout Request) throws -> (DecodedFrame, DecodeReport) {
+        func ask(_ q: Request) -> DecodeAsk {
+            DecodeAsk(url: q.source, isRAW: q.isRAW, settings: q.decode, longEdge: q.longEdge, cut: q.cut, proxy: q.proxy,
+                      lens: q.lens, decoder: q.decodesWith)
+        }
+        do {
+            return try decoder.decode(ask(r))
+        } catch EngineError.failed(let message) where LibRawFailure.of(message) == .refused && r.ifRefused != nil {
+            guard let twin = r.ifRefused?.request, !Self.noTwin else { throw EngineError.failed(message) }
+            lock.lock()
+            var swapped = twin
+            swapped.sourceGeneration = r.sourceGeneration
+            requests[job.id] = swapped
+            lock.unlock()
+            r = swapped
+            let name = swapped.source.lastPathComponent
+            log.info("LibRaw refused \(name, privacy: .public): the job goes on as Apple's decode, under Apple's keys")
+            #if DEBUG
+            Self.twinsTaken.withLock { $0 += 1 }
+            #endif
+            return try decoder.decode(ask(r))
+        }
+    }
+    /// How many jobs went on as their Apple twin (a check's count).
+    static let twinsTaken = Locked<Int>(0)
+    /// A check's switch (`--export-preview-check-break refusal`): the twin is never taken, as tonight's first fix had it.
+    nonisolated(unsafe) static var noTwin = false
+
     func decode(_ job: RenderJob, device: MTLDevice) throws -> DecodedFrame {
-        guard let r = request(job.id) else { throw EngineError.failed("no frame was handed over for this job") }
+        guard var r = request(job.id) else { throw EngineError.failed("no frame was handed over for this job") }
         let generation = r.sourceGeneration ?? feed(for: r.frameID)?.source.generation
         if let piece = r.piece {
             if let strip = r.strip {
@@ -430,8 +508,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
             guard r.decodesStrip || r.proxy.map({ FileManager.default.fileExists(atPath: $0.url.path) }) == true else {
                 throw EngineError.resource(StripSource.givenBack)
             }
-            let (frame, report) = try decoder.decode(DecodeAsk(url: r.source, isRAW: r.isRAW, settings: r.decode,
-                                                               longEdge: r.longEdge, cut: r.cut, proxy: r.proxy, lens: r.lens))
+            let (frame, report) = try decodeFrame(job, &r)
             if let facts = report.rawExposure { onDelivery?(.rawExposure(frame: r.frameID, facts: facts)) }
             if let event = report.proxy { onDelivery?(.proxy(frame: r.frameID, event: event)) }
             if let generation {
@@ -444,86 +521,214 @@ final class EngineHost: FrameSource, @unchecked Sendable {
         }
         // 水印 (底片) on the page: the frame's clean decode is kept while its develop carries base marks, so a mark moved
         // opens the frame again from it — the engine keeps the source it was opened with — and nothing is decoded.
-        if r.base != nil, case .canvas = r.purpose, let kept = keptBaseSource(r.decodeKey) {
+        // 修复's repairs the same: a repair added or deleted heals the kept decode's copy again, with no decode.
+        if r.laysSource, case .canvas = r.purpose, let kept = keptBaseSource(r) {
             var said = try laidOnCopy(r, kept)
             said.how = "the kept decode"
-            log.info("the page's kept decode, \(kept.size.width) x \(kept.size.height), opened again for its 底片 marks: no decode")
+            log.info("the page's kept decode, \(kept.size.width) x \(kept.size.height), opened again for its repairs and 底片 marks: no decode")
             return said
         }
         // Under a gesture on a 底片 mark the page develops the frame without its 底片 marks: the kept decode is that, clean;
         // the engine copies what it is handed at its open, so it is handed as it is, and kept for the lift.
-        if r.base == nil, r.keepsBaseSource, case .canvas = r.purpose, var kept = keptBaseSource(r.decodeKey) {
+        if !r.laysSource, r.keepsBaseSource, case .canvas = r.purpose, var kept = keptBaseSource(r) {
             kept.how = "the kept decode"
             log.info("the page's kept decode, \(kept.size.width) x \(kept.size.height), opened clean under a 底片 mark's gesture: no decode")
             return kept
         }
-        let (frame, report) = try decoder.decode(DecodeAsk(url: r.source, isRAW: r.isRAW, settings: r.decode, longEdge: r.longEdge,
-                                                           cut: r.cut, proxy: r.proxy, lens: r.lens))
+        let (frame, report) = try decodeFrame(job, &r)
+        #if DEBUG
+        if case .canvas = r.purpose { countDecode(r.frameID) }
+        #endif
         if let facts = report.rawExposure { onDelivery?(.rawExposure(frame: r.frameID, facts: facts)) }
         if let event = report.proxy { onDelivery?(.proxy(frame: r.frameID, event: event)) }
         if let wb = report.asShot, r.decode.readsCamera {
             onDelivery?(.asShot(frame: r.frameID, temperature: wb.temperature, tint: wb.tint))
         }
         feedStrip(r, frame, generation: generation)
+        #if DEBUG
+        if r.isRAW { Self.noteRAWDecode(r, how: report.how, size: frame.size) }
+        #endif
         log.info("decoded \(r.source.lastPathComponent, privacy: .public) by \(report.how, privacy: .public): \(frame.size.width) x \(frame.size.height)\(r.cut == nil ? "" : ", cut to the film's framing", privacy: .public)")
         var said = frame
         said.how = Self.recorded(report.how)
-        guard let base = r.base else {
-            if case .canvas = r.purpose { keepBaseSource(r.keepsBaseSource ? (r.decodeKey, frame) : nil) }
+        guard r.laysSource else {
+            if case .canvas = r.purpose { keepBaseSource(r, r.keepsBaseSource ? frame : nil) }
             return said
         }
         if case .canvas = r.purpose {
-            // The page's: this decode kept clean, the marks laid into the job's own copy of it.
-            keepBaseSource((r.decodeKey, frame))
+            // The page's: this decode kept clean, the repairs and the marks laid into the job's own copy of it.
+            keepBaseSource(r, frame)
             var laid = try laidOnCopy(r, frame)
             laid.how = said.how
             return laid
         }
         // Anything else (a frame's own develop, an export, the zoom's full render): the decode is this job's own, made for
-        // it by the decoder, and the engine copies it at its open — the marks go into it in place, no second source.
-        lay(base, into: frame, r)
+        // it by the decoder, and the engine copies it at its open — the repairs and the marks go into it in place, no second
+        // source.
+        laySource(r, into: frame)
         return said
+    }
+
+    /// **What is laid into a decode before the engine**, in place, in order: 修复's repairs (`RepairPass`: the defects of
+    /// the capture, healed on the scene), then 水印's 底片 marks (a mark is never healed away). `clean`: the frame before
+    /// either (the kept decode a copy was made of), which the meter of a base-marked develop reads.
+    private func laySource(_ r: Request, into frame: DecodedFrame, clean: DecodedFrame? = nil) {
+        if let repair = r.repair { heal(repair, into: frame) }
+        if let base = r.base { lay(base, into: frame, r, clean: clean) }
+    }
+
+    /// **The repair pass** into `frame`, in place (`RepairPass.heal`), timed for the log.
+    private func heal(_ repair: RepairPass.Ask, into frame: DecodedFrame) {
+        let started = DispatchTime.now().uptimeNanoseconds
+        let stats = RepairPass.heal(repair, into: frame.buffer.contents().assumingMemoryBound(to: Float.self),
+                                    width: frame.size.width, height: frame.size.height, channels: frame.channels)
+        let ms = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6
+        log.info("修复: \(stats.healed) of \(repair.repairs.count) repair(s) healed into \(frame.size.width) x \(frame.size.height) (\(stats.fromPatch) from a patch, \(stats.membrane) from the edge), \(ms, format: .fixed(precision: 1)) ms")
     }
 
     // MARK: 水印's 底片 pass (`WatermarkBase.swift`)
 
-    /// The page's clean decode while its develop carries 底片 marks, and what it is of (`Request.decodeKey`). One, on the
-    /// engine's queue; let go by a canvas job without base marks, or another decode's.
-    private var baseSource: (key: String, frame: DecodedFrame)?
+    /// The page's clean decode while its develop carries 底片 marks or 修复 holds it, **whose frame it is** (`owner`) and
+    /// what it is of (`Request.decodeKey`). One slot, on the engine's queue; let go by its own page's canvas job without
+    /// base marks, by another decode its page keeps, or when its page closes.
+    ///
+    /// **Every keep and every drop names its frame** (2026-11-25): the slot was one for all frames and was dropped without
+    /// asking whose it was, so a decode made ahead for frame A that landed after A closed was kept for nobody (A's 37 MB
+    /// until the next canvas develop), and A's late "let go" — or A's page closing after B's opened — dropped B's kept
+    /// decode, which B then made again (one more 45 MP decode). Now a decode is kept only for a frame whose page is open
+    /// (`openPages`), and a drop takes the slot only when it is that frame's.
+    private var baseSource: (owner: UUID, key: String, frame: DecodedFrame)?
+    /// The frames whose develop page is open now (`EngineRouter.openEditing` / `closeEditing`), by how many pages hold
+    /// each (two windows on one frame).
+    private var openPages: [UUID: Int] = [:]
     /// The meter's reading of a frame before its marks, by what it read (`meterKey`).
     private var baseReadings: [String: Double] = [:]
+    #if DEBUG
+    /// `tools/repair_check.sh --self-test`'s `owner`: the slot as it was before 2026-11-25 — kept and dropped whatever
+    /// frame it is of.
+    nonisolated(unsafe) static var slotIgnoresOwner = false
+    /// A check's: seconds a decode made ahead takes longer to land, so a page switch overtakes it on any Mac.
+    nonisolated(unsafe) static var aheadLandsLater: TimeInterval = 0
+    #endif
+    private var ownerless: Bool {
+        #if DEBUG
+        return Self.slotIgnoresOwner
+        #else
+        return false
+        #endif
+    }
 
-    private func keptBaseSource(_ key: String) -> DecodedFrame? {
+    /// `r`'s frame's kept decode of `r`'s pixels, if the slot holds it.
+    private func keptBaseSource(_ r: Request) -> DecodedFrame? {
         lock.lock(); defer { lock.unlock() }
-        return baseSource?.key == key ? baseSource?.frame : nil
+        guard let b = baseSource, b.key == r.decodeKey, b.owner == r.frameID || ownerless else { return nil }
+        return b.frame
     }
 
-    private func keepBaseSource(_ kept: (String, DecodedFrame)?) {
-        lock.lock(); baseSource = kept.map { (key: $0.0, frame: $0.1) }; lock.unlock()
+    /// A canvas job's decode kept for its page (`frame`), or its page's slot let go (nil). A job whose page has closed keeps
+    /// nothing and lets go of nothing: the slot is another page's by then.
+    private func keepBaseSource(_ r: Request, _ frame: DecodedFrame?) {
+        lock.lock(); defer { lock.unlock() }
+        guard ownerless || openPages[r.frameID] != nil else { return }
+        if let frame { baseSource = (owner: r.frameID, key: r.decodeKey, frame: frame) }
+        else if ownerless || baseSource?.owner == r.frameID { baseSource = nil }
     }
 
-    /// The page's frame went (`EngineRouter.closeEditing`): its kept decode goes with it.
-    func dropBaseSource() {
-        lock.lock(); baseSource = nil; baseReadings = [:]; lock.unlock()
+    /// A develop page opened on `frame` (`EngineRouter.openEditing`): a decode kept for it from now on is its.
+    func pageOpened(_ frame: UUID) {
+        lock.lock(); openPages[frame, default: 0] += 1; lock.unlock()
     }
+
+    /// The page's frame went (`EngineRouter.closeEditing`): its kept decode goes with it — its own, never another page's.
+    func dropBaseSource(of frame: UUID, closing: Bool = false) {
+        lock.lock(); defer { lock.unlock() }
+        if closing, let n = openPages[frame] { openPages[frame] = n > 1 ? n - 1 : nil }
+        // Another page still on the frame (a second window) keeps it.
+        if closing, openPages[frame] != nil, !ownerless { return }
+        guard ownerless || baseSource?.owner == frame else { return }
+        baseSource = nil; baseReadings = [:]
+    }
+
+    /// **修复 entered** (DESIGN 2.5.0 §1, bedrock §2.3): the page's clean decode made and kept now, for the request
+    /// registered as `jobID` (`EngineRouter.keepPageSource`, which registered it as the page's next develop would be),
+    /// so the first develop that heals a repair opens from it instead of decoding the file again — a frame with no
+    /// repair and no 底片 mark keeps none (`decode`). Off the engine's queue and off the main actor; nothing is decoded
+    /// where the decode is kept already, or for a piece or a strip. True when the decode is kept when it returns.
+    func keepPageSource(_ jobID: UUID) -> Bool {
+        guard let r = request(jobID), r.piece == nil, r.strip == nil, case .canvas = r.purpose else { return false }
+        if keptBaseSource(r) != nil { return true }
+        // Its own decoder, one at a time: the engine's queue may be decoding with the page's meanwhile, and a
+        // decoder's Core Image context is made on first use and cleared after each decode.
+        aheadLock.lock(); defer { aheadLock.unlock() }
+        if keptBaseSource(r) != nil { return true }
+        // Its page closed while it waited its turn: nothing to decode for (and a page reopened on it meanwhile is open
+        // again, and is served).
+        lock.lock(); let open = openPages[r.frameID] != nil || ownerless; lock.unlock()
+        guard open else { return false }
+        #if DEBUG
+        lock.lock(); aheadBegun[r.frameID, default: 0] += 1; lock.unlock()
+        #endif
+        guard let decoded = try? aheadDecoder.decode(DecodeAsk(url: r.source, isRAW: r.isRAW, settings: r.decode,
+                                                              longEdge: r.longEdge, cut: r.cut, proxy: r.proxy, lens: r.lens,
+                                                              decoder: r.decodesWith)) else {
+            return false
+        }
+        let (frame, report) = decoded
+        #if DEBUG
+        // A check's slower Mac: the decode lands this much later (`MacRepairBurstCheck.quickSwitch`), after a switch.
+        if Self.aheadLandsLater > 0 { Thread.sleep(forTimeInterval: Self.aheadLandsLater) }
+        countDecode(r.frameID)
+        #endif
+        if let event = report.proxy { onDelivery?(.proxy(frame: r.frameID, event: event)) }
+        var said = frame
+        said.how = Self.recorded(report.how)
+        // Kept only for a page still open on the frame (it may have closed while the file was decoded: a quick switch), and
+        // only where the slot is free or the frame's own of other pixels; another page's decode kept meanwhile is theirs.
+        lock.lock()
+        let pageOpen = openPages[r.frameID] != nil || ownerless
+        let free = ownerless ? (baseSource == nil || baseSource?.key == r.decodeKey)
+            : pageOpen && (baseSource == nil || baseSource?.owner == r.frameID || baseSource.map { openPages[$0.owner] == nil } == true)
+        if free { baseSource = (owner: r.frameID, key: r.decodeKey, frame: said) }
+        lock.unlock()
+        log.info("修复: the page's clean decode kept ahead, \(frame.size.width) x \(frame.size.height)\(free ? "" : pageOpen ? " (another page's was kept meanwhile; dropped)" : " (its page closed meanwhile; dropped)", privacy: .public)")
+        return free
+    }
+
+    #if DEBUG
+    /// The canvas's decodes of each frame's file since launch (the page's open, a develop from other pixels, 修复's
+    /// decode kept ahead): a check counts the decodes an act cost by it (`MacRepairCheck`). A develop opened from the
+    /// kept decode is not one.
+    private var canvasDecodes: [UUID: Int] = [:]
+    private func countDecode(_ frame: UUID) { lock.lock(); canvasDecodes[frame, default: 0] += 1; lock.unlock() }
+    func canvasDecodeCount(_ frame: UUID) -> Int { lock.lock(); defer { lock.unlock() }; return canvasDecodes[frame] ?? 0 }
+    /// 修复's decodes ahead begun for each frame (`keepPageSource`, past its checks): a check switches frames once one has.
+    private var aheadBegun: [UUID: Int] = [:]
+    func aheadBegunCount(_ frame: UUID) -> Int { lock.lock(); defer { lock.unlock() }; return aheadBegun[frame] ?? 0 }
+    #endif
 
     /// Bytes the host keeps for the page's 底片 marks now (a check's, and the book's).
     var baseSourceBytes: Int {
         lock.lock(); defer { lock.unlock() }
         return baseSource.map { $0.frame.size.width * $0.frame.size.height * 16 } ?? 0
     }
+    /// The same, kept for `frame` (a check's: nothing is kept for a closed frame).
+    func baseSourceBytes(of frame: UUID) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        guard let b = baseSource, b.owner == frame else { return 0 }
+        return b.frame.size.width * b.frame.size.height * 16
+    }
 
     /// `frame` as the engine is to be handed it for `r`: as it is without base marks; else a copy of it — the job's own
     /// working copy, priced (`WatermarkComposite.held(copies:)`) — with the marks laid in.
     private func laidOnCopy(_ r: Request, _ frame: DecodedFrame) throws -> DecodedFrame {
-        guard let base = r.base else { return frame }
+        guard r.laysSource else { return frame }
         let bytes = frame.size.width * frame.size.height * frame.channels * 4
         guard let buffer = device.makeBuffer(length: bytes, options: .storageModeShared) else {
             throw EngineError.resource("no \(bytes >> 20) MB buffer for the 底片 marks' copy of the decode")
         }
         memcpy(buffer.contents(), frame.buffer.contents(), bytes)
         let copy = DecodedFrame(buffer: buffer, size: frame.size, channels: frame.channels, how: frame.how)
-        lay(base, into: copy, r, clean: frame)
+        laySource(r, into: copy, clean: frame)
         return copy
     }
 
@@ -583,6 +788,34 @@ final class EngineHost: FrameSource, @unchecked Sendable {
     /// every string (`LogScrub`): "RAW 9.dng" is written "RAW 9 dng".
     static func recorded(_ how: String) -> String { how.replacingOccurrences(of: ".", with: " ") }
 
+    #if DEBUG
+    /// One RAW decode a job made (`MacExportPreviewRawCheck`): the file, whether the request's keys name LibRaw (they are
+    /// made with the request, `Request.decoder`: its stamp, its proxy's name, its source key), the decoder's own words
+    /// (`DecodeReport.how`, a proxy's header), the job's purpose and the size made.
+    struct RAWDecode: Sendable {
+        var file: String, keyIsLibRaw: Bool, how: String, purpose: String, size: PixelSize
+        /// The whole path the decode read (`MacRelinkCheck`: a relinked RAW is read at its new place).
+        var path = ""
+        /// The decode says LibRaw: a proxy's or the helper's own words.
+        var madeByLibRaw: Bool { how.lowercased().contains("libraw") }
+    }
+    static let rawDecodes = Locked<[RAWDecode]>([])
+    /// A check's switch (`MacExportPreviewRawCheck`): on, a decode reads Settings' decoder when it runs, as 2.4.2's did.
+    nonisolated(unsafe) static var readsDecoderLate = false
+    private static func noteRAWDecode(_ r: Request, how: String, size: PixelSize) {
+        let purpose: String = switch r.purpose {
+        case .canvas: "canvas"
+        case .keep: "keep"
+        case .export: "export"
+        case .card: "card"
+        case .fullView: "fullView"
+        case .alone: "alone"
+        }
+        rawDecodes.withLock { $0.append(RAWDecode(file: r.source.lastPathComponent, keyIsLibRaw: r.decoder == .libraw, how: how,
+                                                  purpose: purpose, size: size, path: r.source.path)) }
+    }
+    #endif
+
     /// An export whose render the page's zoom kept (`FullRender`): read back,
     /// the engine not asked. Only where the file is whole and of this request's stamp.
     func cached(_ job: RenderJob, device: MTLDevice) throws -> RenderedPixels? {
@@ -609,6 +842,17 @@ final class EngineHost: FrameSource, @unchecked Sendable {
             let host = try Self.sceneLayerHost(device)
             let toSource = MaskFrame.finished(picture: geometry, source: CGSize(width: ask.source.width, height: ask.source.height))
             layers = { buffer, w, h in try host.apply(ask, planes: planes, frameToSource: toSource, to: buffer, width: w, height: h) }
+        }
+        // 修复's repairs first, on the same linear frame, by the same pass as through the engine: the cut frame mapped to S
+        // by the frame's whole geometry, as the 场景 layers' is.
+        if var repair = r.repair {
+            repair.frameToSource = MaskFrame.finished(picture: geometry, source: CGSize(width: repair.source.width, height: repair.source.height))
+            let then = layers
+            layers = { [log] buffer, w, h in
+                let stats = RepairPass.heal(repair, into: buffer.contents().assumingMemoryBound(to: Float.self), width: w, height: h, channels: 4)
+                log.info("修复 on Apple's decode: \(stats.healed) of \(repair.repairs.count) repair(s) healed into \(w) x \(h)")
+                try then?(buffer, w, h)
+            }
         }
         let pixels = try DigitalDecode.render(r.source, isRAW: r.isRAW, decode: r.decode, geometry: geometry,
                                               canvas: job.canvas, device: device, layers: layers, lens: r.lens)
@@ -842,6 +1086,13 @@ final class EngineHost: FrameSource, @unchecked Sendable {
                         log.info("\(order.url.lastPathComponent, privacy: .public): \(m.placements.count) watermark\(m.placements.count == 1 ? "" : "s", privacy: .public) laid \(laid.inPlace ? "in place" : "on a copy", privacy: .public)")
                     }
                 }
+                // Print Layout: the finished picture — everything above — laid on its sheet as the plan says
+                // (`PrintSheetComposer`); the sheet is the file. Never with a gain map (`ExportService.run`).
+                if let plan = order.sheet, !PrintSheetComposer.dropsSheet {
+                    let picture = PixelSize(width: image.width, height: image.height)
+                    image = try PrintSheetComposer.compose(image, plan: plan)
+                    log.info("\(order.url.lastPathComponent, privacy: .public): the picture, \(picture.width) x \(picture.height), laid on a \(plan.sheet.width) x \(plan.sheet.height) sheet at \(plan.ppi) PPI, at \(plan.placed.width) x \(plan.placed.height)")
+                }
             }
             switch r.purpose {
             case .canvas:
@@ -867,11 +1118,12 @@ final class EngineHost: FrameSource, @unchecked Sendable {
                 let written: ExportWriter.Written
                 do {
                     written = try ExportWriter.write(image, format: order.format, quality: order.quality, to: order.url,
-                                                     metadataFrom: order.metadataFrom, gainMap: gainMap, layout: order.hdrLayout)
+                                                     metadataFrom: order.metadataFrom, gainMap: gainMap, layout: order.hdrLayout,
+                                                     ppi: order.ppi)
                 } catch where gainMap != nil {
                     log.error("the file with its gain map was not written (\(String(describing: error), privacy: .public)); written again without it")
                     written = try ExportWriter.write(image, format: order.format, quality: order.quality, to: order.url,
-                                                     metadataFrom: order.metadataFrom)
+                                                     metadataFrom: order.metadataFrom, ppi: order.ppi)
                 }
                 if gainMap != nil {
                     Log.note(.export, "written with a gain map", ["hdr": written.hdr ?? "dropped", "write_s": (written.seconds * 100).rounded() / 100,

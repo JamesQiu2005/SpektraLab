@@ -24,13 +24,22 @@
 //  - **Never larger than the original.** A number past the original's own
 //    edge is held to it — the line says so — and is put back to it when
 //    typing ends. Never smaller than 16 px.
+//  - **A print's size and the file's resolution** (2.5.0, DESIGN §8.1): two
+//    more groups under the list. Print size is a fifth choice, two measures
+//    and their unit, the picture fitted inside them at the Resolution group's
+//    PPI and never enlarged (`PrintMeasure`); Resolution is the PPI the file is
+//    tagged at, and its switch (on and locked under a print size). Every line
+//    is the export's own plan said in words (`ExportService.prepared`), never
+//    a second sum. The measures are kept in millimetres: the unit says how they
+//    are written, and switching it moves nothing.
 
 import SwiftUI
 
 struct ExportSizePage: View {
     /// The frames the size is for: one, several, or none (a recipe in Settings).
     let frames: [LibraryFrame]
-    @Binding var size: ExportRecipe.Size
+    /// The recipe the size is for: its size, and its Resolution (`ppi`, `tagsResolution`).
+    @Binding var recipe: ExportRecipe
     /// The back button's word: where the page was pushed from.
     let backTitle: String
     /// In a sheet: the sheet's grabber over the header, and `back` instead of a navigation pop.
@@ -47,7 +56,23 @@ struct ExportSizePage: View {
     @State private var hint: [Edge: String] = [:]
     @FocusState private var typing: Edge?
 
-    static let smallestEdge = 16
+    /// A print's fields: its two measures and Resolution's PPI.
+    private enum Measure: Hashable { case width, height, ppi }
+    @State private var widthText = ""
+    @State private var heightText = ""
+    @State private var ppiText = ""
+    /// The print's measures as the page holds them: the recipe's while a print size is chosen, and kept while another
+    /// is, so choosing it again finds them as they were.
+    @State private var box = PrintSize.starting(unit: PrintMeasure.localUnit)
+    @FocusState private var measuring: Measure?
+
+    static let smallestEdge = PrintMeasure.smallestEdge
+
+    /// The size as the recipe holds it.
+    private var size: ExportRecipe.Size {
+        get { recipe.size }
+        nonmutating set { recipe.size = newValue }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -66,6 +91,12 @@ struct ExportSizePage: View {
                     }
                     .padding(.horizontal, Theme.Metric.margin)
                     .padding(.top, 20)
+                    GroupBox(radius: 14) { printRow }
+                        .padding(.horizontal, Theme.Metric.margin)
+                        .padding(.top, 14)
+                    GroupBox(radius: 14) { resolutionRow }
+                        .padding(.horizontal, Theme.Metric.margin)
+                        .padding(.top, 14)
                     Note(note).padding(.horizontal, 20).padding(.top, 10)
                 }
                 .padding(.bottom, 40)
@@ -80,7 +111,15 @@ struct ExportSizePage: View {
             goBack()
         })
         .onAppear(perform: load)
-        .macPageActions(confirm: { if typing != nil { typing = nil } else { goBack() } }, cancel: goBack)
+        .macPageActions(confirm: {
+            if typing != nil || measuring != nil { typing = nil; measuring = nil } else { goBack() }
+        }, cancel: goBack)
+        .onChange(of: measuring) { was, now in
+            // Typing ended in a measure or the PPI: the field shows what is kept.
+            if let was, was != now { commitMeasure(was) }
+            // A measure begun chooses the print, as a tap on its row does.
+            if let now, now != .ppi, recipe.size.printSize == nil { pick(.print(box)) }
+        }
         .onChange(of: typing) { was, now in
             // Typing ended in a field: its number held to what it can be, and shown as that.
             if let was, was != now { commit(was) }
@@ -115,8 +154,8 @@ struct ExportSizePage: View {
                 .buttonStyle(PressStyle())
                 .accessibilityLabel(L("Back to \(backTitle)"))
                 Spacer()
-                if typing != nil {
-                    Button { typing = nil } label: {
+                if typing != nil || measuring != nil {
+                    Button { typing = nil; measuring = nil } label: {
                         Text(L("Done")).font(Theme.Font.ui(15, .semibold)).foregroundStyle(Theme.accent)
                             .padding(.horizontal, 20).frame(height: 40).contentShape(Rectangle())
                     }
@@ -133,6 +172,7 @@ struct ExportSizePage: View {
     private func goBack() {
         typing = nil
         commit(.long); commit(.short)
+        if let m = measuring { measuring = nil; commitMeasure(m) }
         if let back { back() } else { dismiss() }
     }
 
@@ -205,6 +245,7 @@ struct ExportSizePage: View {
 
     private func pick(_ value: ExportRecipe.Size) {
         if typing != nil, !isEdge(value) { typing = nil }
+        if case .print = value {} else if measuring == .width || measuring == .height { measuring = nil }
         size = value
     }
 
@@ -233,6 +274,9 @@ struct ExportSizePage: View {
     }
 
     private func load() {
+        if let p = recipe.size.printSize { box = p }
+        showMeasures()
+        ppiText = String(recipe.ppi)
         longText = String(heldEdge(.long, { if case .longEdge(let e) = size { e } else { 2048 } }()))
         shortText = String(heldEdge(.short, { if case .shortEdge(let e) = size { e } else { 1080 } }()))
     }
@@ -271,7 +315,7 @@ struct ExportSizePage: View {
     /// Two sizes of one kind: a long edge is a long edge, whatever its number.
     private func sameKind(_ a: ExportRecipe.Size, _ b: ExportRecipe.Size) -> Bool {
         switch (a, b) {
-        case (.longEdge, .longEdge), (.shortEdge, .shortEdge): true
+        case (.longEdge, .longEdge), (.shortEdge, .shortEdge), (.print, .print): true
         default: a == b
         }
     }
@@ -287,10 +331,10 @@ struct ExportSizePage: View {
             case .megapixels(let mp): return L("Each frame at \(Int(mp)) MP")
             case .longEdge(let e): return L("Each frame \(Fmt.thousands(e)) px on its long edge")
             case .shortEdge(let e): return L("Each frame \(Fmt.thousands(e)) px on its short edge")
-            case .preview: return ""
+            case .preview, .print: return ""
             }
         }
-        var recipe = ExportRecipe()
+        var recipe = self.recipe
         recipe.size = value
         let original = frame.edit.filmEdge.effective ? L(", the original in its film") : L(", the original")
         let out = exporter.outputSize(frame, recipe)
@@ -305,6 +349,195 @@ struct ExportSizePage: View {
             }
         }
         return words
+    }
+
+    // MARK: a print's size and the file's resolution (DESIGN 2.5.0 §8.1)
+
+    /// Print size: the tick, its name, the two measures and their unit; under them, the export's plan in words.
+    private var printRow: some View {
+        let picked = recipe.size.printSize != nil
+        return Button { pick(.print(box)) } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 10) {
+                    Icon(.menuCheck, size: 18, color: Theme.accent).opacity(picked ? 1 : 0)
+                    Text(L("Print size")).font(Theme.Font.listLabel).foregroundStyle(Theme.text).lineLimit(1)
+                        .layoutPriority(1)
+                    Spacer(minLength: 6)
+                    HStack(spacing: 4) {
+                        measureField(.width)
+                        Text("×").font(Theme.Font.ui(14, .medium)).foregroundStyle(Theme.dim)
+                        measureField(.height)
+                        unitMenu.padding(.leading, 2)
+                    }
+                    .fixedSize()
+                }
+                Text(printLine.text).font(Theme.Font.ui(12)).foregroundStyle(printLine.refused ? Theme.danger : Theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 28)
+                    .accessibilityIdentifier("export.size.print.line")
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, 14)
+            .padding(.vertical, 10)
+            .frame(minHeight: 60)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle(scale: 1))
+        .accessibilityAddTraits(picked ? .isSelected : [])
+        .accessibilityIdentifier("export.size.print")
+    }
+
+    /// One measure's field: its number in the unit, typed as a number with a point or a comma; emptied, that side is free.
+    private func measureField(_ m: Measure) -> some View {
+        let text = m == .width ? $widthText : $heightText
+        return TextField("", text: text, prompt: Text(L("Free", as: "a print's side")).foregroundStyle(Theme.dim))
+            .keyboardType(.decimalPad)
+            .multilineTextAlignment(.trailing)
+            .font(Theme.Font.ui(15, .medium)).monospacedDigit()
+            .foregroundStyle(Theme.text)
+            .focused($measuring, equals: m)
+            .padding(.horizontal, 8)
+            .frame(width: 64, height: 34)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(measuring == m ? Theme.accent : Theme.rule, lineWidth: measuring == m ? 1.5 : 1))
+            .accessibilityLabel(m == .width ? L("Print width, in \(box.unit.title)") : L("Print height, in \(box.unit.title)"))
+            .accessibilityIdentifier(m == .width ? "export.size.print.width" : "export.size.print.height")
+            .onChange(of: text.wrappedValue) { _, t in typedMeasure(m, t) }
+    }
+
+    /// cm or in: how the measures are written. Switching moves no measure.
+    private var unitMenu: some View {
+        Menu {
+            ForEach(PrintSize.Unit.allCases, id: \.self) { u in
+                Button { switchUnit(u) } label: {
+                    if u == box.unit { Label(u.title, systemImage: "checkmark") } else { Text(u.title) }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(box.unit.title).font(Theme.Font.ui(14, .medium)).foregroundStyle(Theme.text)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.dim)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 34)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.rule, lineWidth: 1))
+        }
+        .menuStyle(.button)
+        .buttonStyle(PressStyle(scale: 1))
+        .menuIndicator(.hidden)
+        .accessibilityLabel(L("Unit, \(box.unit.title)"))
+        .accessibilityIdentifier("export.size.print.unit")
+    }
+
+    /// Resolution: the PPI field and its switch; on and locked under a print size.
+    private var resolutionRow: some View {
+        let locked = recipe.size.printSize != nil
+        let on = recipe.resolutionInEffect != nil
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                Text(L("Resolution")).font(Theme.Font.listLabel).foregroundStyle(Theme.text).lineLimit(1).layoutPriority(1)
+                Spacer(minLength: 6)
+                HStack(spacing: 6) {
+                    TextField("", text: $ppiText, prompt: Text(String(recipe.ppi)).foregroundStyle(Theme.dim))
+                        .keyboardType(.numberPad)
+                        .multilineTextAlignment(.trailing)
+                        .font(Theme.Font.ui(15, .medium)).monospacedDigit()
+                        .foregroundStyle(Theme.text)
+                        .focused($measuring, equals: .ppi)
+                        .padding(.horizontal, 8)
+                        .frame(width: 64, height: 34)
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(measuring == .ppi ? Theme.accent : Theme.rule, lineWidth: measuring == .ppi ? 1.5 : 1))
+                        .accessibilityLabel(L("Resolution, in pixels an inch"))
+                        .accessibilityIdentifier("export.size.ppi")
+                        .onChange(of: ppiText) { _, t in typedPPI(t) }
+                    Text(verbatim: "PPI").font(Theme.Font.ui(13, .medium)).foregroundStyle(Theme.dim)
+                    SpkToggle(isOn: Binding(get: { on }, set: { if !locked { recipe.tagsResolution = $0 } }))
+                        .opacity(locked ? 0.5 : 1)
+                        .allowsHitTesting(!locked)
+                        .accessibilityLabel(L("Resolution in the file"))
+                        .accessibilityIdentifier("export.size.resolution")
+                }
+                .fixedSize()
+            }
+            Text(resolutionLine).font(Theme.Font.ui(12)).foregroundStyle(Theme.dim)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("export.size.resolution.line")
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: 60)
+    }
+
+    /// The measures as the fields write them, in the unit.
+    private func showMeasures() {
+        widthText = box.widthMM.map { PrintMeasure.text($0, box.unit) } ?? ""
+        heightText = box.heightMM.map { PrintMeasure.text($0, box.unit) } ?? ""
+    }
+
+    /// What was typed in a measure: a number and one point at most; the print follows at once while it is chosen.
+    private func typedMeasure(_ m: Measure, _ text: String) {
+        var seen = false
+        let clean = String(text.filter { c in
+            if c.isNumber { return true }
+            if c == "." || c == ",", !seen { seen = true; return true }
+            return false
+        }.prefix(7))
+        if clean != text {
+            if m == .width { widthText = clean } else { heightText = clean }
+            return
+        }
+        guard measuring == m else { return }
+        if m == .width { box.widthMM = PrintMeasure.typed(clean, unit: box.unit, kept: box.widthMM) }
+        else { box.heightMM = PrintMeasure.typed(clean, unit: box.unit, kept: box.heightMM) }
+        if recipe.size.printSize != nil { size = .print(box) }
+    }
+
+    private func typedPPI(_ text: String) {
+        let digits = String(text.filter(\.isNumber).prefix(4))
+        if digits != text { ppiText = digits; return }
+        if let n = Int(digits), PrintMeasure.ppiRange.contains(n) { recipe.ppi = n }
+    }
+
+    /// Typing ended: the field shows what is kept.
+    private func commitMeasure(_ m: Measure) {
+        switch m {
+        case .ppi:
+            if let n = Int(ppiText) { recipe.ppi = n.clamped(to: PrintMeasure.ppiRange) }
+            ppiText = String(recipe.ppi)
+        case .width, .height:
+            box = box.held
+            showMeasures()
+            if recipe.size.printSize != nil { size = .print(box) }
+        }
+    }
+
+    private func switchUnit(_ u: PrintSize.Unit) {
+        if let m = measuring, m != .ppi { measuring = nil; commitMeasure(m) }
+        box.unit = u
+        showMeasures()
+        if recipe.size.printSize != nil { size = .print(box) }
+    }
+
+    /// The print's line: what the export's plan makes of the one frame, or of each.
+    private var printLine: (text: String, refused: Bool) {
+        if box.isEmpty { return (L("Give the print a width, a height or both."), true) }
+        guard frames.count == 1, let frame = frames.first else { return (ExportWords.printEach(box, ppi: recipe.ppi), false) }
+        var r = recipe
+        r.size = .print(box)
+        return (ExportWords.printLine(exporter.prepared(frame, r).plan, box: box), false)
+    }
+
+    /// Resolution's line: what the chosen size prints at, or that the file carries none.
+    private var resolutionLine: String {
+        guard let ppi = recipe.resolutionInEffect else { return L("The file carries no resolution, as before.") }
+        if recipe.isRefused { return L("Give the print a width, a height or both.") }
+        guard frames.count == 1, let frame = frames.first else { return L("Each file tagged at \(ExportWords.ppiText(ppi))") }
+        return ExportWords.prints(exporter.prepared(frame, recipe).plan, unit: box.unit)
     }
 
     private var note: String {
@@ -323,6 +556,8 @@ struct ExportSizePage: View {
 /// The Size row: what the size is, what it makes, and the page it opens.
 struct ExportSizeRow: View {
     let size: ExportRecipe.Size
+    /// The row's value where it is more than the size's own words: the file's tag beside it (`ExportWords.short(_:)`).
+    var value: String? = nil
     /// What it makes, under it: the file's real size. Nil keeps the row one line high.
     var line: String? = nil
     let open: () -> Void
@@ -331,7 +566,7 @@ struct ExportSizeRow: View {
         Button(action: open) {
             DrawnBand(height: line == nil ? 46 : 68) {
                 DrawnText(L("Size"), 14, .semibold).leading(14).baseline(line == nil ? 29 : 25)
-                DrawnText(ExportWords.short(size), 14, .medium, Theme.secondaryText).trailingInset(30).baseline(line == nil ? 29 : 25)
+                DrawnText(value ?? ExportWords.short(size), 14, .medium, Theme.secondaryText).trailingInset(30).baseline(line == nil ? 29 : 25)
                 Chevron().trailingInset(19).centreY(line == nil ? 24 : 20)
                 if let line {
                     DrawnText(line, 11.5, .medium, Theme.dim).trailingInset(14).baseline(54)
@@ -340,7 +575,7 @@ struct ExportSizeRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle(scale: 1))
-        .accessibilityLabel(L("Size, \(ExportWords.short(size))"))
+        .accessibilityLabel(L("Size, \(value ?? ExportWords.short(size))"))
         .accessibilityHint(line ?? "")
     }
 }

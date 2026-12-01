@@ -208,6 +208,11 @@ struct CostModel: Sendable {
             // pass is a few milliseconds at a preview (the marks' boxes only): no time.
             peak += Double(job.watermarkBytes)
         }
+        if job.sheetBytes > 0 {
+            // Print Layout's sheet (`PrintSheetComposer.bytes`): made after the render, beside the picture. Measured at
+            // 600 PPI on 13 × 19 in: 1.14 GB over the picture for a 16-bit TIFF. Its seconds are the write's.
+            peak += Double(job.sheetBytes)
+        }
         if job.printLayers > 0 {
             // A half-frame pair whose frames print as their own (`RenderJob.printLayers`): after
             // its own print the job prints the same negative again for each, and cuts that print

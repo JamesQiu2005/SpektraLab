@@ -1,4 +1,13 @@
-//  MacSettingsSources.swift — Settings › Sources on the Mac: the Mac library's sources, managed.
+//  MacSettingsSources.swift — Settings › Library on the Mac (Sources until 2.5.0): the Mac library's sources, managed.
+//
+//  2.5.0 (design/2.5.0/DESIGN.md §2): the section is **Library / 图库**, third in the sidebar; a row's trailing button
+//  is **Open** (it was *Show in Library*: the source selected, then the library), disabled on a source that is not
+//  connected, whose state line says why; its menu is Open · Show in Finder · Read Again · (a Capture One catalog's
+//  Copy to SpektraLab Catalog…, a copy's Update from Capture One) · Remove from List, the same on a secondary click;
+//  and **Folders kept in step** is listed under every SpektraLab catalog or session that keeps any, not only the shown
+//  one (`CatalogSourcesStore.keptFolders`). A folder that is not connected is drawn in the danger colour, with
+//  **Locate…** at its trailing edge, which opens Locate Missing Originals for that one folder in this window
+//  (`MacLocateMissingOriginals.openFolder` → `MacRelink`, Mac/Library/MacRelink.swift).
 //
 //  On the window, Sources *links* a folder: every picture in it becomes a frame of the library. On the Mac
 //  a Capture One catalog linked that way became ~9,600 frames and as many develops (MAC-LIBRARY-DATA.md
@@ -22,6 +31,16 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// **Locate…** on a kept folder that is not connected (DESIGN §2, §3): it opens Locate Missing Originals for that one
+/// folder (`MacRelink.ask(source:folder:)`, its sheet in Settings' own window). **While it is nil the button is not
+/// drawn**, so no control that does nothing ships if that sheet is ever taken out.
+@MainActor
+enum MacLocateMissingOriginals {
+    static var openFolder: ((_ source: MacSource.ID, _ folder: MacWatchedFolder) -> Void)? = { source, folder in
+        MacRelink.shared.ask(source: source, folder: folder)
+    }
+}
+
 struct MacSettingsSources: View {
     /// Closes Settings (for *Show in Library*).
     let close: () -> Void
@@ -33,6 +52,8 @@ struct MacSettingsSources: View {
     @State private var refusal: String?
     @State private var reconnecting: LinkedFolder.ID?
     @State private var unlinking: LinkedFolder.ID?
+    /// The folders each catalog or session not shown keeps in step, as its library said when the page asked.
+    @State private var kept: [MacSource.ID: [MacWatchedFolder]] = [:]
 
     private var store: any MacLibraryData { MacLibraryUI.store(model) }
 
@@ -43,7 +64,26 @@ struct MacSettingsSources: View {
             if !library.linkedFolders.isEmpty { linked }
             copiedIn
         }
-        .task { await store.start() }
+        .task {
+            MacRelink.shared.model = model
+            await store.start()
+            await readKept()
+        }
+        // A source opened, removed, read again or shown: its folders asked again.
+        .onChange(of: store.sources.map { "\($0.id)\($0.status)\($0.imageCount ?? -1)" }) { _, _ in Task { await readKept() } }
+        // A folder relinked (Locate Missing Originals): every catalog's folders asked again.
+        .onChange(of: (store as? CatalogSourcesStore)?.relinks ?? 0) { _, _ in Task { await readKept() } }
+        // Locate Missing Originals for one kept folder, in this window (DESIGN 2.5.0 §2, §3).
+        .sheet(item: Binding(get: { MacRelink.shared.asking?.place == .settings ? MacRelink.shared.asking : nil },
+                             set: { if $0 == nil, MacRelink.shared.asking?.place == .settings { MacRelink.shared.close() } })) { asking in
+            MacLocateSheet(asking: asking).appEnvironment(model)
+        }
+        .alert(L("This folder cannot be located here"), isPresented: Binding(get: { MacRelink.shared.settingsRefusal != nil },
+                                                                             set: { if !$0 { MacRelink.shared.settingsRefusal = nil } })) {
+            Button(L("OK"), role: .cancel) {}
+        } message: {
+            Text(MacRelink.shared.settingsRefusal ?? "")
+        }
         .fileImporter(isPresented: $picking, allowedContentTypes: Self.openable) { result in
             guard case .success(let url) = result else { return }
             Task {
@@ -68,7 +108,7 @@ struct MacSettingsSources: View {
     private var sources: some View {
         let all = store.sources
         return MacSettingsGroup(title: L("Catalogs and folders"),
-                                footer: L("SpektraLab never changes or deletes anything in your folders or in a Capture One catalog. Edits live in the app.")) {
+                                footer: L("SpektraLab never changes or deletes anything in your folders or in a Capture One catalog, and Remove from List deletes nothing on disk. Edits live in the app.")) {
             if all.isEmpty {
                 MacSettingsRow(label: L("Reading the library…"), last: true)
             }
@@ -126,17 +166,20 @@ struct MacSettingsSources: View {
         }
     }
 
-    /// "Connected", "Not connected", what failed; nothing before the source has been looked at.
+    /// "Connected", "Not connected" and why Open stands down, what failed; nothing before the source has been looked at.
     static func status(_ s: MacSource) -> (String, Bool)? {
         switch s.status {
         case .unknown: nil
         case .ready: (L("Connected"), false)
-        case .offline: (L("Not connected"), true)
+        case .offline: (L("Not connected: its disk or folder is not on this Mac now, so it cannot be opened."), true)
         case .busy: (L("Capture One is writing to it: read again in a moment"), false)
         case .inUse: (L("Open in another SpektraLab"), true)
         case .failed(let why): (L(shown: why), true)
         }
     }
+
+    /// "1 image", "9,661 images": a count of one is never "1 images" (seen on a catalog's kept folder, 2026-11-25).
+    static func images(_ n: Int) -> String { n == 1 ? L("1 image") : L("\(Fmt.thousands(n)) images") }
 
     /// "Capture One 16.8.6.25 Pro Mac · 9,661 images".
     private func facts(_ s: MacSource) -> String {
@@ -145,7 +188,7 @@ struct MacSettingsSources: View {
         case .captureOneCatalog, .captureOneSession: parts.append(["Capture One", s.format].compactMap { $0 }.joined(separator: " "))
         default: if let f = s.format { parts.append(f) }
         }
-        if let n = s.imageCount { parts.append(L("\(Fmt.thousands(n)) images")) }
+        if let n = s.imageCount { parts.append(Self.images(n)) }
         return parts.joined(separator: Fmt.dot)
     }
 
@@ -181,8 +224,11 @@ struct MacSettingsSources: View {
                         Text(status.0).font(MacMetric.font(11, .medium)).foregroundStyle(status.1 ? Theme.danger : Theme.dim)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    // A catalog's or session's kept folders; a folder source's one is itself.
-                    if isShown, s.acceptsFolders, !store.watchedFolders.isEmpty { watched }
+                    // A catalog's or session's kept folders, whether the library shows it or not; a folder source's
+                    // one is itself.
+                    if s.acceptsFolders, let folders = isShown ? store.watchedFolders : kept[s.id], !folders.isEmpty {
+                        watched(folders, of: s)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 actions(s)
@@ -219,30 +265,65 @@ struct MacSettingsSources: View {
         }
     }
 
-    /// The folders a SpektraLab catalog or session keeps in step, for the source the library shows.
-    private var watched: some View {
+    /// The folders a SpektraLab catalog or session keeps in step. One that is not connected is in the danger colour,
+    /// with Locate…, which opens Locate Missing Originals for it (`MacLocateMissingOriginals`).
+    private func watched(_ folders: [MacWatchedFolder], of s: MacSource) -> some View {
         VStack(alignment: .leading, spacing: MacMetric.pt(2)) {
             Text(L("Folders kept in step")).font(MacMetric.font(11, .semibold)).foregroundStyle(Theme.dim)
                 .padding(.top, MacMetric.pt(3))
-            ForEach(store.watchedFolders) { f in
+            ForEach(folders) { f in
                 HStack(alignment: .firstTextBaseline, spacing: MacMetric.pt(6)) {
-                    Image(systemName: f.isOnline ? "folder" : "externaldrive.badge.xmark").font(MacMetric.font(11))
+                    Image(systemName: f.isOnline ? "folder" : "exclamationmark.triangle").font(MacMetric.font(11))
                         .foregroundStyle(f.isOnline ? Theme.dim : Theme.danger)
-                    Text((f.url.path as NSString).abbreviatingWithTildeInPath).font(MacMetric.font(11)).foregroundStyle(Theme.secondaryText)
+                    Text((f.url.path as NSString).abbreviatingWithTildeInPath).font(MacMetric.font(11))
+                        .foregroundStyle(f.isOnline ? Theme.secondaryText : Theme.danger)
                         .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
                     Spacer(minLength: MacMetric.pt(6))
-                    Text(f.isOnline ? L("\(Fmt.thousands(f.imageCount)) images") : L("Not connected"))
+                    Text(f.isOnline ? Self.images(f.imageCount) : L("Not connected"))
                         .font(MacMetric.font(11)).monospacedDigit().foregroundStyle(f.isOnline ? Theme.dim : Theme.danger)
                         .fixedSize()
+                    if !f.isOnline, let locate = MacLocateMissingOriginals.openFolder {
+                        Button(L("Locate…")) { locate(s.id, f) }
+                            .buttonStyle(MacSettingsButtonStyle())
+                            .accessibilityIdentifier("mac.settings.library.locate")
+                            .onAppear {
+                                #if DEBUG
+                                MacSettingsCheck.sawLocate(f.id)
+                                #endif
+                            }
+                    }
                 }
+                .accessibilityIdentifier("mac.settings.library.folder")
             }
         }
+        .onAppear {
+            #if DEBUG
+            MacSettingsCheck.sawKeptFolders(s.id, folders.count)
+            #endif
+        }
+    }
+
+    /// Every catalog's and session's folders the library does not show, asked of each one's own library in turn.
+    private func readKept() async {
+        guard let store = store as? CatalogSourcesStore else { return }
+        for s in store.sources where s.acceptsFolders && s.id != store.selectedSourceID {
+            if let folders = await store.keptFolders(of: s.id) { kept[s.id] = folders } else { kept[s.id] = nil }
+        }
+    }
+
+    /// A source not connected as a whole cannot be opened: its state line says why.
+    private static func opens(_ s: MacSource) -> Bool {
+        if case .offline = s.status { return false }
+        return true
     }
 
     private func actions(_ s: MacSource) -> some View {
         HStack(spacing: MacMetric.pt(6)) {
-            Button(L("Show in Library")) { showInLibrary(s) }
+            Button(L("Open")) { showInLibrary(s) }
                 .buttonStyle(MacSettingsButtonStyle())
+                .disabled(!Self.opens(s))
+                .accessibilityIdentifier("mac.settings.library.open")
             Menu { menu(s) } label: {
                 Image(systemName: "ellipsis.circle").font(MacMetric.font(15)).foregroundStyle(Theme.secondaryText)
                     .frame(width: MacMetric.pt(24), height: MacMetric.pt(22)).contentShape(Rectangle())
@@ -250,11 +331,21 @@ struct MacSettingsSources: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .accessibilityLabel(L("Source Actions"))
+            .accessibilityIdentifier("mac.settings.library.more")
         }
     }
 
+    /// The row's menu, the `ellipsis.circle` and a secondary click alike (DESIGN §2's order): Open · Show in Finder ·
+    /// Read Again · a Capture One catalog's Copy…, a copy's Update · Remove from List. The app's own library has no Remove.
     @ViewBuilder private func menu(_ s: MacSource) -> some View {
-        Button { showInLibrary(s) } label: { Label(L("Show in Library"), systemImage: "photo.on.rectangle") }
+        Button { showInLibrary(s) } label: { Label(L("Open"), systemImage: "photo.on.rectangle") }
+            .disabled(!Self.opens(s))
+        if s.kind != .appLibrary {
+            if let url = s.url {
+                Button { showInFinder(url) } label: { Label(L("Show in Finder"), systemImage: "folder") }
+            }
+            Button { Task { await store.synchronize(s.id) } } label: { Label(L("Read Again"), systemImage: "arrow.clockwise") }
+        }
         if s.kind == .captureOneCatalog {
             Button { run { await MacCatalogActions.copyToCatalog(store, s) } } label: {
                 Label(L("Copy to SpektraLab Catalog…"), systemImage: "doc.on.doc")
@@ -266,10 +357,6 @@ struct MacSettingsSources: View {
             }
         }
         if s.kind != .appLibrary {
-            Button { Task { await store.synchronize(s.id) } } label: { Label(L("Read Again"), systemImage: "arrow.clockwise") }
-            if let url = s.url {
-                Button { showInFinder(url) } label: { Label(L("Show in Finder"), systemImage: "folder") }
-            }
             Divider()
             Button(role: .destructive) { store.remove(source: s.id) } label: { Label(L("Remove from List"), systemImage: "minus.circle") }
         }
@@ -356,7 +443,7 @@ struct MacSettingsSources: View {
     private var copiedIn: some View {
         let n = library.storage.copiedInFrames + library.frames.filter { $0.source == .copiedIn }.count
         return MacSettingsGroup(title: L("Copied into SpektraLab")) {
-            MacSettingsValueRow(label: L("\(n) frames"), value: Fmt.gigabytes(library.storage.copiedInOriginals),
+            MacSettingsValueRow(label: n == 1 ? L("1 frame") : L("\(Fmt.thousands(n)) frames"), value: Fmt.gigabytes(library.storage.copiedInOriginals),
                                 caption: L("The only copy of shares and files copied in. Never cleared."), last: true)
         }
         .macSettingsItem("Copied into SpektraLab", "%@ frames")

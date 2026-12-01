@@ -180,6 +180,14 @@ final class LensLibrary {
         await wrote()
     }
 
+    /// Makes `pick` the default lens for `camera`'s camera (and lens), or removes it (nil): `LensDefaults`, then the same
+    /// as any write (every resolution forgotten and the open photographs resolved again).
+    func setDefault(_ pick: DecodeSettings.LensPick?, for camera: LensDatabase.Frame) {
+        guard LensDefaults.set(pick, for: camera) else { return }
+        revision += 1
+        changed()
+    }
+
     private func wrote() async {
         await refresh()
         revision += 1

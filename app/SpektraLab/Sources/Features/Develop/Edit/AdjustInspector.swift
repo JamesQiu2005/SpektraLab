@@ -98,7 +98,7 @@ struct AdjustStrip: View {
     }
     /// The matrix's height, `columns` across.
     static func matrixHeight(columns: Int) -> CGFloat {
-        let rows = (AdjustTool.allCases.count + columns - 1) / max(columns, 1)
+        let rows = (AdjustTool.stripCases.count + columns - 1) / max(columns, 1)
         return CGFloat(rows) * tileHeight + CGFloat(max(rows - 1, 0)) * rowSpacing
     }
 
@@ -107,14 +107,14 @@ struct AdjustStrip: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing, alignment: .top),
                                      count: columns),
                       spacing: Self.rowSpacing) {
-                ForEach(AdjustTool.allCases) { tool in tile(tool) }
+                ForEach(AdjustTool.stripCases) { tool in tile(tool) }
             }
             .padding(.horizontal, 16)
             .accessibilityIdentifier("adjust.strip")
         } else {
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: Self.spacing) {
-                    ForEach(AdjustTool.allCases) { tool in tile(tool) }
+                    ForEach(AdjustTool.stripCases) { tool in tile(tool) }
                 }
                 .padding(.horizontal, 16)
             }

@@ -129,6 +129,13 @@ final class Layer2Renderer: @unchecked Sendable {
     private let localSource: String
     private let localLock = NSLock()
     private var localStates: (pass: MTLComputePipelineState, float: MTLComputePipelineState, histogram: MTLComputePipelineState)?
+    /// The LUT's variants (`Layer2LUT`), global and local: compiled the first time a pass has a LUT. A pass with none
+    /// is dispatched to today's states above and binds nothing more.
+    private var lutStates: (pass: MTLComputePipelineState, float: MTLComputePipelineState, histogram: MTLComputePipelineState)?
+    private var localLutStates: (pass: MTLComputePipelineState, float: MTLComputePipelineState, histogram: MTLComputePipelineState)?
+    private let globalSource: String
+    /// Where the LUT's table and block go (`L2_LUT_ARGS(14, 15)`), after the local block and its planes.
+    static let lutIndex = 14
 
     /// `source` is for a check that compiles a broken copy of the kernels.
     init(device: MTLDevice? = MTLCreateSystemDefaultDevice(), source: String = Layer2Kernel.source,
@@ -136,6 +143,7 @@ final class Layer2Renderer: @unchecked Sendable {
         guard let device else { throw Layer2Kernel.Failure.noDevice }
         self.device = device
         self.localSource = localSource
+        self.globalSource = source
         guard let queue = device.makeCommandQueue() else { throw Failure.gpu("no command queue for Layer 2") }
         self.queue = queue
         let library = try Layer2Kernel.library(device, source: source)
@@ -166,6 +174,34 @@ final class Layer2Renderer: @unchecked Sendable {
         localStates = made
         return made
     }
+
+    /// The states a pass of `local` and `lut` runs: today's where there is no LUT.
+    private typealias States = (pass: MTLComputePipelineState, float: MTLComputePipelineState, histogram: MTLComputePipelineState)
+    private func states(local: Bool, lut: Bool) throws -> States {
+        switch (local, lut) {
+        case (false, false): return (pass, passFloat, histogramPass)
+        case (true, false): return try self.local()
+        case (_, true):
+            localLock.lock(); defer { localLock.unlock() }
+            if let made = local ? localLutStates : lutStates { return made }
+            let library = local ? try Layer2Local.library(device, source: localSource, lut: true)
+                                : try Layer2Kernel.library(device, source: globalSource, lut: true)
+            func state(_ name: String) throws -> MTLComputePipelineState {
+                guard let f = library.makeFunction(name: name) else { throw Layer2Kernel.Failure.compile("\(name) is missing") }
+                return try device.makeComputePipelineState(function: f)
+            }
+            let made: States = local
+                ? (try state("spkLayer2Local"), try state("spkLayer2LocalFloat"), try state("spkLayer2LocalHistogram"))
+                : (try state("spkLayer2"), try state("spkLayer2Float"), try state("spkLayer2Histogram"))
+            if local { localLutStates = made } else { lutStates = made }
+            Layer2LUT.count { $0.variants += 1 }
+            return made
+        }
+    }
+
+    /// The LUT `a` draws on this device, or nil (`Layer2LUTPass.resolve`): resolved for each pass, from the pass's own
+    /// edit, so a picture is never drawn with another LUT's table.
+    func lut(_ a: Adjustments) -> Layer2LUTPass? { Layer2LUTPass.resolve(a, device: device) }
 
     // MARK: the picture in
 
@@ -247,7 +283,8 @@ final class Layer2Renderer: @unchecked Sendable {
     /// 成片 layers, `Layer2LocalPass`) the local variant runs; without, today's kernel, as it always has.
     @discardableResult
     func apply(_ source: Layer2Source, _ a: Adjustments, local: Layer2LocalPass? = nil, into out: MTLBuffer) throws -> Double {
-        let state = try local.map { _ in try self.local().pass } ?? pass
+        let lut = lut(a)
+        let state = try states(local: local != nil, lut: lut != nil).pass
         guard out.length >= source.bytes, let curves = curves(a),
               let commands = queue.makeCommandBuffer(), let encoder = commands.makeComputeCommandEncoder() else {
             throw Failure.gpu("the Layer 2 pass could not be encoded")
@@ -261,6 +298,7 @@ final class Layer2Renderer: @unchecked Sendable {
         encoder.setBuffer(curves, offset: 0, index: 3)
         encoder.setBytes(&size, length: MemoryLayout<Size>.stride, index: 4)
         local?.bind(encoder, at: 5)
+        lut?.bind(encoder, at: Self.lutIndex)
         dispatch(encoder, state, width: source.width, height: source.height)
         encoder.endEncoding()
         return try run(commands)
@@ -308,7 +346,8 @@ final class Layer2Renderer: @unchecked Sendable {
 
     /// The pass with float out, unclamped: four floats a pixel. For a check.
     func floats(_ source: Layer2Source, _ a: Adjustments, local: Layer2LocalPass? = nil) throws -> [Float] {
-        let state = try local.map { _ in try self.local().float } ?? passFloat
+        let lut = lut(a)
+        let state = try states(local: local != nil, lut: lut != nil).float
         let n = source.width * source.height * 4
         guard let out = device.makeBuffer(length: n * 4, options: .storageModeShared), let curves = curves(a),
               let commands = queue.makeCommandBuffer(), let encoder = commands.makeComputeCommandEncoder() else {
@@ -323,6 +362,7 @@ final class Layer2Renderer: @unchecked Sendable {
         encoder.setBuffer(curves, offset: 0, index: 3)
         encoder.setBytes(&size, length: MemoryLayout<Size>.stride, index: 4)
         local?.bind(encoder, at: 5)
+        lut?.bind(encoder, at: Self.lutIndex)
         dispatch(encoder, state, width: source.width, height: source.height)
         encoder.endEncoding()
         _ = try run(commands)
@@ -340,7 +380,8 @@ final class Layer2Renderer: @unchecked Sendable {
     /// The histogram of `source` as shown with `a` (the pass applied where it
     /// is active) and, with `local`, its 成片 layers. Returns the GPU's milliseconds beside it.
     func histogram(_ source: Layer2Source, _ a: Adjustments, local: Layer2LocalPass? = nil) throws -> (Layer2Histogram, Double) {
-        let state = try local.map { _ in try self.local().histogram } ?? histogramPass
+        let lut = lut(a)
+        let state = try states(local: local != nil, lut: lut != nil).histogram
         guard let bins = device.makeBuffer(length: 1024 * 4, options: .storageModeShared), let curves = curves(a),
               let commands = queue.makeCommandBuffer(), let encoder = commands.makeComputeCommandEncoder() else {
             throw Failure.gpu("the histogram could not be encoded")
@@ -357,6 +398,7 @@ final class Layer2Renderer: @unchecked Sendable {
         encoder.setBuffer(curves, offset: 0, index: 3)
         encoder.setBytes(&size, length: MemoryLayout<Size>.stride, index: 4)
         local?.bind(encoder, at: 5)
+        lut?.bind(encoder, at: Self.lutIndex)
         dispatch(encoder, state, width: (source.width + stride - 1) / stride, height: (source.height + stride - 1) / stride)
         encoder.endEncoding()
         let gpu = try run(commands)

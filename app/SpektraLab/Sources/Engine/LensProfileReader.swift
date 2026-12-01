@@ -94,6 +94,26 @@ enum LensProfileReader {
         func string(_ e: Entry) -> String? {
             bytes(e).flatMap { String(data: $0, encoding: .ascii) }?.trimmingCharacters(in: .whitespacesAndNewlines.union(.init(charactersIn: "\0")))
         }
+        /// Single floats (type 11), as many as the entry holds (at most 64).
+        func floats(_ e: Entry) -> [Double] {
+            guard e.type == 11 else { return [] }
+            return (0..<min(e.count, 64)).map { Double(Float(bitPattern: u32(e.offset + 4 * $0))) }
+        }
+        /// The entries of an IFD that is not on the file's own chain (a MakerNote's), whose values past four bytes sit at
+        /// `base` + their offset.
+        func entries(at off: Int, base: Int) -> [Int: Entry] {
+            guard off > 0, off + 2 <= data.count else { return [:] }
+            let n = Int(u16(off))
+            guard n > 0, n < 4096, off + 2 + 12 * n <= data.count else { return [:] }
+            var out: [Int: Entry] = [:]
+            for i in 0..<n {
+                let o = off + 2 + 12 * i
+                let type = Int(u16(o + 2)), count = Int(u32(o + 4))
+                let size = (Self.sizes[type] ?? 1) * count
+                out[Int(u16(o))] = Entry(type: type, count: count, offset: size <= 4 ? o + 8 : base + Int(u32(o + 8)))
+            }
+            return out
+        }
         func first(_ tag: Int) -> (IFD, Entry)? {
             for ifd in ifds { if let e = ifd.entries[tag] { return (ifd, e) } }
             return nil
@@ -126,11 +146,14 @@ enum LensProfileReader {
 
     // MARK: what a file says
 
-    /// The profile `url` carries that the app can apply, or nil: a Sony ARW's parameters, else a DNG's OpcodeList3.
-    /// Whether Core Image corrects the file itself is not asked here (`LensCorrection` asks it).
-    static func profile(_ url: URL) -> LensProfile? {
+    /// The profile `url` carries that the app can apply, or nil: a Sony ARW's parameters, else a DNG's OpcodeList3,
+    /// else — for LibRaw's decode only (`libRaw`) — an Olympus or OM System ORF's. Whether Core Image corrects the file
+    /// itself is not asked here (`LensCorrection` asks it). An ORF's own is LibRaw's alone: Core Image corrects every
+    /// ORF that carries it (TG-6, TG-7, E-M10 Mark IV, OM-1 measured 2026-11-20), so under Apple's decoder these
+    /// files are corrected exactly as before.
+    static func profile(_ url: URL, libRaw: Bool = false) -> LensProfile? {
         guard let tiff = tiff(url) else { return nil }
-        return sony(tiff) ?? dngOpcodes(tiff)
+        return sony(tiff) ?? dngOpcodes(tiff) ?? (libRaw ? olympus(tiff) : nil)
     }
 
     // MARK: Sony
@@ -208,6 +231,124 @@ enum LensProfileReader {
     static let sonyVignettingVerified = false
 
     static func sony(_ tiff: TIFF) -> LensProfile? { sonyKnots(tiff).flatMap { sonyProfile($0) } }
+
+
+    // MARK: Olympus / OM System
+
+    /// An Olympus or OM System ORF's own correction parameters, as written: the MakerNote's ImageProcessing IFD
+    /// (0x2040) 0x150A, four floats (k2, k4, k6, scale), and 0x150C, six (red's three, then blue's); CameraSettings
+    /// (0x2020) 0x0300 MacroMode; Equipment (0x2010) 0x0203 LensModel, empty on a fixed-lens body.
+    struct OlympusParameters: Equatable, Sendable {
+        var distortion: [Double]?
+        var aberration: [Double]?
+        /// 0x1510, which most bodies write equal to 0x150A (TG-6, TG-7, OM-1) and some do not (an E-M10 Mark IV with the
+        /// 14-42 EZ): kept for the self-test's table, never applied (`olympus` says which verified).
+        var distortionAlternate: [Double]?
+        var macroMode: Int?
+        var lens: String?
+        /// ImageProcessing 0x0614, 0x0615: the whole picture's width and height, which the coefficients are over; and
+        /// 0x1113, the frame the camera keeps of it (left, top, right, bottom, inclusive) — a 3:2 or 16:9 picture is a
+        /// band of the 4:3 sensor's (a TG-6 at 3:2: 0, 164, 3999, 2835 of 4000 × 3000), and Core Image's and LibRaw's
+        /// frame is that band.
+        var whole: (width: Int, height: Int)?
+        var crop: [Int]?
+
+        static func == (a: Self, b: Self) -> Bool {
+            a.distortion == b.distortion && a.aberration == b.aberration && a.distortionAlternate == b.distortionAlternate
+                && a.macroMode == b.macroMode && a.lens == b.lens && a.crop == b.crop
+                && a.whole?.width == b.whole?.width && a.whole?.height == b.whole?.height
+        }
+    }
+
+    /// The MakerNote's three IFDs the reader needs. Its layout (ExifTool's Olympus tag tables, as facts): a header —
+    /// "OLYMPUS\0" + byte order + version (12 bytes), or "OM SYSTEM\0\0\0" + byte order + version (16), offsets from
+    /// the MakerNote's start; or the old "OLYMP\0" + version (8), offsets from the file's — then an IFD whose 0x2010,
+    /// 0x2020 and 0x2040 are sub-IFDs (type 13, or 4 / 7 on older bodies), at an offset on the same base.
+    static func olympusParameters(_ tiff: TIFF) -> OlympusParameters? {
+        guard let make = tiff.make?.uppercased(), make.hasPrefix("OLYMPUS") || make.hasPrefix("OM DIGITAL") || make.hasPrefix("OM SYSTEM"),
+              let (_, note) = tiff.first(0x927C), note.count > 16 else { return nil }
+        let start = note.offset
+        let head = (0..<12).map { tiff.u8(start + $0) }
+        let first: Int, base: Int
+        if head.starts(with: Array("OM SYSTEM".utf8)) { first = start + 16; base = start }
+        else if head.starts(with: Array("OLYMPUS".utf8) + [0]) { first = start + 12; base = start }
+        else if head.starts(with: Array("OLYMP".utf8) + [0]) { first = start + 8; base = 0 }
+        else { return nil }
+        let main = tiff.entries(at: first, base: base)
+        func sub(_ tag: Int) -> [Int: Entry] {
+            guard let e = main[tag], [4, 7, 13].contains(e.type) else { return [:] }
+            let at = e.type == 7 ? e.offset : base + Int(tiff.u32(e.offset))
+            return tiff.entries(at: at, base: base)
+        }
+        let processing = sub(0x2040), settings = sub(0x2020), equipment = sub(0x2010)
+        func floats(_ tag: Int, _ n: Int) -> [Double]? {
+            guard let e = processing[tag], e.type == 11, e.count == n else { return nil }
+            let v = tiff.floats(e)
+            return v.count == n && v.allSatisfy(\.isFinite) ? v : nil
+        }
+        var p = OlympusParameters(distortion: floats(0x150A, 4), aberration: floats(0x150C, 6),
+                                  distortionAlternate: floats(0x1510, 4))
+        p.macroMode = settings[0x0300].flatMap(tiff.uint)
+        p.lens = equipment[0x0203].flatMap(tiff.string)
+        if let w = processing[0x0614].flatMap(tiff.uint), let h = processing[0x0615].flatMap(tiff.uint), w > 0, h > 0 { p.whole = (w, h) }
+        if let e = processing[0x1113], e.type == 3, e.count == 4 {
+            let v = tiff.int16s(e)
+            if v.count == 4, v[2] > v[0], v[3] > v[1] { p.crop = v }
+        }
+        guard p.distortion != nil || p.aberration != nil else { return nil }
+        return p
+    }
+
+    /// The parameters as a profile. **The model, and what it rests on** (2026-11-20, `tools/lens_profile_selftest.swift`'s
+    /// Olympus case, which registers against Core Image's own correction of the same file):
+    ///
+    /// - **distortion** (0x150A): `D = scale · (1 + k2 r² + k4 r⁴ + k6 r⁶)`, the source radius over the corrected one,
+    ///   r over the half-diagonal of Core Image's frame, centred. An OM System TG-7 at 4.5 mm, LibRaw's decode with this
+    ///   applied against Core Image's corrected decode at 3000 px wide, a scale and shift removed: 0.19 px (0.010 % of
+    ///   the half-diagonal) at worst out to r 0.95, where uncorrected is off by 12 px at r 0.55 and cannot be matched
+    ///   beyond it. The same polynomial at 0.8 or 1.25 of that radius, or taken as the corrected radius over the
+    ///   source's, is 4–18 px off.
+    /// - **Microscope mode** (CameraSettings 0x0300 = 2): *not corrected* — no sample in that mode was available to
+    ///   verify that the coefficients the camera writes there read the same way, and a wrong warp is worse than none.
+    ///   Verified the same way on a TG-6 at 3:2 (0.26 px, 0.014 %), an E-M10 Mark IV with the 14-42 EZ at 16:9 (0.27 px,
+    ///   0.016 %; its 0x1510, which differs there, is 10.7 px off and is not read) and an OM-1 with the 7-14 F2.8
+    ///   (0.24 px, 0.013 %, its scale 0.988): every Olympus and OM body that writes the tag, interchangeable lenses
+    ///   among them, is read alike. On a 3:2 or 16:9 frame r is over the whole 4:3 picture's half-diagonal (0x0614,
+    ///   0x0615) from its centre, the frame being 0x1113's band of it: the TG-6 is 7 px off without that.
+    static func olympusProfile(_ p: OlympusParameters, includeCA: Bool = olympusCAVerified) -> LensProfile? {
+        guard p.macroMode != 2 else { return nil }
+        var out = LensProfile(source: .olympusEmbedded)
+        // The frame's radius over the whole picture's: the coefficients' r is over the whole 4:3 picture's half-diagonal,
+        // from its centre; the frame is the camera's crop of it (a TG-6 at 3:2: 0.962; measured, 7 px off at 3:2 without it).
+        var s = 1.0
+        if let whole = p.whole, let c = p.crop {
+            let w = Double(whole.width), h = Double(whole.height)
+            let cx = w / 2 - Double(c[0]), cy = h / 2 - Double(c[1])
+            let fw = Double(c[2] - c[0] + 1), fh = Double(c[3] - c[1] + 1)
+            let norm = [(0.0, 0.0), (fw, 0), (0, fh), (fw, fh)].map { hypot(cx - $0.0, cy - $0.1) }.max() ?? 1
+            s = norm / (0.5 * hypot(w, h))
+            out.centre = CGPoint(x: cx / fw, y: cy / fh)
+        }
+        if let k = p.distortion, k.count == 4, k[3] > 0.5, k[3] < 1.5, k[0...2].contains(where: { $0 != 0 }) {
+            out.distortion = .sampled { r in let q = (s * r) * (s * r); return k[3] * (1 + q * (k[0] + q * (k[1] + q * k[2]))) }
+        }
+        if includeCA, let c = p.aberration, c.count == 6, c.contains(where: { $0 != 0 }) {
+            out.redScale = olympusAberration(Array(c[0..<3]), s)
+            out.blueScale = olympusAberration(Array(c[3..<6]), s)
+        }
+        return out.corrects ? out : nil
+    }
+
+    /// Whether 0x150C's reading (`olympusAberration`) verified: no (`LensCorrection.appliesChromaticAberration` has the
+    /// measurement). The reading is kept for the self-test's table.
+    static let olympusCAVerified = false
+
+    /// One channel's three CA numbers as its source radius over green's.
+    static func olympusAberration(_ c: [Double], _ s: Double = 1) -> LensProfile.Radial {
+        .sampled { r in let q = (s * r) * (s * r); return 1 + c[0] + q * (c[1] + q * c[2]) }
+    }
+
+    static func olympus(_ tiff: TIFF) -> LensProfile? { olympusParameters(tiff).flatMap { olympusProfile($0) } }
 
     // MARK: DNG opcodes
 

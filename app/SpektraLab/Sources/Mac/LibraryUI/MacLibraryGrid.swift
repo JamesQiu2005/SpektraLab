@@ -329,6 +329,9 @@ struct MacLibraryGrid: View {
             .onAppear { if image.id == rows.last?.id, store.hasMore { Task { await store.loadMore() } } }
             .modifier(MacClick { flags in click(image, flags) })
             .contextMenu { menu(image) }
+            // A picture dragged out: onto a half-frame pair's empty half (`MacPairDrop.swift`). The app's own type only,
+            // so the window's import drop never takes it.
+            .onDrag { MacPictureDragging.provider(MacPictureDragging.payload(image, rows: rows, selection: browser.selection, library: library)) }
             #if DEBUG
             .modifier(MacCellFrameProbe(id: image.id))
             #endif
@@ -382,6 +385,8 @@ struct MacLibraryGrid: View {
         }
         if let id = image.develop?.frameID, library.frame(id) != nil {
             Button { router.present(.info(id)) } label: { Label(L("Info"), systemImage: "info.circle") }
+            // 重新定位缺失原片… (DESIGN 2.5.0 §3): directly under Info, only when a chosen picture's original is missing.
+            MacLocateItem(chosen: chosen)
             Divider()
             Button { router.present(.export(frames)) } label: {
                 Label(frames.count > 1 ? L("Export \(frames.count)") : L("Export"), systemImage: "square.and.arrow.up")
@@ -401,6 +406,7 @@ struct MacLibraryGrid: View {
                     Label(frames.count > 1 ? L("Develop Previews") : L("Develop Preview"), systemImage: "arrow.triangle.2.circlepath")
                 }
             }
+            batchItem(chosen)
             let favourite = frames.compactMap { library.frame($0) }.allSatisfy(\.isFavourite)
             Button {
                 for f in frames { library.update(f) { $0.isFavourite = !favourite } }
@@ -408,9 +414,12 @@ struct MacLibraryGrid: View {
                 Label(favourite ? L("Unfavourite") : L("Favourite"), systemImage: favourite ? "heart.slash" : "heart")
             }
         } else {
+            // Never opened: no Info, so Locate Missing Originals… stands where Info would.
+            MacLocateItem(chosen: chosen)
             // Never opened: nothing to copy yet, but a paste makes its frame (`MacLibraryActions.pasteSettings`).
             Divider()
             pasteItem(chosen)
+            batchItem(chosen)
         }
         // 新建变体 · 克隆变体, then 删除变体 where the image has more than one (PRD-G §3): on a cell among several chosen,
         // one new variant per chosen image. A pair's or a double's are greyed with the reason (§7.5), not left out.
@@ -438,6 +447,16 @@ struct MacLibraryGrid: View {
                 if let refused { Text(refused) }
             }
         }
+    }
+
+    /// 按默认冲洗… beside Develop Preview (DESIGN 2.5.0 §5): the sheet, with the chosen pictures its first scope. While a
+    /// batch runs it is greyed, and its title says why.
+    @ViewBuilder private func batchItem(_ chosen: [MacImage]) -> some View {
+        let running = MacBatchDevelop.shared.isRunning
+        Button { MacBatchDevelop.shared.ask(chosen: chosen, store: store, model: model) } label: {
+            Label(running ? L("Developing…") : L("Develop with Defaults…"), systemImage: "wand.and.stars")
+        }
+        .disabled(running)
     }
 
     /// 粘贴设置 beside 拷贝设置 (the owner, 2026-11-05: the menu had Copy and never Paste): onto every chosen
@@ -492,7 +511,7 @@ struct MacGridCell: View {
                 let a = MacShownFrame.aspect(frame)
                 let fit = box.width / box.height > a ? CGSize(width: box.height * a, height: box.height)
                                                      : CGSize(width: box.width, height: box.width / a)
-                FrameView(frame: frame, pointSize: max(fit.width, fit.height), contentMode: .fit)
+                FrameView(frame: frame, pointSize: max(fit.width, fit.height), contentMode: .fit, live: MacShownFrame.live(kept, model: model))
                     .frame(width: fit.width, height: fit.height)
                     .overlay { MacDevelopVeil(frame: frame, ring: MacMetric.pt(18)) }
         } else {
@@ -920,7 +939,7 @@ struct MacBrowserCell: View {
     @ViewBuilder private var shown: some View {
         if let id = image.develop?.frameID, let kept = library.frame(id) {
             let frame = MacShownFrame.of(kept, model: model)
-            FrameView(frame: frame, pointSize: max(picture.width, picture.height), contentMode: .fit)
+            FrameView(frame: frame, pointSize: max(picture.width, picture.height), contentMode: .fit, live: MacShownFrame.live(kept, model: model))
                 .overlay { MacDevelopVeil(frame: frame, ring: MacMetric.pt(18)) }
         } else {
             MacFileThumb(url: image.url, box: picture)
@@ -929,7 +948,7 @@ struct MacBrowserCell: View {
 }
 
 /// Finder's marquee over a grid: drawn from the space between and under the pictures (one that starts on
-/// a picture is not a marquee: pictures are not dragged out yet); ⇧ adds to what was chosen, ⌘ toggles,
+/// a picture is not a marquee: a picture is dragged out, onto a pair's empty half); ⇧ adds to what was chosen, ⌘ toggles,
 /// neither replaces.
 struct MacMarquee {
     var start: CGPoint

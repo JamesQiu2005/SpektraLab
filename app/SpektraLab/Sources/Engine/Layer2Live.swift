@@ -97,6 +97,7 @@ final class Layer2Live {
     @ObservationIgnored nonisolated(unsafe) private var warning: NSObjectProtocol?
     @ObservationIgnored nonisolated(unsafe) private var reclaiming: NSObjectProtocol?
     @ObservationIgnored nonisolated(unsafe) private var short: NSObjectProtocol?
+    @ObservationIgnored nonisolated(unsafe) private var luts: NSObjectProtocol?
     @ObservationIgnored private let log = Logger(subsystem: "com.spektralab.mac", category: "layer2")
 
     init() {
@@ -109,11 +110,25 @@ final class Layer2Live {
         // reaches it on any Mac, where UIKit's warning may never come (DIAG-2026-11-13).
         short = NotificationCenter.default.addObserver(forName: .spkMemoryWarning, object: nil, queue: .main) { [weak work] _ in
             work?.drop()
+            LUTTableCache.shared.drop()
             MainActor.assumeIsolated { MemoryRelease.tally("layer2") }
+        }
+        // The managed LUTs changed (one imported again, removed, given another encoding): the same edit is another
+        // picture, so the pass runs again (`LUTLibrary.changed`).
+        luts = NotificationCenter.default.addObserver(forName: LUTLibrary.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.redraw() }
         }
     }
 
+    /// The same edit drawn again: what it draws may have changed outside it (a LUT's asset).
+    func redraw() {
+        guard adjustments.lut != nil else { return }
+        still = nil
+        schedule()
+    }
+
     deinit {
+        if let luts { NotificationCenter.default.removeObserver(luts) }
         if let warning { NotificationCenter.default.removeObserver(warning) }
         if let reclaiming { NotificationCenter.default.removeObserver(reclaiming) }
         if let short { NotificationCenter.default.removeObserver(short) }
@@ -251,7 +266,7 @@ final class Layer2Live {
     /// and layer, so a page drawn twice is not made twice.
     func renderedNow(maxPixel: Int) -> CGImage? {
         guard let picture, isActive, let renderer = Layer2Renderer.shared else { return nil }
-        let key = "\(picture)|\(maxPixel)|\(adjustments.key)|\(layers?.key ?? "")|\(marks?.key() ?? "")"
+        let key = "\(picture)|\(maxPixel)|\(adjustments.key)|\(layers?.key ?? "")|\(marks?.key() ?? "")|\(LUTRegistry.shared.word(adjustments.lut) ?? "")"
         if let still, still.key == key { return still.image }
         // No layer's plane, no picture: never the picture without its layer.
         guard let image = Layer2Work.image(of: picture, maxPixel: maxPixel),

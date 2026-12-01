@@ -20,7 +20,9 @@
 //    batch has ended.
 //
 //  It outlives the page: closing the page during a batch leaves the batch running, as closing the window's
-//  Exporting sheet does, and its files still reach the folder.
+//  Exporting sheet does, and its files still reach the folder. A Files batch's result outlives it too (PR #159):
+//  the page opened again for the same pictures says what the last batch came to, its format and colour space, and
+//  every picture that did not go; a Share batch's is cleared when the page opens.
 
 import Darwin
 import Foundation
@@ -53,6 +55,8 @@ final class MacExportRun {
         /// When it was first seen under way, and when it ended (for the check: one after another).
         var began: Date?
         var ended: Date?
+        /// The LUT its file was made without, its table missing when the file started (`ExportService.Item.withoutLUT`).
+        var withoutLUT: String?
 
         var isEnded: Bool {
             switch state {
@@ -75,7 +79,12 @@ final class MacExportRun {
     }
 
     private(set) var lines: [Line] = []
+    /// The page's pictures the batch was begun from (PR #159): a Files batch's result, kept once it has ended, is shown
+    /// again only on a page opened for the same pictures (`MacExportScreen.showsRun`). Empty for a check's batch.
+    private(set) var pictureIDs: Set<MacImage.ID> = []
     private(set) var recipe: ExportRecipe?
+    /// The sheet each picture is laid on (Print Layout); nil for File's pictures alone.
+    private(set) var layout: PrintLayout?
     /// Where Files puts each picture; nil for Share.
     private(set) var folder: URL?
     private(set) var isRunning = false
@@ -123,14 +132,18 @@ final class MacExportRun {
     /// under way already, no folder for Files, or the service refused it (`ExportService.start`).
     @discardableResult
     func start(_ frames: [LibraryFrame.ID], leftOut: [LeftOut] = [], recipe: ExportRecipe, folder: URL?,
-               exporter: ExportService) -> Bool {
-        guard !isRunning, !exporter.isExporting, !frames.isEmpty else { return false }
+               exporter: ExportService, sheet layout: PrintLayout? = nil, pictureIDs: Set<MacImage.ID> = []) -> Bool {
+        // One batch at a time (DESIGN 2.5.0 §5): an export waits for Develop with Defaults, as it waits for another export.
+        guard !isRunning, !exporter.isExporting, !MacBatchDevelop.shared.isRunning, !frames.isEmpty else { return false }
         if recipe.destination == .files, folder == nil { return false }
-        exporter.start(frames, recipe: recipe)
+        // Print Layout (DESIGN 2.5.0 §8.2): one sheet a picture, the same batch, lines, Stop and folder as File's.
+        exporter.start(frames, recipe: recipe, sheet: layout)
         // A refused batch leaves nothing under way: the service says so in its log, the page by its button.
         guard exporter.isExporting, let batch = exporter.batch else { return false }
         self.exporter = exporter
+        self.pictureIDs = pictureIDs
         self.recipe = recipe
+        self.layout = layout
         self.folder = recipe.destination == .files ? folder : nil
         shareFiles = []
         stopping = false
@@ -148,7 +161,8 @@ final class MacExportRun {
         watcher = Task { [weak self] in await self?.watch(exporter, token: token) }
         Log.note(.export, "mac batch", ["pictures": batch.items.count, "left_out": leftOut.count,
                                         "format": recipe.format.rawValue, "colour": recipe.colour.rawValue,
-                                        "size": recipe.size.title, "destination": recipe.destination.rawValue])
+                                        "size": layout.map { "sheet \($0.paper.rawValue) at \($0.ppi) PPI" } ?? recipe.size.title,
+                                        "destination": recipe.destination.rawValue])
         return true
     }
 
@@ -160,11 +174,13 @@ final class MacExportRun {
         exporter?.stop()
     }
 
-    /// The page is done with a finished batch's lines.
+    /// Clears the result of a finished batch.
     func reset() {
         guard !isRunning else { return }
         lines = []
+        pictureIDs = []
         recipe = nil
+        layout = nil
         folder = nil
         shareFiles = []
     }
@@ -183,6 +199,8 @@ final class MacExportRun {
             mostAtOnce = max(mostAtOnce, atOnce)
             for (i, item) in batch.items.enumerated() where i < lines.count {
                 var line = lines[i]
+                // What the file was made without is the service's record of that file, as it started.
+                if line.withoutLUT != item.withoutLUT { line.withoutLUT = item.withoutLUT; lines[i].withoutLUT = item.withoutLUT }
                 if case .saved = line.state { continue }
                 if case .failed = line.state, line.ended != nil { continue }
                 let now = Date()
@@ -221,8 +239,8 @@ final class MacExportRun {
                 case .stopped:
                     line.state = .stopped
                     if line.ended == nil { line.ended = now }
-                case .failed:
-                    line.state = .failed(L("Could not develop"))
+                case .failed(let why):
+                    line.state = .failed(LibRawFailure.of(why)?.line ?? L("Could not develop"))
                     if line.ended == nil { line.ended = now }
                 case .notSaved(let why):
                     line.state = .failed(L("Not saved") + (why.isEmpty ? "" : Fmt.dot + L(shown: why)))

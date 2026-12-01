@@ -268,6 +268,9 @@ struct RenderJob: Identifiable, Equatable, Sendable {
     /// decode (the page's develop, a strip's card) — that copy. 0 for a job with none. Priced by `CostModel`; set at
     /// submit by the scheduler's `marks` hook, so every kind of job is priced by one rule.
     var watermarkBytes: UInt64 = 0
+    /// **What a Print Layout export's sheet holds beside its picture** (`PrintSheetComposer.bytes`, DESIGN 2.5.0 §8.2): the
+    /// sheet, Fill's whole picture, the encoder's. 0 for any other job. Priced by `CostModel`.
+    var sheetBytes: UInt64 = 0
     let submitted: Date
 
     /// What a composed open decodes, as the cost model prices it.
@@ -347,6 +350,7 @@ struct RenderJob: Identifiable, Equatable, Sendable {
                   composition: composition, rawDecode: rawDecode, scenePlanes: scenePlanes, scenePlaneBytes: scenePlaneBytes,
                   submitted: submitted)
         out.watermarkBytes = watermarkBytes
+        out.sheetBytes = sheetBytes
         return out
     }
     /// The same job, its 底片 pass priced at `bytes` (`watermarkBytes`).

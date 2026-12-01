@@ -29,7 +29,7 @@ struct ExportRecipe: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// The keys as they are written: renaming a property must not move its key.
     enum CodingKeys: String, CodingKey {
         case id = "id", title = "title", format = "format", size = "size", colour = "colour", quality = "quality",
-            destination = "destination", naming = "naming"
+            destination = "destination", naming = "naming", ppi = "ppi", tagsResolution = "resolution"
     }
     enum Format: String, Codable, CaseIterable, Sendable {
         case jpeg = "JPEG", heif = "HEIF", png = "PNG", tiff = "TIFF"
@@ -55,11 +55,12 @@ struct ExportRecipe: Codable, Equatable, Hashable, Sendable, Identifiable {
         /// The keys as they are written: a case's name and its labels are keys, and must not move with a rename.
         enum CodingKeys: String, CodingKey {
             case full = "full", megapixels = "megapixels", longEdge = "longEdge", shortEdge = "shortEdge",
-                preview = "preview"
+                preview = "preview", print = "print"
         }
         enum MegapixelsCodingKeys: String, CodingKey { case _0 = "_0" }
         enum LongEdgeCodingKeys: String, CodingKey { case _0 = "_0" }
         enum ShortEdgeCodingKeys: String, CodingKey { case _0 = "_0" }
+        enum PrintCodingKeys: String, CodingKey { case _0 = "_0" }
         /// The original's own size, up to the device's cap.
         case full
         /// A pixel count: 12 MP is the size Export offers beside Full (`twelveMegapixels`).
@@ -70,6 +71,9 @@ struct ExportRecipe: Codable, Equatable, Hashable, Sendable, Identifiable {
         case shortEdge(Int)
         /// The preview copy, when the original is away. Never called full.
         case preview
+        /// A print's measures (DESIGN 2.5.0 §8.1): the picture fitted inside them at the recipe's PPI
+        /// (`ExportRecipe.ppi`), never with more pixels than it has (`PrintMeasure`).
+        case print(PrintSize)
 
         var title: String {
             switch self {
@@ -78,8 +82,12 @@ struct ExportRecipe: Codable, Equatable, Hashable, Sendable, Identifiable {
             case .longEdge(let e): "\(e)"
             case .shortEdge(let e): "short \(e)"
             case .preview: "Preview"
+            case .print(let p): "print \(p.widthMM.map { PrintMeasure.text($0, .cm) } ?? "-") x \(p.heightMM.map { PrintMeasure.text($0, .cm) } ?? "-") cm"
             }
         }
+
+        /// The print's measures, where the size is a print's.
+        var printSize: PrintSize? { if case .print(let p) = self { p } else { nil } }
         /// `title` as a page shows it. `title` itself is the log's word for the size, and stays English.
         var shownTitle: String { L(shown: title) }
     }
@@ -151,6 +159,21 @@ struct ExportRecipe: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// The file's name (issue #111). The original name alone unless chosen otherwise, so a recipe kept
     /// before 2026-11-11, which has none, names its files as it always did.
     var naming = Naming()
+    /// The Size page's Resolution (DESIGN 2.5.0 §8.1): the PPI a file is tagged at, 72…1200, and a print's PPI.
+    var ppi = PrintMeasure.defaultPPI
+    /// Resolution's switch: the file carries `ppi`. Off, it carries none, as every export before 2.5.0; a print size
+    /// tags its file whatever this says (`resolutionInEffect`). A recipe kept before 2.5.0 has neither key: off, 300.
+    var tagsResolution = false
+
+    /// The PPI the file is tagged at, as asked: a print's, or Resolution's where its switch is on; nil, none. What is
+    /// written can be lower, where the picture has fewer pixels than the print asks (`ExportPlan.resolution`).
+    var resolutionInEffect: Int? {
+        if case .print = size { return ppi }
+        return tagsResolution ? ppi : nil
+    }
+
+    /// A print size with neither measure: nothing to fit the picture in, so nothing is made (the page says why).
+    var isRefused: Bool { size.printSize?.isEmpty == true }
 
     /// "JPEG · Display P3", "TIFF 16-bit · ProPhoto": what a recipe makes, as
     /// its chip says it when it has no name of its own.
@@ -180,6 +203,7 @@ struct ExportRecipe: Codable, Equatable, Hashable, Sendable, Identifiable {
         format == other.format && size == other.size && colour == other.colour
             && (!format.takesQuality || quality == other.quality) && destination == other.destination
             && naming.chosen == other.naming.chosen && naming.separator == other.naming.separator
+            && resolutionInEffect == other.resolutionInEffect
     }
 
     /// The recipes the app starts with. Their ids are fixed, so a library that
@@ -289,6 +313,12 @@ struct ExportRecipe: Codable, Equatable, Hashable, Sendable, Identifiable {
         case .longEdge(let e): return capped.scaled(toLongEdge: e)
         case .shortEdge(let e): return capped.scaled(toShortEdge: e)
         case .preview: return preview
+        case .print(let p):
+            switch PrintMeasure.target(picture: capped, box: p, ppi: ppi) {
+            case .longEdge(let e)?: return capped.scaled(toLongEdge: e)
+            case .shortEdge(let e)?: return capped.scaled(toShortEdge: e)
+            default: return capped
+            }
         }
     }
 
@@ -470,11 +500,17 @@ extension ExportRecipe {
         quality = ((try? c.decode(Int.self, forKey: .quality)) ?? quality).clamped(to: 1...100)
         destination = (try? c.decode(Destination.self, forKey: .destination)) ?? destination
         naming = (try? c.decode(Naming.self, forKey: .naming)) ?? naming
+        // 2.5.0's Resolution: held to the field's range, and a print's measures to theirs (`PrintSize.held`).
+        ppi = ((try? c.decode(Int.self, forKey: .ppi)) ?? ppi).clamped(to: PrintMeasure.ppiRange)
+        tagsResolution = (try? c.decode(Bool.self, forKey: .tagsResolution)) ?? tagsResolution
+        if case .print(let p) = size { size = .print(p.held) }
     }
 
     /// Written as read: every field, and the naming only where it is not the original name alone — so a
     /// recipe nobody gave a naming is the file it was before naming came back (`persisted_check`, 2.1.4's
     /// recipes written back the same), and a build before it reads one that has it, leaving the key.
+    /// The same for 2.5.0's Resolution: its two keys only where they are not 300 and off, so a recipe kept
+    /// by 2.4.2 is written back byte for byte.
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
@@ -485,5 +521,192 @@ extension ExportRecipe {
         try c.encode(quality, forKey: .quality)
         try c.encode(destination, forKey: .destination)
         if naming != Naming() { try c.encode(naming, forKey: .naming) }
+        if ppi != PrintMeasure.defaultPPI { try c.encode(ppi, forKey: .ppi) }
+        if tagsResolution { try c.encode(tagsResolution, forKey: .tagsResolution) }
+    }
+}
+
+// MARK: - a print's size (DESIGN 2.5.0 §8.1)
+
+/// A print's two measures, kept in millimetres, and the unit they are shown and typed in. A measure left empty
+/// leaves that side free. Kept in millimetres so that switching the unit never moves a measure: the unit only
+/// says how it is written (`PrintMeasure.text`), and a field left as it was shown keeps the millimetres it had
+/// (`PrintMeasure.typed`) — 10 × 8 in shown in cm and back is 10 × 8 in, however often.
+struct PrintSize: Codable, Hashable, Sendable {
+    enum CodingKeys: String, CodingKey { case widthMM = "width_mm", heightMM = "height_mm", unit = "unit" }
+    enum Unit: String, Codable, CaseIterable, Sendable {
+        case cm = "cm", inch = "in"
+        /// Millimetres in one of it.
+        var millimetres: Double { self == .cm ? 10 : PrintMeasure.mmPerInch }
+        /// The pop-up's word, and the line's.
+        var title: String { self == .cm ? L("cm") : L("in") }
+        /// The places a measure is written to: 0.01 cm, 0.01 in.
+        var decimals: Int { 2 }
+    }
+    var widthMM: Double?
+    var heightMM: Double?
+    var unit: Unit = .cm
+
+    init(widthMM: Double? = nil, heightMM: Double? = nil, unit: Unit = .cm) {
+        self.widthMM = widthMM
+        self.heightMM = heightMM
+        self.unit = unit
+    }
+
+    /// Neither measure: refused (the page says why and keeps every value).
+    var isEmpty: Bool { widthMM == nil && heightMM == nil }
+
+    /// What a print size starts at the first time it is chosen: 10 × 8 in, in the unit this Mac measures in.
+    static func starting(unit: Unit) -> PrintSize {
+        PrintSize(widthMM: 10 * PrintMeasure.mmPerInch, heightMM: 8 * PrintMeasure.mmPerInch, unit: unit)
+    }
+
+    /// Each measure held to what a print can be (`PrintMeasure.mmRange`); one that is not a number is none.
+    var held: PrintSize {
+        func hold(_ v: Double?) -> Double? {
+            guard let v, v.isFinite, v > 0 else { return nil }
+            return v.clamped(to: PrintMeasure.mmRange)
+        }
+        return PrintSize(widthMM: hold(widthMM), heightMM: hold(heightMM), unit: unit)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        widthMM = try? c.decode(Double.self, forKey: .widthMM)
+        heightMM = try? c.decode(Double.self, forKey: .heightMM)
+        unit = (try? c.decode(Unit.self, forKey: .unit)) ?? .cm
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(widthMM, forKey: .widthMM)
+        try c.encodeIfPresent(heightMM, forKey: .heightMM)
+        try c.encode(unit, forKey: .unit)
+    }
+}
+
+/// Millimetres, inches and pixels: **the one conversion** an export makes between a measure and its pixels, and the
+/// fit of a picture inside a print's measures. The Size page's lines, the estimate, the export's plan and the file's
+/// tag are all made of these (`ExportPlan.make`), and a sheet layout is to be (DESIGN 2.5.0 §8.2: an edge's place is
+/// its millimetres × PPI ÷ 25.4, rounded).
+///
+/// **Never more pixels than the picture has** (DESIGN §8.1; a decision against the PRD's "explicit upscale
+/// setting", taken on purpose): where the measures ask for more, the file is the picture's own size and its tag is
+/// the lower PPI at which it prints at the size asked (`tag`).
+enum PrintMeasure {
+    static let mmPerInch = 25.4
+    /// Resolution's field: 72 to 1200, 300 to begin with.
+    static let ppiRange = 72...1200
+    static let defaultPPI = 300
+    /// A print's measure: a millimetre to ten metres. Anything past it is held to it when typing ends.
+    static let mmRange = 1.0...10_000.0
+    /// No side of a fitted file is made smaller than this (the Size page's smallest edge).
+    static let smallestEdge = 16
+
+    /// The unit this Mac measures in: inches where its region measures in them (the United States, Liberia,
+    /// Myanmar), centimetres everywhere else. A print size starts in it; the page's pop-up changes it.
+    static var localUnit: PrintSize.Unit { Locale.current.measurementSystem == .us ? .inch : .cm }
+
+    /// A number typed into a whole-number field (Resolution's PPI, Quality) as the nearest whole number in `range`.
+    /// Held to the range *before* it is made whole: `Int(_:)` of a Double past Int's range (twenty 9s typed, which
+    /// `SliderField.number(from:)` reads as 1e20, or 400 of them, +∞) stops the app (2026-11-25 review). Not a number:
+    /// the range's lower end.
+    static func whole(_ v: Double, in range: ClosedRange<Int>) -> Int {
+        guard !v.isNaN else { return range.lowerBound }
+        return Int(v.clamped(to: Double(range.lowerBound)...Double(range.upperBound)).rounded())
+    }
+
+    /// A measure typed into one of Print Layout's fields (a margin, Custom's paper), in its unit: the first number in it,
+    /// **a comma read as a decimal point** as the Size page reads its measures (`typed`), so "25,4" is 25.4 on both of
+    /// the Export page's pages and not 254 on one (`SliderField.number(from:)` drops a comma as a thousands mark, right
+    /// for "5,444 K", wrong for a measure: 2026-11-25 review). A measure is never written with a thousands mark.
+    static func decimal(_ s: String) -> Double? {
+        let t = s.replacingOccurrences(of: "−", with: "-").replacingOccurrences(of: ",", with: ".")
+        let keep = t.filter { "0123456789+-.".contains($0) }
+        guard keep.contains(where: \.isNumber), let v = Double(keep), v.isFinite else { return nil }
+        return v
+    }
+
+    /// The pixels `mm` spans at `ppi`: mm × PPI ÷ 25.4, rounded.
+    static func pixels(_ mm: Double, ppi: Int) -> Int { Int((mm * Double(ppi) / mmPerInch).rounded()) }
+
+    /// The millimetres `pixels` print at `ppi`.
+    static func millimetres(_ pixels: Int, ppi: Int) -> Double { Double(pixels) * mmPerInch / Double(max(ppi, 1)) }
+
+    /// A measure as it is written in `unit`: two places at most, no zeros after the point ("25.4", "8", "20.32").
+    /// `places` is fewer for a size worked out rather than typed ("prints 69.9 × 46.6 cm").
+    static func text(_ mm: Double, _ unit: PrintSize.Unit, places: Int? = nil) -> String {
+        let v = mm / unit.millimetres
+        var s = String(format: "%.\(places ?? unit.decimals)f", locale: Locale(identifier: "en_US_POSIX"), v)
+        while s.contains("."), s.hasSuffix("0") { s.removeLast() }
+        if s.hasSuffix(".") { s.removeLast() }
+        return s
+    }
+
+    /// What a measure's field holds when typing ends: the millimetres it had where its text is as it was shown (so
+    /// that a unit switched back and forth never moves it), none where it was emptied, and otherwise the number
+    /// typed, in `unit`, held to `mmRange`. A comma is a decimal point; anything that is not a number keeps `kept`.
+    static func typed(_ text: String, unit: PrintSize.Unit, kept: Double?) -> Double? {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        if let kept, t == Self.text(kept, unit) { return kept }
+        if t.isEmpty { return nil }
+        guard let v = Double(t.replacingOccurrences(of: ",", with: ".")), v.isFinite else { return kept }
+        guard v > 0 else { return nil }
+        return (v * unit.millimetres).clamped(to: mmRange)
+    }
+
+    /// The pixel size a print's measures ask of `picture` (the file at full size: its film, its crop) at `ppi`, as
+    /// the edge it holds: the picture fitted inside them keeping its shape, the box turned to the picture (10 × 8 holds
+    /// a landscape picture at 10 wide and a portrait one at 10 tall). With one measure, that side alone: the first is
+    /// the picture's width, the second its height. Nil with neither (refused).
+    static func target(picture: PixelSize, box: PrintSize, ppi: Int) -> ExportRecipe.Size? {
+        let landscape = picture.width >= picture.height
+        func px(_ mm: Double) -> Int { max(1, pixels(mm, ppi: ppi)) }
+        let edge: ExportRecipe.Size
+        switch (box.widthMM, box.heightMM) {
+        case (nil, nil):
+            return nil
+        case (let w?, nil):
+            edge = landscape ? .longEdge(px(w)) : .shortEdge(px(w))
+        case (nil, let h?):
+            edge = landscape ? .shortEdge(px(h)) : .longEdge(px(h))
+        case (let a?, let b?):
+            let long = px(max(a, b)), short = px(min(a, b))
+            // The side that limits the fit is the one held to its measure.
+            let byLong = Double(long) / Double(max(picture.longEdge, 1)), byShort = Double(short) / Double(max(picture.shortEdge, 1))
+            edge = byLong <= byShort ? .longEdge(long) : .shortEdge(short)
+        }
+        // No side of the file under 16 px, however small the print: the tag then says what it prints at.
+        switch edge {
+        case .longEdge(let l):
+            let least = Int((Double(smallestEdge) * Double(picture.longEdge) / Double(max(picture.shortEdge, 1))).rounded(.up))
+            return .longEdge(max(l, least))
+        case .shortEdge(let s):
+            return .shortEdge(max(s, smallestEdge))
+        default:
+            return edge
+        }
+    }
+
+    /// The measures `box` puts on a picture of this shape, millimetres, along its width and its height (the box turned
+    /// to it); nil for a side left free.
+    static func sides(of box: PrintSize, for picture: PixelSize) -> (width: Double?, height: Double?) {
+        guard let a = box.widthMM, let b = box.heightMM else { return (box.widthMM, box.heightMM) }
+        return picture.width >= picture.height ? (max(a, b), min(a, b)) : (min(a, b), max(a, b))
+    }
+
+    /// The PPI a file of `output` pixels is tagged at, for a print `box` asked at `ppi`: `ppi` where the file meets the
+    /// measures there (to a pixel), else the PPI at which it fits inside them — lower where it has fewer pixels than
+    /// they ask (the original is smaller, or this Mac's limit held it), whole, rounded up so the print is never larger
+    /// than asked. No box (Resolution alone): `ppi`.
+    static func tag(output: PixelSize, box: PrintSize?, ppi: Int) -> Int {
+        guard let box, !box.isEmpty else { return ppi }
+        let (w, h) = sides(of: box, for: output)
+        let constrained = [(output.width, w), (output.height, h)].compactMap { px, mm in mm.map { (px, $0) } }
+        let fits = constrained.allSatisfy { px, mm in px <= pixels(mm, ppi: ppi) + 1 }
+        let meets = constrained.contains { px, mm in px >= pixels(mm, ppi: ppi) - 1 }
+        if fits && meets { return ppi }
+        let needed = constrained.map { px, mm in Double(px) * mmPerInch / mm }.max() ?? Double(ppi)
+        return max(1, Int((needed - 1e-9).rounded(.up)))
     }
 }

@@ -159,6 +159,10 @@ NATIVE_ONLY = {
         "path": "film_render.halation.scatter_amount", "type": "float", "layer": "shoot",
         "default": 1.0, "live": False, "range": [0.0, 1.0],
     },
+    "grain_softness_um": {
+        "path": "film_render.grain.softness_um", "type": "float", "layer": "shoot",
+        "default": 0.0, "live": False, "range": [0.0, 16.0],
+    },
     "grain_amount": {
         "path": "film_render.grain.amount", "type": "float", "layer": "shoot",
         "default": 1.0, "live": False, "range": [0.0, 2.0],

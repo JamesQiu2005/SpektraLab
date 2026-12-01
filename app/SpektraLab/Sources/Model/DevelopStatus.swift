@@ -51,8 +51,9 @@ struct DevelopStatus: Equatable, Sendable {
         // At rest the line names the stocks, or the film edge when the frame
         // wears one (`the page layout`: "Developed · Film edge on").
         // A slide names no paper: "Developed · Ectochrome 100 · scanned".
-        // With Apply Film Emulation off there is no film to name: Apple's decode.
-        let rest = !frame.edit.appliesFilm ? L("Film emulation off")
+        // With Apply Film Emulation off there is no film to name: Apple's decode, said where the pair's name stands
+        // (DESIGN 2.5.0 §9: No Film Simulation).
+        let rest = !frame.edit.appliesFilm ? L("No Film Simulation")
             : frame.edit.filmEdge.effective || (frame.pair?.wearsFilmEdge ?? false)
             ? L("Film edge on")
             : catalog.pairText(frame.edit.params).replacingOccurrences(of: " · ", with: Fmt.dot)
@@ -74,6 +75,8 @@ struct DevelopStatus: Equatable, Sendable {
         case .waiting(let why):
             return DevelopStatus(text: L(shown: why.text), busy: true, progress: nil)
         case .failed(let message):
+            // A LibRaw decode that did not happen, in its own words (`LibRawFailure`), not the engine's record.
+            if let libRaw = LibRawFailure.of(message) { return DevelopStatus(text: libRaw.line, busy: false, progress: nil) }
             return DevelopStatus(text: L("Could not develop") + Fmt.dot + message, busy: false, progress: nil)
         case .done, .cancelled:
             return DevelopStatus(text: done + Fmt.dot + rest, busy: false, progress: nil)
@@ -122,6 +125,7 @@ enum ChangeDescriber {
         if old.decode.lensFields != new.decode.lensFields { return L("Lens correction") }
         if a.filmFrame != b.filmFrame || a.filmFormatMM != b.filmFormatMM { return L("Film size \(b.filmFrame)") }
         if a.effects.grain != b.effects.grain || a.grainActive != b.grainActive { return L("Grain ") + Fmt.times(b.effects.grain) }
+        if a.effects.grainSoftnessUM != b.effects.grainSoftnessUM { return L("Grain Softness") + Fmt.dot + Fmt.micrometres(b.effects.grainSoftnessUM) }
         if a.effects.grainLayered != b.effects.grainLayered { return b.effects.grainLayered ? L("Grain in three layers") : L("Grain in one layer") }
         if a.effects.halation != b.effects.halation || a.halationActive != b.halationActive {
             return L("Halation ") + Fmt.times(b.effects.halation)
@@ -173,6 +177,7 @@ enum ChangeDescriber {
             return moved.map { $0.name.isEmpty ? L("Layers") : $0.name } ?? L("Layers")
         }
         if baseMarks(old) != baseMarks(new) { return L("Watermark") }
+        if repairWord(old) != repairWord(new) { return L("Repair", as: "the layer kind") }
         return ""
     }
 
@@ -190,6 +195,10 @@ enum ChangeDescriber {
     /// What of an edit's watermarks its develop is made from: its 底片 marks as the source has them
     /// (`WatermarkRules.base`; a pair's or a double's edit is read as a photograph's here, which costs at most a develop).
     static func baseMarks(_ e: FrameEdit) -> [WatermarkPlacement] { WatermarkRules.base(e, isComposite: false) }
+
+    /// What of an edit's repair layers its develop is made from (`RepairRules.word`): the acting repairs' geometry and
+    /// shifts. A name, a find's count, a layer with nothing in it: none of it.
+    static func repairWord(_ e: FrameEdit) -> String { RepairRules.word(e, isComposite: false) }
 
     static func sceneLayers(_ e: FrameEdit) -> [SceneLayerKey] {
         (e.layers?.active(.scene) ?? []).prefix(LocalLayers.perStage).map {
@@ -219,6 +228,8 @@ enum ChangeDescriber {
         // 水印's 底片 marks are in the source the film is exposed from (RFC-067 §4.2): a develop, as a 场景 layer's. A
         // 成片 mark is laid over the finished picture and develops nothing.
         if baseMarks(old) != baseMarks(new) { layers.insert(.shoot) }
+        // A repair heals the source the film is exposed from: a develop, as a 底片 mark's.
+        if repairWord(old) != repairWord(new) { layers.insert(.shoot) }
         return layers
     }
 }

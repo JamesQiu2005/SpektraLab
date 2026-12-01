@@ -732,6 +732,8 @@ extension FrameEdit {
         look.filmEdge.framing = nil
         // No watermark on a double in this version (W5, `WatermarkRules.placements`): its look holds none.
         look.watermarks = []
+        // Nor a repair layer: a double's piece takes none, as it takes no mask layer (`RepairRules.acting`).
+        look.repairs = []
         return look
     }
 }

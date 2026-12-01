@@ -105,6 +105,9 @@ enum MacDriver {
     /// `zoom.100` / `zoom.fit`: the develop page's picture at 100 % about its middle, or fitted (its object
     /// true for 100 %).
     static let zoomHundred = Notification.Name("spk.drive.zoom")
+    /// The 图层 panel's 新建修复图层 disc pressed, through its own action (`MaskHeadButtons`; `--repair-check`): heard only
+    /// while the disc is drawn and enabled.
+    static let repairLayer = Notification.Name("spk.drive.layers.repair")
 
     static func startIfAsked(model: AppServices, arguments: [String] = CommandLine.arguments) {
         guard arguments.contains("--mac-drive"), tokens.isEmpty else { return }

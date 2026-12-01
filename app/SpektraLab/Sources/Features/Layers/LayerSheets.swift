@@ -45,16 +45,19 @@ struct LayerSheets: ViewModifier {
         let name = LayerRules.rows(piece, has: has).first { $0.pick == asking.pick }?.name ?? ""
         switch (piece, asking.pick) {
         case (.pair(let pair), .frame(let side)):
-            MacPhotoPicker(title: pair[side] == nil ? L("Add Frame") : L("Replace Frame"), subtitle: name,
-                           marked: Set(HalfFramePair.Side.allCases.compactMap { pair[$0]?.frame }), markedText: L("In this pair"),
-                           confirm: pair[side] == nil ? L("Add") : L("Replace"),
-                           close: { stage.asking = nil }) { chosen in
-                if let photo = library.frame(chosen), !photo.isComposite {
-                    model.changePair(frame.id) { piece, look in
-                        piece.fill(side, with: PairStart.hole(for: photo), look: &look.params)
-                    }
-                }
+            // The pair's picker (DESIGN 2.5.0 §4): its scope is the folder of the pair's other frame, the anchor; with the
+            // pair empty, the browser's place. The fill is the drop's (`MacPairFill`): one step of Undo, one develop.
+            let other = pair[side.other]?.frame
+            MacPairPicker(title: pair[side] == nil ? L("Add Frame") : L("Replace Frame"),
+                          confirm: pair[side] == nil ? L("Add") : L("Replace"),
+                          anchor: MacPairAnchor(frame: other, url: other.flatMap { library.frame($0)?.picture.fileURL }),
+                          marked: Set(HalfFramePair.Side.allCases.compactMap { pair[$0]?.frame }), markedText: L("In this pair"),
+                          close: { stage.asking = nil }) { chosen in
                 stage.asking = nil
+                if let refused = MacPairFill.fill(frame.id, side, with: chosen, model: model, emptyOnly: false), let words = refused.hoverWords {
+                    MacLibraryActions.shared.refusalTitle = L("This frame cannot be added")
+                    MacLibraryActions.shared.refusal = words
+                }
             }
         case (.double(let double), .exposure(let position)):
             MacPhotoPicker(title: double[position] == nil ? L("Add Exposure") : L("Replace \(name)"),

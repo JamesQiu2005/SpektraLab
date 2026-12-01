@@ -78,10 +78,11 @@ enum DevelopStamp {
     /// Correction on, whose develops before 2.4.0 nobody corrected under the same "lens". `base` is 水印's 底片 marks
     /// (`WatermarkComposite.Base.word`: each placement and its file's hash): laid into the source, not on the wire, and
     /// part of the picture — "" for every edit without one, so their stamps are what they were
-    /// (`tools/watermark_base_selftest.swift` holds them to 2.4.0's).
+    /// (`tools/watermark_base_selftest.swift` holds them to 2.4.0's). `repair` is 修复's repairs (`RepairRules.word`), healed
+    /// into the source the same way: "" without one, and the stamp is what it was (`tools/repair_seam_selftest.swift`).
     static func of(wire: [String: ParamValue], cut: Geometry? = nil, turns: Int = 0, decode: DecodeSettings, isRAW: Bool,
                    longEdge: Int, engine: String, piece: String? = nil, origin: String? = nil,
-                   prints: [String] = [], lens: String = "", base: String = "") -> String {
+                   prints: [String] = [], lens: String = "", base: String = "", repair: String = "") -> String {
         var hash = SHA256()
         func add(_ s: String) { hash.update(data: Data(s.utf8)); hash.update(data: Data([0])) }
         add(engine)
@@ -93,6 +94,8 @@ enum DevelopStamp {
         if let origin { add("from " + origin) }
         for own in prints { add(own) }
         if !base.isEmpty { add("watermark base " + base) }
+        // 修复's repairs (`RepairRules.word`): healed into the source, part of the picture; "" for every edit without one.
+        if !repair.isEmpty { add("repair " + repair) }
         // The decode's settings change a RAW's pixels and nothing else's.
         if isRAW {
             add(decode.whiteBalance.rawValue)
@@ -106,7 +109,9 @@ enum DevelopStamp {
             if !decode.exposureKey.isEmpty { add(decode.exposureKey) }
         }
         // A frame with no Decode curve is stamped as it was before the field existed.
-        for key in wire.keys.sorted() where !(key == "scene_curve" && wire[key] == .string("")) {
+        for key in wire.keys.sorted() {
+            if key == "scene_curve", wire[key] == .string("") { continue }
+            if key == "grain_softness_um", wire[key] == .double(0) { continue }
             add(key + "=" + (wire[key]?.description ?? ""))
         }
         return hash.finalize().prefix(8).map { String(format: "%02x", $0) }.joined()

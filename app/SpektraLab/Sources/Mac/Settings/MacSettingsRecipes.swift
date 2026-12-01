@@ -175,9 +175,10 @@ struct MacSettingsRecipes: View {
     /// The Quality steps the pop-up offers (the Export page's slider takes any of 1…100).
     static let qualities = [100, 95, 90, 85, 80, 75]
 
-    private enum SizeKind: Hashable { case full, twelve, long, short }
+    private enum SizeKind: Hashable { case full, twelve, long, short, print }
 
-    /// Full, 12 MP, or an edge typed in pixels (`ExportSizePage`'s four).
+    /// Full, 12 MP, or an edge typed in pixels (`ExportSizePage`'s four); and a print size (2.5.0), whose measures and
+    /// PPI are typed on the Export page's Size page: here it is chosen, and said.
     private func size(_ draft: Binding<ExportRecipe>) -> some View {
         let r = draft.wrappedValue
         let kind: SizeKind = switch r.size {
@@ -185,14 +186,18 @@ struct MacSettingsRecipes: View {
         case .megapixels: .twelve
         case .longEdge: .long
         case .shortEdge: .short
+        case .print: .print
         }
         let options: [(SizeKind, String)] = [(.full, L("Full size")), (.twelve, "\(Int(ExportRecipe.twelveMegapixels)) MP"),
-                                             (.long, L("Long edge")), (.short, L("Short edge"))]
+                                             (.long, L("Long edge")), (.short, L("Short edge")), (.print, L("Print size"))]
         return HStack(spacing: MacMetric.pt(6)) {
             if kind == .long || kind == .short {
                 MacSettingsField(placeholder: "\(edge(of: r.size))", text: $edgeText, width: 64) { commitEdge(draft) }
                     .accessibilityLabel(kind == .long ? L("Long edge") : L("Short edge"))
                 Text("px").font(MacMetric.font(12)).foregroundStyle(Theme.dim)
+            }
+            if kind == .print {
+                Text(ExportWords.short(r)).font(MacMetric.font(12)).foregroundStyle(Theme.dim).fixedSize()
             }
             MacSettingsPopUp(label: L("Size"), options: options,
                              selection: Binding(get: { kind }, set: { new in
@@ -202,6 +207,10 @@ struct MacSettingsRecipes: View {
                                  case .twelve: draft.wrappedValue.size = .megapixels(ExportRecipe.twelveMegapixels)
                                  case .long: draft.wrappedValue.size = .longEdge(e)
                                  case .short: draft.wrappedValue.size = .shortEdge(e)
+                                 case .print:
+                                     if draft.wrappedValue.size.printSize == nil {
+                                         draft.wrappedValue.size = .print(.starting(unit: PrintMeasure.localUnit))
+                                     }
                                  }
                                  edgeText = ""
                              }))

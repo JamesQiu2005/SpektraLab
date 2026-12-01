@@ -228,6 +228,15 @@ struct MainWindowLayout: View {
             }
             .appEnvironment(model)
         }
+        // A half-frame pair's second frame, asked for near the first (合成 › 半格组 with one picture chosen; DESIGN §4).
+        .spkSheet(item: Binding(get: { actions.pairSecond }, set: { actions.pairSecond = $0 }), detents: [.large]) { asking in
+            MacPairPicker(title: L("Choose the Second Frame"), confirm: L("Create"),
+                          anchor: MacPairAnchor(image: asking.first.id, frame: asking.first.develop?.frameID, url: asking.first.url),
+                          close: { actions.pairSecond = nil }) { second in
+                Task { await actions.makePair(from: asking.first, with: second, store: store, model: model) }
+            }
+            .appEnvironment(model)
+        }
         .task { await store.start() }
         .onChange(of: store.selectedCollectionID) { _, _ in browser.collectionChanged() }
         .onChange(of: store.selectedSourceID) { _, _ in browser.collectionChanged() }
@@ -567,7 +576,7 @@ struct MacDevelopActions: View {
                     .disabled(!bar.resetEnabled)
                 Divider()
                 Button(L("Copy Settings"), action: bar.copySettings)
-                Button(L("Presets"), action: bar.presets)
+                Button(L("Edit Combinations"), action: bar.presets)
                 Divider()
                 // The space the canvas shows its picture in (`CanvasGamut`, 2.2.1): a proof, never an edit. This is
                 // the Mac's menu; the host's `DevelopWorkspace.moreMenu` has the same picker.

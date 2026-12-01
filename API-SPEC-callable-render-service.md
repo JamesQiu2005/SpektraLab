@@ -1172,11 +1172,18 @@ Execution may reuse a private lossless float32 pre-grain disk checkpoint. There
 is at most one slot per process (1 GiB including its header), no retained GPU
 checkpoint and no checkpoint write on the first render. A grain-only edit may
 probe admission; actual write/read cost must repay the skipped work. Source
-session identity, tier, dimensions, all fields except the three downstream
+session identity, tier, dimensions, all fields except the downstream
 grain controls, and stage version identify the slot. Every non-grain edit
 invalidates it conservatively, including `scene_curve`, stock reloads and
 halation's zero crossing. Session teardown closes the slot; any I/O failure
 falls back to full computation. Striped rendering does not use it.
+**Grain softness.** `grain_softness_um` (`film_render.grain.softness_um`) is a
+SHOOT float in 0–16 µm, default 0, applied on the next render. It runs after the
+pre-grain checkpoint. When its requested sigma in film pixels exceeds the
+stock's existing grain blur, only the grain deviation takes the larger sigma.
+The clean density retains the existing blur. Zero preserves the original grain
+path, and disabled or zero-amount grain bypasses softening.
+
 `SPK_CHECKPOINT_MODE=off` is a diagnostic forced-full path, not a new wire field.
 `SPK_V2_REFERENCE_OPTICAL=1` is exclusively the old-oracle qualification switch.
 

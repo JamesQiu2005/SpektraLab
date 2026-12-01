@@ -218,6 +218,8 @@ final class EngineRouter {
     func stamp(_ frame: LibraryFrame, edit: FrameEdit, longEdge: Int, evenAway: Bool = false) -> String? {
         if let double = frame.double { return stamp(double, item: frame, look: edit, longEdge: longEdge) }
         if let pair = frame.pair { return stamp(pair, frames: held(by: pair), look: edit, longEdge: longEdge) }
+        // Every key of a frame is made under its file's own decoder (a file LibRaw refused is Apple's, 2.5.0).
+        if RawDecoderChoice.override == nil, let file = keyFile(frame) { return RawDecoderChoice.resolving(file) { stamp(frame, edit: edit, longEdge: longEdge, evenAway: evenAway) } }
         guard makesPictures, !frame.isDemo, evenAway || frame.developSource != nil else { return nil }
         return DevelopStamp.of(wire: wire(frame, edit: edit, longEdge: longEdge), cut: edit.hostCut(source: frame.originalSize),
                                turns: edit.hostTurns(source: frame.originalSize),
@@ -225,7 +227,35 @@ final class EngineRouter {
                                origin: frame.stampOrigin,
                                lens: LensCorrection.word(source: frame.developSource, fileName: frame.fileName, decode: edit.decode,
                                                          isRAW: frame.developsFromRAW),
-                               base: WatermarkComposite.Base.word(edit, isComposite: false))
+                               base: WatermarkComposite.Base.word(edit, isComposite: false),
+                               repair: RepairRules.word(edit, isComposite: frame.isComposite))
+    }
+
+    // MARK: a file's own decoder (2.5.0)
+
+    /// The file a single frame's keys are made of: its develop source, else (away) its file. Nil for a piece of frames,
+    /// whose pictures carry their own (`PieceAsk.Picture.decoder`).
+    private func keyFile(_ frame: LibraryFrame) -> URL? { frame.isComposite ? nil : frame.developSource ?? frame.picture.fileURL }
+
+    /// Whether a request of `frame` needs an Apple twin (`EngineHost.Request.ifRefused`): a RAW, LibRaw chosen, and LibRaw
+    /// never asked about its file as it is now (`LibRawVerdicts.known`). A file it read or refused needs none: a refused
+    /// one's keys are Apple's from the start.
+    private func needsTwin(_ frame: LibraryFrame, _ file: URL) -> Bool {
+        frame.developsFromRAW && RawDecoderChoice.current == .libraw && !LibRawVerdicts.known(file) && !EngineHost.noTwin
+    }
+
+    /// `make` (a prepare of `job`, which registers its request) under `file`'s own decoder; where a twin is wanted, run
+    /// first under Apple's keys, its request kept aside, then as the file's own, the Apple one attached to it.
+    private func withTwin(_ job: RenderJob, _ frame: LibraryFrame, _ file: URL, _ make: () -> Bool) -> Bool {
+        #if SPK_ENGINE
+        guard let host, needsTwin(frame, file) else { return RawDecoderChoice.resolving(file, make) }
+        let apple: EngineHost.Request? = RawDecoderChoice.keyed(as: .system) { make() ? host.registeredRequest(job.id) : nil }
+        let made = RawDecoderChoice.resolving(file, make)
+        if made, let apple { host.attachTwin(job.id, apple) }
+        return made
+        #else
+        return RawDecoderChoice.resolving(file, make)
+        #endif
     }
 
     // MARK: an original that stays in Photos
@@ -266,6 +296,7 @@ final class EngineRouter {
     /// decode (`LibraryFrame.previewDevelopLongEdge`: a cropped frame's is
     /// larger than its preview); nil is the frame's own edit's.
     func proxy(_ frame: LibraryFrame, decode: DecodeSettings, longEdge: Int? = nil, lens: LensResolution? = nil) -> RawProxy.Ask? {
+        if RawDecoderChoice.override == nil, let file = keyFile(frame) { return RawDecoderChoice.resolving(file) { proxy(frame, decode: decode, longEdge: longEdge, lens: lens) } }
         let edge = longEdge ?? frame.previewDevelopLongEdge(frame.edit)
         guard frame.developsFromRAW, !frame.isComposite, edge > 0,
               let folder = originals?.copies.proxyFolder, let source = frame.developSource else { return nil }
@@ -276,6 +307,7 @@ final class EngineRouter {
     /// A RAW photograph's 镜头校正 as it is answered now, for a request to carry (`EngineHost.Request.lens`); nil for
     /// anything else (a piece's pictures carry their own: `PieceAsk.resolvingLens`).
     func lensNow(_ frame: LibraryFrame, decode: DecodeSettings) -> LensResolution? {
+        if RawDecoderChoice.override == nil, let file = keyFile(frame) { return RawDecoderChoice.resolving(file) { lensNow(frame, decode: decode) } }
         guard frame.developsFromRAW, !frame.isComposite, let source = frame.developSource else { return nil }
         return LensResolver.current(source, fileName: frame.fileName, decode: decode)
     }
@@ -374,6 +406,19 @@ final class EngineRouter {
         return SceneLayerWire.ask(edit.layers, source: frame.originalSize, hostCut: cut, decode: decode)
     }
 
+    /// **A photograph's repairs for a develop** whose decode is `longEdge` long (nil: the original's size) and which the
+    /// host cuts by `cut` (`RepairPass`): the handed frame's map to S as the 场景 node's (`MaskFrame.engineNode`), and the
+    /// picture's cut in S, so a preview (the whole photograph, the engine cutting) and an export (the cut) heal from the
+    /// same pixels. Nil where nothing heals: a pair's or a double's piece, no acting repair. With 应用胶片模拟 off the host
+    /// maps the cut frame to S itself (`EngineHost.digital`).
+    func repairAsk(_ frame: LibraryFrame, edit: FrameEdit, longEdge: Int?, cut: Geometry?) -> RepairPass.Ask? {
+        guard !frame.isComposite, !edit.repairs.isEmpty else { return nil }
+        let decode = longEdge.map { frame.originalSize.scaled(toLongEdge: $0) } ?? frame.originalSize
+        let f2s = MaskFrame.engineNode(hostCut: cut, decode: CGSize(width: decode.width, height: decode.height))
+        return RepairPass.ask(edit, isComposite: false, source: frame.originalSize, frameToSource: f2s,
+                              inside: RepairPass.inside(picture: edit.pictureGeometry(source: frame.originalSize), source: frame.originalSize))
+    }
+
     #if SPK_ENGINE
     /// Every request the router makes goes to the host through here, held to RFC-052 §6.4's rule on the host: **a
     /// request whose wire names a 场景 set carries that set** (`EngineHost.Request.carriesItsSceneSet`). One that does not
@@ -417,12 +462,15 @@ final class EngineRouter {
     func sourceKey(_ frame: LibraryFrame, edit: FrameEdit, longEdge: Int?) -> String? {
         if let double = frame.double { return sourceKey(double, look: edit, longEdge: longEdge) }
         if let pair = frame.pair { return sourceKey(pair, frames: held(by: pair), look: edit, longEdge: longEdge) }
+        if RawDecoderChoice.override == nil, let file = keyFile(frame) { return RawDecoderChoice.resolving(file) { sourceKey(frame, edit: edit, longEdge: longEdge) } }
         #if SPK_ENGINE
         guard host != nil, let source = frame.developSource else { return nil }
         // 水印's 底片 marks are in the source the engine is handed (`EngineHost.Request.sourceKey`, the same word).
         let base = WatermarkComposite.Base(edit, isComposite: false).map { $0.sourceWord(wire: wire(frame, edit: edit, longEdge: longEdge)) } ?? ""
+        // 修复's repairs too, before the marks (the same order as `EngineHost.Request.sourceKey`).
+        let repair = repairAsk(frame, edit: edit, longEdge: longEdge, cut: edit.hostCut(source: frame.originalSize))?.sourceWord ?? ""
         return EngineHost.Request.sourceKey(source: source, isRAW: frame.developsFromRAW, decode: edit.decode,
-                                            longEdge: longEdge, cut: edit.hostCut(source: frame.originalSize)) + base
+                                            longEdge: longEdge, cut: edit.hostCut(source: frame.originalSize)) + repair + base
         #else
         return nil
         #endif
@@ -445,6 +493,12 @@ final class EngineRouter {
         if let pair = frame.pair {
             return prepare(job, pair: pair, frames: held(by: pair), look: edit, purpose: purpose, longEdge: longEdge)
         }
+        // Its keys under its file's own decoder, and an Apple twin where LibRaw has not been asked about the file (2.5.0).
+        if RawDecoderChoice.override == nil, let file = keyFile(frame) {
+            return withTwin(job, frame, file) {
+                prepare(job, frame: frame, edit: edit, purpose: purpose, longEdge: longEdge, keepsBaseSource: keepsBaseSource)
+            }
+        }
         #if SPK_ENGINE
         guard let host else { return true }       // the simulation asks for nothing
         // A job at the preview size reads the RAW's proxy where it is here, the original or not.
@@ -462,12 +516,15 @@ final class EngineRouter {
         let base = WatermarkComposite.Base(edit, isComposite: false)
         let stamp = DevelopStamp.of(wire: wire, cut: cut, turns: turns, decode: edit.decode, isRAW: frame.developsFromRAW,
                                     longEdge: longEdge ?? frame.originalSize.longEdge, engine: identity,
-                                    origin: frame.stampOrigin, lens: lens?.word ?? "", base: base?.key ?? "")
+                                    origin: frame.stampOrigin, lens: lens?.word ?? "", base: base?.key ?? "",
+                                    repair: RepairRules.word(edit, isComposite: false))
         var request = EngineHost.Request(frameID: frame.id, source: source, isRAW: frame.developsFromRAW,
                                          decode: edit.decode, longEdge: longEdge, cut: cut, wire: wire, turnsAfter: turns,
                                          stamp: stamp, purpose: purpose == .canvas ? .canvas : .keep, proxy: proxy)
         request.lens = lens
         request.base = base
+        // 修复's repairs, healed into this job's source before the marks (`EngineHost.decode`); their word in the stamp.
+        request.repair = repairAsk(frame, edit: edit, longEdge: longEdge, cut: cut)
         request.keepsBaseSource = purpose == .canvas && keepsBaseSource
         // The 场景 layers the wire names, captured with the rest (`wire` put their stamp in it).
         request.sceneLayers = sceneAsk(frame, edit: edit, longEdge: longEdge, cut: cut)
@@ -894,6 +951,7 @@ final class EngineRouter {
         guard makesPictures else { return nil }
         if let double = frame.double { return doubleCardPlan(double, item: frame, edit: edit) }
         if let pair = frame.pair { return pairCardPlan(pair, edit: edit) }
+        if RawDecoderChoice.override == nil, let file = keyFile(frame) { return RawDecoderChoice.resolving(file) { cardPlan(frame, edit: edit) } }
         guard let source = frame.developSource else { return nil }
         let original = frame.originalSize
         guard original.width > 0, original.height > 0 else { return nil }
@@ -923,7 +981,8 @@ final class EngineRouter {
         let turns = edit.hostTurns(source: original)
         // 水印's 底片 marks are in the photograph a card develops (each card lays them into its copy of the strip's decode,
         // `EngineHost.decode`): a mark moved is other cards. Nothing for a card without.
-        let baseWord = WatermarkComposite.Base(edit, isComposite: false).map { " wmb " + $0.key } ?? ""
+        let repairWord = RepairRules.word(edit, isComposite: false)
+        let baseWord = (repairWord.isEmpty ? "" : " rp " + repairWord) + (WatermarkComposite.Base(edit, isComposite: false).map { " wmb " + $0.key } ?? "")
         return CardPlan(key: StockPreviewKey.of(wire: wire, decode: decodeWord, cut: cut.map { $0.cutKey + " turned \(turns)" },
                                                 source: sourceWord + baseWord, engine: identity),
                         source: StockPreviewKey.tag(sourceWord), strip: strip, pixels: pixels, wire: wire, cut: cut, turns: turns,
@@ -1011,6 +1070,11 @@ final class EngineRouter {
             if decodes, let double = frame.double { note(job, piece: piece, frames: held(by: double)) }
             return true
         }
+        // Under its file's own decoder, as its plan was made (`cardPlan`). No Apple twin: a card's key is its plan's, so a
+        // card that meets LibRaw's refusal fails and is asked again (`StockPreviews`), then Apple's from the start.
+        if RawDecoderChoice.override == nil, let file = keyFile(frame) {
+            return RawDecoderChoice.resolving(file) { prepareCard(job, frame: frame, edit: edit, plan: plan, strip: strip, decodes: decodes) }
+        }
         // A RAW's card is made from its proxy where it is here: no decode of the file, the original or not.
         let lens = lensNow(frame, decode: edit.decode)
         let proxy = self.proxy(frame, decode: edit.decode, lens: lens).flatMap { plan.decodeLongEdge <= $0.longEdge ? $0 : nil }
@@ -1022,6 +1086,8 @@ final class EngineRouter {
                                          proxy: proxy)
         request.lens = plan.lens ?? lens
         request.base = WatermarkComposite.Base(edit, isComposite: false)
+        // 修复's repairs: each card heals its copy of the strip's decode (`EngineHost.decode`).
+        request.repair = repairAsk(frame, edit: edit, longEdge: plan.decodeLongEdge, cut: plan.cut)
         guard hand(host, job, request) else { return false }
         return true
         #else
@@ -1092,6 +1158,13 @@ final class EngineRouter {
             guard hand(host, job, request) else { return false }
             return true
         }
+        // Under its file's own decoder, with an Apple twin where LibRaw has not been asked about the file (2.5.0): an
+        // export's own keys are its decode's and its lens's (its stamp is empty), so the twin is the whole of it.
+        if RawDecoderChoice.override == nil, isRAW {
+            return withTwin(job, frame, source) {
+                prepareExport(job, frame: frame, source: source, isRAW: isRAW, plan: plan, order: order)
+            }
+        }
         let wire = exportWire(frame, plan: plan, full: job.tier == .full)
         var request = EngineHost.Request(frameID: frame.id, source: source, isRAW: isRAW, decode: edit.decode,
                                          longEdge: plan.decodeLongEdge, cut: plan.cut, wire: wire,
@@ -1113,6 +1186,8 @@ final class EngineRouter {
         request.watermarks = WatermarkRules.finished(edit, isComposite: frame.isComposite)
         // And its 底片 marks, laid into the export's own decode, in place, before the engine (`EngineHost.decode`).
         request.base = WatermarkComposite.Base(edit, isComposite: frame.isComposite)
+        // 修复's repairs, healed into the export's own decode, in place, before its marks.
+        request.repair = repairAsk(frame, edit: edit, longEdge: plan.decodeLongEdge, cut: plan.cut)
         guard hand(host, job, request) else { return false }
         return true
         #else
@@ -1152,13 +1227,15 @@ final class EngineRouter {
     /// and nothing that is made after it (Edit's layer, its crop, the file's
     /// colour space). Nil for a half-frame pair, and where nothing is kept.
     func fullAsk(_ frame: LibraryFrame, plan: ExportPlan, source: URL, isRAW: Bool, lens given: LensResolution? = nil) -> FullRender.Ask? {
+        if RawDecoderChoice.override == nil { return RawDecoderChoice.resolving(source) { fullAsk(frame, plan: plan, source: source, isRAW: isRAW, lens: given) } }
         guard !frame.isComposite, makesPictures, let folder = originals?.copies.proxyFolder else { return nil }
         let wire = exportWire(frame, plan: plan, full: true)
         // The answer the kept render is decoded with (`prepareFullView` hands it on): the stamp names it.
         let lens = given ?? (isRAW ? LensResolver.current(source, fileName: frame.fileName, decode: frame.edit.decode) : nil)
         let stamp = DevelopStamp.of(wire: wire, cut: plan.cut, turns: plan.turnsAfter, decode: frame.edit.decode, isRAW: isRAW,
                                     longEdge: plan.decodeLongEdge ?? 0, engine: identity, origin: frame.stampOrigin,
-                                    lens: lens?.word ?? "", base: WatermarkComposite.Base.word(frame.edit, isComposite: frame.isComposite))
+                                    lens: lens?.word ?? "", base: WatermarkComposite.Base.word(frame.edit, isComposite: frame.isComposite),
+                                    repair: RepairRules.word(frame.edit, isComposite: frame.isComposite))
             + "|\(plan.engineCanvas.width)x\(plan.engineCanvas.height)|\(source.lastPathComponent)"
         return FullRender.Ask(url: folder.appendingPathComponent(FullRender.fileName(frame: frame.id, stamp: stamp)), stamp: stamp, lens: lens)
     }
@@ -1181,6 +1258,7 @@ final class EngineRouter {
         request.sceneLayers = sceneAsk(frame, edit: frame.edit, longEdge: plan.decodeLongEdge, cut: plan.cut)
         if !frame.edit.appliesFilm { request.digital = plan.cut ?? (plan.engineCuts ? frame.edit.geometry : .default) }
         request.base = WatermarkComposite.Base(frame.edit, isComposite: false)
+        request.repair = repairAsk(frame, edit: frame.edit, longEdge: plan.decodeLongEdge, cut: plan.cut)
         return hand(host, job, request)
         #else
         return false
@@ -1254,11 +1332,64 @@ final class EngineRouter {
     func closeEditing(_ frameID: UUID) {
         #if SPK_ENGINE
         guard let spk else { return }
-        // The page's kept decode for its 底片 marks goes with its session (`EngineHost.baseSource`).
-        host?.dropBaseSource()
+        // The page's kept decode for its 底片 marks goes with its session (`EngineHost.baseSource`) — this frame's only:
+        // another page's, kept meanwhile, stays.
+        host?.dropBaseSource(of: frameID, closing: true)
         Task { await spk.closeEditing(frameID: frameID) }
         #endif
     }
+
+    /// The frame's page opened (`OpenFrameSession.open`): a clean decode may be kept for it from now (`EngineHost.baseSource`).
+    func openEditing(_ frameID: UUID) {
+        #if SPK_ENGINE
+        host?.pageOpened(frameID)
+        #endif
+    }
+
+    /// **修复 entered on the page** (DESIGN 2.5.0 §1): the page's clean decode of `edit`, as its next canvas develop would
+    /// ask for it (`prepare`, so the keys are that develop's), made now off the main actor and kept, so the first repair
+    /// healed costs no decode of the file (bedrock §2.3). True when it is kept.
+    func keepPageSource(_ frame: LibraryFrame, edit: FrameEdit) async -> Bool {
+        #if SPK_ENGINE
+        guard let host, !frame.isComposite else { return false }
+        let job = RenderJob(frameID: frame.id, kind: .canvasDevelop, tier: .live, canvas: frame.canvas(edit))
+        guard prepare(job, frame: frame, edit: edit, purpose: .canvas, longEdge: frame.previewDevelopLongEdge(edit),
+                      keepsBaseSource: true) else { return false }
+        defer { host.forget(job.id) }
+        return await Task.detached(priority: .utility) { host.keepPageSource(job.id) }.value
+        #else
+        return false
+        #endif
+    }
+
+    /// 修复 left with nothing on the frame it heals, and no 底片 mark: the decode kept for it goes (`keepPageSource`) —
+    /// `frameID`'s, never another page's kept meanwhile.
+    func dropPageSource(_ frameID: UUID) {
+        #if SPK_ENGINE
+        host?.dropBaseSource(of: frameID)
+        #endif
+    }
+
+    #if DEBUG
+    /// A check's: the canvas's decodes of `frame`'s file since launch, and the bytes of the page's clean decode kept for
+    /// `frame` (0 where the slot is another frame's or empty).
+    func pageSourceCounts(_ frame: UUID) -> (decodes: Int, keptBytes: Int) {
+        #if SPK_ENGINE
+        return (host?.canvasDecodeCount(frame) ?? 0, host?.baseSourceBytes(of: frame) ?? 0)
+        #else
+        return (0, 0)
+        #endif
+    }
+
+    /// A check's: 修复's decodes ahead of `frame` begun since launch (`EngineHost.keepPageSource`).
+    func aheadBegun(_ frame: UUID) -> Int {
+        #if SPK_ENGINE
+        return host?.aheadBegunCount(frame) ?? 0
+        #else
+        return 0
+        #endif
+    }
+    #endif
 
     /// The develop page's last picture, kept as the frame's develop: written
     /// off the main thread, and reported like any other (`onKept`).

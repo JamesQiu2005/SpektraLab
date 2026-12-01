@@ -86,12 +86,19 @@ struct MaskGlyph: View {
 
 // MARK: - the head's buttons
 
-/// + − ⋯: three 22 discs, 6 apart, ⋯ 10 from the card's right (MASKS-SPEC §2). − at 0.38 unless a mask layer is
-/// picked; on a pair or a double + and − are at 0.38 and take no click (§4.4).
+/// + 修复 − ⋯: 22 discs, 6 apart, ⋯ 10 from the card's right (MASKS-SPEC §2). − at 0.38 unless a mask layer is
+/// picked; on a pair or a double +, 修复 and − are at 0.38 and take no click (§4.4).
+///
+/// **New Repair Layer / 新建修复图层** (DESIGN 2.5.0 §1, decision D1): its own disc right after "+", the same size and
+/// style, `bandage`, enabled where "+" is. It is the only way to a repair layer since the "+" became a plain New
+/// Layer button (97e27876), so `--repair-check` presses it through its own action (`MacDriver.repairLayer`), which
+/// reaches it only while the disc is drawn and enabled — never the model's act directly (AGENTS.md trap 33).
 struct MaskHeadButtons<Menu: View>: View {
     let takesMasks: Bool
     let picked: UUID?
     let add: () -> Void
+    /// 新建修复图层: nil draws no disc.
+    var repair: (() -> Void)? = nil
     let remove: () -> Void
     @ViewBuilder let menu: () -> Menu
     let menuEnabled: Bool
@@ -99,6 +106,12 @@ struct MaskHeadButtons<Menu: View>: View {
     var body: some View {
         HStack(spacing: 6) {
             disc("plus", label: L("New Layer"), id: "layers.add", enabled: takesMasks, action: add)
+            if let repair {
+                disc("bandage", label: L("New Repair Layer"), id: "layers.repair", enabled: takesMasks, action: repair)
+                    #if DEBUG
+                    .onReceive(NotificationCenter.default.publisher(for: MacDriver.repairLayer)) { _ in if takesMasks { repair() } }
+                    #endif
+            }
             disc("minus", label: L("Delete Layer"), id: "layers.remove", enabled: takesMasks && picked != nil, action: remove)
             SwiftUI.Menu(content: menu) {
                 Image(systemName: "ellipsis").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.text)

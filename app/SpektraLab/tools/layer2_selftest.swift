@@ -44,7 +44,7 @@ struct Mutation: Equatable {
         },
         Mutation(name: "a curve read half an entry off") { $0.replacingOccurrences(of: "float v = clamp(x, 0.0f, 1.0f) * 255.0f;", with: "float v = clamp(x, 0.0f, 1.0f) * 256.0f - 0.5f; v = max(v, 0.0f);") },
         Mutation(name: "the vignette in pixels") { $0.replacingOccurrences(of: "float2 uv = (float2(gid) + 0.5f) / float2(size.width, size.height);\n    c = l2Apply", with: "float2 uv = (float2(gid) + 0.5f) / 1024.0f;\n    c = l2Apply") },
-        Mutation(name: "clamped on the way out") { $0.replacingOccurrences(of: "dst[p] = float4(l2Apply(c, uv, u, curves), 1.0f);", with: "dst[p] = float4(saturate(l2Apply(c, uv, u, curves)), 1.0f);") },
+        Mutation(name: "clamped on the way out") { $0.replacingOccurrences(of: "dst[p] = float4(c, 1.0f);", with: "dst[p] = float4(saturate(c), 1.0f);") },
         Mutation(name: "the histogram before the pass") { $0.replacingOccurrences(of: "if (size.applies != 0u) {", with: "if (false) {") },
         Mutation(name: "exposure in encoded values") { $0.replacingOccurrences(of: "c = pow(max(c, 0.0f), 2.2f) * u.exposureGain;\n        c = pow(c, 1.0f / 2.2f);", with: "c = c * u.exposureGain;") },
         Mutation(name: "HSL does not give the luma back") { $0.replacingOccurrences(of: "float s = -2.0f * 0.2126f * p.x - (0.7152f - 0.0722f) * q;", with: "float s = -p.x;") },
@@ -203,6 +203,8 @@ func everything() -> Adjustments {
     a.curves.parametric.rgb.shadows = 25; a.curves.parametric.rgb.highlights = -15
     a.vignette = Vignette(amount: -35, midpoint: 40)
     a.vibrance = 18
+    // The LUT (DESIGN 2.5.0 §7): a reference this check's registry has no table for, so no pass draws it.
+    a.lut = LUTReference(id: String(repeating: "a", count: 32), name: "A LUT", intensity: 70)
     a.hsl.blue = HSLBand(hue: -20, saturation: 30, luminance: -40); a.hsl.orange = HSLBand(hue: 10, saturation: -15, luminance: 25)
     a.channelMixer.red = MixerRow(red: -10, green: 8, blue: 0); a.channelMixer.blue = MixerRow(red: 0, green: 5, blue: 12)
     return a
@@ -294,11 +296,12 @@ func oldRecords(_ c: Checks) {
 
 func adjustTools(_ c: Checks) {
     c.expect(AdjustTool.allCases.map(\.rawValue) == ["brightness", "contrast", "tone", "hsl", "channel", "wheels",
-                                                      "vibrance", "saturation", "temperature", "curve", "lens"],
-             "the strip is Litti's list without Fade, then Lens (the vignette's tile went into it, PRD-D §3.4)")
+                                                      "vibrance", "saturation", "temperature", "curve", "lens", "lut"],
+             "the column is Litti's list without Fade, then Lens (the vignette's tile went into it, PRD-D §3.4), then the LUT (2.5.0)")
+    c.expect(AdjustTool.stripCases == Array(AdjustTool.allCases.dropLast()), "the host's narrow strip is as it was: no LUT")
     // A column order kept before Lens names `vignette`: dropped without complaint, nothing repeated, Lens at the end.
     let kept = AdjustTool.order(from: ["curve", "vignette", "brightness", "curve", "nonsense"])
-    c.expect(kept.first == .curve && kept[1] == .brightness && kept.last == .lens && kept.count == AdjustTool.allCases.count
+    c.expect(kept.first == .curve && kept[1] == .brightness && kept.suffix(2) == [.lens, .lut] && kept.count == AdjustTool.allCases.count
              && Set(kept).count == kept.count, "an old order that names vignette reads leniently: \(kept.map(\.rawValue))")
     c.expect(AdjustTool.order(from: []) == AdjustTool.allCases, "no kept order is the strip's own")
     c.expect(AdjustTool.lens.controls == [.vignette, .vignetteMidpoint] && AdjustTool.lens.group == .light,
@@ -499,11 +502,11 @@ func model(_ c: Checks) {
     n.enabled = false
     c.expect(!n.isActive && !n.isNeutral, "switched off, it is not drawn, and it still holds what it holds")
     var all = everything()
-    c.expect(all.changedTools == [.light, .curve, .colour], "every tool, in the row's order")
+    c.expect(all.changedTools == [.light, .curve, .colour, .lut], "every tool, in the row's order")
     all.reset(.curve)
-    c.expect(all.changedTools == [.light, .colour] && all.curves == CurveSet() && all.exposure == 0.4, "a tool's reset is that tool's")
-    all.reset(.light); all.reset(.colour)
-    c.expect(all.isNeutral && all == Adjustments(), "the three resets are the whole of Edit")
+    c.expect(all.changedTools == [.light, .colour, .lut] && all.curves == CurveSet() && all.exposure == 0.4, "a tool's reset is that tool's")
+    all.reset(.light); all.reset(.colour); all.reset(.lut)
+    c.expect(all.isNeutral && all == Adjustments(), "the four resets are the whole of Edit")
 
     // Blacks and Whites are the desktop's points, read Lightroom's way.
     var b = Adjustments()
@@ -781,11 +784,11 @@ func codable(_ c: Checks) {
     moved.adjustments = a
     c.expect(moved.params == FrameEdit.default.params && moved.params.delta(from: FrameEdit.default.params).layers.isEmpty,
              "moving Layer 2 moves none of the engine's settings")
-    c.expect(moved.changedText == "Light · Curve · Colour", "Info's Changed row names the tools (\(moved.changedText))")
+    c.expect(moved.changedText == "Light · Curve · Colour · LUT", "Info's Changed row names the tools (\(moved.changedText))")
 }
 
 func clipboard(_ c: Checks) {
-    c.expect(ClipboardGroup.offered.suffix(3) == [.light, .curve, .colour], "Copy Settings offers Light, Curve and Colour, last")
+    c.expect(ClipboardGroup.offered.suffix(4) == [.light, .curve, .colour, .lut], "Copy Settings offers Light, Curve, Colour and LUT, last")
     c.expect(ClipboardGroup.defaultSelection.isSuperset(of: [.light, .curve, .colour]), "ticked when the sheet opens")
     var source = FrameEdit.default
     source.adjustments = everything()
@@ -804,8 +807,8 @@ func clipboard(_ c: Checks) {
     let colour = paste([.colour])
     c.expect(colour.adjustments.temperature == -14 && colour.adjustments.colorBalance == source.adjustments.colorBalance
              && colour.adjustments.saturation == 22 && colour.adjustments.exposure == -1, "Colour carries the scan's balance, saturation and the wheels")
-    let all = paste([.light, .curve, .colour])
-    c.expect(all.adjustments == source.adjustments && all.params == target.params, "the three are the whole layer, and no darkroom setting")
+    let all = paste([.light, .curve, .colour, .lut])
+    c.expect(all.adjustments == source.adjustments && all.params == target.params, "the four are the whole layer, and no darkroom setting")
     let none = paste([.filmAndPaper, .exposure])
     c.expect(none.adjustments == target.adjustments, "the darkroom's groups leave Layer 2 alone")
     c.expect(ClipboardGroup.light.summary(of: source) == "Exposure +0.40 · Contrast +18 · Brightness −7 · Highlights −40 · Shadows +30 · Whites +3 · Blacks −6 · Vignette −35",

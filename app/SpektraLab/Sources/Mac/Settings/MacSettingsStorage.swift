@@ -125,7 +125,7 @@ struct MacSettingsStorage: View {
     /// The bar's greys, light to dark: the window page's four, one between for the full renders, and one for
     /// the previews of SpektraLab's own libraries.
     private static let shades: [Color] = [Theme.secondaryText, Color(hex: 0xA8A6A2), Color(hex: 0x9A9894), Color(hex: 0x8C8A86),
-                                          Color(hex: 0x6F6E6B), Color(hex: 0x46453F)]
+                                          Color(hex: 0x6F6E6B), Color(hex: 0x46453F), Color(hex: 0x5B5A56)]
 
     private struct Part {
         let title: String
@@ -155,6 +155,10 @@ struct MacSettingsStorage: View {
                  keys: ["Full-size renders"]),
             Part(title: L("Thumbnails and cache"), bytes: max(0, s.cache - full.inCache), budget: nil, line: L("Rebuilt whenever needed."),
                  keys: ["Thumbnails and cache"]),
+            // The managed LUTs (DESIGN 2.5.0 §7): `<root>/LUTs`, measured by their library at each change.
+            Part(title: L("LUTs"), bytes: LUTLibrary.shared.bytes, budget: nil,
+                 line: L("The LUTs you imported, as SpektraLab keeps them. Remove them in Edit Combinations, on its LUTs side."),
+                 keys: ["LUTs"]),
         ]
     }
 
@@ -162,7 +166,7 @@ struct MacSettingsStorage: View {
     /// previews in SpektraLab's own libraries (which no part of the library's report holds).
     private var total: Int64 {
         library.storage.total + max(0, full.bytes - full.inWorkingCopies - full.inPreviews - full.inOriginals - full.inCache)
-            + ownPreviews.bytes
+            + ownPreviews.bytes + LUTLibrary.shared.bytes
     }
 
     var body: some View {

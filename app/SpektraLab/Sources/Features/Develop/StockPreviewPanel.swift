@@ -70,7 +70,8 @@ struct StockPreviewPanel: View {
     private var appliesFilm: Bool { session.edit.appliesFilm }
 
     var body: some View {
-        Group {
+        StockPerf.tally.panelBodies += 1
+        return Group {
             if room != nil, foldable { gridColumn } else { rowsColumn }
         }
         .onChange(of: session.edit, initial: true) { _, edit in strip.edit = edit }
@@ -487,6 +488,7 @@ struct StockPreviewRow: View {
         // The scroll target is the stock, not the rendered pair.
         // Changing film keeps paper targets laid out, so scrollTo
         // can reveal its new recommendation in the same update.
+        StockPerf.tally.gridBodies += 1
         let byStock = Dictionary(cards.map { ($0.stock, $0) }, uniquingKeysWith: { a, _ in a })
         // The strip's papers once a row, not once a card's question: `paperCards` filters the catalog each time it is
         // read, and each card asked it four times (~40 ms of a switch to another photograph's row, Debug, `sample`).
@@ -564,17 +566,21 @@ struct StockCardButton<Face: View>: View {
     @ViewBuilder let face: (StockPreviewState?, Bool) -> Face
 
     var body: some View {
-        Button(action: pick) { face(live ? strip.state(card) : nil, isStarred) }
+        StockPerf.tally.cardBodies += 1
+        // Each asked once a body: the star is a catalogue lookup and a pattern match on the id (`favouriteID`), which
+        // the face, the menu and the VoiceOver name each asked again (a Release `sample`, 2026-11-24).
+        let starred = isStarred, state = strip.state(card), stockable = card.canBeStarred()
+        return Button(action: pick) { face(live ? state : nil, starred) }
             .buttonStyle(.plain)
-            .accessibilityLabel(accessibilityName)
+            .accessibilityLabel(accessibilityName(starred: starred))
             .accessibilityIdentifier("stock-preview." + card.slot)
-            .accessibilityValue(live && strip.state(card).isRendering ? L("Developing") : "")
+            .accessibilityValue(live && state.isRendering ? L("Developing") : "")
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityActions {
-                if card.canBeStarred() { Button(favouriteWord) { toggleFavourite() } }
+                if stockable { Button(favouriteWord(starred)) { toggleFavourite() } }
                 if live { Button(L("Retry")) { strip.refresh() } }
             }
-            .contextMenu { menu }
+            .contextMenu { menu(starred: starred, stockable: stockable) }
     }
 
     private func pick() {
@@ -596,7 +602,7 @@ struct StockCardButton<Face: View>: View {
 
     private var catalog: StockCatalog { .shared }
     private var isStarred: Bool { card.canBeStarred() && catalog.isFavourite(card.stock) }
-    private var favouriteWord: String { isStarred ? L("Unfavourite") : L("Favourite") }
+    private func favouriteWord(_ starred: Bool) -> String { starred ? L("Unfavourite") : L("Favourite") }
     private func toggleFavourite() {
         guard card.canBeStarred() else { return }
         catalog.setFavourite(card.stock, !isStarred)
@@ -604,21 +610,21 @@ struct StockCardButton<Face: View>: View {
 
     /// The right-click menu (2026-11-15): Favourite on every card of a stock, above Retry
     /// where the card is live. The Digital Intermediate's and No Paper's cards are no stock's: Retry alone, or none.
-    @ViewBuilder private var menu: some View {
-        if card.canBeStarred() {
+    @ViewBuilder private func menu(starred: Bool, stockable: Bool) -> some View {
+        if stockable {
             Button { toggleFavourite() } label: {
-                Label(favouriteWord, systemImage: isStarred ? "star.slash" : "star")
+                Label(favouriteWord(starred), systemImage: starred ? "star.slash" : "star")
             }
         }
         if live { Button(L("Retry")) { strip.refresh() } }
     }
 
     /// The card's name; a cine stock says so, on a paper card the film's recommended paper says so, and a star.
-    private var accessibilityName: String {
+    private func accessibilityName(starred: Bool) -> String {
         var name: String = catalog.stock(card.stock)?.name ?? card.shownName
         if StockPreviewRules.wearsCinePill(card) { name += L(", cine") }
         if card.strip == .paper, catalog.isRecommendedPairing(film: card.film, paper: card.stock) { name += L(", the film's own paper") }
-        return name + (isStarred ? L(", favourite") : "")
+        return name + (starred ? L(", favourite") : "")
     }
 }
 

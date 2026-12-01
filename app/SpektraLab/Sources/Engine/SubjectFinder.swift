@@ -51,6 +51,10 @@ struct FindSource: Sendable, Equatable {
     var decode: DecodeSettings
     /// A RAW's kept uncut decode (`RawProxy`), read where it is at least the rendition's size.
     var proxy: URL? = nil
+    /// The RAW decoder the source is decoded by (Settings', taken when the source was made, as a develop's request takes
+    /// it: `EngineHost.Request.decoder`). Part of the tag: after Apple → LibRaw the canonical decode kept for 修复's finding
+    /// is not the other decoder's, whose frame can be a pixel or two another size (`LibRawDecode`).
+    var decoder: RawDecoderChoice = .current
 
     /// The decode's geometry as a word: what moves the picture in S. Today a RAW's lens correction, and whose it is
     /// with which distortion where the app corrects it (`LensCorrection.geometryWord`: "" otherwise, so other frames'
@@ -58,15 +62,28 @@ struct FindSource: Sendable, Equatable {
     /// applied.
     var geometry: String { isRAW ? "raw|lens=\(decode.lensCorrection ? 1 : 0)" + lensWord : "image" }
     var lensWord: String { LensCorrection.geometryWord(source: url, decode: decode, isRAW: isRAW) }
-    var tag: FindTag { FindTag(frame: frame, geometry: geometry) }
+    var tag: FindTag { FindTag(frame: frame, geometry: geometry, decoder: isRAW ? decoder : .system) }
+    /// The proxy at `url`, where it is the decoder's own (`RawExposure.madeBy`).
+    func kept(_ url: URL?) -> (header: RawProxy.Header, pixels: Data)? {
+        guard let url, let kept = RawProxy.read(url), RawExposure.madeBy(decoder, how: kept.header.how) else { return nil }
+        return kept
+    }
+    /// The RAW by the app's own recipe and the source's decoder; LibRaw's failure is a source that cannot be read, in its
+    /// words (`LibRawFailure.record`, through `noSource`), never Apple's decode in its place.
+    func prepared<E: Error>(longEdge: Int, noSource: (String) -> E) throws -> RawExposure.Prepared? {
+        do { return try RawExposure.prepared(url, settings: decode, longEdge: longEdge, decoder: decoder) }
+        catch let refusal as LibRawDecode.Refusal { throw noSource(refusal.description) }
+    }
     /// The layer's `madeOn` for a mask found on this source (RFC-052 §8.1).
     var madeOn: MaskMadeOn { MaskMadeOn(lensCorrection: isRAW && decode.lensCorrection, lensWord: lensWord) }
 }
 
-/// Which frame and which decode a result is of.
+/// Which frame and which decode a result is of. `geometry` is the provenance a found mask keeps (`FoundMask.decodeGeometry`);
+/// `decoder` is not kept with it, and drops a result or a memo of the other decoder's decode.
 struct FindTag: Hashable, Sendable {
     var frame: UUID
     var geometry: String
+    var decoder: RawDecoderChoice = .system
 }
 
 /// A rectangle in S, normalised (origin top-left).
@@ -348,10 +365,10 @@ actor SubjectFinder {
         var image: CIImage
         var sourcePixels: Double? = nil
         if source.isRAW {
-            if let proxy = source.proxy, let kept = RawProxy.read(proxy), max(kept.header.width, kept.header.height) >= edge {
+            if let kept = source.kept(source.proxy), max(kept.header.width, kept.header.height) >= edge {
                 image = RawExposure.scaled(RawProxy.image(kept.header, pixels: kept.pixels), toLongEdge: edge)
             } else {
-                guard let prepared = RawExposure.prepare(source.url, settings: source.decode, longEdge: edge) else {
+                guard let prepared = try source.prepared(longEdge: edge, noSource: Failure.noSource) else {
                     throw Failure.noSource(source.url.lastPathComponent)
                 }
                 image = prepared.image

@@ -572,7 +572,8 @@ func cameraCropHook(_ c: Checks) {
 
     // ImportService goes through it: the probe makes the geometry from the header, the frame takes it.
     if let text = c.rules.importSource() {
-        c.expect(text.contains("geometry: CameraCrop.newFrameGeometry(properties: props, size: size, url: url)"),
+        // The header's properties as `probe` reads them since public PR #161 (`header(_:)`, which a RAW with no size passes).
+        c.expect(text.contains("geometry: CameraCrop.newFrameGeometry(properties: header.properties, size: size, url: url)"),
                  "ImportService.probe makes a new frame's crop through CameraCrop.newFrameGeometry (\(importServiceURL.lastPathComponent))")
         c.expect(text.contains("edit.geometry = p.geometry"), "ImportService.frame takes the probe's crop as the new frame's")
     } else { c.expect(false, "ImportService.swift is read (\(importServiceURL.path))") }

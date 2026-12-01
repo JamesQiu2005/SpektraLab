@@ -102,6 +102,8 @@ struct DevelopCanvas: View {
     @State private var pinchBase: (zoom: CGFloat, offset: CGSize)?
     /// The Mac scroll's travel dropped past the zoom band's stops (`CanvasZoom.heldTravel`).
     @State private var scrollOrigin: CGFloat = 0
+    /// A picture from the library's browser dragged over a half-frame pair's half (`MacPairDrop.swift`).
+    @State private var pairDrop: MacPairDropHover?
     @GestureState private var pinchIsActive = false
     /// The offset when the drag took over, and the finger's travel at that
     /// moment: a finger left down after a pinch has travelled already.
@@ -226,6 +228,24 @@ struct DevelopCanvas: View {
             .overlay {
                 if let piece, !showsSplit { PieceFrame(marks: piece, picture: shown).allowsHitTesting(false) }
             }
+            // A picture dragged from the library's browser onto the pair's empty half (2.5.0 DESIGN §4): the half under
+            // the pointer, as a click picks it; the page's canvas only (`allowsOriginalHold`), never Compare's split.
+            .onDrop(of: [MacPictureDragging.type],
+                    delegate: MacPairDropDelegate(pairID: frame.id, model: model, enabled: piece != nil && allowsOriginalHold && frame.isPair,
+                                                  side: { p in
+                                                      guard let piece, !showsSplit, shown.width > 1, shown.height > 1 else { return nil }
+                                                      return piece.layer(at: CGPoint(x: (p.x - shown.minX) / shown.width,
+                                                                                     y: (p.y - shown.minY) / shown.height)).side
+                                                  }, hover: $pairDrop))
+            .overlay {
+                if let hover = pairDrop, let n = piece?.rects?[hover.side] {
+                    let r = CGRect(x: shown.minX + n.minX * shown.width, y: shown.minY + n.minY * shown.height,
+                                   width: n.width * shown.width, height: n.height * shown.height)
+                    MacPairDropMark(hover: hover, turned: frame.pair?.turned ?? false)
+                        .frame(width: max(r.width, 0), height: max(r.height, 0))
+                        .position(x: r.midX, y: r.midY)
+                }
+            }
             // The neutral-grey eyedropper (`NeutralPick`): while one is out a click on the picture is its, and the
             // line under the picture says what to do, then what it found.
             .overlay {
@@ -253,6 +273,15 @@ struct DevelopCanvas: View {
                    let session = model.openSession(frame.id), session.neutralPick == nil, LayerRules.takesMasks(session.layerPiece),
                    let toS = maskViewMatrix {
                     MaskStage(session: session, frameID: frame.id, source: frame.originalSize, shown: shown, area: area, toS: toS)
+                }
+            }
+            // A picked repair layer's stage (修复, `RepairStage`): its repairs' outlines over the picture, a click to add, to
+            // pick, a drag along a scratch; through the same view → S matrix as the mask tools.
+            .overlay {
+                if allowsOriginalHold, !showsSplit, !displaysOriginal, let session = model.openSession(frame.id),
+                   session.repairPick != nil, session.neutralPick == nil, LayerRules.takesMasks(session.layerPiece),
+                   let toS = maskViewMatrix {
+                    RepairStage(session: session, source: frame.originalSize, shown: shown, area: area, toS: toS)
                 }
             }
             // A picked watermark's stage (PRD-8 on the Mac; `WatermarkCanvasStage`): its marks drawn live over the cut picture,

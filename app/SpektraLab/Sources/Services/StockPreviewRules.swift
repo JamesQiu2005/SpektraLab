@@ -30,6 +30,9 @@
 //    Format's, drawn round the page's own develop, and a card is the picture);
 //    and Edit's adjustments after the print (V5's Layer 2), which are not the
 //    develop. Nothing of the film or the print is left out or approximated.
+//    **A card compares films and papers** (the owner's D4, 2026-11-24): 修复's
+//    repairs, the mask layers and the watermarks are left out too (`cardEdit`),
+//    so a dust spot or an Edit slider makes no card again.
 //
 //  Foundation only.
 
@@ -74,11 +77,26 @@ struct StockPreviewCard: Identifiable, Hashable, Sendable {
 }
 
 enum StockPreviewRules {
+    // The app's catalogue is immutable. Slider edits and card completions reuse its film cards.
+    private static let sharedFilmStrip = narrowedForMeasurement(filmStrip(.shared))
+
+    static func filmStrip() -> [StockPreviewCard] { sharedFilmStrip }
+
+    /// **For `tools/stock_perf_check.sh --films 29` alone** (2.5.0, 2026-11-24): the film strip narrowed to the films named
+    /// in `SPK_STOCK_FILMS` (ids, commas: 2.4.2's 29), so the browser's cost before PR #143's 121 films is measured on
+    /// the same build. Only with the check's own argument (`--stock-perf-check`); any other launch has every film.
+    static func narrowedForMeasurement(_ strip: [StockPreviewCard], arguments: [String] = CommandLine.arguments,
+                                       environment: [String: String] = ProcessInfo.processInfo.environment) -> [StockPreviewCard] {
+        guard arguments.contains("--stock-perf-check"), let list = environment["SPK_STOCK_FILMS"], !list.isEmpty else { return strip }
+        let keep = Set(list.split(separator: ",").map(String.init))
+        return strip.filter { keep.contains($0.film) }
+    }
+
     /// Every film, **by maker and then by name** (`brandOrder`; the owner, 2026-11-16: "Brand name -> film name",
     /// which replaces 2026-10-19's shelf by shelf -- negative, positive, cine, black and white -- under All; a
     /// shelf still narrows the strip to one kind), each on the paper it was made for (`StockCatalog.ownPaper`); a
     /// slide scanned.
-    static func filmStrip(_ catalog: StockCatalog = .shared) -> [StockPreviewCard] {
+    static func filmStrip(_ catalog: StockCatalog) -> [StockPreviewCard] {
         // A star never moves a card: Favourites is a filter, not a place in the strip (the rule of 2026-11-01).
         brandOrder(catalog.films, catalog).map { film in
             StockPreviewCard(strip: .film, film: film.id, paper: film.isPositive ? nil : catalog.ownPaper(of: film.id))
@@ -178,8 +196,45 @@ enum StockPreviewRules {
     /// The frame's edit as a card renders it: `params` in place of its own,
     /// and the rest as it is (the decode, the crop, the film's framing).
     static func edit(_ card: StockPreviewCard, from frame: FrameEdit, _ catalog: StockCatalog = .shared) -> FrameEdit {
-        var e = frame
+        var e = cardEdit(frame)
         e.params = params(card, from: frame.params, catalog)
+        return e
+    }
+
+    /// **What of a frame's edit reaches its cards** (the owner's D4, 2026-11-24): a card compares films and papers on
+    /// this frame, so it is made from what changes how a film or a paper renders it, and nothing else. Out: 修复's
+    /// repairs (a dust spot healed made every card of the strip again, and every one was a render), the mask layers,
+    /// Edit's adjustments and its crop (Layer 2, after the print), the watermarks; and the meter's report
+    /// (`solvedEV`), which the frame's own develop refills and no card reads. A card is rendered from this edit
+    /// (`edit(_:from:)`), its key is made from it (`EngineRouter.cardPlan`), and a strip asks for its cards again only
+    /// when it moves (`StockStrip.edit`), so a card made before a repair is the card after it.
+    /// **For the check's own red run alone** (`tools/stock_perf_check.sh --break-card-edit repairs`): the repairs kept in a
+    /// card's edit, as before D4, to show the check sees a dust spot make every card again. Only with the check's
+    /// argument; nil for any other launch.
+    static let keptForCheck: String? = CommandLine.arguments.contains("--stock-perf-check")
+        ? ProcessInfo.processInfo.environment["SPK_STOCK_CARD_EDIT_BREAK"] : nil
+
+    /// **Every stored field of `FrameEdit`, and what a card does with it** — the decision a new field must be given
+    /// (`stock_previews_selftest`'s `cardFields`: it fails on a field this table does not name, so a field added later
+    /// cannot slip out of the key, or into it, by default). `.dropped` is what `cardEdit` clears (D4: a card compares
+    /// films and papers); `.kept` stays in the card's edit, and so in its key wherever it reaches the card's wire.
+    enum CardField: Sendable { case kept, dropped }
+    nonisolated static let cardFields: [String: CardField] = [
+        "schemaVersion": .kept, "decoder": .kept, "decode": .kept, "params": .kept, "geometry": .kept, "filmEdge": .kept,
+        "dateBack": .kept, "placementNeedsFit": .kept, "frameSeed": .kept, "rawExposureFacts": .kept, "filmOff": .kept,
+        "hdrChoice": .kept, "leak": .kept, "lensBox": .kept, "hdrPeakStops": .kept,
+        "solvedEV": .dropped, "adjustments": .dropped, "printCrop": .dropped, "layers": .dropped, "watermarks": .dropped,
+        "repairs": .dropped,
+    ]
+
+    static func cardEdit(_ frame: FrameEdit) -> FrameEdit {
+        var e = frame
+        if keptForCheck != "repairs" { e.repairs = [] }
+        e.layers = nil
+        e.adjustments = Adjustments()
+        e.printCrop = .default
+        e.watermarks = []
+        e.solvedEV = nil
         return e
     }
 }
@@ -299,7 +354,10 @@ enum StockPreviewKey {
         add(decode)
         add(cut.map { "cut " + $0 } ?? "")
         // A frame with no Decode curve keys its cards as before the field existed.
-        for key in wire.keys.sorted() where !(key == "scene_curve" && wire[key] == .string("")) {
+        for key in wire.keys.sorted() {
+            if key == brokenForCheck { continue }
+            if key == "scene_curve", wire[key] == .string("") { continue }
+            if key == "grain_softness_um", wire[key] == .double(0) { continue }
             guard let value = wire[key] else { continue }
             add(key)
             switch value {
@@ -310,6 +368,12 @@ enum StockPreviewKey {
         }
         return hash.finalize().prefix(8).map { String(format: "%02x", $0) }.joined()
     }
+
+    /// **For the key check's own red run alone** (`tools/stock_perf_check.sh --break-key FIELD`): a wire field left out
+    /// of every key, to show the check sees a key that misses what a card is made from (trap 16). Only with the check's
+    /// argument; nil for any other launch.
+    static let brokenForCheck: String? = CommandLine.arguments.contains("--stock-perf-check")
+        ? ProcessInfo.processInfo.environment["SPK_STOCK_KEY_BREAK"] : nil
 
     /// Eight hex of a word: what a frame's pixels are read from, in its cards' names.
     static func tag(_ word: String) -> String {
@@ -353,7 +417,9 @@ enum StockShelf: String, CaseIterable, Identifiable, Sendable {
         case .all: true
         case .favourites: catalog.isFavourite(stock.id, personal)
         case .negative: stock.isFilm && !stock.isPositive && !stock.isCine && !stock.isMonochrome
-        case .positive: stock.isFilm && stock.isPositive
+        // A cine stock is on Cine whatever it is, as a cine negative is not on Negative: Ektachrome 100D 7294 (PR #143,
+        // the first cine reversal film) was on Positive and Cine both until 2026-11-24.
+        case .positive: stock.isFilm && stock.isPositive && !stock.isCine
         case .cine: stock.isFilm && stock.isCine && !stock.isMonochrome
         case .mono: stock.isMonochrome
         case .standard: stock.isPaper && !stock.isMonochrome

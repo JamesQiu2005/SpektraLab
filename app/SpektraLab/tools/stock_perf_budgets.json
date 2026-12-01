@@ -1,0 +1,18 @@
+{
+ "about": "The film and paper browser's timing row (`python3 tools/stock_perf.py timing`, `gate.py timing`): the Debug app at 121 films, one run of tools/stock_perf_check.sh, each action's figure held to at most these. Set 2026-11-25 on the Mac mini (M6, 16 GB) from 3cd2b561's measurements at load 3-5, with three other jobs sharing the Mac: counts with ~1.8x headroom (they do not move with load), seconds with ~1.5x, main-thread CPU with ~2x. Before the fixes (46951abf) every row below but `open`'s and the edits' seconds was over: walk card faces 22,166, scroll from_disk 120, repair-edit submitted 8, walk main CPU 2.06 s. A row missed by a hair under load is run once more before it is believed (the script does).",
+ "config": "Debug",
+ "films": 121,
+ "actions": {
+  "open": {"rendered": 18, "card_bodies": 400, "main_cpu_s": 1.0, "visible_s": 6.0},
+  "walk": {"rendered": 125, "card_bodies": 2500, "main_cpu_s": 1.5, "all_s": 18.0, "longest_stall_ms": 250},
+  "scroll": {"rendered": 0, "from_disk": 5, "card_bodies": 2500, "main_cpu_s": 1.0, "all_s": 3.0},
+  "film-edit": {"rendered": 10, "card_bodies": 150, "main_cpu_s": 0.4, "visible_s": 2.5},
+  "print-edit": {"rendered": 10, "card_bodies": 150, "main_cpu_s": 0.4, "visible_s": 2.5},
+  "repair-edit": {"submitted": 0, "card_bodies": 100, "visible_s": 1.0},
+  "edit-edit": {"submitted": 0, "card_bodies": 100, "visible_s": 0.5},
+  "walk-edited": {"rendered": 125, "card_bodies": 2500, "main_cpu_s": 1.5, "all_s": 18.0},
+  "switch": {"rendered": 18, "card_bodies": 400, "main_cpu_s": 1.0, "visible_s": 5.0},
+  "walk-switched": {"rendered": 125, "card_bodies": 2500, "main_cpu_s": 1.5, "all_s": 18.0},
+  "resident": {"footprint_mb": 750}
+ }
+}

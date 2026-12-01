@@ -22,6 +22,13 @@
 //    end to end, as the desktop's is up to its last `saturate`; the container
 //    it is written into is what limits it (16 bits a channel here).
 //
+//  **The LUT** (DESIGN 2.5.0 §7, `Layer2LUT.swift`) is the last step, after the vignette — after everything the
+//  global pass and the local one (`Layer2Local`) do — in a **variant of its own**: its functions and its two
+//  arguments are inside `#ifdef L2_LUT`, and the kernels name them through macros (`L2_LUT_ARGS`, `L2_LUT_STEP`) that
+//  are empty without it. A picture with no LUT acting is dispatched to the library compiled from this source as it
+//  is — no LUT text survives its preprocessor, nothing more is bound — and one with a LUT to the library compiled
+//  with `#define L2_LUT 1` in front (`lutDefine`), compiled the first time a LUT is drawn.
+//
 //  No `.metal` file may be in the app's target (`gen_project.py`; AGENTS.md
 //  engine trap 2: an Xcode target may compile with fast math). So this is a
 //  string, compiled once per device with `mathMode = .safe` (`library`), and
@@ -57,13 +64,17 @@ enum Layer2Kernel {
     }
 
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var libraries: [ObjectIdentifier: MTLLibrary] = [:]
+    nonisolated(unsafe) private static var libraries: [String: MTLLibrary] = [:]
 
-    /// The kernels on `device`, compiled once and kept. `source` is for a
+    /// What makes a library the LUT's variant: put in front of any source that carries `functions`.
+    static let lutDefine = "#define L2_LUT 1\n"
+
+    /// The kernels on `device`, compiled once and kept; with `lut`, the LUT's variant. `source` is for a
     /// check that compiles a broken copy; the app passes nothing.
-    static func library(_ device: MTLDevice, source: String = Layer2Kernel.source) throws -> MTLLibrary {
+    static func library(_ device: MTLDevice, source: String = Layer2Kernel.source, lut: Bool = false) throws -> MTLLibrary {
         let shared = source == Layer2Kernel.source
-        let key = ObjectIdentifier(device)
+        let source = lut ? lutDefine + source : source
+        let key = "\(ObjectIdentifier(device).hashValue)|\(lut)"
         if shared {
             lock.lock()
             if let made = libraries[key] { lock.unlock(); return made }
@@ -259,6 +270,79 @@ enum Layer2Kernel {
         if (!(v == v)) return (ushort)0;
         return (ushort)(clamp(v, 0.0f, 1.0f) * 65535.0f + 0.5f);
     }
+
+    #ifdef L2_LUT
+    // The LUT (DESIGN 2.5.0 §7; Layer2LUT.swift): the table at L2_LUT_ARGS's two buffers.
+    struct Layer2LutUniforms {        // must match Layer2LUTUniforms in Layer2LUT.swift
+        float4 inR; float4 inG; float4 inB;      // linear Display P3 -> the table's primaries, linear: rows
+        float4 outR; float4 outG; float4 outB;   // and back
+        float4 dmin; float4 dmax; float4 scale;  // the table's domain, and (N - 1) / (max - min)
+        uint n; uint convert; uint curve; float intensity;   // curve 0: sRGB's; 1: BT.1886's 2.4 power
+    };
+
+    // A transfer curve and its inverse, extended to every value by symmetry about zero, so a value past either end
+    // goes there and comes back (what the clamp leaves of a colour is added back after the lookup).
+    static inline float l2LutDecode(float v, uint curve) {
+        float a = fabs(v), s = v < 0.0f ? -1.0f : 1.0f;
+        float l = curve == 1u ? pow(a, 2.4f) : (a <= 0.04045f ? a / 12.92f : pow((a + 0.055f) / 1.055f, 2.4f));
+        return s * l;
+    }
+    static inline float l2LutEncode(float l, uint curve) {
+        float a = fabs(l), s = l < 0.0f ? -1.0f : 1.0f;
+        float v = curve == 1u ? pow(a, 1.0f / 2.4f) : (a <= 0.0031308f ? a * 12.92f : 1.055f * pow(a, 1.0f / 2.4f) - 0.055f);
+        return s * v;
+    }
+    static inline float3 l2LutDecode3(float3 v, uint curve) {
+        return float3(l2LutDecode(v.r, curve), l2LutDecode(v.g, curve), l2LutDecode(v.b, curve));
+    }
+    static inline float3 l2LutEncode3(float3 v, uint curve) {
+        return float3(l2LutEncode(v.r, curve), l2LutEncode(v.g, curve), l2LutEncode(v.b, curve));
+    }
+    static inline float3 l2LutAt(device const float *t, uint n, uint r, uint g, uint b) {
+        const uint i = 3u * (r + n * (g + n * b));
+        return float3(t[i], t[i + 1u], t[i + 2u]);
+    }
+    // Trilinear between the table's entries, `p` in grid units (0 ... N - 1), exact float.
+    static inline float3 l2LutLookup(device const float *t, uint n, float3 p) {
+        const float top = float(n - 1u);
+        const uint3 i0 = uint3(min(floor(p), float3(top - 1.0f)));
+        const float3 f = p - float3(i0);
+        const uint3 i1 = i0 + 1u;
+        const float3 x00 = mix(l2LutAt(t, n, i0.x, i0.y, i0.z), l2LutAt(t, n, i1.x, i0.y, i0.z), f.x);
+        const float3 x10 = mix(l2LutAt(t, n, i0.x, i1.y, i0.z), l2LutAt(t, n, i1.x, i1.y, i0.z), f.x);
+        const float3 x01 = mix(l2LutAt(t, n, i0.x, i0.y, i1.z), l2LutAt(t, n, i1.x, i0.y, i1.z), f.x);
+        const float3 x11 = mix(l2LutAt(t, n, i0.x, i1.y, i1.z), l2LutAt(t, n, i1.x, i1.y, i1.z), f.x);
+        return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
+    }
+    // The step: to the table's encoding, what it cannot hold clamped for the lookup and added back after, back to
+    // Layer 2's values, mixed with the colour as it came by the intensity. The identity table is the identity for
+    // every colour under every encoding.
+    static inline float3 l2LutApply(float3 c, device const float *t, constant Layer2LutUniforms &L) {
+        c = select(c, float3(0.0f), isnan(c));
+        float3 e = c;
+        if (L.convert != 0u) {
+            const float3 lin = l2LutDecode3(c, 0u);
+            e = l2LutEncode3(float3(dot(L.inR.xyz, lin), dot(L.inG.xyz, lin), dot(L.inB.xyz, lin)), L.curve);
+        }
+        const float3 k = clamp(e, L.dmin.xyz, L.dmax.xyz);
+        const float3 p = clamp((k - L.dmin.xyz) * L.scale.xyz, 0.0f, float(L.n - 1u));
+        float3 o = l2LutLookup(t, L.n, p) + (e - k);
+        if (L.convert != 0u) {
+            const float3 lin = l2LutDecode3(o, L.curve);
+            o = l2LutEncode3(float3(dot(L.outR.xyz, lin), dot(L.outG.xyz, lin), dot(L.outB.xyz, lin)), 0u);
+        }
+        return L.intensity >= 1.0f ? o : mix(c, o, L.intensity);
+    }
+    #define L2_LUT_ARGS(t, u) device const float *l2LutTable [[buffer(t)]], constant Layer2LutUniforms &l2LutU [[buffer(u)]],
+    #define L2_LUT_PARAMS , device const float *l2LutTable, constant Layer2LutUniforms &l2LutU
+    #define L2_LUT_PASS , l2LutTable, l2LutU
+    #define L2_LUT_STEP(c, u) if ((u).enabled != 0u) { c = l2LutApply(c, l2LutTable, l2LutU); }
+    #else
+    #define L2_LUT_ARGS(t, u)
+    #define L2_LUT_PARAMS
+    #define L2_LUT_PASS
+    #define L2_LUT_STEP(c, u)
+    #endif
     """#
 
     /// The host's own kernels: the pass from a picture to a picture (the page,
@@ -273,6 +357,7 @@ enum Layer2Kernel {
                           constant Layer2Uniforms &u [[buffer(2)]],
                           device const float *curves [[buffer(3)]],
                           constant Layer2Size &size [[buffer(4)]],
+                          L2_LUT_ARGS(14, 15)
                           uint2 gid [[thread_position_in_grid]])
     {
         if (gid.x >= size.width || gid.y >= size.height) return;
@@ -280,6 +365,7 @@ enum Layer2Kernel {
         float3 c = float3(src[i], src[i + 1u], src[i + 2u]) / 65535.0f;
         float2 uv = (float2(gid) + 0.5f) / float2(size.width, size.height);
         c = l2Apply(c, uv, u, curves);
+        L2_LUT_STEP(c, u)
         dst[i]      = l2To16(c.x);
         dst[i + 1u] = l2To16(c.y);
         dst[i + 2u] = l2To16(c.z);
@@ -292,13 +378,16 @@ enum Layer2Kernel {
                                constant Layer2Uniforms &u [[buffer(2)]],
                                device const float *curves [[buffer(3)]],
                                constant Layer2Size &size [[buffer(4)]],
+                               L2_LUT_ARGS(14, 15)
                                uint2 gid [[thread_position_in_grid]])
     {
         if (gid.x >= size.width || gid.y >= size.height) return;
         uint p = gid.y * size.width + gid.x;
         float3 c = float3(src[p * 4u], src[p * 4u + 1u], src[p * 4u + 2u]) / 65535.0f;
         float2 uv = (float2(gid) + 0.5f) / float2(size.width, size.height);
-        dst[p] = float4(l2Apply(c, uv, u, curves), 1.0f);
+        c = l2Apply(c, uv, u, curves);
+        L2_LUT_STEP(c, u)
+        dst[p] = float4(c, 1.0f);
     }
 
     // 4 rows x 256 bins: R, G, B, luma (the desktop's layout), of the picture as shown: the pass
@@ -308,6 +397,7 @@ enum Layer2Kernel {
                                    constant Layer2Uniforms &u [[buffer(2)]],
                                    device const float *curves [[buffer(3)]],
                                    constant Layer2Size &size [[buffer(4)]],
+                                   L2_LUT_ARGS(14, 15)
                                    uint2 gid [[thread_position_in_grid]])
     {
         uint2 p = gid * size.stride;
@@ -317,6 +407,7 @@ enum Layer2Kernel {
         if (size.applies != 0u) {
             float2 uv = (float2(p) + 0.5f) / float2(size.width, size.height);
             c = l2Apply(c, uv, u, curves);
+            L2_LUT_STEP(c, u)
         }
         c = saturate(c);
         uint r = uint(c.r * 255.0f + 0.5f), g = uint(c.g * 255.0f + 0.5f), b = uint(c.b * 255.0f + 0.5f);

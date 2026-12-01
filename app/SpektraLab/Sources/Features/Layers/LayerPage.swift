@@ -55,7 +55,7 @@ struct LayerPictureColumn: View {
     var body: some View {
         VStack(spacing: 0) {
             switch LayerRules.page(pick, piece: piece, mode: .develop, has: has) {
-            case .film, .standsDown, .mask, .watermark: EmptyView()
+            case .film, .standsDown, .mask, .watermark, .repair: EmptyView()
             case .empty: empty
             case .picture(let sections):
                 ForEach(sections, id: \.self) { section in self.section(section) }
@@ -69,7 +69,16 @@ struct LayerPictureColumn: View {
 
     // MARK: an empty layer
 
-    private var empty: some View {
+    @ViewBuilder private var empty: some View {
+        // A pair's empty hole also takes a picture dragged from the library's browser (2.5.0 DESIGN §4).
+        if case .pair(let pair) = piece, case .frame(let side) = pick {
+            emptyBody.macPairSlotDrop(pairID: frame.id, side: side, turned: pair.turned, model: model)
+        } else {
+            emptyBody
+        }
+    }
+
+    private var emptyBody: some View {
         let double = { if case .double = piece { true } else { false } }()
         return VStack(alignment: .leading, spacing: 12) {
             Note(double ? L("An empty layer is unexposed film: the frame develops with the other exposure’s light alone.")

@@ -6,7 +6,11 @@
 # repository's root, or $1) when that folder is here -- absent, it says SKIPPED.
 #
 #   tools/lens_profile_selftest.sh [samples folder]
-#   LENS_SELFTEST_DISABLE_STEP=1 tools/lens_profile_selftest.sh   # the app's step left out: the Sony cases must fail
+#   LENS_SELFTEST_DISABLE_STEP=1 tools/lens_profile_selftest.sh   # the app's step left out: the Sony and ORF cases must fail
+#
+# The Olympus / OM System cases (tools/lens_olympus_selftest.swift, issue #144) read ORF samples from LENS_ORF_SAMPLES,
+# by default the checkout's build/orf-samples (CC0 files from raw.pixls.us, e.g. "OM System/TG-7/UWAG0002.ORF"; never
+# committed) -- absent, they say SKIPPED -- and decode them with LibRaw's helper as libraw_decode_check.sh does.
 set -euo pipefail
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 src="$here/Sources"
@@ -20,7 +24,7 @@ files=(Model/Format.swift Model/Localization.swift Model/FeatureFlags.swift Mode
        Engine/LCPReader.swift Services/LensDatabase.swift Engine/LensResolver.swift Engine/RawBlack.swift)
 sources=()
 for file in "${files[@]}"; do sources+=("$src/$file"); done
-swiftc -O -D DEBUG -parse-as-library "${sources[@]}" "$here/tools/lens_profile_selftest.swift" "$here/tools/lens_database_selftest.swift" "$here/tools/lens_resolution_selftest.swift" -lsqlite3 -o "$out/lens_profile_selftest"
+swiftc -O -D DEBUG -parse-as-library "${sources[@]}" "$here/tools/lens_profile_selftest.swift" "$here/tools/lens_database_selftest.swift" "$here/tools/lens_resolution_selftest.swift" "$here/tools/lens_olympus_selftest.swift" -lsqlite3 -o "$out/lens_profile_selftest"
 # The samples sit at the repository's root, gitignored; a worktree reads its main checkout's.
 samples="${1:-}"
 if [ -z "$samples" ]; then
@@ -30,4 +34,13 @@ if [ -z "$samples" ]; then
   done
   samples="${samples:-$here/../../RAW_decode_tests}"
 fi
-"$out/lens_profile_selftest" "$samples"
+common=$(git -C "$here" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+orf="${LENS_ORF_SAMPLES:-}"
+if [ -z "$orf" ]; then
+  for c in "$here/../../build/orf-samples" "${common%/.git}/build/orf-samples"; do
+    if [ -d "$c" ]; then orf="$c"; break; fi
+  done
+  orf="${orf:-$here/../../build/orf-samples}"
+fi
+LENS_ORF_SAMPLES="$orf" SPEKTRALAB_RAW_HOST="${SPEKTRALAB_RAW_HOST:-$here/../../vendor/libraw/macos/spkraw-host}" \
+  "$out/lens_profile_selftest" "$samples"

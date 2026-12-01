@@ -12,6 +12,17 @@
 //  preference (`AppSettings.recipe`: the last one exported with), not part of
 //  the list.
 //
+//  **What a later SpektraLab wrote is kept** (2026-11-25, as every store of
+//  2.5.0 keeps it: `PresetStore`). Each entry is read alone; one that is not a
+//  recipe at all is held and written back in its place; a recipe's field this
+//  build does not know is written back as read; and a known field whose value
+//  this build could not read (a size or a format of a later version, which reads
+//  as the default) is written back as read until the person changes that field.
+//  Until 2.5.0 the store re-encoded the list as it understood it, so a later
+//  version's field or size was dropped at the next save, as 2.4.2 drops 2.5.0's
+//  print size. A list with nothing unknown in it is written in exactly the bytes
+//  it always was (`tools/export_selftest.swift`, `recipeKeepingChecks`).
+//
 //  No UIKit and no engine: `tools/selftest.sh` holds it on the Mac.
 
 import Foundation
@@ -28,6 +39,14 @@ final class ExportRecipeStore {
     private(set) var problem: String?
 
     @ObservationIgnored private let url: URL?
+    /// Every entry of the file as read, in order: a recipe with the object it was read from and what it read as, or an
+    /// entry that is not a recipe, held as it is. Empty for a file this store has not read.
+    @ObservationIgnored private var entries: [Entry] = []
+
+    private enum Entry {
+        case recipe(ExportRecipe.ID, read: [String: Any], asRead: ExportRecipe)
+        case held(Any)
+    }
 
     static let fileName = "export-recipes.json"
 
@@ -38,6 +57,7 @@ final class ExportRecipeStore {
         let loaded = Self.load(from: url)
         recipes = loaded.recipes
         problem = loaded.problem
+        entries = loaded.entries
         if let defaults, loaded.problem == nil { moveToFull(defaults) }
     }
 
@@ -56,23 +76,34 @@ final class ExportRecipeStore {
         if moved { save() }
     }
 
-    private static func load(from url: URL?) -> (recipes: [ExportRecipe], problem: String?) {
-        guard let url, FileManager.default.fileExists(atPath: url.path) else { return (ExportRecipe.builtIn, nil) }
+    private struct NotAList: Error {}
+
+    private static func load(from url: URL?) -> (recipes: [ExportRecipe], problem: String?, entries: [Entry]) {
+        guard let url, FileManager.default.fileExists(atPath: url.path) else { return (ExportRecipe.builtIn, nil, []) }
         do {
+            guard let list = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [Any] else { throw NotAList() }
             var seen = Set<ExportRecipe.ID>()
-            let read = try JSONDecoder().decode([ExportRecipe].self, from: Data(contentsOf: url)).compactMap { r -> ExportRecipe? in
+            var read: [ExportRecipe] = []
+            var entries: [Entry] = []
+            for item in list {
+                // Each entry alone: one this build cannot read as a recipe is held in its place, never the whole list lost.
+                guard let object = item as? [String: Any], let bytes = try? JSONSerialization.data(withJSONObject: object),
+                      var r = try? JSONDecoder().decode(ExportRecipe.self, from: bytes) else {
+                    entries.append(.held(item))
+                    continue
+                }
                 // One chip an id; and the preview size is a frame's state, never a recipe's.
-                guard seen.insert(r.id).inserted else { return nil }
-                var r = r
+                guard seen.insert(r.id).inserted else { continue }
                 if r.size == .preview { r.size = ExportRecipe().size }
-                return r
+                read.append(r)
+                entries.append(.recipe(r.id, read: object, asRead: r))
             }
             // A file that says "no recipes" leaves a sheet with nothing to choose.
-            return (read.isEmpty ? ExportRecipe.builtIn : read, nil)
+            return (read.isEmpty ? ExportRecipe.builtIn : read, nil, entries)
         } catch {
             // Copied aside as well (`KeptFileAside`): the next recipe saved writes the list over the file.
             KeptFileAside.setAside(url, error: error)
-            return (ExportRecipe.builtIn, L("The saved recipes could not be read, so the app's own are shown. The file has not been changed."))
+            return (ExportRecipe.builtIn, L("The saved recipes could not be read, so the app's own are shown. The file has not been changed."), [])
         }
     }
 
@@ -82,10 +113,93 @@ final class ExportRecipeStore {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(recipes).write(to: url, options: .atomic)
+            let plain = try encoder.encode(recipes)
+            let (bytes, written) = try kept(recipes, plain: plain)
+            try (bytes ?? plain).write(to: url, options: .atomic)
+            entries = written
             problem = nil
         } catch {
             problem = L("The recipes could not be saved: \(error.localizedDescription)")
+        }
+    }
+
+    /// `list` written over what was read: each recipe's object as read, with the fields this build wrote that the person
+    /// changed (or this build could read) put in, and every held entry in its place. `bytes` nil where that is exactly
+    /// `plain`'s document (nothing unknown in the file): the store's own bytes are written then, so a list 2.4.2 wrote
+    /// is written as it always was.
+    private func kept(_ list: [ExportRecipe], plain: Data) throws -> (bytes: Data?, entries: [Entry]) {
+        let objects = (try JSONSerialization.jsonObject(with: plain) as? [[String: Any]]) ?? []
+        var read: [ExportRecipe.ID: (object: [String: Any], asRead: ExportRecipe)] = [:]
+        for case .recipe(let id, let object, let asRead) in entries { read[id] = (object, asRead) }
+        var fresh: [(ExportRecipe.ID, [String: Any], ExportRecipe)] = []
+        var same = true
+        for (r, object) in zip(list, objects) {
+            guard let was = read[r.id] else { fresh.append((r.id, object, r)); continue }
+            let merged = try Self.merge(was.object, written: object, asRead: was.asRead)
+            same = same && (merged as NSDictionary).isEqual(to: object)
+            fresh.append((r.id, merged, r))
+        }
+        // The held entries keep their places: the k-th recipe's place in the file is the k-th recipe place there was.
+        var written: [Entry] = []
+        var queue = fresh[...]
+        for e in entries {
+            switch e {
+            case .held: written.append(e); same = false
+            case .recipe: if case let (id, o, r)? = queue.popFirst() { written.append(.recipe(id, read: o, asRead: r)) }
+            }
+        }
+        written += queue.map { .recipe($0.0, read: $0.1, asRead: $0.2) }
+        guard !same else { return (nil, written) }
+        let document: [Any] = written.map { e -> Any in
+            switch e {
+            case .recipe(_, let object, _): object
+            case .held(let item): item
+            }
+        }
+        return (try JSONSerialization.data(withJSONObject: document, options: [.prettyPrinted, .sortedKeys]), written)
+    }
+
+    /// One recipe's object: what was read, with each field this build writes put in where the person changed it since
+    /// the read, or where this build reads the value read (`reads`). A field it cannot read (a later version's size or
+    /// format, which read as the default) keeps the value read until the person changes that field. A key this build
+    /// does not know stays as read.
+    private static func merge(_ read: [String: Any], written: [String: Any], asRead: ExportRecipe) throws -> [String: Any] {
+        func same(_ a: Any?, _ b: Any?) -> Bool {
+            switch (a, b) {
+            case (nil, nil): true
+            case (let a?, let b?): (a as AnyObject).isEqual(b)
+            default: false
+            }
+        }
+        let before = (try JSONSerialization.jsonObject(with: JSONEncoder().encode(asRead)) as? [String: Any]) ?? [:]
+        var out = read
+        for key in Set(before.keys).union(written.keys) {
+            let changed = !same(before[key], written[key])
+            if changed || read[key].map({ reads(key, $0) }) ?? true { out[key] = written[key] }
+        }
+        return out
+    }
+
+    /// Whether this build reads `value` as the field `key` holds it, strictly, by the field's own type: a retired word the
+    /// type reads as another (`ExportRecipe.Destination`'s "Photos") is read; a size or a format of a later version is
+    /// not. A key not listed here is taken as read (the written value stands, as before 2.5.0's merge).
+    private static func reads(_ key: String, _ value: Any) -> Bool {
+        struct Box<T: Decodable>: Decodable { let v: T }
+        func strictly<T: Decodable>(_: T.Type) -> Bool {
+            guard let data = try? JSONSerialization.data(withJSONObject: ["v": value]) else { return false }
+            return (try? JSONDecoder().decode(Box<T>.self, from: data)) != nil
+        }
+        switch ExportRecipe.CodingKeys(stringValue: key) {
+        case .format?: return strictly(ExportRecipe.Format.self)
+        case .size?: return strictly(ExportRecipe.Size.self)
+        case .colour?: return strictly(ExportRecipe.Colour.self)
+        case .destination?: return strictly(ExportRecipe.Destination.self)
+        case .naming?: return strictly(ExportRecipe.Naming.self)
+        case .quality?, .ppi?: return strictly(Int.self)
+        case .tagsResolution?: return strictly(Bool.self)
+        case .title?: return strictly(String.self)
+        case .id?: return strictly(UUID.self)
+        case nil: return true
         }
     }
 

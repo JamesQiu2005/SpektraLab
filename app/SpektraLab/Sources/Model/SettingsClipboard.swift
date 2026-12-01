@@ -19,6 +19,13 @@
 //  **Curve** and **Colour**, ticked by default. They are Layer 2
 //  (`Adjustments`): a paste of them develops nothing.
 //
+//  **LUT** (2.5.0, DESIGN §7): the LUT reference (`Adjustments.lut`: which managed LUT, on, intensity) is a group of
+//  its own, after Colour and ticked with Edit's three by default: a paste of it gives the target the same LUT, which
+//  each Mac finds among its own managed LUTs (missing where it has none). **Never part of an Edit Combination**
+//  (`transferable` takes it out, as it takes Lens Correction): a combination's groups are read by 2.4.2, whose
+//  `ClipboardGroup` has no `lut` and would refuse the word; the LUT's portable home is Edit's own Presets, whose store
+//  holds a group it does not know (`EditPresetStore`).
+//
 //  **High Dynamic Range** (2026-11-06, D5; PRD-B 2026-11-09): Decode's
 //  高动态范围 group as it is drawn — the print's EDR (`FilmParams.extendedDynamicRange`, which Film & Paper carried
 //  until then), Enable HDR (`FrameEdit.hdr`) and HDR Peak Brightness (`FrameEdit.hdrPeakStops`). A group of its
@@ -53,8 +60,19 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
     /// the other orientation keeps the corner; each pasted mark a new placement. Unticked by default (a frame's own,
     /// like the film edge); after HDR.
     case watermark = "watermark"
+    /// 修复 (the repair layers): the photograph's repairs, spots and lines where they lie, and each kind's sensitivity —
+    /// copied as they are (sensor dust sits at the same place of the sensor across a shoot: Lightroom Classic's spot
+    /// sync and Capture One's copied heal layer do the same), each pasted layer a new one with new ids. Unticked by
+    /// default: a scan's dust is its own frame's (自动查找 again on the target finds that frame's).
+    case repair = "repair"
     /// 解码's parts (2.4.1): 色温, 色调 (each with its As Shot), and the decode's curve. What `.decode` was, one by one.
     case decodeTemperature = "decodeTemperature", decodeTint = "decodeTint", decodeCurve = "decodeCurve"
+    /// 编辑 › 镜头's 镜头校正 (2.4.3, issue #144): on or off, the profile (automatic or a database lens) and its amounts
+    /// (`DecodeSettings.lensFields`) — how a chosen lens reaches every selected photograph, by Paste Settings onto the
+    /// selection; a RAW's own, so unticked by default as the film edge is, and never part of a preset (`transferable`).
+    case lensCorrection = "lensCorrection"
+    /// The LUT (DESIGN 2.5.0 §7): Layer 2's last step, its reference. A paste's and a preset's; never a combination's.
+    case lut = "lut"
 
     var id: String { rawValue }
 
@@ -80,15 +98,16 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
         // Scene Placement has no control since the Decode curve replaced it (2026-10-24): a box
         // for it would be a box for something that cannot be seen. Decode is the white balance
         // and the curve.
-        [.filmAndPaper, .filmExposure, .format, .filmEdgeAndDateBack, .hdr, .watermark,
-         .enlarger, .decodeTemperature, .decodeTint, .decodeCurve, .couplers, .preflash, .light, .curve, .colour, .lens]
+        [.filmAndPaper, .filmExposure, .format, .filmEdgeAndDateBack, .hdr, .watermark, .repair,
+         .enlarger, .decodeTemperature, .decodeTint, .decodeCurve, .couplers, .preflash, .lensCorrection, .light, .curve, .colour, .lut, .lens]
             .filter { $0 != .filmEdgeAndDateBack || FeatureFlags.filmEdge || FeatureFlags.dateBack }
             .filter { $0 != .lens || EngineFeatures.offers(.softFilter) || EngineFeatures.offers(.lensCharacter) }
+            .filter { $0 != .lut || FeatureFlags.luts }
     }
 
-    /// Ticked when the sheet opens: everything but the film edge, HDR and the watermarks.
+    /// Ticked when the sheet opens: everything but the film edge, HDR, the watermarks, the repairs and the lens correction.
     static var defaultSelection: Set<ClipboardGroup> {
-        Set(offered.filter { $0 != .filmEdgeAndDateBack && $0 != .hdr && $0 != .watermark })
+        Set(offered.filter { $0 != .filmEdgeAndDateBack && $0 != .hdr && $0 != .watermark && $0 != .repair && $0 != .lensCorrection })
     }
 
 
@@ -125,10 +144,12 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
         case .hdr: L("High Dynamic Range")
         case .lens: L("Lens", as: "the edit section")
         case .watermark: L("Watermarks")
+        case .lensCorrection: L("Lens Correction")
+        case .repair: L("Repair", as: "the layer kind")
         case .decodeTemperature: L("Temperature")
         case .decodeTint: L("Tint")
         case .decodeCurve: L("Decode Curve")
-        case .light, .curve, .colour: layer2Tool?.title ?? ""
+        case .light, .curve, .colour, .lut: layer2Tool?.title ?? ""
         }
     }
 
@@ -148,6 +169,7 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
         case .light: .light
         case .curve: .curve
         case .colour: .colour
+        case .lut: .lut
         default: nil
         }
     }
@@ -179,7 +201,8 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
         case .couplers: return Fmt.times(p.effects.couplers)
         case .preflash: return String(format: "%.3f", p.preflashExposure)
         case .filmAndPaper:
-            return catalog.pairText(p)
+            // With film simulation off: No Film Simulation, where the pair's name would stand (DESIGN 2.5.0 §9).
+            return catalog.pairText(edit)
         case .exposure:
             return L("Film \(Fmt.signed(p.exposureCompensationEV)) EV · Brightness \(Fmt.signed(p.printBrightnessStops, decimals: 0))")
         case .whiteBalance:
@@ -205,7 +228,14 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
             return edit.params.extendedDynamicRange ? "EDR" + Fmt.dot + hdr : hdr
         case .watermark:
             return edit.watermarks.summary(names: WatermarkNames.library())
-        case .light, .curve, .colour:
+        case .lensCorrection:
+            guard edit.decode.lensCorrection else { return L("None", as: "a lens profile") }
+            return edit.decode.lensProfile?.name ?? L("Manufacturer Profile")
+        case .repair:
+            let spots = edit.repairs.reduce(0) { $0 + $1.spots.count }, lines = edit.repairs.reduce(0) { $0 + $1.lines.count }
+            guard !edit.repairs.isEmpty else { return L("No repairs") }
+            return L("\(spots) dust spots") + Fmt.dot + L("\(lines) scratches")
+        case .light, .curve, .colour, .lut:
             return layer2Tool.map { edit.adjustments.summary($0) } ?? ""
         }
     }
@@ -375,6 +405,7 @@ struct SettingsClip: Codable, Equatable, Sendable {
             out.params.filmFrame = s.params.filmFrame; out.params.filmSide = s.params.filmSide
             out.params.sideLengthMM = s.params.sideLengthMM; out.params.filmFormatMM = s.params.filmFormatMM
             out.params.effects.grain = s.params.effects.grain
+            out.params.effects.grainSoftnessUM = s.params.effects.grainSoftnessUM
             out.params.effects.halation = s.params.effects.halation
             out.params.antihalationRemoved = s.params.antihalationRemoved
             // Format's effects carry its 漏光 (PRD-D §3.3): where it falls stays the target's, its body and frame seed —
@@ -383,6 +414,7 @@ struct SettingsClip: Codable, Equatable, Sendable {
             out.leak = s.leak
         }
         if groups.contains(.lens) { out.lens = s.lens }
+        if groups.contains(.lensCorrection) { out.decode.lensFields = s.decode.lensFields }
         // Decode's parts (`.decode` is all three; a clip holds it expanded, but a group set may still say it). As Shot
         // is a mode: the target's camera's own numbers, filled at its decode (`DecodeSettings.takeCamera`).
         let decodeAll = groups.contains(.decode)
@@ -412,6 +444,8 @@ struct SettingsClip: Codable, Equatable, Sendable {
         if groups.contains(.watermark) {
             out.watermarks = WatermarkGeometry.pasted(s.watermarks, exists: WatermarkNames.library().exists).placements
         }
+        // 修复: the target's repair layers replaced by the source's, as they lie (the group's note says why), new ids.
+        if groups.contains(.repair) { out.repairs = s.repairs.map(RepairLayer.pasted) }
         // Edit's tools: each group its own fields of Layer 2, nothing else.
         for group in groups.sorted(by: { $0.rawValue < $1.rawValue }) {
             if let tool = group.layer2Tool { out.adjustments.take(tool, from: s.adjustments) }
@@ -447,7 +481,13 @@ extension SettingsClip {
         // An As Shot axis keeps no camera's number: the preset's own paste reads the target's.
         clean.decode = clean.decode.withoutCameraNumbers(DecodeSettings().temperature, tint: DecodeSettings().tint)
         clean.filmEdge.framing = nil; clean.filmEdge.cameraSeed = 0
-        return SettingsClip(groups: groups, settings: clean, sourceName: "", sourceAspect: sourceAspect)
+        // No LUT in a combination (the header): its reference stays out of the settings too.
+        clean.adjustments.lut = nil
+        // Nor a photograph's repairs: its spots and lines lie where that photograph's dust was. And a group word 2.4.2
+        // does not know ("repair", "lensCorrection") in `look-presets.json` fails 2.4.2's strict read of the whole file,
+        // which then shows no combination at all and saves none (2026-11-25 review; `preset_store_selftest`).
+        clean.repairs = []
+        return SettingsClip(groups: groups.subtracting([.lensCorrection, .lut, .repair]), settings: clean, sourceName: "", sourceAspect: sourceAspect)
     }
 
     /// What a paste or a preset says when this build lacks a film or paper the clip carries:

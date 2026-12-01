@@ -39,6 +39,28 @@ struct ExportPlan: Equatable, Sendable {
         /// Edit's crop: a cut of the finished picture (`FrameEdit.printCrop`),
         /// made of the file after everything else (`FinishedCut`).
         var printCrop = Geometry.default
+        /// The PPI the file is tagged at, as the recipe asks it (`ExportRecipe.resolutionInEffect`): a print's, or
+        /// Resolution's. Nil: no tag, as every export before 2.5.0.
+        var ppi: Int? = nil
+        /// A print's measures where the recipe names them and the size is not theirs to set: a frame whose original
+        /// is away goes out at its preview copy's size (`size` is `.preview`), tagged to print at the size asked.
+        var box: PrintSize? = nil
+    }
+
+    /// The resolution a file is tagged at, and what it then prints at (DESIGN 2.5.0 §8.1).
+    struct Resolution: Equatable, Sendable {
+        /// The PPI written into the file.
+        var ppi: Int
+        /// The PPI asked (the field's).
+        var asked: Int
+        /// The print's measures, where a print size asked for them.
+        var box: PrintSize?
+        /// What the file prints at, at `ppi`: millimetres along its width and its height.
+        var printedWidthMM: Double
+        var printedHeightMM: Double
+        /// The file has fewer pixels than the measures ask at `asked`, and is tagged lower so it prints at the size
+        /// asked: the original is smaller, or this Mac's limit held it (`isCapped`). Never enlarged.
+        var isLower: Bool { ppi < asked }
     }
 
     /// The long edge the source is decoded at. Nil is the file's own size.
@@ -67,6 +89,8 @@ struct ExportPlan: Equatable, Sendable {
     /// host's turn (`EngineHost.deliver`, `FinishedCut`); nil for none. `output`
     /// is the file after it, and the decode is sized for that.
     var printCrop: Geometry?
+    /// The file's resolution tag, and the print it makes (`PrintMeasure.tag`); nil writes none.
+    var resolution: Resolution?
 
     /// The frame the engine opens (`frame`), as a job made of this plan is priced to open it (`RenderJob.opens`):
     /// nil where the canvas has at least its pixels, which is every plan but two. **135 Full Width as a strip**:
@@ -113,11 +137,17 @@ struct ExportPlan: Equatable, Sendable {
 
         // The scale of the decode: 1 is the source's own pixels, and nothing is ever larger.
         let full = laid(source)
+        // A print's measures are the edge they hold of the file at full size, its film and its crop included
+        // (`PrintMeasure.target`): from here on the plan is that edge's, and never larger than the picture.
+        let box = ask.size.printSize ?? ask.box
+        let size: ExportRecipe.Size = ask.size.printSize.map {
+            PrintMeasure.target(picture: full.output, box: $0, ppi: ask.ppi ?? PrintMeasure.defaultPPI) ?? .full
+        } ?? ask.size
         let largest = max(source.megapixels, full.engine.megapixels)
         let cap = exceeds(largest, ask.capMegapixels) ? (ask.capMegapixels / largest).squareRoot() : 1
         var scale = cap
-        switch ask.size {
-        case .full, .preview:
+        switch size {
+        case .full, .preview, .print:
             break
         case .megapixels(let mp):
             if exceeds(full.output.megapixels, mp) { scale = min(scale, (mp / full.output.megapixels).squareRoot()) }
@@ -128,7 +158,7 @@ struct ExportPlan: Equatable, Sendable {
             if short > edge, edge > 0 { scale = min(scale, Double(edge) / Double(short)) }
         }
         var edge = scale < 1 ? max(1, Int((Double(source.longEdge) * scale).rounded())) : source.longEdge
-        if case .megapixels(let mp) = ask.size, scale < 1, scale < cap || cap == 1 {
+        if case .megapixels(let mp) = size, scale < 1, scale < cap || cap == 1 {
             // A size named in megapixels has no one long edge, so the decode takes the best
             // one near it. A whole division where that still is the size named: a host's
             // 48 MP photo at "12 MP" is every second pixel of it, 4,032 x 3,024 — its camera's
@@ -151,14 +181,14 @@ struct ExportPlan: Equatable, Sendable {
         // larger gives it: a film's border round the framing is rounded on its own, and
         // 3,000 asked of a film came out 2,999 (2026-10-20).
         func side(_ s: PixelSize) -> Int? {
-            switch ask.size {
+            switch size {
             case .longEdge: s.longEdge
             case .shortEdge: min(s.width, s.height)
             default: nil
             }
         }
         if let target = { () -> Int? in
-            switch ask.size { case .longEdge(let e), .shortEdge(let e): e; default: nil }
+            switch size { case .longEdge(let e), .shortEdge(let e): e; default: nil }
         }(), scale < 1, scale > cap || cap == 1, var got = side(made.output), got < target {
             for _ in 0..<4 where got < target && edge < source.longEdge {
                 let next = source.scaled(toLongEdge: edge + 1)
@@ -193,6 +223,14 @@ struct ExportPlan: Equatable, Sendable {
                 plan.engineCanvas = out
                 plan.output = printed(out)
             }
+        }
+        // The tag, of the file as it will be: the PPI asked where the file meets the print's measures, a lower one
+        // where it has fewer pixels than they ask (`PrintMeasure.tag`).
+        if let asked = ask.ppi ?? (ask.size.printSize != nil ? PrintMeasure.defaultPPI : nil) {
+            let ppi = PrintMeasure.tag(output: plan.output, box: box, ppi: asked)
+            plan.resolution = Resolution(ppi: ppi, asked: asked, box: box,
+                                         printedWidthMM: PrintMeasure.millimetres(plan.output.width, ppi: ppi),
+                                         printedHeightMM: PrintMeasure.millimetres(plan.output.height, ppi: ppi))
         }
         return plan
     }

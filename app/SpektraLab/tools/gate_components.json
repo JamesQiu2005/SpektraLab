@@ -172,14 +172,23 @@
     "Sources/Mac/Settings/MacSettingsWatermarks.swift",
     "Sources/Mac/Layers/MacWatermark*",
     "tools/watermark_*",
+    "Sources/Services/Repair*",
+    "Sources/Engine/Repair*",
+    "Sources/Mac/Layers/MacRepair*",
+    "tools/repair_*",
     "Sources/Mac/Library/MacDoubleRows.swift",
     "Sources/Mac/Library/MacPairRows.swift",
     "tools/layers_check.sh",
     "tools/double_check.sh",
-    "tools/overscan_formats.json"
+    "tools/overscan_formats.json",
+    "Sources/Mac/Layers/MacPair*",
+    "Sources/Mac/Library/MacScopeRows.swift",
+    "tools/pair_entry_check.sh"
    ],
    "checks": [
-    "layers"
+    "layers",
+    "repair",
+    "pair_entry"
    ]
   },
   {
@@ -196,9 +205,18 @@
     "Sources/Mac/Export/MacExport*",
     "Sources/Services/ExportService.swift",
     "Sources/Services/ExportRecipeStore.swift",
-    "Sources/Services/KeptFileAside.swift"
+    "Sources/Services/KeptFileAside.swift",
+    "tools/export_preview_check.sh",
+    "Sources/Mac/Export/MacPrint*",
+    "Sources/Model/PrintLayout.swift",
+    "Sources/Services/PrintRecipeStore.swift",
+    "Sources/Engine/PrintSheetComposer.swift",
+    "tools/print_layout_check.sh"
    ],
-   "checks": []
+   "checks": [
+    "export_preview",
+    "print_layout"
+   ]
   },
   {
    "id": "lighttable",
@@ -237,11 +255,16 @@
     "tools/variant_keep_old.sh",
     "tools/variant_keep_old.swift",
     "tools/variant_c1_fixture.py",
-    "tools/import_c1_check.sh"
+    "tools/import_c1_check.sh",
+    "tools/batch_develop_check.sh",
+    "tools/relink_check.sh"
    ],
    "checks": [
     "variant",
-    "import_c1"
+    "import_c1",
+    "export_preview",
+    "batch_develop",
+    "relink"
    ]
   },
   {
@@ -264,6 +287,7 @@
     "Sources/Services/OpenFrameSession.swift",
     "Sources/Services/StockPreview*",
     "Sources/Services/PresetStore.swift",
+    "Sources/Services/EditPresetStore.swift",
     "Sources/Services/LookTransactions.swift",
     "Sources/Mac/Layers/MacFinishedLayersCheck.swift",
     "Sources/Mac/Render/MacEditRefreshCheck.swift",
@@ -277,12 +301,27 @@
     "Sources/Mac/MacHIDPost.swift",
     "tools/edit_refresh_check.sh",
     "tools/hdr_choice_check.sh",
-    "tools/finished_layers_check.sh"
+    "tools/finished_layers_check.sh",
+    "Sources/Services/StockPerf.swift",
+    "Sources/Mac/MacStockPerfCheck.swift",
+    "tools/stock_perf_check.sh",
+    "tools/stock_perf.py",
+    "tools/stock_perf_budgets.json",
+    "Sources/Mac/Edit/",
+    "tools/edit_presets_check.sh",
+    "tools/film_off_check.sh",
+    "Sources/Model/CubeLUT.swift",
+    "Sources/Services/LUTStore.swift",
+    "tools/lut_check.sh"
    ],
    "checks": [
     "edit_refresh",
     "hdr_choice",
-    "finished_layers"
+    "finished_layers",
+    "stock_perf",
+    "edit_presets",
+    "film_off",
+    "lut"
    ]
   },
   {
@@ -310,7 +349,8 @@
    ],
    "checks": [
     "edit_refresh",
-    "hdr_choice"
+    "hdr_choice",
+    "export_preview"
    ]
   },
   {
@@ -388,9 +428,20 @@
    "run": "bash tools/layers_check.sh \"$raw1\" \"$raw2\"",
    "full": "bash tools/layers_check.sh \"$raw1\" \"$raw2\""
   },
+  "pair_entry": {
+   "about": "a half-frame pair's second frame (2.5.0 DESIGN §4, MacPairEntryCheck): the picker's scopes (a folder, an album, All Images, an empty one, none; the browser's filter not applied; paging), Make Half-Frame Pair on one picture, the drop's refusals and its fill as one step of Undo and Redo, two drops racing, an export holding the pair (trap 34), the canvas against the export (trap 33), and the pair after a relaunch",
+   "run": "bash tools/pair_entry_check.sh",
+   "full": "bash tools/pair_entry_check.sh",
+   "quiet": 300
+  },
   "finished_layers": {
    "run": "bash tools/finished_layers_check.sh \"$raw1\"",
    "full": "bash tools/finished_layers_check.sh \"$raw1\""
+  },
+  "repair": {
+   "run": "bash tools/repair_check.sh",
+   "full": "bash tools/repair_check.sh",
+   "selftest": "bash tools/repair_check.sh --self-test"
   },
   "lens": {
    "run": "bash tools/lens_check.sh",
@@ -421,6 +472,58 @@
    "full": "bash tools/edit_refresh_check.sh",
    "selftest": "bash tools/edit_refresh_check.sh --self-test",
    "quiet": 180
+  },
+  "export_preview": {
+   "run": "bash tools/export_preview_check.sh",
+   "full": "bash tools/export_preview_check.sh",
+   "selftest": "bash tools/export_preview_check.sh --self-test",
+   "quiet": 240
+  },
+  "stock_perf": {
+   "about": "the film and paper browser's cost, action by action (MacStockPerfCheck, 2.5.0): `run` and `full` hold that every action's cards become current, that a repair and an Edit slider make no card again (D4), that the card's key moves exactly when what a card is made from does, and that a cached card is the picture a fresh render gives; `selftest` is the check's own red runs (a key missing a field, a card edit keeping the repairs); `timing` grades each action's counts and times against tools/stock_perf_budgets.json on a quiet Mac",
+   "run": "bash tools/stock_perf_check.sh",
+   "full": "bash tools/stock_perf_check.sh",
+   "quiet": 300,
+   "selftest": "bash tools/stock_perf_check.sh --self-test",
+   "timing": "python3 tools/stock_perf.py timing"
+  },
+  "print_layout": {
+   "about": "Print Layout (2.5.0, DESIGN §8.2; MacPrintLayoutCheck): the preview's plan is the exporter's and its drawn sheet the file's; the file's pixels, PPI, profile and paper white at the plan's edges, its picture an ordinary export's scaled to the plan's rectangle after a crop and a quarter turn; Fill at 600 PPI; a refused layout; a picture with fewer pixels; a batch with a missing original and Stop; the print recipes reopened; File mode untouched. `--measure` (not gated) adds the 13 × 19 in sheets' footprint",
+   "run": "bash tools/print_layout_check.sh",
+   "full": "bash tools/print_layout_check.sh",
+   "selftest": "bash tools/print_layout_check.sh --self-test",
+   "quiet": 240
+  },
+  "batch_develop": {
+   "run": "bash tools/batch_develop_check.sh",
+   "full": "bash tools/batch_develop_check.sh",
+   "selftest": "bash tools/batch_develop_check.sh --self-test",
+   "quiet": 600
+  },
+  "edit_presets": {
+   "run": "bash tools/edit_presets_check.sh",
+   "full": "bash tools/edit_presets_check.sh",
+   "selftest": "bash tools/edit_presets_check.sh --self-test",
+   "quiet": 240
+  },
+  "film_off": {
+   "run": "bash tools/film_off_check.sh",
+   "full": "bash tools/film_off_check.sh",
+   "selftest": "bash tools/film_off_check.sh --self-test",
+   "quiet": 240
+  },
+  "lut": {
+   "run": "bash tools/lut_check.sh",
+   "full": "bash tools/lut_check.sh",
+   "quiet": 240,
+   "selftest": "bash tools/lut_check.sh --self-test"
+  },
+  "relink": {
+   "about": "Locate Missing Originals (2.5.0 DESIGN §3, MacRelinkCheck): a catalog of RAWs moved on disk and relinked by folder; refusals before the sheet and before the helper; identities (frame ids, edits, history, variants, ratings, labels, albums, a pair) kept across a relaunch; a failure half way put back; 2,000 pictures looked for off the main actor; a quit between the helper and the frames recovered; a relinked RAW exported from its new place",
+   "run": "bash tools/relink_check.sh",
+   "full": "bash tools/relink_check.sh",
+   "selftest": "bash tools/relink_check.sh --self-test",
+   "quiet": 900
   }
  },
  "untested": {

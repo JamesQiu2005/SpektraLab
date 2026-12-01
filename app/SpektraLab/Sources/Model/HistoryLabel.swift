@@ -20,8 +20,11 @@ enum HistoryOrigin: String, Codable, Sendable, CaseIterable {
     case flow
     /// Paste Settings, one step per frame reached.
     case paste
-    /// A preset applied, one step per frame reached.
-    case preset
+    /// An Edit Combination applied (编辑组合: what was called a preset until 2.5.0), one step per frame reached. Its
+    /// stored word is still `preset`, the one 2.4.2 wrote for it.
+    case combination = "preset"
+    /// One of Edit's own presets applied (预设, DESIGN 2.5.0 §6): Layer 2's groups only.
+    case editPreset = "editPreset"
     /// A half-frame pair's or a double exposure's step that changed this photograph's decode.
     case composite
     /// The edit changed where no step was recorded: an older build, a restored backup, a sweep of Settings, an
@@ -101,8 +104,20 @@ struct HistoryLabel: Codable, Equatable, Hashable, Sendable {
     static func paste(from source: String) -> HistoryLabel {
         source.isEmpty ? HistoryLabel("Paste Settings") : HistoryLabel("Paste Settings from \(source)")
     }
-    /// A preset applied, by its name.
+    /// An Edit Combination applied, by its name: 编辑组合：name.
+    static func combination(_ name: String) -> HistoryLabel { HistoryLabel("Combination: \(name)") }
+    /// One of Edit's presets applied, by its name: 预设：name.
     static func preset(_ name: String) -> HistoryLabel { HistoryLabel("Preset: \(name)") }
+
+    /// The label as it is shown for a step of `origin`. Until 2.5.0 an Edit Combination's step was named *Preset: name*
+    /// (its origin `preset`, the combination's stored word): such a step is a combination's, and is shown as one — the
+    /// store keeps it as it was written.
+    func shown(for origin: HistoryOrigin) -> HistoryLabel {
+        guard origin == .combination, key == Self.preset("").key else { return self }
+        var out = self
+        out.key = Self.combination("").key
+        return out
+    }
     /// Crop's Done: Develop's crop of the photograph, and Edit's of the finished picture. One word for both, the
     /// crop page's own (`EditTool.crop`, `CoverRoute.crop`): the origin and the group tell them apart on the page.
     static let crop = HistoryLabel("Crop")

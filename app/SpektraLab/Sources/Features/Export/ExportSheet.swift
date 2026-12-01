@@ -95,10 +95,11 @@ enum ExportWords {
         case .longEdge(let e): return L("\(Fmt.thousands(e)) px long edge")
         case .shortEdge(let e): return L("\(Fmt.thousands(e)) px short edge")
         case .preview: return L("preview size")
+        case .print(let p): return L("a print of \(measures(p))")
         }
     }
 
-    /// The Size row's value: "Full", "12 MP", "2,048 px long", "1,080 px short".
+    /// The Size row's value: "Full", "12 MP", "2,048 px long", "1,080 px short", "25.4 × 20.3 cm".
     static func short(_ size: ExportRecipe.Size) -> String {
         switch size {
         case .full: return L("Full")
@@ -106,7 +107,70 @@ enum ExportWords {
         case .longEdge(let e): return L("\(Fmt.thousands(e)) px long")
         case .shortEdge(let e): return L("\(Fmt.thousands(e)) px short")
         case .preview: return L("Preview")
+        case .print(let p): return measures(p)
         }
+    }
+
+    /// The Size row's value with the file's tag (DESIGN 2.5.0 §8.1): "25.4 × 20.3 cm · 300 PPI", "Long edge 4,096 px ·
+    /// 300 PPI"; with no tag, `short(_:)`.
+    static func short(_ recipe: ExportRecipe) -> String {
+        guard let ppi = recipe.resolutionInEffect else { return short(recipe.size) }
+        let size: String = switch recipe.size {
+        case .longEdge(let e): L("Long edge \(Fmt.thousands(e)) px")
+        case .shortEdge(let e): L("Short edge \(Fmt.thousands(e)) px")
+        default: short(recipe.size)
+        }
+        return size + " · " + ppiText(ppi)
+    }
+
+    /// "300 PPI".
+    static func ppiText(_ ppi: Int) -> String { L("\(Fmt.thousands(ppi)) PPI") }
+
+    /// A print's measures in their unit: "25.4 × 20.3 cm", "10 × 8 in", "25.4 cm wide", "8 in tall"; none, "no size".
+    static func measures(_ p: PrintSize) -> String {
+        switch (p.widthMM, p.heightMM) {
+        case (let w?, let h?): return L("\(PrintMeasure.text(w, p.unit)) × \(PrintMeasure.text(h, p.unit)) \(p.unit.title)")
+        case (let w?, nil): return L("\(PrintMeasure.text(w, p.unit)) \(p.unit.title) wide")
+        case (nil, let h?): return L("\(PrintMeasure.text(h, p.unit)) \(p.unit.title) tall")
+        case (nil, nil): return L("no size")
+        }
+    }
+
+    /// Print size's line for one frame, made of its export's plan (DESIGN 2.5.0 §8.1): "Fits inside 25.4 × 20.3 cm at
+    /// 300 PPI: 3,000 × 2,000 px · 6.0 MP"; with fewer pixels than the measures ask, what the file is and prints at:
+    /// "The original is smaller: 2,400 × 1,600 px prints 25.4 × 16.9 cm at 240 PPI."
+    static func printLine(_ plan: ExportPlan, box: PrintSize) -> String {
+        let out = plan.output
+        guard let r = plan.resolution else { return L("\(out.text) px") }
+        if r.isLower {
+            let printed = printed(r.printedWidthMM, r.printedHeightMM, box.unit)
+            return plan.isCapped
+                ? L("This Mac's limit: \(out.text) px prints \(printed) at \(ppiText(r.ppi)).")
+                : L("The original is smaller: \(out.text) px prints \(printed) at \(ppiText(r.ppi)).")
+        }
+        let made = L("\(out.text) px") + " · " + Fmt.megapixels(out.megapixels)
+        if box.widthMM != nil, box.heightMM != nil {
+            return L("Fits inside \(measures(box)) at \(ppiText(r.ppi)): \(made)")
+        }
+        return L("\(measures(box)) at \(ppiText(r.ppi)): \(made)")
+    }
+
+    /// Print size's line for several frames: "Each frame fits inside 25.4 × 20.3 cm at 300 PPI, never enlarged".
+    static func printEach(_ box: PrintSize, ppi: Int) -> String {
+        box.widthMM != nil && box.heightMM != nil
+            ? L("Each frame fits inside \(measures(box)) at \(ppiText(ppi)), never enlarged")
+            : L("Each frame \(measures(box)) at \(ppiText(ppi)), never enlarged")
+    }
+
+    /// Resolution's line for one frame: "8,256 × 5,504 px prints 69.9 × 46.6 cm at 300 PPI".
+    static func prints(_ plan: ExportPlan, unit: PrintSize.Unit) -> String {
+        guard let r = plan.resolution else { return L("The file carries no resolution, as before.") }
+        return L("\(plan.output.text) px prints \(printed(r.printedWidthMM, r.printedHeightMM, unit)) at \(ppiText(r.ppi))")
+    }
+
+    /// Millimetres in a unit, with the unit: "25.4 × 16.9 cm".
+    static func printed(_ widthMM: Double, _ heightMM: Double, _ unit: PrintSize.Unit) -> String {
+        L("\(PrintMeasure.text(widthMM, unit, places: 1)) × \(PrintMeasure.text(heightMM, unit, places: 1)) \(unit.title)")
     }
 }
 

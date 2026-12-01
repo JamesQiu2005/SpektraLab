@@ -46,12 +46,14 @@ enum LayerPick: Hashable, Sendable {
     case mask(UUID)
     /// A single photograph's watermark, by its placement's id (`WatermarkPlacement.id`; PRD-8).
     case watermark(UUID)
+    /// A single photograph's repair layer (修复), by its id (`RepairLayer.id`).
+    case repair(UUID)
 
     /// A pair's frame or a double's exposure: a picture with a page of its own. A mask layer is not one.
     var isPicture: Bool {
         switch self {
         case .frame, .exposure: true
-        case .film, .mask, .watermark: false
+        case .film, .mask, .watermark, .repair: false
         }
     }
 
@@ -59,13 +61,15 @@ enum LayerPick: Hashable, Sendable {
     var maskID: UUID? { if case .mask(let id) = self { id } else { nil } }
     /// The watermark it is, where it is one.
     var watermarkID: UUID? { if case .watermark(let id) = self { id } else { nil } }
+    /// The repair layer it is, where it is one.
+    var repairID: UUID? { if case .repair(let id) = self { id } else { nil } }
 
     /// The pair's own word for it (`OpenFrameSession.pick`).
     var pairLayer: HalfFramePair.Layer? {
         switch self {
         case .film: .film
         case .frame(let side): HalfFramePair.Layer(side)
-        case .exposure, .mask, .watermark: nil
+        case .exposure, .mask, .watermark, .repair: nil
         }
     }
 
@@ -74,7 +78,7 @@ enum LayerPick: Hashable, Sendable {
         switch self {
         case .film: .film
         case .exposure(let position): DoubleExposure.Layer(position)
-        case .frame, .mask, .watermark: nil
+        case .frame, .mask, .watermark, .repair: nil
         }
     }
 
@@ -90,6 +94,7 @@ enum LayerPick: Hashable, Sendable {
         case .exposure(let position): position == .top ? "top" : "bottom"
         case .mask: "mask"
         case .watermark: "watermark"
+        case .repair: "repair"
         }
     }
 }
@@ -110,6 +115,8 @@ struct LayerRow: Equatable, Identifiable, Sendable {
         case mask(stage: LayerStage)
         /// A watermark: its stage (the row's trailing word), and whether the library still has its mark.
         case watermark(stage: WatermarkStage, missing: Bool)
+        /// A repair layer: how many repairs it holds (the row's trailing number).
+        case repair(count: Int)
     }
 
     /// The eye of a double exposure's row (LAYERS-SPEC §6.5): there is no state with nothing shown.
@@ -142,10 +149,14 @@ struct LayerRow: Equatable, Identifiable, Sendable {
     var maskNumber: Int? = nil
     /// A watermark row's place among the watermark rows, 1 at the top: its identifier's `watermark.<n>`.
     var watermarkNumber: Int? = nil
+    /// A repair row's place among the repair rows, 1 at the top: its identifier's `repair.<n>`.
+    var repairNumber: Int? = nil
 
     var id: LayerPick { pick }
     /// The tail of its accessibility identifier: `layers.row.<key>`.
-    var key: String { maskNumber.map { "mask.\($0)" } ?? watermarkNumber.map { "watermark.\($0)" } ?? pick.key }
+    var key: String {
+        maskNumber.map { "mask.\($0)" } ?? watermarkNumber.map { "watermark.\($0)" } ?? repairNumber.map { "repair.\($0)" } ?? pick.key
+    }
     /// "60 %": a mask row's opacity as it says it, only when not 100.
     var opacityText: String? { opacity.flatMap(MaskRules.opacityText) }
     /// A mask row's stage.
@@ -199,6 +210,8 @@ enum LayerPage: Equatable, Sendable {
     /// A watermark: its own page, the same in 冲洗 and 编辑 (PRD-8 §4.2 on the Mac): the library's marks, 不透明度, 叠加于,
     /// size and turn, 删除.
     case watermark
+    /// A repair layer: its own page, the same in 冲洗 and 编辑 (`RepairPage`): 除尘 · 除划痕, 自动查找, 灵敏度, 大小.
+    case repair
 }
 
 enum LayerRules {
@@ -210,11 +223,12 @@ enum LayerRules {
     /// `lensWord`: whose correction it is (`OpenFrameSession.lensWord`).
     static func rows(_ piece: LayerPiece, layers: LocalLayers? = nil, lensCorrection: Bool? = nil, lensWord: String = "",
                      alone: DoubleExposure.Position? = nil, marks: [WatermarkPlacement] = [], names: WatermarkNames = .unknown,
-                     has: (UUID) -> Bool) -> [LayerRow] {
+                     repairs: [RepairLayer] = [], has: (UUID) -> Bool) -> [LayerRow] {
         var out = [LayerRow(pick: .film, name: L("Film"), content: .film)]
         switch piece {
         case .single:
             out += watermarkRows(marks, names: names)
+            if takesMasks(piece) { out += repairRows(repairs, lensCorrection: lensCorrection, lensWord: lensWord) }
             if takesMasks(piece) { out += maskRows(layers, lensCorrection: lensCorrection, lensWord: lensWord) }
         case .pair(let pair):
             for side in HalfFramePair.Side.allCases {
@@ -258,6 +272,16 @@ enum LayerRules {
         }
     }
 
+    /// A photograph's repair layers as rows, under the watermarks and above the mask layers, the newest first: each with its
+    /// eye, how many repairs it holds, and the geometry mark where 镜头校正 changed after it was made.
+    static func repairRows(_ repairs: [RepairLayer], lensCorrection: Bool? = nil, lensWord: String = "") -> [LayerRow] {
+        repairs.reversed().enumerated().map { i, l in
+            let marked = lensCorrection.map { l.count > 0 && !l.madeOn.matches(lensCorrection: $0, lensWord: lensWord) } ?? false
+            return LayerRow(pick: .repair(l.id), name: l.name, content: .repair(count: l.count), eye: l.on ? .on : .off,
+                            marked: marked, repairNumber: i + 1)
+        }
+    }
+
     /// The geometry mark: the photograph's lens correction is no longer what the mask was made on, and there is a mask
     /// to have moved (MASKS-SPEC §6.5). Drawn by the stage after this one; the row carries it already.
     /// `lensWord` is whose correction the photograph's is (`LensCorrection.word`): a Sony mask made with it on before
@@ -283,11 +307,13 @@ enum LayerRules {
 
     /// The pick as the panel holds it: a row the piece does not have is 胶片 (another frame opened on the page, a
     /// mask layer removed or undone away).
-    static func held(_ pick: LayerPick, in piece: LayerPiece, layers: LocalLayers? = nil, marks: [WatermarkPlacement] = []) -> LayerPick {
+    static func held(_ pick: LayerPick, in piece: LayerPiece, layers: LocalLayers? = nil, marks: [WatermarkPlacement] = [],
+                     repairs: [RepairLayer] = []) -> LayerPick {
         switch (pick, piece) {
         case (.frame, .pair), (.exposure, .double), (.film, _): pick
         case (.mask(let id), .single): layers?[id] != nil ? pick : .film
         case (.watermark(let id), .single): marks.contains { $0.id == id } ? pick : .film
+        case (.repair(let id), .single): repairs.contains { $0.id == id } ? pick : .film
         default: .film
         }
     }
@@ -306,7 +332,9 @@ enum LayerRules {
         let name = rows.first { $0.pick == pick }?.name ?? L("Film")
         let masks = rows.filter { $0.pick.maskID != nil }.count
         let marks = rows.filter { $0.pick.watermarkID != nil }.count
+        let repairs = rows.filter { $0.pick.repairID != nil }.count
         let counted = (marks == 0 ? [] : [marks == 1 ? L("1 watermark") : L("\(marks) watermarks", as: "on a photo")])
+            + (repairs == 0 ? [] : [L("\(repairs) repair layers")])
             + (masks == 0 ? [] : [L("\(masks) masks")])
         return (counted + [name]).joined(separator: Fmt.dot)
     }
@@ -397,10 +425,11 @@ enum LayerRules {
 
     /// The column under the panel for `pick`. A mask layer's page is its own in both modes (MASKS-SPEC §5).
     static func page(_ pick: LayerPick, piece: LayerPiece, mode: LayerMode, has: (UUID) -> Bool,
-                     layers: LocalLayers? = nil, marks: [WatermarkPlacement] = []) -> LayerPage {
-        let pick = held(pick, in: piece, layers: layers, marks: marks)
+                     layers: LocalLayers? = nil, marks: [WatermarkPlacement] = [], repairs: [RepairLayer] = []) -> LayerPage {
+        let pick = held(pick, in: piece, layers: layers, marks: marks, repairs: repairs)
         if let id = pick.maskID, let layer = layers?[id] { return .mask(layer.stage) }
         if pick.watermarkID != nil { return .watermark }
+        if pick.repairID != nil { return .repair }
         guard pick.isPicture else { return .film }
         // Edit's tools are Layer 2, kept once for the piece: a picture has none of its own.
         if mode == .edit { return .standsDown }

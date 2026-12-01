@@ -24,7 +24,7 @@ struct DecodeSettings: Codable, Equatable, Hashable, Sendable {
         case whiteBalance = "whiteBalance", temperature = "temperature", tint = "tint",
             lensCorrection = "lensCorrection", rawExposureTreatment = "rawExposureTreatment"
         case lensProfile = "lensProfile", lensDistortion = "lensDistortion", lensLightFalloff = "lensLightFalloff",
-            lensHideDistortedAreas = "lensHideDistortedAreas"
+            lensHideDistortedAreas = "lensHideDistortedAreas", lensChromaticAberration = "lensChromaticAberration"
         case tintAsShotOverride = "tintAsShot"
     }
     /// 镜头校正's 配置文件 when it is not automatic: a lens of the app's lens database (`LensDatabase.Lens.key`, and its
@@ -198,6 +198,9 @@ struct DecodeSettings: Codable, Equatable, Hashable, Sendable {
     var lensLightFalloff: Double = DecodeSettings.defaultLensLightFalloff
     /// 隐藏畸变区域: the corrected picture enlarged just enough that no empty corner shows (the app's step's, on).
     var lensHideDistortedAreas: Bool = true
+    /// 色差 (2.4.3): the profile's lateral chromatic aberration corrected, on by default. Live only where the app
+    /// corrects with a profile that carries one the app applies under the decoder (`LensResolution.adjustsChromaticAberration`).
+    var lensChromaticAberration: Bool = true
 
     static let defaultLensDistortion = 100.0
     static let defaultLensLightFalloff = 0.0
@@ -219,6 +222,7 @@ struct DecodeSettings: Codable, Equatable, Hashable, Sendable {
         lensLightFalloff = (try? c.decodeIfPresent(Double.self, forKey: .lensLightFalloff)).flatMap { $0 }
             .map { min(max($0, Self.lensAmountRange.lowerBound), Self.lensAmountRange.upperBound) } ?? Self.defaultLensLightFalloff
         lensHideDistortedAreas = (try? c.decodeIfPresent(Bool.self, forKey: .lensHideDistortedAreas)).flatMap { $0 } ?? true
+        lensChromaticAberration = (try? c.decodeIfPresent(Bool.self, forKey: .lensChromaticAberration)).flatMap { $0 } ?? true
         // Absent before 2.4.1: the tint's mode is the white balance's.
         tintAsShotOverride = (try? c.decodeIfPresent(Bool.self, forKey: .tintAsShotOverride)).flatMap { $0 }
     }
@@ -236,6 +240,7 @@ struct DecodeSettings: Codable, Equatable, Hashable, Sendable {
         if lensDistortion != Self.defaultLensDistortion { try c.encode(lensDistortion, forKey: .lensDistortion) }
         if lensLightFalloff != Self.defaultLensLightFalloff { try c.encode(lensLightFalloff, forKey: .lensLightFalloff) }
         if !lensHideDistortedAreas { try c.encode(lensHideDistortedAreas, forKey: .lensHideDistortedAreas) }
+        if !lensChromaticAberration { try c.encode(lensChromaticAberration, forKey: .lensChromaticAberration) }
         try c.encodeIfPresent(tintAsShotOverride, forKey: .tintAsShotOverride)
     }
 
@@ -247,13 +252,15 @@ struct DecodeSettings: Codable, Equatable, Hashable, Sendable {
         var distortion: Double
         var lightFalloff: Double
         var hideDistortedAreas: Bool
+        var chromaticAberration = true
     }
     var lensFields: LensFields {
         get { LensFields(on: lensCorrection, profile: lensProfile, distortion: lensDistortion, lightFalloff: lensLightFalloff,
-                         hideDistortedAreas: lensHideDistortedAreas) }
+                         hideDistortedAreas: lensHideDistortedAreas, chromaticAberration: lensChromaticAberration) }
         set {
             lensCorrection = newValue.on; lensProfile = newValue.profile; lensDistortion = newValue.distortion
             lensLightFalloff = newValue.lightFalloff; lensHideDistortedAreas = newValue.hideDistortedAreas
+            lensChromaticAberration = newValue.chromaticAberration
         }
     }
 
@@ -265,6 +272,7 @@ struct DecodeSettings: Codable, Equatable, Hashable, Sendable {
         if lensDistortion != Self.defaultLensDistortion { w += "|ld=" + Self.amountWord(lensDistortion) }
         if lensLightFalloff != Self.defaultLensLightFalloff { w += "|lv=" + Self.amountWord(lensLightFalloff) }
         if !lensHideDistortedAreas { w += "|lh=0" }
+        if !lensChromaticAberration { w += "|lc=0" }
         return w
     }
 
@@ -275,9 +283,13 @@ struct DecodeSettings: Codable, Equatable, Hashable, Sendable {
     /// What a meter's key of a picture of a piece adds for its lens (`HalfFramePair.meterKey`, `DoubleExposure.meterKey`):
     /// the fields not at rest (`lensRestWord`), and, with it on, the app's word for a Sony's file by its name — a reading
     /// taken before 2.4.0 corrected it is of another picture. "" for every other picture, whose key is what it was.
+    ///
+    /// Under LibRaw's decode an Olympus ORF is the app's too (`LensProfileReader.olympus`), named the same way by its
+    /// name alone; one that carries no parameters is metered again once, for nothing.
     func meterLensWord(fileName: String?) -> String {
         guard lensCorrection else { return lensRestWord }
         let ext = ((fileName ?? "") as NSString).pathExtension.lowercased()
+        if RawDecoderChoice.keying == .libraw, ext == "orf" { return lensRestWord + "|lens=olympus-embedded.1" }
         return lensRestWord + (Self.sonyRAWExtensions.contains(ext) ? "|lens=sony-embedded.1" : "")
     }
 
@@ -303,7 +315,7 @@ struct DecodeSettings: Codable, Equatable, Hashable, Sendable {
     }
 
     var exposureKey: String {
-        (rawExposureTreatment == .legacy ? "" : "|raw=\(rawExposureTreatment.rawValue)") + RawDecoderChoice.current.keyWord
+        (rawExposureTreatment == .legacy ? "" : "|raw=\(rawExposureTreatment.rawValue)") + RawDecoderChoice.keying.keyWord
     }
 }
 
@@ -322,6 +334,82 @@ enum RawDecoderChoice: String, CaseIterable, Sendable {
 
     /// What it adds to a key: "" for Apple's, so those keys are 2.4.1's.
     var keyWord: String { self == .libraw ? "|decoder=libraw.1" : "" }
+
+    // MARK: a file's own decoder (2.5.0)
+
+    /// Whether LibRaw has refused `url` as it is now (`LibRawVerdicts.refuses`, set at launch; a self-test has none).
+    nonisolated(unsafe) static var refuses: (URL) -> Bool = { _ in false }
+
+    /// **The decoder of this file**: Settings', except that a file LibRaw refused (it ran and said it cannot read it) is
+    /// Apple's while LibRaw is chosen — so its request, its keys, its stamp, its proxy and its export all say Apple, and a
+    /// switch of Settings to Apple finds those pixels already made. A file LibRaw has not been asked about is Settings'.
+    /// Never for a helper that is missing or failed: that is a broken installation and stays a failure (`LibRawFailure`).
+    static func forFile(_ url: URL?) -> RawDecoderChoice {
+        guard current == .libraw, let url, refuses(url) else { return current }
+        return .system
+    }
+
+    /// The decoder a key made now names: the file's, inside `resolving` (where the router makes a frame's keys), else
+    /// Settings'. Every key that carries a decoder reads this (`DecodeSettings.exposureKey`, the lens words).
+    static var keying: RawDecoderChoice { override ?? current }
+    /// The decoder of `url` as a key made now names it: an enclosing `resolving` or `keyed(as:)`'s, else the file's own.
+    static func of(_ url: URL?) -> RawDecoderChoice { override ?? forFile(url) }
+    @TaskLocal static var override: RawDecoderChoice?
+
+    /// `body`, its keys made with `url`'s own decoder (`forFile`).
+    static func resolving<T>(_ url: URL?, _ body: () throws -> T) rethrows -> T {
+        try $override.withValue(override ?? forFile(url)) { try body() }
+    }
+
+    /// `body`, its keys made with `decoder` whatever Settings says: a request's Apple twin (`EngineHost.Request.ifRefused`).
+    static func keyed<T>(as decoder: RawDecoderChoice, _ body: () throws -> T) rethrows -> T {
+        try $override.withValue(decoder) { try body() }
+    }
+}
+
+/// **A LibRaw decode that did not happen** (2.5.0, docs/rfc/2026-11-22-libraw-export-preview.md). Until 2.5.0 a file LibRaw
+/// could not read, or a helper that was missing or failed, fell back to Apple's decode under LibRaw's keys: an Apple picture
+/// kept, shown and exported as LibRaw's. Now it is a failure of the develop, the export or the find that asked, said in
+/// these words where it is shown and never kept: the engine's failure carries `record` (English, for the log), and a page
+/// shows `words(of:)`.
+enum LibRawFailure: String, Sendable {
+    /// No helper in the app (`Contents/Helpers/spkraw-host`, or `SPEKTRALAB_RAW_HOST`).
+    case missing
+    /// The helper could not be started, stopped on a signal, or answered nothing a decode can use.
+    case helper
+    /// The helper ran and refused the file: LibRaw cannot read it.
+    case refused
+
+    static let prefix = "LibRaw could not decode this picture ("
+
+    /// What an engine failure says, for the log and the records: "LibRaw could not decode this picture (refused: …)".
+    func record(_ why: String) -> String { Self.prefix + rawValue + ": " + why + ")" }
+
+    /// The failure an engine message records, where it is LibRaw's.
+    static func of(_ message: String) -> LibRawFailure? {
+        guard let start = message.range(of: prefix) else { return nil }
+        let rest = message[start.upperBound...]
+        return LibRawFailure(rawValue: String(rest.prefix { $0 != ":" }))
+    }
+
+    /// A page's words for it: the title, and what to do.
+    var title: String { L("LibRaw could not decode this picture") }
+    var detail: String {
+        switch self {
+        case .missing: L("The LibRaw helper is missing from this copy of SpektraLab.")
+        case .helper: L("The LibRaw helper stopped before it finished.")
+        case .refused: L("LibRaw cannot read this file.")
+        }
+    }
+    var action: String {
+        switch self {
+        // LibRaw's answer for this file will not change (an iPhone's ProRAW DNG is one: RAW_decode_tests' IMG_9826.DNG).
+        case .refused: L("Choose Apple's decoder in Settings › Develop to develop it.")
+        case .missing, .helper: L("Try again, or choose Apple's decoder in Settings › Develop.")
+        }
+    }
+    /// One line: the title and the detail.
+    var line: String { title + Fmt.dot + detail }
 }
 
 /// Read from the same RAW filter that supplies pixels. A report, never an
@@ -456,6 +544,15 @@ struct FrameEdit: Codable, Equatable, Sendable {
     /// edit. No part of a develop: a 成片 mark is drawn over the finished picture (`WatermarkComposite`).
     var watermarks: [WatermarkPlacement] = []
 
+    /// **修复, the photograph's repair layers** (`Model/LocalLayers.swift`, "repair layers"): dust spots and scratches
+    /// healed on the scene before the film, in S, newest last. Empty when there is none, and then absent from the JSON,
+    /// so an edit without one is today's byte for byte. An array: one pointer in the edit's inline storage. **Not written
+    /// into `library.json`** (`RepairShelf`): a 2.4.2 build's coder writes back only the keys it knows and would drop
+    /// this one at its next write, so the library keeps it in `repairs.json` beside the edit, as it keeps the layers and
+    /// the marks. Read with `try?`: a later build's repairs this build cannot read are not a reason to refuse the edit.
+    /// Part of a develop: the source the engine is handed is healed (`RepairPass`, `EngineHost.decode`).
+    var repairs: [RepairLayer] = []
+
     /// Whether Edit's pass draws anything on this edit: switched on, and its own controls or a 成片 layer move
     /// something (`Layer2Local.acts`, PRD-E). What a surface asks before it lays the pass on; `adjustments.isActive` alone
     /// misses a layer over a neutral whole.
@@ -494,7 +591,12 @@ struct FrameEdit: Codable, Equatable, Sendable {
     /// (the engine draws them, and no engine runs); on puts them back as they were.
     mutating func setAppliesFilm(_ on: Bool) {
         if on, let off = filmOff {
+            #if FILM_OFF_BROKEN_forget
+            // `tools/film_off_selftest.swift`'s mutant: the film edge not given back.
+            filmEdge.active = false; _ = off.filmEdgeActive
+            #else
             filmEdge.active = off.filmEdgeActive
+            #endif
             dateBack.active = off.dateBackActive
             filmOff = nil
         } else if !on, filmOff == nil {
@@ -519,6 +621,7 @@ struct FrameEdit: Codable, Equatable, Sendable {
         case leak = "leak", lens = "lens"
         case layers = "layers"
         case watermarks = "watermarks"
+        case repairs = "repairs"
     }
 
     /// Every field as schema 3 read it — those it required, still required —
@@ -546,6 +649,7 @@ struct FrameEdit: Codable, Equatable, Sendable {
         lensBox = Boxed((try? c.decodeIfPresent(LensSettings.self, forKey: .lens)) ?? LensSettings())
         layers = ((try? c.decodeIfPresent(LocalLayers.self, forKey: .layers)) ?? nil)?.kept
         watermarks = ((try? c.decodeIfPresent([WatermarkPlacement].self, forKey: .watermarks)) ?? nil) ?? []
+        repairs = ((try? c.decodeIfPresent([RepairLayer].self, forKey: .repairs)) ?? nil) ?? []
         schemaVersion = max(schemaVersion, Self.currentSchema)
     }
 
@@ -582,6 +686,8 @@ struct FrameEdit: Codable, Equatable, Sendable {
         try c.encodeIfPresent(layers?.kept, forKey: .layers)
         // Only with a mark (PRD-8): an edit without one is the same JSON as before the field existed.
         if !watermarks.isEmpty { try c.encode(watermarks, forKey: .watermarks) }
+        // Only with a repair layer: an edit without one is the same JSON as before the field existed.
+        if !repairs.isEmpty { try c.encode(repairs, forKey: .repairs) }
     }
 
     /// What changed against the defaults a new frame starts with, as the Info
@@ -606,6 +712,7 @@ struct FrameEdit: Codable, Equatable, Sendable {
         }
         if !params.sceneCurve.isIdentity { parts.append(L("Decode Curve")) }
         if params.effects.grain != d.effects.grain { parts.append(L("Grain ") + Fmt.times(params.effects.grain)) }
+        if params.effects.grainSoftnessUM != d.effects.grainSoftnessUM { parts.append(L("Grain Softness") + Fmt.dot + Fmt.micrometres(params.effects.grainSoftnessUM)) }
         if params.effects.halation != d.effects.halation { parts.append(L("Halation ") + Fmt.times(params.effects.halation)) }
         if !geometry.isIdentity || !printCrop.isIdentity { parts.append(L("Crop")) }
         if let l = leak.summary { parts.append(l) }
@@ -660,6 +767,7 @@ extension FrameEdit {
                 e.params.sideLengthMM = d.sideLengthMM; e.params.filmFormatMM = d.filmFormatMM
             }
             e.params.effects.grain = d.effects.grain
+            e.params.effects.grainSoftnessUM = d.effects.grainSoftnessUM
             e.params.effects.halation = d.effects.halation
             e.params.antihalationRemoved = d.antihalationRemoved
         case .light: e.adjustments.reset(.light)
@@ -685,6 +793,7 @@ extension FrameEdit {
         // couplers — which are every leaf of the effects, named one by one.
         case .effects:
             e.params.effects.grain = d.effects.grain
+            e.params.effects.grainSoftnessUM = d.effects.grainSoftnessUM
             e.params.effects.grainLayered = d.effects.grainLayered
             e.params.effects.halation = d.effects.halation
             e.params.effects.scatter = d.effects.scatter
@@ -763,5 +872,36 @@ extension FrameEdit {
         // A sheet's crop is the largest cut of its shape inside the sheet (`FilmParams.frameLongMM`).
         let cropLongMM = params.frameLongMM(long: cropLong, short: cropShort)
         return (cropLongMM * Double(photo.longEdge) / cropLong).clamped(to: FilmParams.filmFormatRange)
+    }
+}
+
+/// Which repairs an edit's develop heals, and their word.
+enum RepairRules {
+    /// 修复's line while marks wait (DESIGN 2.5.0 §1, `OpenFrameSession.repairsWaiting`): "3 repairs not developed yet",
+    /// its count grouped as every other count in the app is (`Fmt.thousands`: "10,000", never "10000").
+    static func waitingLine(_ n: Int) -> String {
+        n == 1 ? L("1 repair not developed yet") : L("\(Fmt.thousands(n)) repairs not developed yet")
+    }
+
+    /// The layers that heal a single photograph's source: on, with a repair. A pair's and a double's piece takes none —
+    /// as mask layers stand down there (`LayerRules.takesMasks`), so do repair layers, and their foot says so.
+    static func acting(_ edit: FrameEdit, isComposite: Bool) -> [RepairLayer] {
+        isComposite ? [] : edit.repairs.filter(\.acts)
+    }
+
+    /// What the acting repairs heal, as a word for a develop's stamp and its source word: "" where none acts, so
+    /// every other edit's stamp is what it was. Every repair's geometry and shift, to the stored precision.
+    static func word(_ edit: FrameEdit, isComposite: Bool) -> String {
+        let layers = acting(edit, isComposite: isComposite)
+        guard !layers.isEmpty else { return "" }
+        func g(_ v: Double) -> String { String(format: "%.7g", v) }
+        func s(_ v: RepairShift?) -> String { v.map { g($0.dx) + "," + g($0.dy) } ?? "-" }
+        var w = "rp1"
+        for l in layers {
+            w += "|L"
+            for p in l.spots { w += ";s" + g(p.centre.x) + "," + g(p.centre.y) + "," + g(p.radius) + "," + s(p.shift) }
+            for p in l.lines { w += ";l" + p.points.base64EncodedString() + "," + g(p.radius) + "," + s(p.shift) }
+        }
+        return w
     }
 }

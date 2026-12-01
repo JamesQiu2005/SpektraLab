@@ -228,6 +228,9 @@ struct DevelopWorkspace: View {
                     FilmPanel(session: session, pro: false, includesPaper: true, cardsOpenOn: opening.cardsOpenOn)
                 }
             case .format:
+                // Film simulation off, on the Mac's column: the one line with Turn On at the top, not dimmed with the
+                // rest (DESIGN 2.5.0 §9). The iPad's page is as it was.
+                if pad != nil, FilmOffNotice.shows(session) { FilmOffNotice(session: session).padding(.vertical, 6) }
                 VStack(spacing: 0) {
                     // 胶片 picked (a picture's row has its own page, `LayerPictureColumn`): a pair's piece, a
                     // double's own section over the format, or a photograph's format.
@@ -517,7 +520,7 @@ struct DevelopWorkspace: View {
             .pickerStyle(.menu)
             Divider()
             Button(L("Copy Settings")) { router.present(.copySettings(frame.id)) }
-            Button(L("Presets")) { presets = true }
+            Button(L("Edit Combinations")) { presets = true }
             Divider()
             // The owner, on the host (2026-10-15): the Settings page was
             // reachable from the Library, and from the page

@@ -36,7 +36,7 @@ SpektraLab is a film darkroom for the Mac. You open a photograph, choose a film 
 
 It is a simulation of a physical process, not a set of filters. The engine behind it is a C++/Metal implementation derived from [spektrafilm](https://github.com/andreavolpato/spektrafilm) by Andrea Volpato (GPL-3.0-or-later).
 
-**What it is not.** SpektraLab does not retouch: there is no cloning and no healing. After the print, **Edit** gives you Light, Curve and Colour adjustments on the finished picture. **Mask layers** (section 9) let you change the light and colour of one part of a picture, before the film or after the print, the way a darkroom dodges and burns. If you want to clone or retouch, do it in other software.
+**What it is not.** SpektraLab does not retouch: there is no cloning and no face retouching. The one repair it makes is of the capture itself: **Repair** layers (9.5) take out dust spots and scratches before the film. After the print, **Edit** gives you Light, Curve and Colour adjustments on the finished picture. **Mask layers** (section 9) let you change the light and colour of one part of a picture, before the film or after the print, the way a darkroom dodges and burns. If you want to clone or retouch, do it in other software.
 
 **What it does:**
 
@@ -115,6 +115,8 @@ The first time you start with no catalog, the Library says **No catalog yet** an
 
 SpektraLab never moves, renames or deletes the files in your folders. Choose **Read Again** in the **+** menu to read a source again by hand. **Remove from List** takes a source off the list and deletes nothing on disk.
 
+**When a folder of originals has moved** (2.5.0), or a disk comes back under another name, its pictures read **Not connected**. Choose them in the grid or the Develop browser and choose **Locate Missing Originals…** from a picture's menu (it is there only when a chosen picture is missing), or choose **Locate…** beside the folder in **Settings › Library**. The sheet lists each missing folder once (a folder inside it goes with it). Choose **Choose Folder…** and pick where the folder is now: before anything is changed, SpektraLab looks there for each of the folder's pictures under its own name and says what it found, **18 of 18 found** or **16 of 18 found. 2 will stay missing.** A folder holding none of them, the folder's old place, a folder inside it, or a folder the catalog already has are refused with the reason. **Relink N Folders** relinks each folder on its own: every picture in it, not only the chosen ones, keeps its edits, history, rating, label, albums, variants and place in a pair or double exposure, and is read from the new place from then on. A folder that cannot be relinked stays exactly where it was and says why. Relinking is by whole folder; a single picture moved out of a connected folder on its own is not relinked this way (put it back, or import it from where it is). Pictures of a Capture One catalog or session are located in Capture One (then choose **Read Again**); it is not offered while an export, an import or Develop with Defaults is running.
+
 ### 4.2 The sidebar
 
 The sidebar has three tabs: **Library**, **Filters** and **Info**.
@@ -143,7 +145,7 @@ SpektraLab can show a Capture One catalog or session in the Library. This is str
 - **While Capture One is writing** to its catalog, SpektraLab cannot read it. The source then shows **Capture One is writing to it: read again in a moment**. Wait, then use **Read Again**.
 - **A smart album** is listed but greyed: SpektraLab does not evaluate Capture One's smart albums. Capture One's own albums cannot be renamed or added to from SpektraLab.
 - **You can import into a Capture One source.** The files become SpektraLab's rows in the mirror, under their own **Recent Imports** entry, and they stay there when the catalog is read again.
-- **To work on a copy**, use **Copy to SpektraLab Catalog…** (in the **+** menu, the source picker, or **Settings › Sources**). It makes a new `.spkcatalog` and opens it. The Capture One source stays on the list. Later, **Update from Capture One** brings in changes. If you changed something on both sides, SpektraLab's side wins.
+- **To work on a copy**, use **Copy to SpektraLab Catalog…** (in the **+** menu, the source picker, or **Settings › Library**). It makes a new `.spkcatalog` and opens it. The Capture One source stays on the list. Later, **Update from Capture One** brings in changes. If you changed something on both sides, SpektraLab's side wins.
 - A Capture One picture becomes a SpektraLab frame the first time you open it in Develop. Browsing a catalog of ten thousand pictures develops nothing.
 
 There is no Lightroom support.
@@ -167,6 +169,8 @@ Each cell can show badges under the picture: the rating, the colour label and th
 **The cell's menu** (secondary click) has: **Open in Develop**, **Put on Light Table**, **Combine** (**Double Exposure** and **Half-Frame Pair**), **Info**, **Export**, **Copy Settings**, **Edit History…** (with one picture chosen), **Paste Settings**, **Develop Preview** (or **Develop Previews**), **Favourite** or **Unfavourite**, **New Variant**, **Clone Variant**, **Delete Variant** (where the picture has more than one), and **Remove from SpektraLab**. On several chosen pictures, Export, Paste, Favourite, the variant items and Remove apply to all of them.
 
 A picture that has never been developed shows the preview inside the file until you open it in Develop or export it. A picture whose edit has changed since its preview was made is marked **Preview out of date**. Use **Develop Preview** to make it again.
+
+**Develop with Defaults…** (2.5.0; in a picture's menu, and in the sidebar's **+** menu for the folder or the catalog) develops many pictures at once with the film and paper **Settings › Develop** gives a new frame. Choose the scope (**Chosen pictures**, **This folder** or **This collection**, **Entire catalog** or session); the sheet counts it first and says how many will be developed. A picture you have edited in any way (a step in its history, a crop or turn, a mask, a layer, a repair, another film or paper) is left exactly as it is, and so is one you edit while it waits its turn. Pictures that are not connected, cannot be read, or are a pair or a double exposure are counted and skipped. The window stays yours while it runs: the info strip under the picture says **Developing 37 of 212** with **Stop**, which keeps what is done. At the end it says how many were developed, and how many were skipped (edited while they waited, or open in Develop, whose page develops them), failed or stopped, so the parts add up to the number the button said; if some failed, **Review** lists them with **Try Again**. **Stop** takes off only the develops the batch itself asked for: a develop you asked yourself meanwhile (Develop Preview, a preset applied from the grid) goes on. The film and paper are the ones the sheet showed, even if you choose another film elsewhere while it runs. Running it again on the same scope develops nothing it already developed. It does not start during an export, and an export waits for it. SpektraLab still never develops new photos by itself.
 
 ### 4.5 Ratings and colour labels
 
@@ -243,7 +247,9 @@ The rules for pairing are physical, and the cards show them:
 
 While a develop is running the card shows a spinner. If a card could not be made, it shows a retry mark; use **Retry** from its menu.
 
-**Apply Film Emulation.** A switch under Decode. Turned off, the film and paper are greyed and the picture is Apple's own decode of the file, with Edit still on top. Film Exposure, the Decode curve, Film Edge, Date Back and the effects stand down, because there is no film. White balance still works. A half-frame pair has no such switch.
+A card compares films and papers, so it shows your picture developed through them and nothing added after: not your dust and scratch repairs, mask layers, Edit's adjustments or watermarks. Changing any of those leaves every card as it was, with nothing to make again (from 2.5.0).
+
+**Apply Film Emulation.** A switch under Decode. Turned off, the film and paper are greyed and the picture is Apple's own decode of the file, with Edit still on top. Film Exposure, the Decode curve, Film Edge, Date Back and the effects stand down, because there is no film. White balance still works. A half-frame pair has no such switch. Where the pair's name would stand (the line under the picture, Copy Settings' **Film & Paper**) it reads **No Film Simulation**, and Film & Paper and Format each have a line at the top saying why their controls are greyed, with **Turn On** beside it: everything comes back exactly as you left it.
 
 **The Digital Intermediate card.** The last card of the Paper strip, under a colour negative, is **Digital Intermediate**. It is not a paper. Choosing it scans the negative in place of printing it: you get a flat, neutral scan of the negative, with no paper's contrast, the kind of file a lab sends before grading. The paper you had chosen is kept underneath. To go back, choose any paper card, and that paper prints again. The card is not offered under a slide or under a black-and-white film.
 
@@ -304,17 +310,17 @@ The ↺ of Format puts back the format, the effects, the couplers and the light 
 
 **Remember:** a film or paper profile is a measurement. SpektraLab does not offer controls that bend the material. The sliders move what a darkroom can move.
 
-### 6.3 Copy, paste and presets
+### 6.3 Copy, paste and edit combinations
 
 **Copy Settings** takes the settings of one picture so you can paste them onto others.
 
 - **⌘C** copies the open picture's settings (in the Library, the chosen picture's) with the groups you last ticked. **⇧⌘C** opens the **Copy Settings** sheet first, so you can choose the groups.
-- The groups are **Film & Paper**, **Film Exposure**, **Decode**, **Format**, **Film Edge & Date Back** and **High Dynamic Range** (these two not ticked at first), then under **Darkroom** **Enlarger**, **Couplers** and **Pre-flash**, then **Light**, **Curve**, **Colour** and **Lens** (Edit's soft filter). Under each name the sheet shows what the group holds for this picture. Mask layers are not copied, and a preset does not keep them.
+- The groups are **Film & Paper**, **Film Exposure**, **Decode**, **Format**, **Film Edge & Date Back** and **High Dynamic Range** (these two not ticked at first), then under **Darkroom** **Enlarger**, **Couplers** and **Pre-flash**, then **Light**, **Curve**, **Colour**, **LUT** (which LUT, on or off, its intensity; never kept in an edit combination), **Lens** (Edit's soft filter) and **Lens Correction** (on or off, the profile and its amounts; not ticked at first, and never kept in an edit combination). Under each name the sheet shows what the group holds for this picture. Mask layers are not copied, and an edit combination does not keep them.
 - **⌘V** (or the paste button, **Paste Settings**) pastes onto the open picture, or onto every chosen picture in the Library. Pasting writes settings, not solved numbers: each picture meters its own exposure and keeps its own white balance under As Shot. A crop, the framing and the picture's film-edge seed never travel. If a pasted film or paper does not exist in this build, SpektraLab says **Unavailable materials**.
 - After a paste in the Library, the pictures' previews are developed again (the sidebar says "Developing N pictures", with a **Stop** button).
 - The paste button is greyed with **Nothing is copied yet** until you copy.
 
-**Presets** (in the "···" menu) keep a look under a name. **Save Preset** saves chosen groups of the open picture. Click a preset to apply it. Each has **Rename** and **Delete**, and **Undo Delete** brings back the last one deleted.
+**Edit Combinations** (in the "···" menu; called **Presets** before 2.5.0) keep a look across Develop and Edit under a name. **Save Combination** saves chosen groups of the open picture. Click a combination to apply it. Each has **Rename** and **Delete**, and **Undo Delete** brings back the last one deleted. A combination saved by a newer SpektraLab is listed, dimmed, as **Made by a newer SpektraLab**, and cannot be applied; one that cannot be read is listed as **This combination could not be read**. Both are kept in the file exactly as they are, whatever you save, rename or delete beside them. The combinations you saved before 2.5.0 are all there under the new name, and the steps they made in a picture's history read **Combination: name**. Edit's own **Presets**, which keep only Edit's adjustments, are in section 8.1.
 
 ### 6.4 Compare, the original, undo and redo
 
@@ -325,7 +331,7 @@ The ↺ of Format puts back the format, the effects, the couplers and the light 
 
 ### 6.5 The "···" menu
 
-The round "···" button in the top bar (labelled **Edit actions**) has: **Undo**, **Redo**, **Reset**, **Copy Settings**, **Presets** and **Settings** (which opens the Settings page).
+The round "···" button in the top bar (labelled **Edit actions**) has: **Undo**, **Redo**, **Reset**, **Copy Settings**, **Edit Combinations** and **Settings** (which opens the Settings page).
 
 ### 6.6 Canvas Colour Space
 
@@ -384,6 +390,17 @@ Choose **Edit** in the mode row. Edit works on the finished print, and it follow
 
 ### 8.1 The tools
 
+**Presets** is the first section of the column, above the tools. A preset keeps Edit's **Light**, **Curve**, **Colour** (the vignette is part of Light) and **LUT** under a name, and nothing else: masks, repairs, the crop and the settings that act before the film (Lens Correction, Soft Filter) are never in a preset.
+
+- **+** (**Save Preset**) asks for a name and which groups to keep; under each group it shows what the group holds now, and the groups you have not touched start unticked. A name already used offers **Replace**.
+- **Click a preset to apply it.** Only the groups it holds are replaced, the others stay as they are, and it is one step of Undo, named **Preset: name**. The small marks after the name show which groups it holds (Light · Curve · Colour · LUT), and its tooltip says them in words. A preset whose LUT is no longer in the app shows a red warning on its LUT mark; applying it applies its other groups, and the LUT tool says the LUT is missing. A SpektraLab older than 2.5.0 lists a preset that holds a LUT as made by a newer SpektraLab and leaves it alone.
+- The star makes a preset a favourite: favourites stand first, in the order you starred them, then the others by when you last used them. The "···" on a row has **Rename**, **Update with Current Settings** (its groups taken again from the open picture) and **Delete**; **Undo Delete** stays offered until you leave the column.
+- A preset made by a newer SpektraLab is listed, dimmed, as **Made by a newer SpektraLab**, cannot be applied, and is kept exactly as it is. A preset cannot be applied to a picture an export is writing; try again when the export is done.
+
+**LUT** applies a 3D LUT (a `.cube` file) as the last step of Edit's colour, after every other tool and before the watermarks, the same on the canvas, in the library's previews and in an export. Its switch turns it off and on (the choice and the intensity are kept); its pop-up chooses one of the LUTs the app keeps, **None**, **Import LUT…** or **Manage LUTs…**; **Intensity** mixes it in from 0 to 100 %. A LUT is drawn on the picture as Edit's values are: when you import one you say what it expects — **sRGB** (most photo editors' LUTs, and preselected), **Display P3** or **Rec. 709** (video) — and SpektraLab converts the picture to that and back; a colour the LUT cannot hold keeps what it had beyond it. A LUT is not applied to a picture with **Enable HDR** on (the tool says so), because its HDR brightness is measured from the edited picture. If the LUT a picture uses is removed, the tool says **Missing:** and its name, with **Import LUT…** and **Remove**; the picture is drawn without it, and an export's summary names the pictures written without it. Importing the same table again, under any file name, brings it back to every picture and preset that used it.
+
+**Managing LUTs.** **Edit Combinations** (in the "···" menu) has two sides, **Combinations** and **LUT**. The LUT side lists the LUTs the app keeps, each with its size and what it expects; its "···" has **Rename**, **Encoding** and **Remove** (which first says which presets use it, and waits while an export is running: each exported file takes its LUT as the file starts). **Import LUT…** takes several `.cube` files at once and asks once what they expect. Each file either joins the list or is refused with a reason — not a 3D LUT, an incomplete table, a value that is not a number, larger than 65 × 65 × 65, or already imported under another name — in a list that stays until you dismiss it. An imported LUT is copied into the app's own storage (Settings › Storage shows its size); the original file is not needed again.
+
 The column is one list of tools, each a section that folds. Click a tool's title to open it or fold it away; any number can be open at once, and the column scrolls. Drag a tool's title up or down to move it (or use **Move Up** and **Move Down** in its menu). The order and which tools are open are remembered. A tool's title shows a dot while the tool holds something, and ↺ to put it back to zero.
 
 | Group | Tools |
@@ -404,13 +421,19 @@ The column is one list of tools, each a section that folds. Click a tool's title
 
 **Lens Correction.** The lens's distortion, for a RAW photograph. A JPEG or HEIF, a half-frame pair, a double exposure, or a picture whose original is not on this Mac shows one line saying why instead. A RAW picture starts with it on, set to correct automatically.
 
-- **Profile** chooses who corrects. **Manufacturer Profile** (the default) corrects automatically: with macOS's own profile of the lens, where macOS has one and it really changes the picture; otherwise with the lens data inside the file, where the file carries it (Sony ARW files do); otherwise with an installed lens profile whose lens name is the photograph's own. The menu then lists the installed profiles recommended for this photograph, and every installed lens under its maker, so you can choose one yourself, for any camera. With no profiles installed, it offers **Install Lens Profiles in Settings…**. **Add .lcp File…** adds a single Adobe lens profile (`.lcp`) and chooses it. **None** turns the correction off.
+- **Profile** chooses who corrects. **Manufacturer Profile** (the default) corrects automatically: with the default you set for this camera, if you set one (below); otherwise with macOS's own profile of the lens, where macOS has one and it really changes the picture; otherwise with the lens data inside the file, where the file carries it (Sony ARW files do; so do Olympus and OM System ORF files, used when the RAW decoder is LibRaw); otherwise with an installed lens profile whose lens name is the photograph's own, or, for a camera whose files name no lens (a fixed-lens camera such as the OM System TG-7), the one installed profile made for exactly this camera make and model. The menu then lists the installed profiles recommended for this photograph, and every installed lens under its maker, so you can choose one yourself, for any camera. With no profiles installed, it offers **Install Lens Profiles in Settings…**. **Add .lcp File…** adds a single Adobe lens profile (`.lcp`) and chooses it. **None** turns the correction off.
 - **Hide Distorted Areas** enlarges the picture just enough to hide the empty corners the correction leaves.
 - **Distortion** (0 to 100, 100 by default) sets how much of the distortion is corrected; 0 is the lens as it drew.
 - **Light Falloff** is shown greyed: SpektraLab does not correct a lens's vignetting in this version.
+- **Chromatic Aberration** is shown greyed in this version, and the line says why: where macOS corrects, SpektraLab adds no correction of its own; the readings of the colour-fringe data in Sony and Olympus files and in Adobe profiles were measured and did not verify (one made a fringe that was not there), so none is applied.
+- **Make Default for This Camera** (or **…and Lens**, when the file names its lens) is in the Profile menu while an installed profile is in effect: every photograph from this camera (and lens) then uses it when set to Manufacturer Profile, before macOS's or the file's own correction. **Remove This Camera's Default** takes it away. The default is kept with SpektraLab's lens library and survives a relaunch.
 - A line under the controls says who corrects, for example "Corrected by macOS's profile of this lens." or "Not corrected: no profile of this lens on this Mac."
 
 Where macOS corrects the lens, its correction is applied as it is, and Distortion and Hide Distorted Areas are greyed. Where the file's own lens data or an installed profile corrects, they are live.
+
+**With the LibRaw decoder** (Settings › Develop › RAW decoder), macOS's correction does not apply. Olympus and OM System ORF files are then corrected from the distortion data the camera writes into the file (the same geometry macOS gives them with Apple's decoder, to a fraction of a pixel); a TG camera's Microscope mode is not corrected, because its data could not be verified. Other cameras use the file's own data or an installed profile, and the line says when nothing matches.
+
+**To give several photographs the same lens choice**, open one and set its Lens Correction, then **Copy Settings** with the **Lens Correction** group ticked, choose the photographs in the Library and **Paste Settings** (6.3).
 
 **No lens profiles ship with SpektraLab.** If an Adobe application such as Camera Raw, Lightroom or Photoshop has installed its lens profiles on your Mac, **Settings › Develop › Lens Profiles** can read them into SpektraLab's own lens library (section 15). Where nothing on this Mac has a profile of your lens, the photograph is not corrected, and the line says so.
 
@@ -438,7 +461,7 @@ The card of a single photograph has, under its title:
 
 - **Subject**, **Background** and **People**: macOS finds the subject, the background, or the people in the photograph, and a new layer is made with that mask. **People** opens a menu with **All People** and each person found (the row under the pointer lights that person on the picture). While macOS looks, the button reads **Finding**. Where this Mac cannot find subjects and people, the buttons say so.
 - **The tools**: **Brush**, **Linear Gradient**, **Radial Gradient** and **Eraser**. Click one to pick it up, click it again or press **Esc** to put it down. With **Film** picked, the first stroke or drag makes a new layer; with a mask layer picked, it adds to that layer's mask.
-- **+** (**New Layer**) makes a layer with an empty mask; **−** (**Delete Layer**) removes the picked layer. Undo brings it back.
+- **+** (**New Layer**) makes a layer with an empty mask. The bandage button beside it (**New Repair Layer**) makes a repair layer (9.5), or picks the one the photograph already has. **−** (**Delete Layer**) removes the picked layer. Undo brings it back.
 
 Under the list are the picked layer's **Opacity** (0–100 %), **Combine Masks** and **Refine Mask…**.
 
@@ -469,8 +492,27 @@ The page's foot leads back to **Film**: film, paper and effects belong to Film, 
 ### 9.4 Good to know
 
 - Mask layers are for single photographs. A half-frame pair or a double exposure has none, and its card says so.
-- Mask layers are not copied with Copy Settings, and a preset does not keep them.
+- Mask layers are not copied with Copy Settings, and neither an edit combination nor a preset keeps them.
 - If you change **Lens Correction** after making a mask, the layer is marked: "Lens correction changed: the mask may have moved." **Find Again** (for a found mask) finds it again on the corrected picture; **Keep As It Is** keeps it where it is.
+
+### 9.5 Repair layers: Dust and Scratches
+
+A **repair layer** takes dust spots and scratches out of a single photograph. Make one with **New Repair Layer**, the bandage button beside **+** in the **Layers** card; it is listed there with its eye and the number of repairs it holds. The same button brings you back to it later. Its page has two tools:
+
+- **Dust**: spots. **Find Automatically** looks for dust on the photograph and marks every spot it finds; **Sensitivity** (0–100, 50 at first) finds more or fewer. A click on the picture adds a spot of the **Size** set below.
+- **Scratches**: thin lines, such as hairs and scratches on a scan. **Find Automatically** looks for them; a drag along a scratch adds one by hand.
+
+Every repair is outlined on the picture while the layer is picked: a ring for a spot, a band for a scratch. Click one to pick it (it turns to the accent colour) and press **⌫**, or click **Delete Repair**, to remove it. **Show Outlines** off shows the picture without them. Each act is one step of Undo.
+
+While a repair layer's page is open, each repair is saved and outlined at once, but the film is not developed again for it, so a run of clicks stays quick. The line under the picture says how many repairs are not developed yet, and **Develop Now** at its end develops them while you stay on the page. Leaving the page develops them once: picking **Film** or another layer, opening another photograph, switching to **Edit** or **Library**, or opening **Export**. An export always includes every repair, developed or not.
+
+Good to know:
+
+- Repairs are made on the scene, before the film, so the film's grain develops over the repaired places and they do not show as smooth patches. Each repair is filled from a nearby part of the same photograph, blended at its edge; where nothing nearby matches, it is filled from its edge alone.
+- **Find Automatically** looks on plain ground (a sky, a wall, a scan's clear base), where dust shows. It does not look on busy texture, in deep shadow, or for spots larger than about half a percent of the picture's long side, and it can mistake a star or a small highlight for dust: delete those with a click. Finding again replaces what was found before and keeps what you added by hand.
+- Repairs stay where they were made. If you change **Lens Correction** afterwards, the layer is marked; **Keep As Is** in its menu clears the mark.
+- **Copy Settings** has a **Repair** group (not ticked at first). It copies the repairs where they are, which suits sensor dust on photographs from the same camera; for a scan, use **Find Automatically** on each frame.
+- Repair layers are for single photographs; a half-frame pair or a double exposure has none.
 
 ---
 
@@ -479,6 +521,10 @@ The page's foot leads back to **Film**: film, paper and effects belong to Film, 
 A half-frame camera puts two exposures on one frame of 135 film, and so can SpektraLab. A **half-frame pair** puts two pictures on one strip of film. Each has its own exposure, white balance and print.
 
 **To make one:** choose one or two pictures in the Library, then choose **Combine › Half-Frame Pair** in the bar or in the picture's menu. With two, the pair appears in the Library as a picture of its own (a "Half-Frame Pair"); the picture you chose first is the left frame. With one, SpektraLab asks you to choose the second.
+
+**Choosing the second frame.** The second exposure of a half frame is nearly always beside the first, so the sheet that asks for it opens on the folder you were browsing (**This Folder**), or the album or import you were in (**This Collection**), in the Library's order and scrolled to the first picture, which is dimmed and marked **This picture**. From All Images it opens on the first picture's own folder. **Entire Catalog** (**Entire Session** in a session) shows every picture of the catalog. The Library's search and filters do not hide anything here. Pictures you have never opened in Develop can be chosen. **Add Frame** and **Replace** on a pair's frame use the same sheet, opened beside the pair's other frame.
+
+**Dragging a picture in.** Drag one picture from the Library's grid (in any mode) onto a pair's empty half: on the picture in Develop, or onto the empty row in the Layers card. The half shows a white frame and **Drop to fill the left half** (or right, top, bottom) while the picture can go in; otherwise it says why: more than one picture, a pair or a double exposure, a picture that is not connected, or one from another catalog. A filled half takes no drop. **Undo** takes the picture out again. A drag from inside SpektraLab never opens the import page.
 
 **The pair's page.** Develop opens on the pair. The **Layers** card (6.9) picks what you are editing: **Film**, **Left frame** or **Right frame** (**Top frame** and **Bottom frame** if the pair is turned). Film & Paper and the effects belong to the film (both frames share one piece of film). Pick a frame's row for that frame's own page: its exposure, white balance and print, and its photograph, with **Replace** and **Remove** (also in the row's menu as **Replace Photograph…** and **Remove Photograph**).
 
@@ -518,7 +564,7 @@ A **double exposure** puts two photographs on the same frame of film: their ligh
 
 Every change to a picture's edit is a step of its **edit history**, kept on this Mac, so **Undo** and **Redo** still reach back after SpektraLab quits. Each picture keeps up to 256 steps; past that, the oldest go and the history starts from **Earlier edits**. Each variant has its own history.
 
-**The Edit History page.** Choose **Edit History…** in a picture's menu (with one picture chosen), or in the **Edit** menu under Undo and Redo for the picture in front. The page lists the steps newest first, each with its time and what it changed, and where it was made (for example in Develop, by a paste or a preset, or by an agent). The current step has a dot; steps you undid are dimmed. At the foot is **Original**, the edit as it began.
+**The Edit History page.** Choose **Edit History…** in a picture's menu (with one picture chosen), or in the **Edit** menu under Undo and Redo for the picture in front. The page lists the steps newest first, each with its time and what it changed, and where it was made (for example in Develop, by a paste, an edit combination or a preset, or by an agent). The current step has a dot; steps you undid are dimmed. At the foot is **Original**, the edit as it began.
 
 - **Go to This Step** (or double-click a row) goes back or forward to that step, the same as pressing ⌘Z or ⇧⌘Z that many times. The steps after it stay until you make a new edit. With the picture open in Develop, the picture follows; otherwise its preview is developed again. While the picture is being exported, it waits until the export is done.
 - **Clear History…** clears this picture's history, after asking. The edit stays as it is and becomes the history's Original.
@@ -549,6 +595,8 @@ The chips at the top of the page choose a recipe. **＋ New** saves the current 
 
 - **Format.** **JPEG**, **HEIF**, **PNG** or **TIFF**. JPEG, HEIF and PNG are written at 8 bits per channel, TIFF at 16.
 - **Size.** **Full size** (the original's own size), **12 MP**, a **Long edge** in pixels, or a **Short edge** in pixels. It is never larger than the original. Every size is developed again from the original, so an export is never an enlarged preview. If the original is not connected, only the preview size is offered, and the file is named with `_preview`. A very large file that your Mac cannot develop in full is made smaller and labelled so, never passed off as full.
+  - **Print size** (2.5.0): type the print's two measures and choose **cm** or **in**. The picture is fitted inside them keeping its shape, and the measures turn to the picture: 10 × 8 in holds a landscape picture 10 in wide and a portrait one 10 in tall. Leave one field empty to leave that side free; with both empty the page says so and Export waits. The line under it says what you will get: the pixels, the megapixels and the PPI. The file is never enlarged: if the picture has fewer pixels than the print asks for, the file keeps its own size and is tagged with the lower PPI at which it prints at the size you asked (the line says "The original is smaller" and gives that PPI). Switching between cm and in never changes a measure.
+  - **Resolution** (2.5.0): a PPI (72 to 1200, 300 at first) and a switch. On, the file records that resolution, so a print dialog or a layout app sizes it; off, the file records none, as every export before 2.5.0. With **Print size** the switch is on and locked, and the PPI is the print's. JPEG, HEIF, PNG and TIFF all carry it.
 - **Colour.** **sRGB**, **Adobe RGB (1998)**, **Display P3** or **ProPhoto RGB**. SpektraLab converts once, from its working space into the space you choose, with gamut compression rather than clipping, and the file carries that space's profile.
 - **Quality.** A slider from 1 to 100, for JPEG and HEIF. PNG and TIFF keep every value, so the row says "lossless". (In **Settings › Export** a recipe's Quality is 100, 95, 90, 85, 80 or 75.)
 - **File size.** About how large the file will be, for the picture shown (with several pictures, the row says which).
@@ -575,6 +623,20 @@ Press **Export**. SpektraLab develops each picture again from its original, one 
 - The export keeps running if you close the page. Keep SpektraLab open until it is done.
 - **Show in Finder** opens the folder at the end.
 - An export that reuses a full-size render SpektraLab already has kept does not develop again.
+
+### 13.5 Print Layout (2.5.0)
+
+The switch at the top of the Export page's column is **File | Print Layout**. **File** is everything above. **Print Layout** places each picture on a sheet of paper and writes the sheet as a print-ready **JPEG** or **TIFF**, always without HDR, with its colour profile and its resolution, so a print dialog or a lab prints it at its size. One sheet a picture: **Export Sheet**, or **Export 3 Sheets** for three pictures, with the same progress, **Stop** and lines as a batch (13.4).
+
+- **Print recipe.** A whole layout under a name: **A4**, **Letter** and **8 × 10 in** come with the app (10 mm margins, no border). **＋ New** saves the current layout; a chip's menu updates, renames or deletes it. Print recipes are kept apart from export recipes and from your pictures' edits.
+- **Paper.** A5, A4, A3, A3+, Letter, Legal, Tabloid, 4 × 6, 5 × 7, 8 × 10, 11 × 14 and 13 × 19 in, or **Custom** (two measures).
+- **Orientation.** **Auto** turns the sheet to the picture; or upright, or on its side.
+- **Margins.** Top, left, bottom and right, in **mm**, **cm** or **in** (the link keeps the four equal): the paper left bare around the picture's place.
+- **Photo border.** 0 to 50 mm of white round the picture, inside the margins.
+- **Placement.** **Fit** shows the whole picture; **Fill** covers its place and cuts what overflows (the line under the sheet says how much). **Position** (the 3 × 3) says where the picture stands, or which part is kept.
+- **Resolution.** The sheet's PPI. **Format**, **Quality**, **Colour**, **Naming** and **Save to** are the File page's.
+
+The preview is the sheet as it will be written: the picture as the canvas has it (crop, turn, film edge, date back, Edit and watermarks), and **Show guides** draws the margins and the border's edge (never written). Under it, the paper and its pixels, and the picture's size on the paper. A picture with fewer pixels than its place asks for is drawn at its own pixels scaled up, and the line says its real PPI in red. Margins and a border that leave no room are refused, the reason said and every value kept; a sheet larger than your Mac can make (13 × 19 in at 1200 PPI, for one) is refused the same way.
 
 ---
 
@@ -606,7 +668,7 @@ Look closely at a film (**Look Closer**, **Zoom to Film**) and SpektraLab reads 
 
 ## 15. Settings
 
-Open Settings with **⌘,**, the "···" menu, or **+ › Settings**. It is a full-window page with seven sections.
+Open Settings with **⌘,**, the "···" menu, or **+ › Settings**. It is a full-window page with eight sections: General, Appearance, Library, Develop, Export, Watermarks, Storage and Diagnostics. **+ › Library Settings** opens it on Library.
 
 ### General
 
@@ -620,22 +682,22 @@ Open Settings with **⌘,**, the "···" menu, or **+ › Settings**. It is a f
 
 **Mode** (**System**, **Light** or **Dark**), **Background** (a colour for each mode, with **Use Default**), and **Interface scale** (80 %, 100 %, 120 % or 150 %). The scale applies to every page at once.
 
+### Library
+
+Your catalogs, sessions and folders (this section was **Sources** before 2.5.0; the **+** menu below the Library sidebar has **Library Settings**, which opens it). Each shows its kind, its path, its status (**Connected**, **Not connected**, **Capture One is writing to it: read again in a moment**, or **Open in another SpektraLab**) and image count, and **In the Library** on the one the Library shows. **Open** selects it and goes to the Library; a source that is not connected cannot be opened, and its status line says why. The **···** menu (also on a secondary click) has **Open**, **Show in Finder**, **Read Again**, for a Capture One catalog **Copy to SpektraLab Catalog…**, for a copy **Update from Capture One**, and **Remove from List**, which deletes nothing on disk. A catalog copied from Capture One shows "Copied from … · updated …" with **Update Now**. Every SpektraLab catalog and session that keeps folders in step lists them under **Folders kept in step**, with each folder's image count; a folder that is not connected is shown in red, with **Locate…**, which opens Locate Missing Originals for that folder (see 4.1). The footer repeats the rule: SpektraLab never changes or deletes anything in your folders or in a Capture One catalog, and Remove from List deletes nothing on disk. Edits live in the app.
+
+If you used an earlier version of SpektraLab, your old library is offered as a catalog: **The SpektraLab Library Becomes a Catalog** (**Move into the Catalog**). No picture is moved, copied or deleted: the catalog reads each one where it is. **Not Now** puts it off until next launch, and **Move into a Catalog…** in Settings › Library offers it again.
+
 ### Develop
 
 - **New frames.** The **Film** and **Paper** a new picture starts with, or **Last used**. The pair is always one a picture could have: choosing a film brings its own paper, and a paper of the wrong kind is refused. A picture keeps the pair it arrived with.
-- **Develop.** **Preview size** (1,600, 1,920, 2,400, 2,560, 3,200 or 3,840 px on the long edge): the size every picture is developed at for the Library and Develop. It applies to pictures that arrive from now on. Larger sizes take more memory and disk: 3,840 px holds 2.25 times the pixels of 2,560 px, and about 0.6 GB more memory while a picture develops. **RAW decoder**: **Apple (macOS)**, the default and what every earlier version used, or **LibRaw**, an open-source decoder that runs in a process of its own (from 2.4.2). LibRaw reads some cameras macOS does not; its colour and highlights differ, so the same photograph develops differently, at about the same exposure. With LibRaw, macOS's own lens correction is not available (the lens database's and a file's own profiles are), and a file LibRaw cannot read is decoded by Apple's. Switching develops the open pictures again. **Crop re-maps the frame** (off by default; see section 7). **Enable HDR by Default**, shown while a screen of this Mac can show HDR: what the pictures that were never switched follow. Switching Enable HDR on a picture sets it too (6.1).
+- **Develop.** **Preview size** (1,600, 1,920, 2,400, 2,560, 3,200 or 3,840 px on the long edge): the size every picture is developed at for the Library and Develop. It applies to pictures that arrive from now on. Larger sizes take more memory and disk: 3,840 px holds 2.25 times the pixels of 2,560 px, and about 0.6 GB more memory while a picture develops. **RAW decoder**: **Apple (macOS)**, the default and what every earlier version used, or **LibRaw**, an open-source decoder that runs in a process of its own (from 2.4.2). LibRaw reads some cameras macOS does not; its colour and highlights differ, so the same photograph develops differently, at about the same exposure. With LibRaw, macOS's own lens correction is not available (the lens database's and a file's own profiles are). A file LibRaw cannot read (an iPhone's ProRAW DNG, for one) is decoded by Apple's decoder, for that picture only, and everything about it says so: Develop's **Decode** section reads **Decoded by Apple's decoder: LibRaw cannot read this file.**, and its preview, its cache and its export are Apple's, so switching this setting to Apple later finds it already developed. SpektraLab remembers the answer for the file as it is; a file that is moved, renamed or changed, or a new LibRaw, is asked again. A LibRaw that could not run (its helper missing from the app, or stopped) is different: that is a broken installation, and the picture says **LibRaw could not decode this picture** and why, on the Export page with **Try Again**, and its export writes no file; it is never decoded by Apple's in its place (until 2.5.0 it was, and the picture was still called LibRaw's). Switching develops the open pictures again, and the Export page develops its pictures again if it is open. **Crop re-maps the frame** (off by default; see section 7). **Enable HDR by Default**, shown while a screen of this Mac can show HDR: what the pictures that were never switched follow. Switching Enable HDR on a picture sets it too (6.1).
 - **Lens Profiles.** SpektraLab ships no lens profiles. This is its own lens library, which Edit › Lens › Lens Correction uses where macOS and the file have no profile of the lens (8.2). **Installed from Adobe** and **Added by hand** say how many lenses each holds, each with **Remove**. When an Adobe application has installed its lens profiles on this Mac, the page says how many it found, and **Install to SpektraLab** reads them into the library: it takes a few seconds and about 75 MB of space, you can keep working, and **Cancel** stops it. **Add .lcp…** adds one Adobe lens profile file. Nothing is downloaded: only profiles already on your Mac are read. The Lens Correction switch of 2.3 is gone: lens correction is each picture's own since 2.4.0.
 - **Film Edge.** **Body**: the camera body every new film edge is shot through. **Another** picks a different one. A picture keeps the body it was given.
 
 ### Export
 
 The recipes, edited in place: choose one, then change its **Name**, **Format**, **Size**, **Colour**, **Quality**, **Naming** and **Save to**. **New Recipe** and **Delete Recipe** add and remove. The ticked recipe is what Export opens with. Deleting a recipe does not touch files you already exported.
-
-### Sources
-
-Your catalogs, sessions and folders, with their status (**Connected**, **Not connected**, **Capture One is writing to it: read again in a moment**, or **Open in another SpektraLab**) and image count. Each has an actions menu: **Show in Library**, **Read Again**, **Show in Finder**, **Remove from List**, and for a Capture One source **Copy to SpektraLab Catalog…** and **Update from Capture One**. A catalog copied from Capture One shows "Copied from … · updated …" with **Update Now**. The page footer repeats the rule: SpektraLab never changes or deletes anything in your folders or in a Capture One catalog. Edits live in the app.
-
-If you used an earlier version of SpektraLab, your old library is offered as a catalog: **The SpektraLab Library Becomes a Catalog** (**Move into the Catalog**). No picture is moved, copied or deleted: the catalog reads each one where it is. **Not Now** puts it off until next launch, and **Move into a Catalog…** in Settings › Sources offers it again.
 
 ### Storage
 

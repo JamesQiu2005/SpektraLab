@@ -35,6 +35,27 @@ if "$ref/.venv/bin/python" engine/tests/portra_nc_vc_checks.py --dylib engine/bu
 else
   echo "engine_check: FAIL  portra_nc_vc_checks ($(( $(date +%s) - t0 )) s): $(tail -1 "$here/build/engine-check-portra_nc_vc.log")"; status=1
 fi
+# A catalogued pair's shadows (2026-11-20): the print table's toe guard on Portra 400 → Portra Endura, the default pair
+# and the one table that ships — the ramps monotone, the grain on black, the floor, and nothing at or above −2 EV moved.
+# Each bar is shown red with the guard off by the check itself. Needs only numpy and the dylib built above.
+t0=$(date +%s)
+if "$ref/.venv/bin/python" engine/tests/minilab_toe_checks.py --dylib engine/build/libspektralab_engine.dylib \
+     > "$here/build/engine-check-minilab_toe.log" 2>&1; then
+  echo "engine_check: ok    minilab_toe_checks ($(( $(date +%s) - t0 )) s)"
+else
+  echo "engine_check: FAIL  minilab_toe_checks ($(( $(date +%s) - t0 )) s): $(tail -1 "$here/build/engine-check-minilab_toe.log")"; status=1
+fi
+# Grain Softness (grain_softness_um, 2026-11-23): 0 and a softness under the stock's own blur are the old picture byte
+# for byte, grain off is untouched, 16 um softens the grain's deviation and blurs no edge, on both grain paths (the one
+# layer is every black-and-white film's). Needs only numpy and the dylib built above. `--before` (an engine built from
+# 1340cae3^) is the bar that can see a field acting at 0; it is run by hand, not here.
+t0=$(date +%s)
+if "$ref/.venv/bin/python" engine/tests/grain_softness_checks.py --dylib engine/build/libspektralab_engine.dylib \
+     > "$here/build/engine-check-grain_softness.log" 2>&1; then
+  echo "engine_check: ok    grain_softness_checks ($(( $(date +%s) - t0 )) s)"
+else
+  echo "engine_check: FAIL  grain_softness_checks ($(( $(date +%s) - t0 )) s): $(tail -1 "$here/build/engine-check-grain_softness.log")"; status=1
+fi
 engine/build/gpu_smoke engine/resources/spektralab.metallib > "$here/build/engine-check-gpu_smoke.log" 2>&1 \
   && echo "engine_check: ok    gpu_smoke" || { echo "engine_check: FAIL  gpu_smoke"; status=1; }
 engine/tests/check_math_guard.sh > "$here/build/engine-check-math_guard.log" 2>&1 \

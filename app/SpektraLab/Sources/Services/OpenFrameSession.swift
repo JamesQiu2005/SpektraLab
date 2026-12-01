@@ -108,7 +108,7 @@ final class OpenFrameSession {
     /// The photograph's 成片 watermarks as the page's pass lays them (`WatermarkRules.finished`): nil on a pair or a
     /// double, and while a watermark's row is picked — the canvas's overlay draws them then, at the pointer's rate.
     private func shownMarks(_ e: FrameEdit) -> WatermarkComposite.Laid? {
-        guard let frame, !watermarkOverlayLive else { return nil }
+        guard let frame, !watermarkOverlayLive || canvasCovered else { return nil }
         return WatermarkComposite.Laid(e, isComposite: frame.isComposite)
     }
 
@@ -116,6 +116,13 @@ final class OpenFrameSession {
     /// without them, so they are not drawn twice.
     var watermarkOverlayLive = false {
         didSet { if watermarkOverlayLive != oldValue { layer2.show(marks: shownMarks(edit)) } }
+    }
+
+    /// A page lies over the canvas and draws this page's picture itself: the Mac's Export page, whose preview is the
+    /// page's pass (`MacShownFrame.live`, issue #148). The canvas's overlay is not on screen then, so the pass carries
+    /// the 成片 marks even with a watermark's row picked — or the preview of an export would show none of them.
+    var canvasCovered = false {
+        didSet { if canvasCovered != oldValue { layer2.show(marks: shownMarks(edit)) } }
     }
 
     private func shownLayers(_ e: FrameEdit) -> FinishedLayers? {
@@ -299,7 +306,7 @@ final class OpenFrameSession {
         renderedDouble = kept?.double?.developed
         latitude = Self.unmeasured(darkroom)
         lensResolution = kept.flatMap { Self.lensNow($0, edit: current) }
-        layer2.show(adjustments: current.adjustments)
+        layer2.show(adjustments: current.drawnAdjustments)
         layer2.show(picture: Layer2Live.picture(for: kept, developed: nil, edit: current))
         layer2.show(marks: kept.flatMap { WatermarkComposite.Laid(current, isComposite: $0.isComposite) })
         // Its 成片 layers follow once the app hands the resolver (`finishedLayers`, set just after this).
@@ -444,7 +451,7 @@ final class OpenFrameSession {
             let now = Date()
             visit = Visit(began: now, edit: edit, settled: edit, pair: pair, settledPair: pair, clock: SurfaceClock(on: surface, at: now))
             // A page taken up again: the layer is drawn on what the page shows until its develop lands.
-            layer2.show(adjustments: edit.adjustments)
+            layer2.show(adjustments: edit.drawnAdjustments)
             showFinished(edit)
             layer2.show(picture: Layer2Live.picture(for: frame, developed: developed, edit: edit))
         }
@@ -529,14 +536,22 @@ final class OpenFrameSession {
         // An original that stays in Photos, on its way here or not come.
         if bringing != nil { return DevelopStatus(text: L("Reading the original from Photos"), busy: true, progress: nil) }
         if let notBrought { return DevelopStatus(text: L(shown: notBrought), busy: false, progress: nil) }
-        let snapshot = scheduler.snapshot(frameID: frameID) { $0.kind.isCanvas }
+        // Among the jobs that are not cards: a strip's hundred cards do not draw the line again (`foregroundSnapshots`).
+        let snapshot = scheduler.foregroundSnapshot(frameID: frameID) { $0.kind.isCanvas }
         let base = DevelopStatus.of(snapshot, frame: frame, thermal: scheduler.frontend.thermal,
                                     engineIsSimulated: !scheduler.engine.makesPictures,
                                     hasDevelop: developed != nil || frame.shownDevelop != nil,
                                     engineFailure: darkroom?.failure)
         if case .failed = snapshot?.state { return base }
+        // 修复 owns the canvas with marks not developed yet: said in the line's place at rest (DESIGN 2.5.0 §1); a
+        // develop running is the canvas's ordinary progress.
+        if repairsPending > 0, !base.busy { return DevelopStatus(text: Self.repairsWaiting(repairsPending), busy: false, progress: nil) }
         return Self.edited(base, tools: editedTools, on: surface)
     }
+
+    /// "3 repairs not developed yet" / "3 处修复尚未冲洗" (DESIGN 2.5.0 §1); "10,000 repairs…", its count grouped as every
+    /// other count in the app is (`Fmt.thousands`).
+    static func repairsWaiting(_ n: Int) -> String { RepairRules.waitingLine(n) }
 
     /// The line at rest, with Edit's tools in it (design/v5 §3.1): on Edit,
     /// "Edited · Light · Curve"; on Develop, the line as it was and "· edited".
@@ -561,6 +576,8 @@ final class OpenFrameSession {
     func open() {
         guard !opened, let darkroom, darkroom.makesPictures, let frame else { return }
         opened = true
+        // The host keeps a clean decode only for a frame whose page is open (`EngineHost.baseSource`'s owner).
+        darkroom.openEditing(frameID)
         // Nothing to develop from (an original that is away): nothing to measure.
         latitude = frame.developSource == nil ? .unavailable(L("Not measured")) : .waiting
         // A develop the queue still owes this frame is the page's now: what
@@ -573,6 +590,7 @@ final class OpenFrameSession {
             scheduler.cancelAll(frameID: frameID) { !$0.kind.isCanvas && $0.tier != .full }
         }
         submit(frame, target: edit, layers: [], opening: true)
+        syncRepairHold()
     }
 
     /// A memory/camera trim gave the visible stock strip's decode back. Its
@@ -668,6 +686,9 @@ final class OpenFrameSession {
 
     /// The engine finished a develop of this page's.
     func landed(_ image: UIImage, stamp: String) {
+        // A late picture for a page that has closed (its frame left: `close`) is not this page's any more; laid on a
+        // session that is taken up again later it would stand in for a newer develop.
+        guard opened else { return }
         let old = developed
         developed = DevelopedPicture(picture: RenderedPictures.shared.put(image),
                                      size: PixelSize(width: Int(image.size.width * image.scale), height: Int(image.size.height * image.scale)),
@@ -1045,6 +1066,15 @@ final class OpenFrameSession {
         // is of another (`measure`).
         if pieceMoved || !ChangeDescriber.layers(from: edit.withoutPlacement, to: next.withoutPlacement).isEmpty { turns &+= 1 }
         let placementMoves = next.params.sceneLatitude != edit.params.sceneLatitude
+        // 修复 owns the canvas (DESIGN 2.5.0 §1): a change of the repairs alone — a mark, its Undo, the eye — is saved
+        // and outlined, and developed when the page is left or Develop Now is pressed. Any other change the film owes a
+        // develop for takes the marks with it: that develop is made anyway, and healing them in it costs no decode.
+        if let held = heldRepairs {
+            var was = edit, now = next
+            was.repairs = held
+            now.repairs = held
+            if pieceMoved || !ChangeDescriber.layers(from: was, to: now).isEmpty { heldRepairs = next.repairs }
+        }
         #if SPK_ENGINE
         // The full render is of everything but Edit's layer and Edit's crop, which are made after it.
         var same = edit
@@ -1055,6 +1085,10 @@ final class OpenFrameSession {
         if ChangeDescriber.sceneLayers(edit) == ChangeDescriber.sceneLayers(next) { same.layers = next.layers }
         // A 成片 watermark is laid over the full render's detail when it is shown (`FullDetail`); a 底片 one is in it.
         if ChangeDescriber.baseMarks(edit) == ChangeDescriber.baseMarks(next) { same.watermarks = next.watermarks }
+        // A repair layer that heals nothing other (a name, a layer with no repair): the full render is the same.
+        if ChangeDescriber.repairWord(edit) == ChangeDescriber.repairWord(next) { same.repairs = next.repairs }
+        // 修复 owning the canvas: the zoom's render is of the held repairs (`FullView.holdRepairs`, below), not the edit's.
+        if heldRepairs != nil { same.repairs = next.repairs }
         // Enable HDR: a print's is the same full render (D3) — but a slide's develop is its stretched scan.
         // The stored choice, not `hdr`.
         if HDRGain.sdrWire(for: next) == HDRGain.sdrWire(for: edit) { same.hdrChoice = next.hdrChoice }
@@ -1072,10 +1106,13 @@ final class OpenFrameSession {
         // 镜头校正 moved: its answer now (a chosen lens is read at once), and the whole one off the main actor.
         if lensMoved { resolveLens() }
         library.update(frameID) { $0.edit = next }
+        #if SPK_ENGINE
+        fullView.holdRepairs(heldRepairs)
+        #endif
         // Enable HDR on: the curve of the edit as it stands (a print develops nothing for it).
         if hdrTurnedOn { askCurve() }
         // Layer 2 follows the edit at once: it is the GPU's pass, not a render.
-        layer2.show(adjustments: next.adjustments)
+        layer2.show(adjustments: next.drawnAdjustments)
         showFinished(next)
         layer2.show(picture: Layer2Live.picture(for: frame, developed: developed, edit: next))
         // The Latitude card follows the placement, not the develop: a solve is
@@ -1084,7 +1121,10 @@ final class OpenFrameSession {
         // A placement the engine has not solved (pasted onto this frame) and no
         // develop to wait for: its Fit is asked for now.
         if next.placementNeedsFit { fitPasted() }
-        let layers = owed(to: next)
+        // The repair layer whose page Repair is may have gone with the change (an Undo past it, its deletion).
+        syncRepairHold()
+        noteRepairsPending()
+        let layers = owed(to: heldRepairs == nil ? next : developTarget)
         guard !layers.isEmpty else { return }
         if dragging == nil {
             request()                                   // a tap: a card, a chip, a switch
@@ -1244,6 +1284,9 @@ final class OpenFrameSession {
     /// Show `next`: the top bar's Develop | Edit. The visit's clock follows it.
     func show(_ next: DevelopSurface) {
         guard next != surface else { return }
+        // Another mode is a way out of Repair's page (DESIGN 2.5.0 §1): the marks waiting are developed, once. The repair
+        // page is the same in 冲洗 and 编辑, so Repair goes on owning the canvas there.
+        developRepairsNow()
         pageNavigation.show(next)
         visit?.clock.show(next, at: Date())
     }
@@ -1291,7 +1334,7 @@ final class OpenFrameSession {
         mutate(&next)
         guard next != (moving ?? edit.adjustments) else { return }
         moving = next
-        layer2.show(adjustments: next)
+        layer2.show(adjustments: edit.drawn(next))
         // Edit switched off under a finger takes its layers with it (`FinishedLayers.of`).
         if next.enabled != edit.adjustments.enabled {
             var e = edit; e.adjustments = next
@@ -1367,6 +1410,9 @@ final class OpenFrameSession {
     /// leaves behind is the frame's kept develop — its last picture when that
     /// is of the edit as it stands, a develop in the queue when it is not.
     private func close() {
+        // Repair's held marks: the page's own develop is not asked for them — the frame's is, below (`onStale`), as for
+        // any edit the page leaves ahead of its picture. One develop, never a canvas one cancelled on its way out.
+        leaveRepairHold(develop: false)
         landMoving()
         landMovingLayers()
         if layerMoving { layerMoving = false; Layer2Copies.shared.release(frameID) }
@@ -1421,8 +1467,150 @@ final class OpenFrameSession {
     /// pick is; nil is 胶片. A pick whose layer has gone (removed, undone away) reads as 胶片 (`LayerRules.held`), and
     /// comes back with it.
     var maskPick: UUID? {
-        // One row is picked: a mask layer picked is no watermark picked.
-        didSet { if maskPick != nil, watermarkPick != nil { watermarkPick = nil } }
+        // One row is picked: a mask layer picked is no watermark picked, no repair layer.
+        didSet {
+            if maskPick != nil, watermarkPick != nil { watermarkPick = nil }
+            if maskPick != nil, repairPick != nil { repairPick = nil }
+        }
+    }
+    /// A single photograph's picked repair layer (修复, `RepairActs`): the page's state, as `maskPick` is; nil is no
+    /// repair row. While one is picked the canvas draws its repairs' outlines and takes clicks for them (`RepairStage`).
+    var repairPick: UUID? {
+        didSet {
+            guard repairPick != oldValue else { return }
+            if repairPick != nil { if maskPick != nil { maskPick = nil }; if watermarkPick != nil { watermarkPick = nil } }
+            repairSelection = nil
+            // Its page opened or left: 修复 owns the canvas, or gives it back with one develop of what waits.
+            syncRepairHold()
+        }
+    }
+    /// The repair picked on the canvas (a ring or a line clicked): ⌫ deletes it. Nil: none.
+    var repairSelection: UUID?
+
+    // MARK: 修复 owns the canvas (DESIGN 2.5.0 §1; bedrock §2.3 part 3a)
+    //
+    // Each mark used to go `change` → `commit` → `request` and be priced as a full canvas develop with the source
+    // opened again, so a burst of ten dust spots was ten film renders. While a repair layer's page is open the page's
+    // picture is developed with the repairs it held when the page opened (`developTarget`): a mark, its Undo and Redo,
+    // the layer's eye are saved at once (`library.update`, the history) and drawn as outlines (`RepairStage`), and the
+    // film is not developed for them. Develop Now develops the latest marks and stays; leaving the page by any way —
+    // 胶片's row, another layer's, another mode, the Export page — asks for one develop of them; leaving the frame (another
+    // frame, Library, the window closed) leaves them to the frame's own develop (`close`, `onStale`). An export takes its
+    // own snapshot of the edit and never reads the deferred picture. Measured on the 45 MP NEF: `tools/repair_check.sh`.
+
+    /// The repairs the page's picture is developed with while 修复 owns the canvas; nil when it does not.
+    @ObservationIgnored private var heldRepairs: [RepairLayer]?
+    /// How many repairs the page's picture is behind the edit by while 修复 owns the canvas (the page's line, Develop Now):
+    /// 0 when it does not.
+    private(set) var repairsPending = 0
+    /// One more each time Repair is entered or left: work begun for one visit (the decode kept ahead) knows it is stale.
+    @ObservationIgnored private var repairHoldTurn = 0
+
+    /// Whether 修复 owns the page's canvas: a repair layer's page is open on a single photograph the engine develops.
+    var repairOwnsCanvas: Bool { heldRepairs != nil }
+
+    #if DEBUG
+    /// The check's broken rules (`tools/repair_check.sh --self-test`, `--repair-burst-break hold|ahead`): Repair never
+    /// owns the canvas, as before 2.5.0; or owns it without keeping the clean decode on entry.
+    nonisolated(unsafe) static var repairHoldsMarks = true
+    nonisolated(unsafe) static var repairKeepsSourceAhead = true
+    #endif
+
+    /// Repair's page opened, or left by whatever moved the pick or the layer: the hold taken or given back.
+    private func syncRepairHold() {
+        var owns = holders > 0 && opened && layerPiece.isSingle && layerPick.repairID != nil && darkroom?.makesPictures == true
+        #if DEBUG
+        if !Self.repairHoldsMarks { owns = false }
+        #endif
+        if owns, heldRepairs == nil { enterRepairHold() }
+        else if !owns, heldRepairs != nil { leaveRepairHold(develop: true) }
+    }
+
+    private func enterRepairHold() {
+        heldRepairs = edit.repairs
+        repairHoldTurn &+= 1
+        #if SPK_ENGINE
+        fullView.holdRepairs(heldRepairs)
+        #endif
+        noteRepairsPending()
+        keepSourceAhead()
+    }
+
+    /// Repair gives the canvas back: one develop of what waits (`develop`; none where the page itself is closing, whose
+    /// frame's own develop takes the edit), and the clean decode let go where nothing on the frame heals.
+    private func leaveRepairHold(develop: Bool) {
+        guard heldRepairs != nil else { return }
+        heldRepairs = nil
+        repairHoldTurn &+= 1
+        #if SPK_ENGINE
+        fullView.holdRepairs(nil)
+        #endif
+        noteRepairsPending()
+        if develop { request() }
+        // A develop on its way may open from the kept decode: let go once it has (`ask`'s end).
+        if asked != nil { releaseOwed = true } else { releaseSourceIfIdle() }
+    }
+
+    /// Repair was left while a develop was on its way: the clean decode is let go when it ends (`releaseSourceIfIdle`).
+    @ObservationIgnored private var releaseOwed = false
+
+    /// **Develop Now** (the page's line, `repair.develop-now`), and every way out of Repair's page that leaves the page
+    /// open (another mode, the Export page): one develop of the latest marks. Repair goes on owning the canvas.
+    func developRepairsNow() {
+        guard let held = heldRepairs, held != edit.repairs else { return }
+        heldRepairs = edit.repairs
+        #if SPK_ENGINE
+        fullView.holdRepairs(heldRepairs)
+        #endif
+        request()
+        noteRepairsPending()
+    }
+
+    /// The pending count, against the picture on the page (`rendered`): Develop Now's develop running keeps it until it
+    /// lands, so the line shows the canvas's progress with the button greyed (DESIGN 2.5.0 §1).
+    private func noteRepairsPending() {
+        let n = heldRepairs == nil ? 0 : Self.repairsApart(rendered, edit)
+        if n != repairsPending { repairsPending = n }
+    }
+
+    /// How many repairs `a`'s develop heals differently from `b`'s: made, deleted or moved, by id, over the layers that
+    /// act (`RepairRules.acting`); 1 where only their order differs.
+    static func repairsApart(_ a: FrameEdit, _ b: FrameEdit) -> Int {
+        let la = RepairRules.acting(a, isComposite: false), lb = RepairRules.acting(b, isComposite: false)
+        func spots(_ ls: [RepairLayer]) -> [UUID: RepairSpot] { Dictionary(ls.flatMap(\.spots).map { ($0.id, $0) }, uniquingKeysWith: { x, _ in x }) }
+        func lines(_ ls: [RepairLayer]) -> [UUID: RepairLine] { Dictionary(ls.flatMap(\.lines).map { ($0.id, $0) }, uniquingKeysWith: { x, _ in x }) }
+        let sa = spots(la), sb = spots(lb), ra = lines(la), rb = lines(lb)
+        var n = sa.filter { sb[$0.key] != $0.value }.count + sb.keys.filter { sa[$0] == nil }.count
+        n += ra.filter { rb[$0.key] != $0.value }.count + rb.keys.filter { ra[$0] == nil }.count
+        if n == 0, RepairRules.word(a, isComposite: false) != RepairRules.word(b, isComposite: false) { n = 1 }
+        return n
+    }
+
+    /// The page's clean decode, made and kept on entry (bedrock §2.3: a frame with no repair kept none, so its first mark
+    /// decoded the file again): after the canonical decode the patches are chosen on, one decode at a time.
+    private func keepSourceAhead() {
+        #if DEBUG
+        guard Self.repairKeepsSourceAhead else { return }
+        #endif
+        guard let darkroom, let frame, !frame.isComposite else { return }
+        let turn = repairHoldTurn, target = developTarget, source = findSource
+        Task { [weak self] in
+            if let source { _ = try? await RepairFinding.shared.canonical(source, size: frame.originalSize) }
+            guard let self, self.repairHoldTurn == turn, self.opened else { return }
+            _ = await darkroom.keepPageSource(frame, edit: target)
+            // Left meanwhile with nothing on the frame to heal: not kept for nobody. (A page closed meanwhile: the host
+            // kept nothing for it, `EngineHost.keepPageSource`.) Only this frame's slot is let go, never another page's.
+            if self.repairHoldTurn != turn { self.releaseSourceIfIdle() }
+        }
+    }
+
+    /// The clean decode let go where the frame keeps it for nothing: no repair heals and no 底片 mark is laid in it — the
+    /// memory a person who never retouches never holds.
+    private func releaseSourceIfIdle() {
+        releaseOwed = false
+        guard heldRepairs == nil, let darkroom else { return }
+        guard RepairRules.word(edit, isComposite: false).isEmpty, WatermarkComposite.Base(edit, isComposite: false) == nil else { return }
+        darkroom.dropPageSource(frameID)
     }
     /// A single photograph's picked watermark (PRD-8 on the Mac: a layer of 图层): the page's state, as `maskPick` is;
     /// nil is no watermark row. While one is picked the canvas draws the marks itself (`watermarkOverlayLive`).
@@ -1433,6 +1621,7 @@ final class OpenFrameSession {
             // its marks are the edit's, its one Undo step closed, the picture developed of them.
             if movingMarks != nil { endedWatermark() }
             if watermarkPick != nil, maskPick != nil { maskPick = nil }
+            if watermarkPick != nil, repairPick != nil { repairPick = nil }
             watermarkSelected = watermarkPick != nil
             watermarkOverlayLive = watermarkPick != nil
         }
@@ -1518,7 +1707,9 @@ final class OpenFrameSession {
         guard let frame, let url = frame.developSource else { return nil }
         let raw = frame.developsFromRAW
         return FindSource(frame: frame.id, url: url, isRAW: raw, decode: edit.decode,
-                          proxy: raw ? darkroom?.proxy(frame, decode: edit.decode)?.url : nil)
+                          proxy: raw ? darkroom?.proxy(frame, decode: edit.decode)?.url : nil,
+                          // The file's own decoder: a file LibRaw refused is found on Apple's decode (2.5.0).
+                          decoder: RawDecoderChoice.forFile(url))
     }
 
     /// The found masks' files the page's history names in memory — what the store may not have been sent yet: the
@@ -1689,14 +1880,25 @@ final class OpenFrameSession {
     /// kept clean decode: no decode) and the overlay draws every 底片 mark live (`WatermarkCanvasStage.drawsLive`), until
     /// the lift develops them where they went. One develop at the gesture's first move; a click that moves nothing asks
     /// for none.
+    ///
+    /// **And while 修复 owns the canvas, the edit with the repairs it held** (`heldRepairs`, DESIGN 2.5.0 §1): a mark is
+    /// saved and outlined, and the film is not developed again for it until the page is left or Develop Now is pressed.
     var developTarget: FrameEdit {
+        var target = gestureTarget
+        if let heldRepairs { target.repairs = heldRepairs }
+        return target
+    }
+
+    /// The edit as a gesture on the 底片 marks develops it: without them under the gesture.
+    private var gestureTarget: FrameEdit {
         guard movingMarks != nil, let frame, !frame.isComposite else { return edit }
         return WatermarkRules.underGesture(edit, isComposite: false)
     }
 
     /// Whether the page's picture is being developed without the 底片 marks the edit has (`developTarget`): the zoom's
-    /// full render, which carries them, is not laid over it meanwhile.
-    var cleanUnderGesture: Bool { developTarget != edit }
+    /// full render, which carries them, is not laid over it meanwhile. Repair's held marks are not that: the zoom's render
+    /// is of the held repairs too (`FullView.holdRepairs`), so it stays over the canvas while marks are placed.
+    var cleanUnderGesture: Bool { gestureTarget != edit }
 
     /// A gesture on the marks moved them: under it, the picture without the 底片 marks is asked for (`developTarget`).
     func requestUnderGesture() { request() }
@@ -1758,7 +1960,7 @@ final class OpenFrameSession {
         let job = RenderJob(frameID: frameID,
                             kind: opens || layers.contains(.shoot) ? .canvasDevelop : .canvasReprint,
                             tier: .live, canvas: canvas, layers: layers,
-                            what: opening ? StockCatalog.shared.pairText(target.params)
+                            what: opening ? StockCatalog.shared.pairText(target)
                                           : ChangeDescriber.what(from: rendered, to: target),
                             decodesOriginal: opens, original: opens ? (darkroom?.openSize(frame, edit: target) ?? frame.originalSize) : nil,
                             // A half-frame pair's frames that print as their own: each a reprint
@@ -1776,7 +1978,7 @@ final class OpenFrameSession {
         // from (a demo picture, an original that is away) is not submitted.
         if let darkroom, !darkroom.prepare(job, frame: frame, edit: target, purpose: .canvas,
                                            longEdge: frame.previewDevelopLongEdge(target),
-                                           keepsBaseSource: target != edit) { return }
+                                           keepsBaseSource: gestureTarget != edit || heldRepairs != nil) { return }
         let id = scheduler.submit(job)
         let piece = frame.pair, double = frame.double?.developed
         asked = (id, target, piece, double)
@@ -1791,6 +1993,7 @@ final class OpenFrameSession {
             if case .finished = await self.scheduler.outcome(of: id) {
                 finished = true
                 self.rendered = target
+                self.noteRepairsPending()
                 self.renderedPair = piece
                 self.renderedDouble = double
                 self.renderedSource = source
@@ -1807,6 +2010,7 @@ final class OpenFrameSession {
             }
             self.darkroom?.forget(id)
             if self.asked?.id == id { self.asked = nil }
+            if self.releaseOwed, self.asked == nil { self.releaseSourceIfIdle() }
             // What has landed may not be the edit as it stands, with no later job
             // asked for it: a ruler taken out and brought back within one develop
             // asks for nothing at the time, the edit being the last picture's

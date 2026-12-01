@@ -87,7 +87,7 @@ struct MacLibrarySidebar: View {
         .padding(.horizontal, MacMetric.pt(10)).padding(.vertical, MacMetric.pt(4))
     }
 
-    /// The "+" menu's Settings and Sources: the Mac's Settings page, on its first section or on Sources.
+    /// The "+" menu's Settings and Library Settings: the Mac's Settings page, on its first section or on Library.
     private func plusSettings() { openSettings(nil) }
     private func plusSources() { openSettings(.sources) }
 
@@ -537,13 +537,21 @@ struct MacLibrarySidebar: View {
                 Button { browser.askImport(store) } label: { Label(L("Import…"), systemImage: "square.and.arrow.down") }
                 Button { run { await MacCatalogActions.newCatalog(store) } } label: { Label(L("New Catalog…"), systemImage: "plus.rectangle.on.folder") }
                 catalogCommands
+                // 按默认冲洗… for the folder or the catalog, nothing chosen (DESIGN 2.5.0 §5).
+                if store.selectedSource != nil {
+                    let running = MacBatchDevelop.shared.isRunning
+                    Button { MacBatchDevelop.shared.ask(chosen: [], store: store, model: model) } label: {
+                        Label(running ? L("Developing…") : L("Develop with Defaults…"), systemImage: "wand.and.stars")
+                    }
+                    .disabled(running)
+                }
                 if let s = store.selectedSource {
                     Button { Task { await store.synchronize(s.id) } } label: { Label(L("Read Again"), systemImage: "arrow.clockwise") }
                     Button(role: .destructive) { store.remove(source: s.id) } label: { Label(L("Remove from List"), systemImage: "minus.circle") }
                 }
                 Divider()
-                // The Mac's Settings page (Sources/Mac/Settings), on its Sources section or its first.
-                Button(action: plusSources) { Label(L("Sources"), systemImage: "externaldrive") }
+                // The Mac's Settings page (Sources/Mac/Settings), on its Library section (Sources until 2.5.0) or its first.
+                Button(action: plusSources) { Label(L("Library Settings"), systemImage: "books.vertical") }
                 Button(action: plusSettings) { Label(L("Settings"), systemImage: "gearshape") }
             } label: {
                 Image(systemName: "plus").font(MacMetric.font(11, .medium)).foregroundStyle(Theme.secondaryText)

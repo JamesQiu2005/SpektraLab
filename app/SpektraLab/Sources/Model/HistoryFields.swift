@@ -29,12 +29,17 @@ import Foundation
 enum HistoryGroup: Int, CaseIterable, Sendable {
     case filmEmulation, decode, film, paper, enlarger, placement, effects, hdr
     case size, filmEdge, dateBack, crop, leak, lens, pair, double
-    case light, curve, colour, edit
+    case light, curve, colour
+    /// The LUT (DESIGN 2.5.0 §7), after Colour as its section is in the column's first order.
+    case lut
+    case edit
     /// 图层's mask layers (PRD-E): last, so a step that moved a layer and a whole-picture control is named by the
     /// whole picture's (the column's order puts the panel's rows above, but a layer's step is its own gesture).
     case layers
     /// 图层's watermarks (PRD-8): after the mask layers, for the same reason.
     case watermarks
+    /// 图层's repair layers (修复): after the watermarks, for the same reason.
+    case repairs
 
     /// The group's own name, as its section header or tool says it.
     var label: HistoryLabel {
@@ -58,9 +63,11 @@ enum HistoryGroup: Int, CaseIterable, Sendable {
         case .light: HistoryLabel("Light")
         case .curve: HistoryLabel("Curve")
         case .colour: HistoryLabel("Colour")
+        case .lut: HistoryLabel(key: "LUT")
         case .edit: HistoryLabel("Edit")
         case .layers: HistoryLabel("Layers")
         case .watermarks: HistoryLabel("Watermarks")
+        case .repairs: HistoryLabel("Repair", as: "the layer kind")
         }
     }
 }
@@ -101,6 +108,8 @@ enum HistoryFields {
         "sourceDecodes.*.rawExposureTreatment": "a migration's",
         "edit.layers.version": "the layers' format, written by the build (PRD-E)",
         "edit.layers.items[].madeOn": "the decode geometry a mask was made on: set when it is made, read by the row's mark (RFC-052 §8.1)",
+        "edit.repairs[].version": "the repair layer's format, written by the build",
+        "edit.repairs[].madeOn": "the decode geometry repairs were placed on: set when the layer is made, read by the row's mark",
     ]
 
     /// Fields a person's edit can change but no control of this build sets by itself: a step that moves only these
@@ -228,6 +237,10 @@ enum HistoryFields {
         d(lensPaths("lensHideDistortedAreas"), .decode, lensDiffers(\.lensHideDistortedAreas)) { r in
             HistoryLabel("Hide Distorted Areas", valueKey: on(r.edit.decode.lensHideDistortedAreas))
         },
+        // 色差 (2.4.3).
+        d(lensPaths("lensChromaticAberration"), .decode, lensDiffers(\.lensChromaticAberration)) { r in
+            HistoryLabel("Chromatic Aberration", valueKey: on(r.edit.decode.lensChromaticAberration))
+        },
         // 色调's own As Shot (2.4.1): Tint, As Shot or its number.
         d(lensPaths("tintAsShot"), .decode, lensDiffers(\.tintAsShotOverride)) { r in
             r.edit.decode.tintAsShot ? HistoryLabel("Tint", valueKey: "As Shot") : HistoryLabel("Tint", value: Fmt.signed(r.edit.decode.tint, decimals: 0))
@@ -261,6 +274,9 @@ enum HistoryFields {
         // Effects.
         d(["edit.params.effects.grain", "edit.params.grainActive"], .effects, [by { $0.edit.params.effects.grain }, by { $0.edit.params.grainActive }]) { r in
             r.edit.params.grainActive ? HistoryLabel("Grain", value: Fmt.times(r.edit.params.effects.grain)) : HistoryLabel("Grain", valueKey: "Off")
+        },
+        f("edit.params.effects.grainSoftnessUM", .effects, { $0.edit.params.effects.grainSoftnessUM }) { r in
+            HistoryLabel("Grain Softness", value: Fmt.micrometres(r.edit.params.effects.grainSoftnessUM))
         },
         f("edit.params.effects.grainLayered", .effects, { $0.edit.params.effects.grainLayered }) { r in
             HistoryLabel("Sub-layers", valueKey: on(r.edit.params.effects.grainLayered))
@@ -354,10 +370,15 @@ enum HistoryFields {
         f("edit.adjustments.colorBalance", .colour, { $0.edit.adjustments.colorBalance }) { _ in HistoryLabel("Colour Wheels") },
         f("edit.adjustments.hsl", .colour, { $0.edit.adjustments.hsl }) { _ in HistoryLabel(key: "HSL") },
         f("edit.adjustments.channelMixer", .colour, { $0.edit.adjustments.channelMixer }) { _ in HistoryLabel("Channels") },
+        // The LUT (DESIGN 2.5.0 §7): its choice, switch and intensity, one entry — "LUT: Kodak 2383 · 80 %", "LUT: Off".
+        f("edit.adjustments.lut", .lut, { $0.edit.adjustments.lut }) { r in
+            guard let l = r.edit.adjustments.lut else { return HistoryLabel(key: "LUT", valueKey: "None") }
+            return l.on ? HistoryLabel(key: "LUT", value: l.name + " · \(Int(l.intensity.rounded())) %") : HistoryLabel(key: "LUT", valueKey: "Off")
+        },
         f("edit.adjustments.enabled", .edit, { $0.edit.adjustments.enabled }) { r in HistoryLabel("Edit", valueKey: on(r.edit.adjustments.enabled)) },
         f("edit.printCrop", .edit, { $0.edit.printCrop }) { _ in HistoryLabel("Crop") },
         f(holes("adjustments"), .edit, { sides($0, \.adjustments) }) { _ in HistoryLabel("Edit") },
-    ] + layerTable + watermarkTable
+    ] + layerTable + watermarkTable + repairTable
 
     // MARK: mask layers (PRD-E)
 
@@ -484,6 +505,59 @@ enum HistoryFields {
         markField(["on"], { $0.on }) { p in HistoryLabel("\(markTitle(p)) · Visible", valueKey: on(p.on)) },
         markField(["mark"], { $0.mark }) { p in HistoryLabel("\(markTitle(p)) · Watermark") },
         markField(["fill"], { $0.fill }) { p in HistoryLabel("\(markTitle(p)) · Fill", value: p.fill, valueKey: p.fill == nil ? "Native {a watermark's own colours}" : nil) },
+    ]
+
+    // MARK: repair layers (修复)
+
+    private static func repairsOf(_ r: DevelopRevision) -> [RepairLayer] { r.edit.repairs }
+
+    /// The repair layers both states hold, matched by id, in the after state's order.
+    private static func matchedRepairs(_ a: DevelopRevision, _ b: DevelopRevision) -> [(RepairLayer, RepairLayer)] {
+        let before = Dictionary(repairsOf(a).map { ($0.id, $0) }, uniquingKeysWith: { x, _ in x })
+        return repairsOf(b).compactMap { l in before[l.id].map { ($0, l) } }
+    }
+
+    private static func repairTitle(_ l: RepairLayer) -> String { l.name.isEmpty ? L("Repair", as: "the layer kind") : l.name }
+
+    /// One aspect of a repair layer both states hold, named for the first layer that moved in it, from both states (a
+    /// repair added reads otherwise than one deleted).
+    private static func repairField<V: Equatable>(_ paths: [String], _ get: @escaping (RepairLayer) -> V,
+                                                  _ named: @escaping (RepairLayer, RepairLayer) -> HistoryLabel) -> HistoryField {
+        HistoryField(paths: paths.map { "edit.repairs[]." + $0 }, group: .repairs,
+                     differs: { a, b in matchedRepairs(a, b).contains { get($0.0) != get($0.1) } },
+                     named: { a, b in
+                         guard let (was, now) = matchedRepairs(a, b).first(where: { get($0.0) != get($0.1) }) else { return .adjustment }
+                         return named(was, now)
+                     })
+    }
+
+    /// Every field of a repair layer, named: the set (made, deleted, reordered), its name, its eye; its spots with the
+    /// last find of dust (自动查找, a spot added, deleted), its lines with the last find of scratches.
+    static let repairTable: [HistoryField] = [
+        HistoryField(paths: ["edit.repairs[].id"], group: .repairs,
+                     differs: { a, b in repairsOf(a).map(\.id) != repairsOf(b).map(\.id) },
+                     named: { a, b in
+                         let was = Set(repairsOf(a).map(\.id)), now = Set(repairsOf(b).map(\.id))
+                         if now.count > was.count { return HistoryLabel("New Repair Layer") }
+                         if now.count < was.count, let l = repairsOf(a).first(where: { !now.contains($0.id) }) {
+                             return HistoryLabel("Delete \(repairTitle(l))")
+                         }
+                         return HistoryLabel("Layers")
+                     }),
+        repairField(["name"], { $0.name }) { _, l in HistoryLabel("Rename \(repairTitle(l))") },
+        repairField(["on"], { $0.on }) { _, l in HistoryLabel("\(repairTitle(l)) · Visible", valueKey: on(l.on)) },
+        repairField(["spots", "dust"], { [AnyHashable($0.spots), AnyHashable($0.dust)] }) { was, l in
+            if was.dust != l.dust { return HistoryLabel("\(repairTitle(l)) · Find Dust", value: "\(l.spots.count)") }
+            if l.spots.count > was.spots.count { return HistoryLabel("\(repairTitle(l)) · Add Dust Spot") }
+            if l.spots.count < was.spots.count { return HistoryLabel("\(repairTitle(l)) · Delete Dust Spot") }
+            return HistoryLabel("\(repairTitle(l)) · Dust")
+        },
+        repairField(["lines", "scratches"], { [AnyHashable($0.lines), AnyHashable($0.scratches)] }) { was, l in
+            if was.scratches != l.scratches { return HistoryLabel("\(repairTitle(l)) · Find Scratches", value: "\(l.lines.count)") }
+            if l.lines.count > was.lines.count { return HistoryLabel("\(repairTitle(l)) · Add Scratch") }
+            if l.lines.count < was.lines.count { return HistoryLabel("\(repairTitle(l)) · Delete Scratch") }
+            return HistoryLabel("\(repairTitle(l)) · Scratches")
+        },
     ]
 
     // MARK: naming a step

@@ -154,8 +154,9 @@ private struct MacExportScreen: View {
     @AppStorage("mac.export.viewerShown") private var viewerShown = true
     /// The cells' size, Mac points, as the library's slider sets its own.
     @State private var cell: Double = 150
-    /// Frames whose develop this page has asked for (`want`): asked once.
-    @State private var asked: Set<LibraryFrame.ID> = []
+    /// Frames whose develop this page has asked for (`want`), by the stamp it asked for: a frame is asked again when
+    /// what it needs moves (Settings' RAW decoder), when it is shown again, and by Try Again, never in a loop.
+    @State private var asked: [LibraryFrame.ID: String] = [:]
     @State private var choosingSize = false
     @State private var picking = false
     /// The folder was asked for by Export: the batch begins once it is chosen.
@@ -164,11 +165,24 @@ private struct MacExportScreen: View {
     @State private var sharing: [URL] = []
     /// The picture shown's file, estimated (`measureEstimate`); nil while it is worked out.
     @State private var estimate: Int64?
+    /// File (the page as it was) or Print Layout (DESIGN 2.5.0 §8.2). Every page opens on File.
+    @State private var mode: MacExportMode = .file
+    /// Print Layout's sheet; nil until it is changed, which reads the one last exported with (`PrintRecipeStore.last`).
+    @State private var layout: PrintLayout?
+    /// The print recipe the sheet was taken from.
+    @State private var printRecipeID: PrintRecipe.ID?
+    /// The preview's guides (never written).
+    @State private var guides = true
 
     private var run: MacExportRun { .shared }
     private var frames: [LibraryFrame] { pictures.compactMap { $0.frameID.flatMap { library.frame($0) } } }
+    private var pictureIDs: Set<MacImage.ID> { Set(pictures.map(\.image.id)) }
     /// A batch under way, this page's or one it was opened over (Develop's Exporting).
     private var busy: Bool { run.isRunning || exporter.isExporting }
+    /// Results for a finished file batch belong to its selection. A running batch can always be stopped here.
+    private var showsRun: Bool {
+        run.isRunning || (run.isFinished && (run.recipe?.destination == .share || run.pictureIDs == pictureIDs))
+    }
 
     var body: some View {
         let binding = Binding(get: { recipe ?? opening }, set: { recipe = $0 })
@@ -193,7 +207,9 @@ private struct MacExportScreen: View {
             SystemShareSheet(items: sharing).ignoresSafeArea()
         }
         .onAppear {
-            if !run.isRunning { run.reset() }
+            covers(true)
+            // Files may finish with this page closed. Keep their result for the matching selection.
+            if !run.isRunning, run.recipe?.destination != .files { run.reset() }
             if let i = followed { focus = i }
             #if DEBUG
             // `--export-check`: the check presses this page's own Export, with its recipe and folder.
@@ -202,8 +218,23 @@ private struct MacExportScreen: View {
                 if let f { folder = f }
                 start(r, folder: f)
             }
+            // `MacExportPreviewRawCheck`: a click on a cell, and the page's Try Again.
+            MacExportPage.focusHook = { focus = $0 }
+            MacExportPage.retryHook = { retry($0) }
+            // `MacExportPreviewCheck` S: the Size page pushed in the column, and back, as the Size row does.
+            MacExportPage.sizeHook = { on in choosingSize = on }
+            // `MacPrintLayoutCheck`: the switch, the sheet as the column's rows set it, and the page's own Export.
+            MacPrintLayoutCheck.attach(mode: { mode = $0 }, layout: { layout = $0; printRecipeID = nil },
+                                       guides: { guides = $0 }, focus: { focus = $0 },
+                                       press: { r, f in
+                                           recipe = r
+                                           if let f { folder = f }
+                                           start(r, folder: f)
+                                       },
+                                       state: { (mode, currentLayout, sheetPlan, buttonTitle(recipe ?? opening), canStart(recipe ?? opening)) })
             #endif
         }
+        .onDisappear { covers(false) }
         // While a batch runs the viewer shows the picture under way.
         .onChange(of: run.current?.frameID) { _, _ in if let i = followed { focus = i } }
         .onChange(of: run.isRunning) { was, now in
@@ -234,7 +265,7 @@ private struct MacExportScreen: View {
     private func column(_ recipe: Binding<ExportRecipe>) -> some View {
         ZStack {
             if choosingSize {
-                ExportSizePage(frames: frames, size: recipe.size, backTitle: L("Export")) {
+                ExportSizePage(frames: frames, recipe: recipe, backTitle: L("Export")) {
                     withAnimation(.snappy(duration: 0.3)) { choosingSize = false }
                 }
                 .transition(.move(edge: .trailing))
@@ -242,8 +273,16 @@ private struct MacExportScreen: View {
             } else {
                 VStack(spacing: 0) {
                     header
+                    // File | Print Layout (DESIGN 2.5.0 §8.2): File is the page as it was.
+                    SegmentedSwitch(options: MacExportMode.allCases, selection: $mode, title: \.title, height: 30, track: Theme.card)
+                        .padding(.horizontal, Theme.Metric.margin)
+                        .padding(.bottom, 8)
+                        .disabled(busy)
+                        .accessibilityIdentifier("export.mode")
                     ScrollView(.vertical) {
-                        controls(recipe)
+                        Group {
+                            if mode == .file { controls(recipe) } else { printControls(recipe) }
+                        }
                             .disabled(busy)
                             .opacity(busy ? 0.55 : 1)
                     }
@@ -286,7 +325,7 @@ private struct MacExportScreen: View {
                 ExportRow(label: L("Format"), height: 46) { FormatSwitch(recipe: recipe) }
                     .modifier(Separated())
                 QualitySliderRow(recipe: recipe).modifier(Separated())
-                ExportSizeRow(size: recipe.wrappedValue.size, line: sizeLine(recipe.wrappedValue)) {
+                ExportSizeRow(size: recipe.wrappedValue.size, value: ExportWords.short(recipe.wrappedValue), line: sizeLine(recipe.wrappedValue)) {
                     withAnimation(.snappy(duration: 0.3)) { choosingSize = true }
                 }
                 .modifier(Separated())
@@ -296,10 +335,26 @@ private struct MacExportScreen: View {
             .padding(.horizontal, Theme.Metric.margin)
             .padding(.top, 18)
             .task(id: estimateKey(recipe.wrappedValue)) { await measureEstimate(recipe.wrappedValue) }
+            namingAndDestination(recipe)
+        }
+    }
+
+    /// Print Layout's column: the sheet's rows, then the File page's own Format, Quality, Colour, Naming and Save to.
+    private func printControls(_ recipe: Binding<ExportRecipe>) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            MacPrintLayoutRows(layout: Binding(get: { currentLayout }, set: { layout = $0 }), recipeID: $printRecipeID)
+            MacPrintFileRows(recipe: recipe, anyHDR: frames.contains { $0.edit.hdr })
+            namingAndDestination(recipe)
+        }
+    }
+
+    /// Naming, Save to and the note under them: File's, and Print Layout's too.
+    @ViewBuilder private func namingAndDestination(_ recipe: Binding<ExportRecipe>) -> some View {
+        Group {
             // The file's name (issue #111): 1.x's four parts, and the name the picture shown gets.
             SectionLabel(L("Naming")).padding(.horizontal, 20).padding(.top, 24)
             GroupBox(radius: 14) {
-                ExportNamingBox(recipe: recipe, sample: sampleName(recipe.wrappedValue))
+                ExportNamingBox(recipe: recipe, sample: sampleName(mode == .printLayout ? recipe.wrappedValue.forSheet : recipe.wrappedValue))
             }
             .padding(.horizontal, Theme.Metric.margin)
             .padding(.top, 10)
@@ -313,7 +368,8 @@ private struct MacExportScreen: View {
                     .padding(.horizontal, Theme.Metric.margin)
                     .padding(.top, 10)
             }
-            Note(L("Every size develops again from the original. ")
+            Note((mode == .printLayout ? L("Every sheet develops its picture again from the original. ")
+                                       : L("Every size develops again from the original. "))
                  + (FeatureFlags.backgroundFinish ? L("You can leave the app while it works.")
                                                   : L("Keep SpektraLab open while it works.")))
                 .padding(.horizontal, 20)
@@ -351,9 +407,14 @@ private struct MacExportScreen: View {
 
     private func footer(_ recipe: ExportRecipe) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !run.lines.isEmpty || exporter.isExporting { progress }
+            if showsRun { progress }
             if let refusal {
                 Text(L(shown: refusal)).font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            // An export waits for Develop with Defaults, as it waits for another export (DESIGN 2.5.0 §5).
+            if !busy, MacBatchDevelop.shared.isRunning {
+                Text(L("Wait for Develop with Defaults to finish, or stop it.")).font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if busy {
@@ -361,7 +422,8 @@ private struct MacExportScreen: View {
                     if run.isRunning { run.stop() } else { exporter.stop() }
                 }
             } else {
-                CapsuleButton(title: buttonTitle(recipe), height: 48, enabled: !frames.isEmpty) { start(recipe) }
+                CapsuleButton(title: buttonTitle(recipe), height: 48, enabled: canStart(recipe) && !MacBatchDevelop.shared.isRunning) { start(recipe) }
+                    .accessibilityIdentifier("export.go")
             }
         }
         .padding(.horizontal, Theme.Metric.margin)
@@ -375,6 +437,11 @@ private struct MacExportScreen: View {
     /// picture that did not go, with why.
     private var progress: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if run.isFinished, let recipe = run.recipe, recipe.destination == .files {
+                Text(L("Last export") + Fmt.dot + recipe.builtName)
+                    .font(Theme.Font.ui(11.5, .medium)).foregroundStyle(Theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(alignment: .firstTextBaseline) {
                 Text(run.isRunning ? L("Exporting") : summary)
                     .font(Theme.Font.ui(13, .semibold)).foregroundStyle(Theme.text)
@@ -382,7 +449,15 @@ private struct MacExportScreen: View {
                 Spacer(minLength: 8)
                 if run.isRunning { Text(run.countText).font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.dim) }
             }
-            ProgressView(value: run.lines.isEmpty ? 0 : run.fraction).tint(Theme.accent)
+            // A picture written without its LUT, which is missing (DESIGN 2.5.0 §7).
+            if !run.isRunning, let lut = run.missingLUTLine(library) {
+                Text(lut).font(Theme.Font.ui(11.5, .medium)).foregroundStyle(Theme.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("export.missingLUT")
+            }
+            if run.isRunning || run.recipe?.destination != .files {
+                ProgressView(value: run.lines.isEmpty ? 0 : run.fraction).tint(Theme.accent)
+            }
             if run.isRunning, let line = run.current {
                 Text(line.name + Fmt.dot + words(line))
                     .font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.accent)
@@ -400,6 +475,7 @@ private struct MacExportScreen: View {
                 Button(L("Show in Finder")) { UIApplication.shared.open(folder) }
                     .font(Theme.Font.ui(12.5, .semibold)).foregroundStyle(Theme.accent)
                     .buttonStyle(.plain)
+                    .help(MacExportFolder.place(folder))
             }
         }
         .padding(.bottom, 4)
@@ -409,7 +485,8 @@ private struct MacExportScreen: View {
     private func words(_ line: MacExportRun.Line) -> String {
         switch line.state {
         case .waiting(let why): why.isEmpty ? L("Waiting its turn") : why
-        case .running: L("Developing at \(ExportWords.size(run.recipe?.size ?? .full, capped: nil))")
+        case .running: run.layout != nil ? L("Developing its picture for the sheet")
+            : L("Developing at \(ExportWords.size(run.recipe?.size ?? .full, capped: nil))")
         default: ""
         }
     }
@@ -454,7 +531,8 @@ private struct MacExportScreen: View {
     private func estimateKey(_ recipe: ExportRecipe) -> String {
         guard let f = shown else { return "none" }
         let out = exporter.outputSize(f, recipe)
-        return [f.id.uuidString, f.shownDevelop?.stamp ?? "-", recipe.format.rawValue, "\(recipe.format.takesQuality ? recipe.quality : 0)",
+        return [f.id.uuidString, f.shownDevelop?.stamp ?? "-", recipe.format.rawValue, recipe.colour.rawValue,
+                "\(recipe.format.takesQuality ? recipe.quality : 0)",
                 "\(out.width)x\(out.height)"].joined(separator: "|")
     }
 
@@ -464,15 +542,17 @@ private struct MacExportScreen: View {
         guard let f = shown, let source = (f.shownDevelop?.picture ?? f.picture).fileURL else { estimate = nil; return }
         try? await Task.sleep(for: .milliseconds(150))
         guard !Task.isCancelled else { return }
-        let out = exporter.outputSize(f, recipe)
-        let bytes = await ExportEstimate.bytes(source: source, format: recipe.format, quality: recipe.quality,
-                                               pixels: out.width * out.height)
+        let prepared = exporter.prepared(f, recipe)
+        let bytes = await ExportEstimate.bytes(source: source, metadataFrom: prepared.source, recipe: recipe,
+                                               output: prepared.plan.output)
         guard !Task.isCancelled else { return }
         estimate = bytes
     }
 
     /// The file's real size, as the sheet's Size row says it (`FullExport.sizeLine`).
     private func sizeLine(_ recipe: ExportRecipe) -> String {
+        // A print size with neither measure makes nothing: the row says why, and Export waits.
+        if recipe.isRefused { return L("Give the print a width, a height or both.") }
         guard frames.count == 1, let frame = frames.first else {
             return L("\(frames.count) frames, each at \(ExportWords.size(recipe.size, capped: nil))")
         }
@@ -481,19 +561,41 @@ private struct MacExportScreen: View {
         case .device?: L(", this Mac's limit")
         case nil: ""
         }
-        return out.text + Fmt.dot + Fmt.megapixels(out.megapixels) + held
+        // The tag the file is written with (2.5.0), from the same plan: lower than asked where the picture is smaller.
+        let tag = exporter.prepared(frame, recipe).plan.resolution.map { Fmt.dot + ExportWords.ppiText($0.ppi) } ?? ""
+        return out.text + Fmt.dot + Fmt.megapixels(out.megapixels) + tag + held
     }
 
-    /// "Export 12 MP", "Export" at full size, "Export 3" (the sheet's words).
+    /// "Export 12 MP", "Export" at full size, "Export 3" (the sheet's words); Print Layout's "Export Sheet", "Export 3 Sheets".
     private func buttonTitle(_ recipe: ExportRecipe) -> String {
+        if mode == .printLayout { return pictures.count > 1 ? L("Export \(frames.count) Sheets") : L("Export Sheet") }
         if pictures.count > 1 { return L("Export \(frames.count)") }
         return recipe.size == .full ? L("Export") : L("Export \(ExportWords.short(recipe.size))")
     }
 
     /// Export: the batch, one picture at a time (`MacExportRun`). `chosen` is a folder just picked, before
     /// the page's own state has it.
+    /// Whether Export can begin: pictures to make, and a size (File) or a sheet (Print Layout) that can be made. A sheet
+    /// that cannot is said under the preview, and every value is kept.
+    private func canStart(_ recipe: ExportRecipe) -> Bool {
+        guard !frames.isEmpty else { return false }
+        if mode == .printLayout { return sheetPlan.map { $0.refusal == nil } ?? false }
+        return !recipe.isRefused
+    }
+
+    /// The sheet the page works on: the one being made, or the one last exported with, or the first print recipe's.
+    private var currentLayout: PrintLayout {
+        layout ?? model.printRecipes.last ?? model.printRecipes.recipes.first?.layout ?? PrintLayout()
+    }
+
+    /// The sheet's one plan for the picture shown (`ExportService.sheet`): what the preview draws and the file is.
+    private var sheetPlan: PrintSheetPlan? {
+        guard let f = shown else { return nil }
+        return exporter.sheet(f, (recipe ?? opening).forSheet, layout: currentLayout).plan
+    }
+
     private func start(_ recipe: ExportRecipe, folder chosen: URL? = nil) {
-        guard !frames.isEmpty else { return }
+        guard canStart(recipe) else { return }
         let folder = chosen ?? self.folder
         // Files with no folder yet (or one that has gone): Finder's panel first, then the batch.
         if recipe.destination == .files, folder.map({ FileManager.default.fileExists(atPath: $0.path) }) != true {
@@ -505,7 +607,27 @@ private struct MacExportScreen: View {
         let leftOut = pictures.compactMap { p -> MacExportRun.LeftOut? in
             p.why.map { .init(name: p.image.fileName, why: $0) }
         }
-        run.start(frames.map(\.id), leftOut: leftOut, recipe: recipe, folder: folder, exporter: exporter)
+        if mode == .printLayout {
+            // One sheet a picture, in the page's order: the sheet's recipe is the File page's, in JPEG or TIFF.
+            let sheet = currentLayout
+            model.printRecipes.remember(sheet)
+            run.start(frames.map(\.id), leftOut: leftOut, recipe: recipe.forSheet, folder: folder, exporter: exporter, sheet: sheet,
+                      pictureIDs: pictureIDs)
+            return
+        }
+        run.start(frames.map(\.id), leftOut: leftOut, recipe: recipe, folder: folder, exporter: exporter, pictureIDs: pictureIDs)
+    }
+
+    /// The page lies over a develop page's canvas, or has left it: the frames with a page open on them are told, so
+    /// their pass carries what the canvas's own overlay draws (`OpenFrameSession.canvasCovered`).
+    private func covers(_ on: Bool) {
+        // The Export page is a way out of 修复's page (DESIGN 2.5.0 §1): the marks waiting are developed, once, so the
+        // preview is not the deferred picture. The export itself never reads it (it renders its own snapshot of the edit).
+        if on { for f in frames { model.openSession(f.id)?.developRepairsNow() } }
+        #if DEBUG
+        guard MacExportPage.coversCanvas || !on else { return }
+        #endif
+        for f in frames { model.openSession(f.id)?.canvasCovered = on }
     }
 
     // MARK: the preview
@@ -514,18 +636,38 @@ private struct MacExportScreen: View {
     /// like the main library"): the picture in front large, and beside it the batch as the grid's cells,
     /// under a header with the library's switch (`MacViewerGlyph`) — the viewer put away, the grid takes
     /// the room. One picture is the viewer alone. Each picture is drawn developed, as the canvas has it
-    /// (`MacShownFrame`); one with no develop yet has its develop asked as it comes into view, and wears
-    /// the develop ring over its camera's preview until it lands (`want`).
+    /// (`MacShownFrame`) — with Edit's layer by the open page's own pass where a page is open on it (issue
+    /// #148), by its edited copy otherwise; one with no develop yet has its develop asked as it comes into
+    /// view, and wears the develop ring over its camera's preview until it lands (`want`).
+    /// The grid's width beside the viewer: the library's browser width — but on Print Layout never so wide that the sheet
+    /// is left less than `sheetRoom`, where its two lines and Show guides are said whole (2026-11-25 review: at 120 % in
+    /// Chinese the grid left the sheet about 150 pt, the paper line cut to "4…" and the picture's line one character a
+    /// row). File keeps the split it always had.
+    private func gridWidth(beside whole: CGFloat) -> CGFloat {
+        let browser = MacMetric.pt(MacLibraryBrowser.shared.browserWidth)
+        guard mode == .printLayout else { return browser }
+        #if DEBUG
+        if MacPrintLayoutCheck.gridTakesItsWidth { return browser }
+        #endif
+        let width = max(min(browser, whole - 1 - MacMetric.pt(MacExportPage.sheetRoom)), MacMetric.pt(MacExportPage.leastGrid))
+        #if DEBUG
+        MacPrintLayoutCheck.gridAtItsLeast = width <= MacMetric.pt(MacExportPage.leastGrid)
+        #endif
+        return width
+    }
+
     private var preview: some View {
         VStack(spacing: 0) {
             if pictures.count > 1 {
                 previewHeader
                 Rectangle().fill(Theme.wall).frame(height: 1)
                 if viewerShown {
-                    HStack(spacing: 0) {
-                        viewer
-                        Rectangle().fill(Theme.wall).frame(width: 1)
-                        grid.frame(width: MacMetric.pt(MacLibraryBrowser.shared.browserWidth))
+                    GeometryReader { g in
+                        HStack(spacing: 0) {
+                            viewer
+                            Rectangle().fill(Theme.wall).frame(width: 1)
+                            grid.frame(width: gridWidth(beside: g.size.width))
+                        }
                     }
                 } else {
                     grid
@@ -534,14 +676,23 @@ private struct MacExportScreen: View {
                 viewer
             }
         }
-        .onChange(of: focus, initial: true) { _, i in if let i, pictures.indices.contains(i) { want(pictures[i]) } }
+        .onChange(of: focus, initial: true) { _, i in if let i, pictures.indices.contains(i) { want(pictures[i], .shown) } }
+        // What the picture in front needs moved under the page (Settings' RAW decoder, a develop that landed or ended).
+        .onChange(of: focusedNeed) { _, _ in if let i = focus, pictures.indices.contains(i) { want(pictures[i], .changed) } }
         // The pictures as the recipe's colour space holds them (`CanvasGamut`): switching the recipe from
         // Display P3 to sRGB shows the sRGB file's colours before it is written (2.2.1).
         .environment(\.gamutProof, CanvasGamut((recipe ?? opening).colour))
     }
 
-    private var viewer: some View {
-        BrowserViewerSplit(image: focus.flatMap { pictures.indices.contains($0) ? pictures[$0].image : nil }, open: { _ in })
+    /// The picture in front: the library's viewer (File), or its sheet (Print Layout), drawn from the sheet's one plan.
+    @ViewBuilder private var viewer: some View {
+        if mode == .printLayout {
+            MacPrintSheetPreview(plan: sheetPlan, frame: shown.map { MacShownFrame.of($0, model: model, pending: true) },
+                                 live: shown.flatMap { MacShownFrame.live($0, model: model) }, guides: $guides)
+        } else {
+            BrowserViewerSplit(image: focus.flatMap { pictures.indices.contains($0) ? pictures[$0].image : nil }, open: { _ in },
+                               retry: { retry($0) })
+        }
     }
 
     /// The switch, the count, the cells' size: the library's header, for the batch.
@@ -583,7 +734,8 @@ private struct MacExportScreen: View {
                             MacGridCell(image: p.image, side: layout.side, selected: p.id == focus, focused: p.id == focus)
                                 .overlay(alignment: .topTrailing) { badge(p).padding(MacMetric.pt(8)) }
                                 .modifier(MacClick { _ in focus = p.id })
-                                .onAppear { want(p) }
+                                .onAppear { want(p, .shown) }
+                                .onChange(of: need(p)) { _, _ in want(p, .changed) }
                                 .id(p.id)
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel(p.image.fileName)
@@ -607,23 +759,66 @@ private struct MacExportScreen: View {
         .background(Theme.background)
     }
 
-    /// A picture shown with no develop of its own, or with one its edit no longer makes: its develop,
-    /// asked once, as the Light Table asks one for a film it lays down (`MacRenderCache.tableWants`). A
-    /// frame with a develop page open on it has that page's (`MacShownFrame`); one the engine cannot read
-    /// (its disk away) keeps its preview, and the develop is not queued (`AppServices.queueDevelop`).
-    private func want(_ p: MacExportPage.Picture) {
-        guard let id = p.frameID, !asked.contains(id), let f = library.frame(id), !f.isComposite,
+    /// Why the page asks for a picture's develop: it came into view (focus, a cell's appearance), what it needs moved
+    /// under the page, or Try Again.
+    enum Asking { case shown, changed, retry }
+
+    /// What a picture's develop depends on that can move while the page is open: Settings' RAW decoder (every RAW's stamp
+    /// names it), the develop kept, whether one is under way or failed, and whether a develop page holds the frame.
+    private func need(_ p: MacExportPage.Picture) -> String {
+        guard let id = p.frameID, let f = library.frame(id) else { return "" }
+        let state: String = switch f.develop {
+        case .developed: "done"
+        case .failed: "failed"
+        case .queued, .waiting, .developing: "busy"
+        }
+        return [settings.rawDecoder.rawValue, f.developed?.stamp ?? "-", state, model.openSession(id) == nil ? "" : "open"]
+            .joined(separator: "|")
+    }
+    private var focusedNeed: String { focus.flatMap { pictures.indices.contains($0) ? need(pictures[$0]) : nil } ?? "" }
+
+    /// A picture shown with no develop of its own, or with one its edit no longer makes: its develop, as the Light Table
+    /// asks one for a film it lays down (`MacRenderCache.tableWants`). A frame with a develop page open on it has that
+    /// page's (`MacShownFrame`); one the engine cannot read (its disk away) keeps its preview, and the develop is not
+    /// queued (`AppServices.queueDevelop`).
+    ///
+    /// **When it is asked** (2.5.0, docs/rfc/2026-11-22-libraw-export-preview.md). Until 2.5.0 once per page: Settings'
+    /// RAW decoder moved under the page, a frame busy when it was asked, or a develop stopped, and the picture stayed the
+    /// other decoder's (or none) for as long as the page was open, said as developed. Now by the stamp asked for:
+    /// - `.shown` (it came into view) asks whenever the frame needs a develop and none is under way — a develop the
+    ///   Mac's Stop took off is asked again only when the picture is brought into view again, so Stop is not undone;
+    /// - `.changed` asks where the stamp it needs is not the one last asked for (the decoder moved; a develop that was
+    ///   under way when the page asked has landed of another stamp);
+    /// - a develop that failed is not asked again by itself, for the same stamp: the viewer says why, with Try Again
+    ///   (`.retry`, `MacDevelopFailure`).
+    private func want(_ p: MacExportPage.Picture, _ why: Asking) {
+        guard let id = p.frameID, let f = library.frame(id), !f.isComposite,
               model.darkroom.makesPictures, model.openSession(id) == nil, !f.develop.isBusy else { return }
         // A develop whose file is missing (`DevelopedPicture.isMissing`) is none.
         guard model.darkroom.needsDevelop(f) else { return }
-        asked.insert(id)
+        let stamp = model.darkroom.stamp(f, edit: f.edit, longEdge: f.previewDevelopLongEdge(f.edit), evenAway: true) ?? ""
+        #if DEBUG
+        // `--export-preview-check-break asked`: 2.4.2's rule, each frame asked once for as long as the page is open.
+        if MacExportPage.asksOnce, asked[id] != nil, why != .retry { return }
+        #endif
+        let failed: Bool = { if case .failed = f.develop { true } else { false } }()
+        if why != .retry, asked[id] == stamp, failed || why == .changed { return }
+        asked[id] = stamp
         model.develop(id)
+    }
+
+    /// Try Again, for a picture whose develop failed: asked again whatever was asked before.
+    private func retry(_ id: LibraryFrame.ID) {
+        if let session = model.openSession(id) { session.sourceChanged(); return }
+        guard let p = pictures.first(where: { $0.frameID == id }) else { return }
+        want(p, .retry)
     }
 
     /// A cell's corner: under way, saved, not saved or never begun, stopped. Nothing before a batch, but
     /// for a picture that cannot go at all.
     @ViewBuilder private func badge(_ p: MacExportPage.Picture) -> some View {
-        let state: MacExportRun.Line.State? = p.frameID.flatMap { run.line(for: $0)?.state } ?? p.why.map { .leftOut($0) }
+        let batchState = showsRun ? p.frameID.flatMap { run.line(for: $0)?.state } : nil
+        let state = batchState ?? p.why.map { .leftOut($0) }
         switch state {
         case .running(let progress)?:
             ProgressRing(progress: progress.fraction, diameter: MacMetric.pt(16), lineWidth: 2)
@@ -634,7 +829,11 @@ private struct MacExportScreen: View {
         case .stopped?:
             Image(systemName: "minus.circle.fill").font(MacMetric.font(13)).foregroundStyle(Theme.secondaryText)
         case .waiting?, nil:
-            EmptyView()
+            // No batch yet: a picture whose develop failed says so on its cell too (the viewer says why).
+            if let id = p.frameID, case .failed? = library.frame(id)?.develop {
+                Image(systemName: "exclamationmark.triangle.fill").font(MacMetric.font(12)).foregroundStyle(Theme.danger)
+                    .accessibilityLabel(L("Could not develop"))
+            }
         }
     }
 
@@ -648,11 +847,34 @@ private struct MacExportScreen: View {
                 focus = min((focus ?? -1) + 1, pictures.count - 1)
             }
         }
-        .macPageActions(confirmTitle: L("Export"), confirmEnabled: !choosingSize && !busy && !frames.isEmpty,
+        .macPageActions(confirmTitle: L("Export"), confirmEnabled: !choosingSize && !busy && canStart(recipe ?? opening),
                         cancelEnabled: !choosingSize, confirm: { start(recipe ?? opening) }, cancel: done)
         .accessibilityHidden(true)
     }
 }
+
+extension MacExportPage {
+    /// On Print Layout with several pictures: the sheet's least room beside the grid, and the grid's least, Mac points
+    /// at 100 % (`MacExportScreen.gridWidth`).
+    static let sheetRoom: CGFloat = 340
+    static let leastGrid: CGFloat = 150
+}
+
+#if DEBUG
+extension MacExportPage {
+    /// A check's switch (`MacExportPreviewCheck`, `--export-preview-check-break marks`): off, the page tells no
+    /// session that it covers its canvas, as 2.4.2 told none.
+    static var coversCanvas = true
+    /// The page in front's picture put in front, as a click on its cell does (`MacExportPreviewRawCheck`).
+    static var focusHook: ((Int?) -> Void)?
+    /// The page's Try Again for a picture whose develop failed (`MacExportPreviewRawCheck`); nil where it offers none.
+    static var retryHook: ((LibraryFrame.ID) -> Void)?
+    /// The page in front's Size page pushed (true) or popped (`MacExportPreviewCheck` S).
+    static var sizeHook: ((Bool) -> Void)?
+    /// A check's switch: on, the page asks each frame's develop once for as long as it is open, as 2.4.2's did.
+    static var asksOnce = false
+}
+#endif
 
 /// The hairline under a row of the box, as the sheet draws it (`ExportSheet`'s `separated`).
 private struct Separated: ViewModifier {

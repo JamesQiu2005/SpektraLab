@@ -536,8 +536,13 @@ actor LensDatabase {
 
     /// How a recommended lens was found.
     enum Match: Int, Comparable, Sendable {
-        /// A focal range and f-number like the frame's lens, another name: offered, never taken for it.
+        /// A focal range and f-number like the frame's lens, another name — or, for a frame that names no lens, one of
+        /// several lenses profiled on its camera: offered, never taken for it.
         case similar = 1
+        /// The frame names no lens (a fixed-lens camera: an OM System TG-7 writes no LensModel), and exactly one lens of
+        /// the database was profiled on its make and model (`camera`, normalised as names are). Taken by automatic, as
+        /// `exif` is: the same exact rule, on the camera where there is no lens to match.
+        case camera = 2
         /// The frame's lens name, normalised, is one of the lens's names.
         case name = 3
         /// The frame's EXIF lens string is the one Adobe recorded for the lens.
@@ -554,6 +559,9 @@ actor LensDatabase {
     func recommended(for frame: Frame, limit: Int = 8) throws -> [Recommendation] {
         let all = try indexed()
         let lensName = frame.lens.trimmingCharacters(in: .whitespaces)
+        // A frame with no lens name: the lenses profiled on its camera (exactly one is `camera`; more are `similar`).
+        let body = Self.cameraKey(make: frame.make, model: frame.model)
+        let onBody = lensName.isEmpty && !body.isEmpty ? Set(all.filter { $0.lens.rectilinear && $0.cameras.contains(body) }.map(\.id)) : []
         let key = Self.matchKey(lensName)
         let make = Self.makeKey(frame.make)
         let optics = Self.optics(lensName)
@@ -562,13 +570,14 @@ actor LensDatabase {
             var m: Match, s: Double
             if !lensName.isEmpty, l.exifNames.contains(lensName.lowercased()) { m = .exif; s = 4 }
             else if !key.isEmpty, l.aliases.contains(key) { m = .name; s = 3 }
+            else if onBody.contains(l.id) { m = onBody.count == 1 ? .camera : .similar; s = onBody.count == 1 ? 2.5 : 1.5 }
             else if let o = optics, let lo = l.optics, abs(o.lo - lo.lo) < 0.6, abs(o.hi - lo.hi) < 0.6,
                     let fo = o.f, let fl = lo.f, abs(fo - fl) < 0.06 {
                 m = .similar; s = 1 + Self.overlap(key, l.aliases)
             } else { continue }
             if let id = frame.lensID, !id.isEmpty, l.lensIDs.contains(id) { s += 0.2 }
             if l.makes.contains(make) { s += 0.3 }
-            if let f = frame.focal, let o = l.optics, f < o.lo - 0.6 || f > o.hi + 0.6, m == .similar { continue }
+            if let f = frame.focal, let o = l.optics, f < o.lo - 0.6 || f > o.hi + 0.6, m == .similar, !onBody.contains(l.id) { continue }
             scored.append((Recommendation(lens: l.lens, match: m), s))
         }
         return scored.sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.lens.name < $1.0.lens.name }.prefix(limit).map(\.0)
@@ -675,7 +684,15 @@ actor LensDatabase {
         var exifNames: Set<String> = []
         var lensIDs: Set<String> = []
         var makes: Set<String> = []
+        /// The bodies it was profiled on (`cameraKey`).
+        var cameras: Set<String> = []
         var optics: (lo: Double, hi: Double, f: Double?)?
+    }
+
+    /// A camera as `camera` matches it: the make's first word and the model normalised ("" where either is missing).
+    nonisolated static func cameraKey(make: String, model: String) -> String {
+        let m = makeKey(make), n = matchKey(model)
+        return m.isEmpty || n.isEmpty ? "" : m + "|" + n
     }
 
     private func indexed() throws -> [IndexedLens] {
@@ -698,6 +715,10 @@ actor LensDatabase {
             if !c.lensID.isEmpty { byID[id]!.lensIDs.insert(c.lensID) }
             byID[id]!.lensIDs.formUnion(c.alternateLensIDs)
             byID[id]!.makes.insert(Self.makeKey(c.make))
+            for model in [c.model, c.uniqueModel] {
+                let k = Self.cameraKey(make: c.make, model: model)
+                if !k.isEmpty { byID[id]!.cameras.insert(k) }
+            }
         }
         let list = byID.values.sorted { $0.id < $1.id }
         index = list

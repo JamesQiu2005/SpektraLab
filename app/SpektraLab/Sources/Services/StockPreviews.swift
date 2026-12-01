@@ -30,10 +30,11 @@
 //    in it; what it leaves out by name is the film's edge and the date, which
 //    are Format's (`StockPreviewRules`).
 //  - **Cached by its key** (`StockPreviewKey`: the whole wire, the decode, the
-//    file, the engine): in memory up to 12 MB, the card shown longest ago going
+//    file, the engine): in memory up to 64 MB (`memoryLimit`), the card shown longest ago going
 //    first, emptied on a memory warning and when a camera session starts; and
 //    on disk beside the frame's previews (`Previews/Stocks`, `StorageTidy`'s
-//    rules: 32 MB, with the frame, and a frame's cards of another source go).
+//    rules: Storage's Preview copies limit, shared with the previews — 32 MB only
+//    where none is given — with the frame, and a frame's cards of another source go).
 //    Film Exposure is in the key and so is every setting that reaches the
 //    engine; Edit's adjustments after the print are not on the wire and not in
 //    it. A key that has moved shows the card's last picture under the ring
@@ -73,25 +74,55 @@ enum StockPreviewState: Equatable {
     var isRendering: Bool { if case .rendering = self { true } else { false } }
 }
 
+/// One card's picture, observed alone: a card's landing draws that card again and no other. Until 2.5.0 every card's
+/// state was one observed dictionary of its strip, so each card that landed re-evaluated every card's face the page
+/// had laid: ~150 at 121 films, 2,550 faces for the 17 cards of a frame's open, 22,166 for a walk of the film grid
+/// (Debug, `tools/stock_perf.py`, 2026-11-24). A cell is never dropped while its strip lives — a face that read one
+/// must hear its next change — only set back to the swatch.
+@MainActor
+@Observable
+final class StockCardCell {
+    fileprivate(set) var state: StockPreviewState = .rendering(previous: nil)
+}
+
 /// One frame's two strips, as its page shows them.
 @MainActor
 @Observable
 final class StockStrip {
     let frameID: LibraryFrame.ID
     /// The edit the cards are of: the page's, as it stands. Every setting that
-    /// reaches the engine is in a card's key, so a change asks for the cards on
-    /// screen again — the newest replacing what was asked before.
+    /// reaches a card's picture is in its key, so a change of one asks for the cards on
+    /// screen again — the newest replacing what was asked before. A change that reaches
+    /// no card (`StockPreviewRules.cardEdit`: a repair, a mask, Edit's adjustments, a
+    /// watermark; the owner's D4, 2026-11-24) asks for nothing and cancels nothing.
     var edit: FrameEdit {
         didSet {
-            var before = oldValue
-            before.adjustments = edit.adjustments
-            // Enable HDR does not ask for the cards again (compared by the stored choice).
-            before.hdrChoice = edit.hdrChoice
-            if edit != before { owner?.editChanged(self) }
+            if Self.asksAgain(from: oldValue, to: edit) { owner?.editChanged(self) }
         }
     }
-    /// What each card shows, by its id.
-    private(set) var states: [String: StockPreviewState] = [:]
+
+    /// Whether the strip asks for its cards again when its edit goes from `old` to `new`: what reaches a card moved
+    /// (`StockPreviewRules.cardEdit`). **Enable HDR** reaches a card only where it moves one's wire: a slide's card is its
+    /// stretched scan with HDR on (`HDRGain.sdrWire`), a print's is the same render (D3). Until 2026-11-25 HDR never
+    /// asked (a performance choice of 2026-11-09), so Velvia's and Provia's cards stayed unstretched with HDR on and a tap
+    /// developed another picture than its card; now a switch asks again only where a strip holds a card it moves, and
+    /// only that card renders (every other card's key is the same, its picture kept: `MacStockPerfCheck.keyCases`).
+    static func asksAgain(from old: FrameEdit, to new: FrameEdit) -> Bool {
+        var before = StockPreviewRules.cardEdit(old)
+        if StockPreviewRules.keptForCheck == "hdr" || !hdrReachesCards(old, new) { before.hdrChoice = new.hdrChoice }
+        return StockPreviewRules.cardEdit(new) != before
+    }
+
+    /// Whether Enable HDR, moved between `a` and `b`, moves the wire of any card the two strips can show.
+    static func hdrReachesCards(_ a: FrameEdit, _ b: FrameEdit) -> Bool {
+        guard a.hdrChoice != b.hdrChoice else { return false }
+        let cards = StockPreviewRules.filmStrip() + StockPreviewRules.paperStrip(under: b.params.filmStock)
+        return cards.contains { c in
+            HDRGain.sdrWire(for: StockPreviewRules.edit(c, from: a)) != HDRGain.sdrWire(for: StockPreviewRules.edit(c, from: b))
+        }
+    }
+    /// What each card shows, by its id: a cell a card (`StockCardCell`), so a change is seen by its own card alone.
+    @ObservationIgnored private var cells: [String: StockCardCell] = [:]
     /// The cards on screen, in the order they are shown.
     private(set) var shown: [StockPreviewCard] = []
     @ObservationIgnored weak var owner: StockPreviews?
@@ -114,7 +145,14 @@ final class StockStrip {
         StockPreviewRules.paperStrip(under: edit.params.filmStock)
     }
 
-    func state(_ card: StockPreviewCard) -> StockPreviewState { states[card.id] ?? .rendering(previous: nil) }
+    func state(_ card: StockPreviewCard) -> StockPreviewState { cell(card.id).state }
+
+    private func cell(_ id: String) -> StockCardCell {
+        if let c = cells[id] { return c }
+        let c = StockCardCell()
+        cells[id] = c
+        return c
+    }
 
     /// How far the card being made is, where it is the one: for the ring.
     func progress(_ card: StockPreviewCard) -> Double? { owner?.progress(self, card) }
@@ -136,29 +174,33 @@ final class StockStrip {
     /// Ask again for what could not be made: the original has come from Photos.
     func refresh() {
         plans = [:]
-        for (id, state) in states where state == .failed { states[id] = .rendering(previous: nil) }
+        for c in cells.values where c.state == .failed { c.state = .rendering(previous: nil) }
         owner?.retry(self)
     }
 
     fileprivate func set(_ card: StockPreviewCard, _ state: StockPreviewState) {
-        if states[card.id] != state { states[card.id] = state }
+        let c = cell(card.id)
+        if c.state != state { c.state = state; StockPerf.tally.stateChanges += 1 }
     }
 
     /// Every card not on screen forgets its picture.
     fileprivate func forgetUnshown() {
         let on = Set(shown.map(\.id))
-        for id in states.keys where !on.contains(id) { states[id] = nil }
+        for (id, c) in cells where !on.contains(id) && c.state != .rendering(previous: nil) { c.state = .rendering(previous: nil) }
     }
 }
 
 @MainActor
 @Observable
 final class StockPreviews {
-    /// Decoded pixels kept in memory: 72 cards of a 4:3 frame (336 × 252 × 4 B),
-    /// both of a frame's strips and the paper strips of a few films after them.
-    /// 12 MB (36 cards) until 2026-10-17 held less than one frame's two strips,
-    /// so a film change pushed the film strip out to make the paper strip.
-    static let memoryLimit = 24 << 20
+    /// Decoded pixels kept in memory: 194 cards of a 4:3 frame (336 × 252 × 4 B),
+    /// both of a frame's strips at 121 films (some 132 cards) and the paper strips
+    /// of a few films after them. 12 MB (36 cards) until 2026-10-17 held less than
+    /// one frame's two strips, so a film change pushed the film strip out to make
+    /// the paper strip; 24 MB (72 cards) until 2026-11-24 did the same at 121 films:
+    /// a walk down the film grid and back read 120 of its cards from disk again
+    /// (`tools/stock_perf.py`). Emptied on a memory warning and a camera's start (`trim`).
+    static let memoryLimit = 64 << 20
 
     @ObservationIgnored private let scheduler: RenderQueue
     @ObservationIgnored private let darkroom: EngineRouter
@@ -239,7 +281,7 @@ final class StockPreviews {
     /// same. Told whenever what the cards are opened from may have moved.
     private func feed(_ strip: StockStrip) {
         guard let frame = library.frame(strip.frameID) else { return }
-        darkroom.feedStrip(source, frame: frame.id, plan: darkroom.cardPlan(frame, edit: strip.edit))
+        darkroom.feedStrip(source, frame: frame.id, plan: darkroom.cardPlan(frame, edit: StockPreviewRules.cardEdit(strip.edit)))
     }
 
     // MARK: what the strips tell
@@ -338,6 +380,26 @@ final class StockPreviews {
         Task.detached(priority: .utility) { StorageTidy.discardCards(of: frames, in: folder) }
     }
 
+    /// How many of `strip`'s cards on screen show the picture of the edit as it stands (`StockPerf`'s check: the
+    /// visible cards are current when this is all of them). A card is current when its plan for the edit is made,
+    /// its picture for that plan is the one kept, and the card shows it; or it cannot be made (failed, no plan).
+    /// Nothing is current while an edit settles (`editPending`).
+    func current(_ strip: StockStrip) -> (current: Int, shown: Int) {
+        guard !strip.editPending else { return (0, strip.shown.count) }
+        var n = 0
+        for card in strip.shown {
+            guard let known = strip.plans[card.id] else { continue }
+            guard let plan = known else { n += 1; continue }
+            let id = Self.memoryKey(strip.frameID, plan.key)
+            if failed.contains(id), strip.state(card) == .failed { n += 1; continue }
+            if let kept = memory[id], strip.state(card) == .ready(kept.image) { n += 1 }
+        }
+        return (n, strip.shown.count)
+    }
+
+    /// What the memory cache holds now: its cards and their bytes (`StockPerf`'s check).
+    var memoryCards: Int { memory.count }
+
     // MARK: the work
 
     /// The next card to make, or to read back: from the strips shown last, in
@@ -351,13 +413,14 @@ final class StockPreviews {
                 if let known = strip.plans[card.id] { plan = known } else {
                     plan = darkroom.cardPlan(frame, edit: StockPreviewRules.edit(card, from: strip.edit))
                     strip.plans[card.id] = plan
+                    StockPerf.tally.plans += 1
                 }
                 guard let plan else { strip.set(card, .failed); continue }
                 let id = Self.memoryKey(frame.id, plan.key)
                 if let kept = memory[id] {
                     uses += 1
                     memory[id]?.used = uses
-                    if strip.state(card) != .ready(kept.image) { run?.fromMemory += 1 }
+                    if strip.state(card) != .ready(kept.image) { run?.fromMemory += 1; StockPerf.tally.fromMemory += 1 }
                     strip.set(card, .ready(kept.image))
                     continue
                 }
@@ -403,6 +466,7 @@ final class StockPreviews {
         guard darkroom.prepareCard(job, frame: frame, edit: edit, plan: plan, strip: source, decodes: decodes) else { return false }
         beginRun(frame.id, strip: strip, canvas: plan.canvas)
         let id = scheduler.submit(job)
+        StockPerf.tally.submitted += 1
         inFlight = InFlight(job: id, frame: frame.id, card: card, key: plan.key, source: plan.source)
         Task { [weak self] in
             guard let self else { return }
@@ -425,9 +489,11 @@ final class StockPreviews {
             if let image {
                 landed(UIImage(cgImage: image), id: memoryID, frame: f.frame, key: f.key, source: f.source, cg: image)
                 run?.rendered += 1
+                StockPerf.tally.rendered += 1
             } else {
                 failed.insert(memoryID)
                 run?.failed += 1
+                StockPerf.tally.failed += 1
                 log.error("a card was made and its picture was not")
             }
         case .failed(let message):
@@ -437,10 +503,12 @@ final class StockPreviews {
             } else {
                 failed.insert(memoryID)
                 run?.failed += 1
+                StockPerf.tally.failed += 1
                 run?.lastFailure = message
             }
         case .cancelled:
             run?.cancelled += 1
+            StockPerf.tally.cancelled += 1
         }
         pump()
     }
@@ -484,6 +552,7 @@ final class StockPreviews {
             if let image {
                 self.remember(image, id: id)
                 self.run?.fromDisk += 1
+                StockPerf.tally.fromDisk += 1
             } else {
                 self.notOnDisk.insert(id)
             }

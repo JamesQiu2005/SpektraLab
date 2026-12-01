@@ -136,6 +136,7 @@ const SchemaField kFields[] = {
     // `HalationParams::scatter_amount`, which `halation_active` used to be the
     // only way to turn off -- and it is a mix weight, so above 1 it sharpens.
     {"halation_scatter_amount",  "film_render.halation.scatter_amount",   F, SHOOT, true, 0.0, 1.0, false},
+    {"grain_softness_um",        "film_render.grain.softness_um",         F, SHOOT, true, 0.0, 16.0, false},
     {"grain_amount",             "film_render.grain.amount",              F, SHOOT, true, 0.0, 2.0, false},
     // RFC-034: the range is the *veil's* range, not halation's. The paper's own
     // glare is 0.03 percent of the illuminant before the field's own /100 --
@@ -337,6 +338,7 @@ double* float_slot(Params& p, const std::string& path) {
     if (path == "camera.scene_latitude.b_shadow_knee") return &p.camera.scene_latitude.b_shadow_knee;
     if (path == "camera.scene_latitude.b_shadow_room") return &p.camera.scene_latitude.b_shadow_room;
     if (path == "film_render.halation.scatter_amount") return &p.film_render.halation.scatter_amount;
+    if (path == "film_render.grain.softness_um") return &p.film_render.grain.softness_um;
     if (path == "film_render.grain.amount") return &p.film_render.grain.amount;
     if (path == "film_render.overscan.fog") return &p.film_render.overscan.fog;
     if (path == "film_render.overscan.leaks") return &p.film_render.overscan.leaks;

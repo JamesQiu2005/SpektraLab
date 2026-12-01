@@ -54,6 +54,13 @@ cp "$samples/EOS R6iii/8153398483.cr3" "$home/in/b-8153398483.cr3"
 cp "$samples/DNG RAW/R0030139.DNG" "$home/in/c-R0030139.DNG"
 cp "$samples/DNG RAW/IMG_9826.DNG" "$home/in/d-IMG_9826.DNG"
 cp "$here/SampleSources/overscan/plain_bund.jpg" "$home/in/e-plain_bund.jpg"
+# Issue #144's case (O): an OM System TG-7 ORF, from build/orf-samples (CC0, raw.pixls.us; never committed) -- absent, the
+# case says SKIPPED.
+common=${common:-$(git -C "$here" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)}
+for c in "$here/../../build/orf-samples" "${common%/.git}/build/orf-samples"; do
+  if [[ -f "$c/TG-7_UWAG0002.ORF" ]]; then cp "$c/TG-7_UWAG0002.ORF" "$home/in/f-TG7.ORF"; break; fi
+done
+[[ -f "$home/in/f-TG7.ORF" ]] || echo "lens-check: SKIPPED O: no TG-7 ORF under build/orf-samples"
 # The samples' lenses and one more Canon, copied as Adobe lays them out (the maker is the folder).
 lcp_found=0
 for f in "Canon/Canon (Canon RF 28-70mm F2 L USM) - RAW.lcp" "Canon/Canon (Canon RF 28-70mm F2.8 IS STM) - RAW.lcp" \

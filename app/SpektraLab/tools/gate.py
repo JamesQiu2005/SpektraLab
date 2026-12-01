@@ -375,8 +375,10 @@ def watched(cmd, quiet):
     process interrupted, and the whole group is killed: the app, its watcher and the watcher's `tail -F` with it (a
     check killed alone used to leave them running: eleven for 17 h, and every wait on them never ended)."""
     import signal
-    p = subprocess.Popen(cmd, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
-                         start_new_session=True)
+    # A byte that is not UTF-8 in a check's output (a log line cut mid-character) is shown as U+FFFD: read strictly it
+    # ended the pump, and every line after it, a FAIL among them, was lost (the masks timing rows, 2026-11-25).
+    p = subprocess.Popen(cmd, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                         bufsize=1, start_new_session=True)
     last = [time.time()]
 
     def pump():
@@ -568,7 +570,7 @@ def self_test(steps, table):
     expect({"masks", "layers"} <= k, f"--dependents: and the components that depend on masks ({sorted(k)})")
     c, k, _, up, scope = picks("Sources/Engine/Layer2Kernel.swift")
     kernel = {s["id"] for s in steps if "$src/Engine/Layer2Kernel.swift" in s.get("build", [])}
-    expect(scope == "component" and k == {"edit_refresh", "hdr_choice", "finished_layers"} and kernel <= c and len(kernel) > 3,
+    expect(scope == "component" and k == {"edit_refresh", "hdr_choice", "finished_layers", "stock_perf", "edit_presets", "film_off", "lut"} and kernel <= c and len(kernel) > 3,
            f"Layer2Kernel.swift (develop): develop's checks, and all {len(kernel)} self-tests that compile it, wherever they are")
     c, k, _, up, scope = picks("Sources/Engine/EngineWire.swift")
     expect(scope == "cross", "EngineWire.swift (the wire) is cross-component")

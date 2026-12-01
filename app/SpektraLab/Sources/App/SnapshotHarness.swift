@@ -68,6 +68,7 @@ enum SnapshotHarness {
             + DesignGallerySnapshots.pages
             + StripProbeSnapshots.pages
             + LightTableSnapshots.pages
+            + Review250Snapshots.pages
     }
 
     /// The drawings' own day: 30 September 2026, or 1 October once the card is in.
@@ -76,6 +77,9 @@ enum SnapshotHarness {
     }
 
     static func run(_ request: SnapshotRequest) {
+        // The run's language (`--language zh-Hans`): the harness leaves from `didFinishLaunching`, and a run that reaches
+        // it before `AppServices.launch` has started the language drew every page in English (seen 2026-11-25).
+        Language.shared.start(arguments: CommandLine.arguments)
         try? FileManager.default.createDirectory(at: request.directory, withIntermediateDirectories: true)
         UIView.setAnimationsEnabled(false)
         var index: [[String: String]] = []

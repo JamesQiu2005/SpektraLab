@@ -86,6 +86,25 @@ final class Layer2Copies {
     /// on disk, and what is left of others swept.
     func watch(_ library: FrameCatalog) {
         self.library = library
+        sweepWhenKnown()
+        track()
+        reconcile()
+    }
+
+    /// The copies no frame names, swept — once the LUTs are read: a copy with a LUT is named by its table's encoding
+    /// (`LUTRegistry.word`), which is not known before the list is read, and at a launch every one of them read as
+    /// missing, was swept as a leftover and made again (2026-11-25).
+    private func sweepWhenKnown() {
+        guard let library else { return }
+        if LUTRegistry.shared.isLoading {
+            Task { [weak self] in
+                for _ in 0..<600 where LUTRegistry.shared.isLoading { try? await Task.sleep(for: .milliseconds(50)) }
+                // Not read in half a minute: the sweep waits for the next launch rather than take a copy for a leftover.
+                guard !LUTRegistry.shared.isLoading else { return }
+                self?.sweepWhenKnown()
+            }
+            return
+        }
         let names = Set(library.frames.compactMap { f -> String? in
             guard let w = wanted(f) else { return nil }
             return w.name
@@ -95,9 +114,14 @@ final class Layer2Copies {
             let swept = Self.sweep(folder, keeping: names)
             if swept > 0 { Logger(subsystem: "com.spektralab.mac", category: "layer2").info("layer 2: \(swept) edited copies no frame names went") }
         }
-        track()
-        reconcile()
     }
+
+    #if DEBUG
+    /// A check's: copies made since launch (`MacLUTCheck` L8 counts that a launch makes none again).
+    @ObservationIgnored private(set) var made = 0
+    /// A check's: the launch's watch, again (the sweep included).
+    func watchAgain() { if let library { watch(library) } }
+    #endif
 
     /// A finger is on one of this frame's Edit controls: no copy until it lifts.
     func hold(_ id: UUID) { held.insert(id) }
@@ -111,7 +135,11 @@ final class Layer2Copies {
     private func track() {
         guard let library else { return }
         // The watermark library too: a mark deleted or renamed in Settings is another copy of every frame that places it.
-        withObservationTracking { _ = library.frames; _ = (WatermarkComposite.library as? WatermarkStore)?.marks } onChange: { [weak self] in
+        // And the LUTs: one removed, imported again or given another encoding is another copy of every frame that uses it.
+        withObservationTracking {
+            _ = library.frames; _ = (WatermarkComposite.library as? WatermarkStore)?.marks
+            _ = LUTLibrary.shared.assets; _ = LUTLibrary.shared.present
+        } onChange: { [weak self] in
             Task { @MainActor in
                 self?.reconcileSoon()
                 self?.track()
@@ -131,13 +159,17 @@ final class Layer2Copies {
     /// What a frame's copy would be, if it is to have one.
     private func wanted(_ frame: LibraryFrame) -> (source: URL, of: String, key: String, name: String, layers: FinishedLayers?,
                                                    marks: WatermarkComposite.Laid?)? {
-        let a = frame.edit.adjustments
+        // As it is drawn: an HDR picture's LUT left out (`FrameEdit.drawn`).
+        let a = frame.edit.drawnAdjustments
         let layers = frame.edit.editPassActs ? finishedLayers(frame) : nil
         let marks = WatermarkComposite.Laid(frame.edit, isComposite: frame.isComposite)
         guard !frame.isDemo, Layer2Local.acts(a, layers) || marks != nil, let developed = frame.shownDevelop,
               let url = developed.picture.fileURL else { return nil }
-        // Today's key without layers or marks (so today's copies keep their names); theirs beside it with them.
+        // Today's key without layers, marks or a LUT (so today's copies keep their names); theirs beside it with them.
+        // The LUT's word carries its asset's encoding and whether it is missing (`LUTRegistry.word`): a copy made while
+        // it was missing is made again when it comes back, and one of another encoding is another copy.
         let key = key(frame.id, a) + (layers.map { "|" + $0.key } ?? "") + (marks.map { "|wm " + $0.key() } ?? "")
+            + (LUTRegistry.shared.word(a.enabled ? a.lut : nil).map { "|" + $0 } ?? "")
         return (url, developed.stamp, key, Self.name(frame.id, of: developed.stamp, key: key), layers, marks)
     }
 
@@ -165,6 +197,8 @@ final class Layer2Copies {
         var next: (id: UUID, source: URL, of: String, key: String, name: String, adjustments: Adjustments, layers: FinishedLayers?,
                    marks: WatermarkComposite.Laid?)?
         for frame in library.frames {
+            // Its LUT not known yet (the list not read): its copy, if it has one, is left as it is until it is.
+            if LUTRegistry.shared.pending(frame.edit.drawnAdjustments.enabled ? frame.edit.drawnAdjustments.lut : nil) { continue }
             guard let w = wanted(frame) else {
                 if copies[frame.id] != nil { drop(frame.id) }
                 continue
@@ -176,7 +210,7 @@ final class Layer2Copies {
                 continue
             }
             if next == nil, !held.contains(frame.id) {
-                next = (frame.id, w.source, w.of, w.key, w.name, frame.edit.adjustments, w.layers, w.marks)
+                next = (frame.id, w.source, w.of, w.key, w.name, frame.edit.drawnAdjustments, w.layers, w.marks)
             }
         }
         // A frame gone from the library takes its copy with it.
@@ -192,6 +226,9 @@ final class Layer2Copies {
     private func make(_ id: UUID, source: URL, of stamp: String, key: String, name: String, adjustments: Adjustments,
                       layers: FinishedLayers?, marks: WatermarkComposite.Laid?) {
         making = id
+        #if DEBUG
+        made += 1
+        #endif
         let target = ImportService.previews.appendingPathComponent(name)
         worker.async { [weak self] in
             let started = DispatchTime.now().uptimeNanoseconds

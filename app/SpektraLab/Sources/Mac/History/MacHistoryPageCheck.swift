@@ -496,7 +496,7 @@ enum MacHistoryPageCheck {
         await model.history.drained()
         await one(k, after: n, .flow, .filmEdge, "the Film Edge flow's Develop over the page")
         r.check(sk.canUndo, "R: and the page can take the flow's step back")
-        // A preset, from the Presets sheet.
+        // An Edit Combination (what was called a preset until 2.5.0), from the Edit Combinations sheet.
         var look = sk.edit
         look.params.exposureCompensationEV = 1.7
         _ = model.presets.save(name: "Night", clip: SettingsClip(groups: [.filmExposure], settings: look, sourceName: ""))
@@ -507,8 +507,8 @@ enum MacHistoryPageCheck {
         NotificationCenter.default.post(name: MacDriver.presetApply, object: "Night")
         _ = await until(5) { sk.edit.params.exposureCompensationEV == 1.7 }
         await model.history.drained()
-        r.check(up, "R: the Presets sheet opens")
-        await one(k, after: n, .preset, .preset("Night"), "a preset from the Presets sheet")
+        r.check(up, "R: the Edit Combinations sheet opens")
+        await one(k, after: n, .combination, .combination("Night"), "a combination from the Edit Combinations sheet")
         for w in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows) {
             w.rootViewController?.presentedViewController?.dismiss(animated: false)
         }

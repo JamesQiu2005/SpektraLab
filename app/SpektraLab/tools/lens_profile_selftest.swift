@@ -44,10 +44,12 @@ enum LensProfileSelftest {
         let root = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1]
                        : FileManager.default.currentDirectoryPath + "/RAW_decode_tests")
         modelCases()
+        olympusSynthetic()
         reportCase(adobe)
         if FileManager.default.fileExists(atPath: root.path) { samples(root, adobe: adobe); resolutionSamples(root, adobe: adobe) } else {
             print("SKIPPED: no samples at \(root.path) — the sample cases did not run")
         }
+        olympusSamples()
         try? FileManager.default.removeItem(at: scratch)
         print(String(format: "lens_profile_selftest: %d checks, %d failures, %.1f s", passes + failures.count, failures.count,
                      Date().timeIntervalSince(started)))

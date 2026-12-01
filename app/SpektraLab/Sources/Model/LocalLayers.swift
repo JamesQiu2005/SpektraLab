@@ -431,3 +431,203 @@ struct FoundMask: Codable, Equatable, Hashable, Sendable {
     var fingerprint = ""
     var decodeGeometry = ""
 }
+
+
+// MARK: - repair layers (修复)
+
+//  **A repair layer** (修复, the Layers panel's "+" › 新建修复图层; Capture One's heal layer, Lightroom's Remove panel):
+//  its own kind of layer, not a mask with deltas. It holds repairs — 除尘's spots and 除划痕's lines — each drawn in S
+//  exactly as a mask part is (normalised points, metric distances in units of the long edge), each healed from a
+//  nearby patch of the same photograph (`shift`, chosen once when the repair was made, on one canonical decode, and
+//  kept as data: every tier heals from the same place, so the canvas and the export agree) or, where no patch matched,
+//  by membrane interpolation from its edge. It acts on the scene before the film (`RepairPass`, laid in at
+//  `EngineHost.decode` before the 底片 marks and before any 场景 layer), so the film's grain develops over the healed
+//  pixels. No stage, no opacity, no feather; it does not count against `LocalLayers.perStage`.
+//
+//  **What was found automatically is part of the edit** (`RepairFinding`): the finder runs once, on one canonical
+//  decode, and its spots and lines are stored here with `found` set; 自动查找 again replaces the found ones of its kind
+//  and keeps those made by hand. Each kind remembers the sensitivity it was found with and whether the count was cut at
+//  the cap (`RepairFind`).
+//
+//  Every key is a literal, as everywhere a type reaches a file (`persisted_check`). Kept in `repairs.json` beside the
+//  library (`RepairShelf`), never in `library.json`.
+
+/// One repair layer.
+struct RepairLayer: Codable, Equatable, Sendable, Identifiable {
+    enum CodingKeys: String, CodingKey {
+        case version = "version", id = "id", name = "name", on = "on", madeOn = "madeOn", spots = "spots", lines = "lines",
+            dust = "dust", scratches = "scratches"
+    }
+    /// The layer's format, written with it. A layer of a later version is read where it decodes (as `LocalLayers` is),
+    /// and its entry kept as the JSON it was where it does not (`ShelfItem`).
+    static let currentVersion = 1
+    /// What one layer holds at most: the finder's caps (`RepairFinding.maxSpots`, `maxLines`) and room for hand work.
+    static let maxRepairs = 1000
+
+    var version = RepairLayer.currentVersion
+    var id = UUID()
+    /// As made (修复 1) or as a person renamed it.
+    var name = ""
+    /// The eye.
+    var on = true
+    /// The decode geometry the repairs were placed on (`MaskMadeOn`, the masks' rule): a change of 镜头校正 marks the
+    /// layer; nothing is moved for it.
+    var madeOn = MaskMadeOn()
+    /// 除尘: dust spots, in the order they were made.
+    var spots: [RepairSpot] = []
+    /// 除划痕: scratches and hairs, in the order they were made.
+    var lines: [RepairLine] = []
+    /// The last automatic find of dust (its sensitivity, how many it found, whether the cap cut it); nil: never found.
+    var dust: RepairFind? = nil
+    /// The same for scratches.
+    var scratches: RepairFind? = nil
+
+    init(id: UUID = UUID(), name: String = "", madeOn: MaskMadeOn = MaskMadeOn()) {
+        self.id = id; self.name = name; self.madeOn = madeOn
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? Self.currentVersion
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        on = try c.decodeIfPresent(Bool.self, forKey: .on) ?? true
+        madeOn = try c.decodeIfPresent(MaskMadeOn.self, forKey: .madeOn) ?? MaskMadeOn()
+        spots = try c.decodeIfPresent([RepairSpot].self, forKey: .spots) ?? []
+        lines = try c.decodeIfPresent([RepairLine].self, forKey: .lines) ?? []
+        dust = try c.decodeIfPresent(RepairFind.self, forKey: .dust)
+        scratches = try c.decodeIfPresent(RepairFind.self, forKey: .scratches)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(version, forKey: .version)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(on, forKey: .on)
+        try c.encode(madeOn, forKey: .madeOn)
+        try c.encode(spots, forKey: .spots)
+        try c.encode(lines, forKey: .lines)
+        try c.encodeIfPresent(dust, forKey: .dust)
+        try c.encodeIfPresent(scratches, forKey: .scratches)
+    }
+
+    /// Whether it heals a pixel: on, and at least one repair.
+    var acts: Bool { on && (!spots.isEmpty || !lines.isEmpty) }
+    var count: Int { spots.count + lines.count }
+    /// Whether another repair may be added by hand.
+    var canAdd: Bool { count < Self.maxRepairs }
+
+    /// The layer as a paste or a copy lays it on another photograph: the same repairs where they lie, every id new.
+    static func pasted(_ l: RepairLayer) -> RepairLayer {
+        var out = l
+        out.id = UUID()
+        for i in out.spots.indices { out.spots[i].id = UUID() }
+        for i in out.lines.indices { out.lines[i].id = UUID() }
+        return out
+    }
+}
+
+/// A shift in S, metric (units of the long edge): where a repair's patch is taken from, relative to the repair.
+struct RepairShift: Codable, Equatable, Hashable, Sendable {
+    enum CodingKeys: String, CodingKey { case dx = "dx", dy = "dy" }
+    var dx: Double
+    var dy: Double
+    init(_ dx: Double, _ dy: Double) { self.dx = dx; self.dy = dy }
+}
+
+/// 除尘: one spot, a disc in S.
+struct RepairSpot: Codable, Equatable, Hashable, Sendable, Identifiable {
+    enum CodingKeys: String, CodingKey { case id = "id", centre = "centre", radius = "radius", shift = "shift", found = "found" }
+    var id = UUID()
+    var centre: MaskPoint
+    /// Metric: the healed disc's radius, its margin included.
+    var radius: Double
+    /// Where its patch comes from; nil: filled from its edge alone (no patch near it matched).
+    var shift: RepairShift? = nil
+    /// Found by 自动查找 (replaced by the next find of dust), or made by hand (kept).
+    var found = false
+
+    init(id: UUID = UUID(), centre: MaskPoint, radius: Double, shift: RepairShift? = nil, found: Bool = false) {
+        self.id = id; self.centre = centre; self.radius = radius; self.shift = shift; self.found = found
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        centre = try c.decode(MaskPoint.self, forKey: .centre)
+        radius = try c.decode(Double.self, forKey: .radius)
+        shift = try c.decodeIfPresent(RepairShift.self, forKey: .shift)
+        found = try c.decodeIfPresent(Bool.self, forKey: .found) ?? false
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(centre, forKey: .centre)
+        try c.encode(radius, forKey: .radius)
+        try c.encodeIfPresent(shift, forKey: .shift)
+        if found { try c.encode(found, forKey: .found) }
+    }
+}
+
+/// 除划痕: one scratch or hair, a polyline in S of a width. Its points are packed as a brush stroke's are
+/// (`BrushStroke.pack`: 16-bit x then y, little-endian, base64 in JSON).
+struct RepairLine: Codable, Equatable, Hashable, Sendable, Identifiable {
+    enum CodingKeys: String, CodingKey { case id = "id", points = "points", radius = "radius", shift = "shift", found = "found" }
+    var id = UUID()
+    var points: Data
+    /// Metric: half the healed band's width, its margin included.
+    var radius: Double
+    var shift: RepairShift? = nil
+    var found = false
+
+    init(id: UUID = UUID(), points: [MaskPoint], radius: Double, shift: RepairShift? = nil, found: Bool = false) {
+        self.id = id; self.points = BrushStroke.pack(points); self.radius = radius; self.shift = shift; self.found = found
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        points = try c.decode(Data.self, forKey: .points)
+        radius = try c.decode(Double.self, forKey: .radius)
+        shift = try c.decodeIfPresent(RepairShift.self, forKey: .shift)
+        found = try c.decodeIfPresent(Bool.self, forKey: .found) ?? false
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(points, forKey: .points)
+        try c.encode(radius, forKey: .radius)
+        try c.encodeIfPresent(shift, forKey: .shift)
+        if found { try c.encode(found, forKey: .found) }
+    }
+
+    var unpacked: [MaskPoint] { BrushStroke.unpack(points) }
+}
+
+/// One kind's last automatic find.
+struct RepairFind: Codable, Equatable, Hashable, Sendable {
+    enum CodingKeys: String, CodingKey { case sensitivity = "sensitivity", found = "found", capped = "capped", finder = "finder" }
+    /// 灵敏度, 0…100, as it was found with.
+    var sensitivity: Double
+    /// How many it found (before any was deleted by hand).
+    var found: Int
+    /// Whether the count was cut at the cap.
+    var capped = false
+    /// The finder's revision (`RepairFinding.revision`): a later finder is a new one, asked for by a new find.
+    var finder = 1
+
+    init(sensitivity: Double, found: Int, capped: Bool = false, finder: Int = 1) {
+        self.sensitivity = sensitivity; self.found = found; self.capped = capped; self.finder = finder
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sensitivity = try c.decode(Double.self, forKey: .sensitivity)
+        found = try c.decodeIfPresent(Int.self, forKey: .found) ?? 0
+        capped = try c.decodeIfPresent(Bool.self, forKey: .capped) ?? false
+        finder = try c.decodeIfPresent(Int.self, forKey: .finder) ?? 1
+    }
+}

@@ -57,29 +57,47 @@ struct StockGrid: View {
     @State private var ask: StripScrollAsk?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// A line of the grid: a maker's name, or a row of its cards (the row's place among the layout's rows).
-    private enum Line: Identifiable {
-        case brand(String)
-        case row(Int)
+    /// A line of the grid, where `StockGridLayout` puts it: a maker's name, or a row of its cards (the row's place among
+    /// the layout's rows).
+    struct Placed: Identifiable, Equatable {
+        enum Kind: Equatable { case brand(String), row(Int) }
+        let kind: Kind
+        /// Its top in the strip's content.
+        let top: Double
         var id: String {
-            switch self {
+            switch kind {
             case .brand(let name): "brand:" + name
             case .row(let at): "row:\(at)"
             }
         }
     }
 
-    /// The grid's lines as `StockGridLayout` lays them: each maker's name (where it has one), then its rows.
-    private func lines(_ groups: [StockBrandGroup], across: Int) -> [Line] {
-        var row = 0
-        return groups.flatMap { group -> [Line] in
-            let rows = (group.cards.count + across - 1) / across
-            defer { row += rows }
-            return (group.brand.isEmpty ? [] : [.brand(group.brand)]) + (row..<(row + rows)).map(Line.row)
+    /// The rows laid where the strip shows `now`: those drawn in its window, and as many again either side, so a step of
+    /// a wheel or a trackpad finds the rows it brings in already laid.
+    static func laid(_ now: StockGridLayout.Shown, layout: StockGridLayout, window: Double) -> Range<Int> {
+        guard !layout.rows.isEmpty else { return 0..<0 }
+        let reach = Int((window / max(layout.rowHeight + StockGridRule.gap, 1)).rounded(.up)) + 1
+        let lo = max(0, min(now.rows.lowerBound, layout.rows.count) - reach)
+        let hi = min(layout.rows.count, max(now.rows.upperBound, lo) + reach)
+        return lo..<max(hi, lo)
+    }
+
+    /// The lines laid for `rows`: the rows, and each maker's name (`names`, in the layout's order) that stands over one
+    /// of them or between two.
+    static func placed(_ names: [String], layout: StockGridLayout, rows: Range<Int>) -> [Placed] {
+        guard !rows.isEmpty else { return [] }
+        let from = layout.rows[rows.lowerBound].top - StockGridRule.brandHeader - StockGridRule.gap - 0.5
+        let to = layout.rows[rows.upperBound - 1].top + layout.rowHeight
+        var lines: [Placed] = []
+        for (i, top) in layout.names.enumerated() where i < names.count && top >= from && top <= to {
+            lines.append(Placed(kind: .brand(names[i]), top: top))
         }
+        for at in rows { lines.append(Placed(kind: .row(at), top: layout.rows[at].top)) }
+        return lines
     }
 
     var body: some View {
+        StockPerf.tally.gridBodies += 1
         let groups = StockPreviewRules.groups(cards)
         // The strip's papers once a grid, not once a card's question (`StockPreviewRow`: `paperCards` filters the
         // catalogue each time it is read).
@@ -95,23 +113,31 @@ struct StockGrid: View {
             let window = Double(viewport.size.height)
             let now = shown ?? layout.shown(at: 0, window: window)
             ScrollView(.vertical) {
-                // Every card is laid, not only those on screen: forty at the most, so the strip is exactly as tall
-                // inside as the rule says (what a grip's drag is held to), and only the pictures are lazy.
-                VStack(alignment: .leading, spacing: CGFloat(StockGridRule.gap)) {
-                    ForEach(lines(groups, across: across)) { line in
-                        switch line {
-                        case .brand(let brand): StockBrandHeader(name: brand)
-                        case .row(let at):
-                            // A card goes under the held name as one thing: a row whose pictures are wholly under
-                            // it is not drawn, so its names never show without them (`StockGridLayout.Shown.gone`).
-                            rowLine(layout.rows[at], cell: cell, live: live)
-                                .opacity(at < now.gone ? 0 : 1)
-                                .allowsHitTesting(at >= now.gone)
+                // **Only the rows in the strip's window and a window either side are laid** (2.5.0, 2026-11-24): every
+                // card was, in a plain stack, on "forty at the most" — 121 films are some 150 cards, and each grid's
+                // update evaluated every one's face again (a walk of the film grid: 22,166 faces, `tools/stock_perf.py`).
+                // Each line stands at the top `StockGridLayout` gives it, in a ground as tall as the rule's cards, so
+                // the strip is exactly as tall inside as the rule says (what a grip's drag is held to) and every row is
+                // where the rests say, however few are laid. A lazy stack was not used: it places what it has not laid
+                // by an estimate, and a strip moved straight to a rest would land on rows it guessed.
+                ZStack(alignment: .topLeading) {
+                    Color.clear.frame(height: CGFloat(layout.content))
+                    ForEach(Self.placed(named.map(\.brand), layout: layout, rows: Self.laid(now, layout: layout, window: window))) { line in
+                        Group {
+                            switch line.kind {
+                            case .brand(let brand): StockBrandHeader(name: brand)
+                            case .row(let at):
+                                // A card goes under the held name as one thing: a row whose pictures are wholly under
+                                // it is not drawn, so its names never show without them (`StockGridLayout.Shown.gone`).
+                                rowLine(layout.rows[at], cell: cell, live: live)
+                                    .opacity(at < now.gone ? 0 : 1)
+                                    .allowsHitTesting(at >= now.gone)
+                            }
                         }
+                        .offset(y: CGFloat(line.top))
                     }
                 }
                 .padding(.horizontal, CGFloat(StockGridRule.margin))
-                .padding(.top, CGFloat(StockGridRule.padTop)).padding(.bottom, CGFloat(StockGridRule.padBottom))
                 // The room under the last card that lets the strip reach its foot: a row straight under the name.
                 .padding(.bottom, CGFloat(layout.trailing(window: window)))
                 .frame(maxWidth: .infinity, alignment: .leading)

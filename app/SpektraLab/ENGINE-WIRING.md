@@ -143,6 +143,13 @@ into its own decode, in place: no second source. With the meter on, the frame is
 with the meter off at Film Exposure plus the reading (`EngineHost.params`; `SpkEngine.open` asks for the wire after the
 decode).
 
+**修复's repairs are healed into the decode here too, before the 底片 marks** (`EngineHost.laySource`,
+`Engine/RepairPass.swift`): the same paths, the same kept clean decode and copies, the same place in the source word
+(`Request.repair`, `RepairPass.Ask.sourceWord`, before the marks'). The repairs are geometry in S mapped onto the handed
+frame by `MaskFrame.engineNode` (the 场景 node's matrix) and healed from the patch each one was given when it was made;
+with 应用胶片模拟 off `EngineHost.digital` heals Apple's linear decode by the same pass, mapped by `MaskFrame.finished`.
+`tools/repair_seam_selftest.sh` reads the router and the host and holds every path to it.
+
 ## 4. Parameters
 
 ### 4.1 The delta
@@ -333,7 +340,8 @@ and a second pass compressed an export's highlights.
   and the browser draw; nothing is developed again to draw a tile. **The stamp is what it was made from** — the whole
   wire, the decode settings, the decoder, the cut and turns, the size and `EngineRouter.identity` (and 水印's 底片 marks,
   each placement and its file's hash, only where there are some: every other stamp is 2.4.0's, held by
-  `tools/watermark_base_selftest.sh`) — and is in the file's name, because the picture cache keys by path. A frame whose stamp is not the one its edit would make today is stale:
+  `tools/watermark_base_selftest.sh`; and 修复's repairs, only where a layer heals: every other stamp is 2.4.2's, held by
+  `tools/repair_seam_selftest.sh`) — and is in the file's name, because the picture cache keys by path. A frame whose stamp is not the one its edit would make today is stale:
   shown as it is, and developed again in the queue. Since 2026-11-05 a catalog's develops live in that catalog's
   `Cache/Previews` (`MAC-LIBRARY-DATA.md` §2j).
 - **The full render** (`Engine/FullRender.swift`, the owner, 2026-10-20): the engine's own result at full size, in its

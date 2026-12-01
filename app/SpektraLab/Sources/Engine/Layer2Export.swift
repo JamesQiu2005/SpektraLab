@@ -26,6 +26,10 @@
 //  pass's own memory is two uniform blocks, two C_max tables and the curve
 //  table (well under a megabyte).
 //
+//  **With a LUT** (DESIGN 2.5.0 §7, `Layer2LUT`): the same kernels from a library compiled with `L2_LUT` defined —
+//  the LUT after `l2Apply` / `l2LocalApply`, before the file's space, exactly where the page's pass has it — and the
+//  table and its block at 17 and 18. Without one, today's library and today's bindings.
+//
 //  Compiled at run time with safe math, from the output transform's own
 //  source and Layer 2's (`OutputTransformer.source`, `Layer2Kernel.functions`):
 //  no `.metal` file in this target. Every call is on the engine's queue.
@@ -51,6 +55,11 @@ final class Layer2Export {
     private var pipelines: [OutputTransformer.Depth: MTLComputePipelineState] = [:]
     private var localLibrary: MTLLibrary?
     private var localPipelines: [OutputTransformer.Depth: MTLComputePipelineState] = [:]
+    /// The LUT's variants, keyed by depth and local (`Layer2LUT`): compiled the first time an export has a LUT.
+    private var lutLibraries: [Bool: MTLLibrary] = [:]
+    private var lutPipelines: [String: MTLComputePipelineState] = [:]
+    /// Where the LUT's table and block go: after the local block's planes (`L2_LUT_ARGS(17, 18)`).
+    static let lutIndex = 17
     private var setups: [String: OutputTransformer.Setup] = [:]
 
     init(device: MTLDevice) throws {
@@ -68,7 +77,11 @@ final class Layer2Export {
                fetch: (String, String, String?) throws -> SpkEngine.OutputTransformData) throws -> CGImage {
         let w = pixels.size.width, h = pixels.size.height
         guard w > 0, h > 0 else { throw EngineError.failed("an empty picture") }
-        let pipeline = try local == nil ? state(depth) : localState(depth)
+        var lut = Layer2LUTPass.resolve(adjustments, device: device)
+        #if DEBUG
+        if Layer2LUT.brokenExport { lut = nil }        // `tools/lut_check.sh --self-test`: an export that drops the LUT
+        #endif
+        let pipeline = try lut != nil ? lutState(depth, local: local != nil) : local == nil ? state(depth) : localState(depth)
         let page = try setup(OutputTransformer.workingSpace, OutputTransformer.Target.displayP3.rawValue, fetch)
         let direct = target == .displayP3
         let file = direct ? page : try setup(OutputTransformer.Target.displayP3.rawValue, target.rawValue, fetch)
@@ -99,6 +112,7 @@ final class Layer2Export {
         encoder.setBuffer(curves, offset: 0, index: 6)
         encoder.setBytes(&straight, length: 4, index: 7)
         local?.bind(encoder, at: 8)
+        lut?.bind(encoder, at: Self.lutIndex)
         let tw = pipeline.threadExecutionWidth, th = max(1, pipeline.maxTotalThreadsPerThreadgroup / tw)
         encoder.dispatchThreadgroups(MTLSize(width: (w + tw - 1) / tw, height: (h + th - 1) / th, depth: 1),
                                      threadsPerThreadgroup: MTLSize(width: tw, height: th, depth: 1))
@@ -173,6 +187,27 @@ final class Layer2Export {
         return made
     }
 
+    /// The LUT's variant of today's kernel (`local`: of the local one), compiled once a depth.
+    private func lutState(_ depth: OutputTransformer.Depth, local: Bool) throws -> MTLComputePipelineState {
+        let key = "\(depth.rawValue)|\(local)"
+        if let made = lutPipelines[key] { return made }
+        if lutLibraries[local] == nil {
+            let text = Layer2Kernel.lutDefine + OutputTransformer.source + "\n" + Layer2Kernel.functions
+                + (local ? "\n" + Layer2Local.functions : "") + "\n" + Self.kernels + (local ? "\n" + Self.localKernels : "")
+            do { lutLibraries[local] = try device.makeLibrary(source: text, options: Layer2Kernel.options()) } catch {
+                throw EngineError.failed("Layer 2's export kernels with a LUT did not compile: \(error)")
+            }
+            Layer2LUT.count { $0.variants += 1 }
+        }
+        let name = (depth == .eight ? "spkLayer2Out8" : "spkLayer2Out") + (local ? "Local" : "")
+        guard let function = lutLibraries[local]?.makeFunction(name: name) else {
+            throw EngineError.failed("Layer 2's export kernel with a LUT is missing")
+        }
+        let made = try device.makeComputePipelineState(function: function)
+        lutPipelines[key] = made
+        return made
+    }
+
     /// The three steps, one pixel at a time; the output transform's helpers
     /// (`spkTransformed`, `to16`, `to8`) are its own source's, compiled beside.
     static let kernels = #"""
@@ -180,12 +215,13 @@ final class Layer2Export {
     static inline float3 l2Exported(float3 working, uint2 gid, uint2 size,
                                     constant OutputTransformUniforms &toPage, device const float *cmaxPage,
                                     constant OutputTransformUniforms &toFile, device const float *cmaxFile,
-                                    constant Layer2Uniforms &u, device const float *curves, uint direct) {
+                                    constant Layer2Uniforms &u, device const float *curves, uint direct L2_LUT_PARAMS) {
         float3 p = spkTransformed(working, toPage, cmaxPage);
         p = select(p, float3(0.0f), isnan(p));
         p = floor(saturate(p) * 65535.0f + 0.5f) / 65535.0f;
         float2 uv = (float2(gid) + 0.5f) / float2(size);
         p = l2Apply(p, uv, u, curves);
+        L2_LUT_STEP(p, u)
         return direct != 0u ? p : spkTransformed(p, toFile, cmaxFile);
     }
 
@@ -198,11 +234,12 @@ final class Layer2Export {
                              constant Layer2Uniforms &u [[buffer(5)]],
                              device const float *curves [[buffer(6)]],
                              constant uint &direct [[buffer(7)]],
+                             L2_LUT_ARGS(17, 18)
                              uint2 gid [[thread_position_in_grid]])
     {
         uint2 size = uint2(src.get_width(), src.get_height());
         if (gid.x >= toPage.width || gid.x >= size.x || gid.y >= size.y) return;
-        float3 e = l2Exported(src.read(gid).rgb, gid, size, toPage, cmaxPage, toFile, cmaxFile, u, curves, direct);
+        float3 e = l2Exported(src.read(gid).rgb, gid, size, toPage, cmaxPage, toFile, cmaxFile, u, curves, direct L2_LUT_PASS);
         uint i = (gid.y * toPage.width + gid.x) * 4u;
         dst[i]      = to16(e.x);
         dst[i + 1u] = to16(e.y);
@@ -219,11 +256,12 @@ final class Layer2Export {
                               constant Layer2Uniforms &u [[buffer(5)]],
                               device const float *curves [[buffer(6)]],
                               constant uint &direct [[buffer(7)]],
+                              L2_LUT_ARGS(17, 18)
                               uint2 gid [[thread_position_in_grid]])
     {
         uint2 size = uint2(src.get_width(), src.get_height());
         if (gid.x >= toPage.width || gid.x >= size.x || gid.y >= size.y) return;
-        float3 e = l2Exported(src.read(gid).rgb, gid, size, toPage, cmaxPage, toFile, cmaxFile, u, curves, direct);
+        float3 e = l2Exported(src.read(gid).rgb, gid, size, toPage, cmaxPage, toFile, cmaxFile, u, curves, direct L2_LUT_PASS);
         uint i = (gid.y * toPage.width + gid.x) * 4u;
         dst[i]      = to8(e.x);
         dst[i + 1u] = to8(e.y);
@@ -242,12 +280,13 @@ final class Layer2Export {
                                          constant Layer2LocalBlock &L,
                                          device const ushort *m0, device const ushort *m1, device const ushort *m2,
                                          device const ushort *m3, device const ushort *m4, device const ushort *m5,
-                                         device const ushort *m6, device const ushort *m7) {
+                                         device const ushort *m6, device const ushort *m7 L2_LUT_PARAMS) {
         float3 p = spkTransformed(working, toPage, cmaxPage);
         p = select(p, float3(0.0f), isnan(p));
         p = floor(saturate(p) * 65535.0f + 0.5f) / 65535.0f;
         float2 uv = (float2(gid) + 0.5f) / float2(size);
         p = l2LocalApply(p, uv, uv, u, curves, L, m0, m1, m2, m3, m4, m5, m6, m7);
+        L2_LUT_STEP(p, u)
         return direct != 0u ? p : spkTransformed(p, toFile, cmaxFile);
     }
 
@@ -262,11 +301,12 @@ final class Layer2Export {
                                   constant uint &direct [[buffer(7)]],
                                   constant Layer2LocalBlock &L [[buffer(8)]],
                                   L2_PLANE_PARAMS(9, 10, 11, 12, 13, 14, 15, 16),
+                                  L2_LUT_ARGS(17, 18)
                                   uint2 gid [[thread_position_in_grid]])
     {
         uint2 size = uint2(src.get_width(), src.get_height());
         if (gid.x >= toPage.width || gid.x >= size.x || gid.y >= size.y) return;
-        float3 e = l2ExportedLocal(src.read(gid).rgb, gid, size, toPage, cmaxPage, toFile, cmaxFile, u, curves, direct, L, L2_PLANES);
+        float3 e = l2ExportedLocal(src.read(gid).rgb, gid, size, toPage, cmaxPage, toFile, cmaxFile, u, curves, direct, L, L2_PLANES L2_LUT_PASS);
         uint i = (gid.y * toPage.width + gid.x) * 4u;
         dst[i]      = to16(e.x);
         dst[i + 1u] = to16(e.y);
@@ -285,11 +325,12 @@ final class Layer2Export {
                                    constant uint &direct [[buffer(7)]],
                                    constant Layer2LocalBlock &L [[buffer(8)]],
                                    L2_PLANE_PARAMS(9, 10, 11, 12, 13, 14, 15, 16),
+                                   L2_LUT_ARGS(17, 18)
                                    uint2 gid [[thread_position_in_grid]])
     {
         uint2 size = uint2(src.get_width(), src.get_height());
         if (gid.x >= toPage.width || gid.x >= size.x || gid.y >= size.y) return;
-        float3 e = l2ExportedLocal(src.read(gid).rgb, gid, size, toPage, cmaxPage, toFile, cmaxFile, u, curves, direct, L, L2_PLANES);
+        float3 e = l2ExportedLocal(src.read(gid).rgb, gid, size, toPage, cmaxPage, toFile, cmaxFile, u, curves, direct, L, L2_PLANES L2_LUT_PASS);
         uint i = (gid.y * toPage.width + gid.x) * 4u;
         dst[i]      = to8(e.x);
         dst[i + 1u] = to8(e.y);

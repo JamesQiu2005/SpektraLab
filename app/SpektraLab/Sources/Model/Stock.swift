@@ -164,27 +164,33 @@ extension StockCatalog {
 
 struct StockCatalog: Sendable {
     let stocks: [Stock]
+    /// In the picker's order: the catalogue's own.
+    let films: [Stock]
+    let papers: [Stock]
+    private let byID: [String: Stock]
 
     static let shared: StockCatalog =
         Bundle.main.url(forResource: "StockCatalog", withExtension: "json").flatMap(StockCatalog.init(contentsOf:))
             ?? StockCatalog(stocks: [])
 
-    init(stocks: [Stock]) { self.stocks = stocks }
+    init(stocks: [Stock]) {
+        self.stocks = stocks
+        films = stocks.filter(\.isFilm)
+        papers = stocks.filter(\.isPaper)
+        byID = Dictionary(stocks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
 
     /// The catalogue as `tools/gen_catalog.py` writes it (a check reads the
     /// repository's own file, where there is no bundle).
     init?(contentsOf url: URL) {
         guard let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode(Wrapper.self, from: data) else { return nil }
-        stocks = decoded.stocks
+        self.init(stocks: decoded.stocks)
     }
 
     private struct Wrapper: Decodable { let stocks: [Stock] }
 
-    /// In the picker's order: the catalogue's own.
-    var films: [Stock] { stocks.filter(\.isFilm) }
-    var papers: [Stock] { stocks.filter(\.isPaper) }
-    func stock(_ id: String) -> Stock? { stocks.first { $0.id == id } }
+    func stock(_ id: String) -> Stock? { byID[id] }
 
     /// Whether `paper` is the paper `film` was made for — an honest pairing
     /// against an approximation (API-SPEC §2).
@@ -214,6 +220,17 @@ struct StockCatalog: Sendable {
     }
 
     static let scannedWord = "scanned"
+
+    /// The line for a frame's own edit: the pair's, or, with film simulation off (`FrameEdit.filmOff`), *No Film
+    /// Simulation* in its place (DESIGN 2.5.0 §9) — the develop line under the picture, Copy Settings' Film & Paper.
+    /// The film and paper chosen are kept, unused, and come back with the switch.
+    func pairText(_ edit: FrameEdit) -> String {
+        #if FILM_OFF_BROKEN_name
+        return pairText(edit.params)
+        #else
+        return edit.appliesFilm ? pairText(edit.params) : L("No Film Simulation")
+        #endif
+    }
 }
 
 // MARK: - the film decides whether there is a print

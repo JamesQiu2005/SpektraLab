@@ -577,12 +577,28 @@ FORMATS = [
      "writer": "Services/WatermarkShelf.swift", "roots": ["WatermarkShelf.Record"],
      "note": "Each frame's watermarks (FrameEdit.watermarks), kept beside library.json, which an older build "
              "rewrites through a coder that would drop them (as layers.json is for the mask layers)."},
+    {"id": "repairs.json", "class": "disk", "where": "<root>/repairs.json, beside library.json",
+     "writer": "Services/RepairShelf.swift", "roots": ["RepairShelf.Record"],
+     "note": "Each frame's repair layers (FrameEdit.repairs: dust spots and scratches healed before the film), kept "
+             "beside library.json, which an older build rewrites through a coder that would drop them."},
     {"id": "look-presets.json", "class": "disk", "where": "<root>/look-presets.json",
      "writer": "Services/PresetStore.swift", "roots": ["PresetStore.File"],
      "note": "Saved looks (LookPreset -> SettingsClip -> FrameEdit)."},
+    {"id": "edit-presets.json", "class": "disk", "where": "<root>/edit-presets.json",
+     "writer": "Services/EditPresetStore.swift", "roots": ["EditPresetFile.Format"],
+     "note": "Edit's own presets (2.5.0, DESIGN §6): Layer 2's groups (EditPreset -> Adjustments), an explicit "
+             "group mask and a version per entry; written by operations on the file as it is on disk."},
+    {"id": "LUTs/index.json", "class": "disk", "where": "<root>/LUTs/index.json",
+     "writer": "Services/LUTStore.swift", "roots": ["LUTFiles.Format"],
+     "note": "The managed LUTs (2.5.0, DESIGN §7): name, size, declared encoding per asset, keyed by the table's content "
+             "hash; the tables beside it as <id>.spklut (CubeLUT's normalised bytes, not JSON)."},
     {"id": "export-recipes.json", "class": "disk", "where": "<root>/export-recipes.json",
      "writer": "Services/ExportRecipeStore.swift", "roots": ["ExportRecipe"],
      "note": "Export recipes ([ExportRecipe])."},
+    {"id": "print-recipes.json", "class": "disk", "where": "<root>/print-recipes.json",
+     "writer": "Services/PrintRecipeStore.swift", "roots": ["PrintRecipe", "PrintLayout"],
+     "note": "Print Layout's recipes (2.5.0, DESIGN §8.2): {version, recipes: [PrintRecipe + layout_version], last: "
+             "PrintLayout}, JSONSerialization over each entry's JSONEncoder object, literal keys."},
     {"id": "lighttable.json", "class": "disk", "where": "<root>/lighttable.json",
      "writer": "LightTable/LightTableStore.swift", "roots": ["StoredTable"],
      "note": "The Light Table's kept table."},
@@ -624,8 +640,8 @@ FORMATS = [
 CLASS_WEIGHT = {"disk": 10, "defaults-blob": 4, "defaults": 4, "wire": 7, "bundle": 5, "cache": 2, "log": 2,
                 "derived-hash": 3}
 # formats whose loss is the user's own work
-CROWN = {"library.json": 10, ".spektrapair": 6, "look-presets.json": 6, "export-recipes.json": 4,
-         "Watermarks/index.json": 5, "watermarks.json": 6,
+CROWN = {"library.json": 10, ".spektrapair": 6, "look-presets.json": 6, "edit-presets.json": 5, "LUTs/index.json": 5, "export-recipes.json": 4, "print-recipes.json": 3,
+         "Watermarks/index.json": 5, "watermarks.json": 6, "repairs.json": 6,
          "lighttable.json": 5, "MacLibrary/sources.json": 6, "MacLibrary/pairs.json": 3,
          "MacLibrary/moved.json": 3}
 # what a renamed key does to a reader: "required" -- the decode throws, so the whole file (or
@@ -1466,8 +1482,8 @@ def apply_rename_map(path):
 # What the baseline holds: the person's own files, the engine's and spklib-host's messages, the defaults.
 BASELINE_FORMATS = {
     "library.json", "MacLibrary/sources.json", "MacLibrary/pairs.json", "MacLibrary/moved.json", ".spektrapair",
-    "look-presets.json", "export-recipes.json", "lighttable.json", "defaults:scheduler.costCorrections.v1",
-    "Watermarks/index.json", "watermarks.json",
+    "look-presets.json", "edit-presets.json", "LUTs/index.json", "export-recipes.json", "print-recipes.json", "lighttable.json", "defaults:scheduler.costCorrections.v1",
+    "Watermarks/index.json", "watermarks.json", "repairs.json",
     "UserDefaults", "UserDefaults raw values", "engine-wire", "spklib-host",
 }
 

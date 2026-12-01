@@ -33,6 +33,10 @@
 //    the engine's result before the host's quarter turns (`MaskFrame.hostTurns`). Edit's crop (`printCrop`) is made
 //    after the pass on every surface (a view's crop, `FinishedCut` for a file), so it never enters the matrix.
 //  - `Adjustments.enabled` off is the whole pass off, the layers with it (`acts`).
+//  - **The LUT** (DESIGN 2.5.0 §7, `Layer2LUT`) comes after `l2LocalApply`, as after `l2Apply` in the global pass: the
+//    layers move the colour that reaches it, and the LUT then acts on the whole frame alike, masked or not. Its variant
+//    is this source with `Layer2Kernel.lutDefine` in front (`library(_:source:lut:)`); the derived functions carry no
+//    LUT text, so `derived` is unchanged by it.
 //
 //  Compiled at run time with safe math (`Layer2Kernel.options`), as every kernel of the app's is: no `.metal` file in
 //  the target.
@@ -315,6 +319,7 @@ enum Layer2Local {
                                constant Layer2LocalSize &size [[buffer(4)]],
                                constant Layer2LocalBlock &L [[buffer(5)]],
                                L2_PLANE_PARAMS(6, 7, 8, 9, 10, 11, 12, 13),
+                               L2_LUT_ARGS(14, 15)
                                uint2 gid [[thread_position_in_grid]])
     {
         if (gid.x >= size.width || gid.y >= size.height) return;
@@ -322,6 +327,7 @@ enum Layer2Local {
         float3 c = float3(src[i], src[i + 1u], src[i + 2u]) / 65535.0f;
         float2 uv = (float2(gid) + 0.5f) / float2(size.width, size.height);
         c = l2LocalApply(c, uv, uv, u, curves, L, L2_PLANES);
+        L2_LUT_STEP(c, u)
         dst[i]      = l2To16(c.x);
         dst[i + 1u] = l2To16(c.y);
         dst[i + 2u] = l2To16(c.z);
@@ -335,13 +341,16 @@ enum Layer2Local {
                                     constant Layer2LocalSize &size [[buffer(4)]],
                                     constant Layer2LocalBlock &L [[buffer(5)]],
                                     L2_PLANE_PARAMS(6, 7, 8, 9, 10, 11, 12, 13),
+                                    L2_LUT_ARGS(14, 15)
                                     uint2 gid [[thread_position_in_grid]])
     {
         if (gid.x >= size.width || gid.y >= size.height) return;
         uint p = gid.y * size.width + gid.x;
         float3 c = float3(src[p * 4u], src[p * 4u + 1u], src[p * 4u + 2u]) / 65535.0f;
         float2 uv = (float2(gid) + 0.5f) / float2(size.width, size.height);
-        dst[p] = float4(l2LocalApply(c, uv, uv, u, curves, L, L2_PLANES), 1.0f);
+        c = l2LocalApply(c, uv, uv, u, curves, L, L2_PLANES);
+        L2_LUT_STEP(c, u)
+        dst[p] = float4(c, 1.0f);
     }
 
     kernel void spkLayer2LocalHistogram(device const ushort *src [[buffer(0)]],
@@ -351,6 +360,7 @@ enum Layer2Local {
                                         constant Layer2LocalSize &size [[buffer(4)]],
                                         constant Layer2LocalBlock &L [[buffer(5)]],
                                         L2_PLANE_PARAMS(6, 7, 8, 9, 10, 11, 12, 13),
+                                        L2_LUT_ARGS(14, 15)
                                         uint2 gid [[thread_position_in_grid]])
     {
         uint2 p = gid * size.stride;
@@ -360,6 +370,7 @@ enum Layer2Local {
         if (size.applies != 0u) {
             float2 uv = (float2(p) + 0.5f) / float2(size.width, size.height);
             c = l2LocalApply(c, uv, uv, u, curves, L, L2_PLANES);
+            L2_LUT_STEP(c, u)
         }
         c = saturate(c);
         uint r = uint(c.r * 255.0f + 0.5f), g = uint(c.g * 255.0f + 0.5f), b = uint(c.b * 255.0f + 0.5f);
@@ -372,13 +383,15 @@ enum Layer2Local {
     """#
 
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var libraries: [ObjectIdentifier: MTLLibrary] = [:]
+    nonisolated(unsafe) private static var libraries: [String: MTLLibrary] = [:]
 
-    /// The local kernels on `device`, compiled once and kept (safe math). `source` is for a check that compiles a
-    /// broken copy.
-    static func library(_ device: MTLDevice, source: String = Layer2Local.source) throws -> MTLLibrary {
+    /// The local kernels on `device`, compiled once and kept (safe math); with `lut`, the LUT's variant
+    /// (`Layer2Kernel.lutDefine`: the LUT after `l2LocalApply`, as after `l2Apply`). `source` is for a check that
+    /// compiles a broken copy.
+    static func library(_ device: MTLDevice, source: String = Layer2Local.source, lut: Bool = false) throws -> MTLLibrary {
         let shared = source == Layer2Local.source
-        let key = ObjectIdentifier(device)
+        let source = lut ? Layer2Kernel.lutDefine + source : source
+        let key = "\(ObjectIdentifier(device).hashValue)|\(lut)"
         if shared {
             lock.lock()
             if let made = libraries[key] { lock.unlock(); return made }

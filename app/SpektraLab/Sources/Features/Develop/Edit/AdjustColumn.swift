@@ -14,6 +14,8 @@
 //    at. Move Up / Move Down are in its context menu. The whole column scrolls.
 //  - **Remembered** (`AdjustLayout`): the order and which tools are open, across launches, in the app's
 //    defaults — the layout of the column, never a frame's edit.
+//  - **预设 Presets** first, above the tools (DESIGN 2.5.0 §6, `EditPresetsSection`): in their folding form but not a
+//    tool — no grip, never moved; its fold is kept with the layout (`presetsOpen`).
 //
 //  The host's narrow page keeps its strip and one tool at a time (`AdjustInspector`).
 
@@ -32,6 +34,9 @@ final class AdjustLayout {
     private(set) var order: [AdjustTool]
     /// The tools open, in no order of their own: they are shown in `order`'s.
     private(set) var open: Set<AdjustTool>
+    /// 预设's section (DESIGN 2.5.0 §6): open or folded, kept with the column's layout. Open until it is folded.
+    private(set) var presetsOpen: Bool
+    static let presetsOpenKey = "edit.adjust.presetsOpen"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -39,6 +44,12 @@ final class AdjustLayout {
         // 2026-11-11), one the defaults do not name keeps its place at the end.
         order = AdjustTool.order(from: defaults.stringArray(forKey: Self.orderKey) ?? [])
         open = Set((defaults.stringArray(forKey: Self.openKey) ?? []).compactMap(AdjustTool.init(rawValue:)))
+        presetsOpen = defaults.object(forKey: Self.presetsOpenKey) as? Bool ?? true
+    }
+
+    func togglePresets() {
+        presetsOpen.toggle()
+        defaults.set(presetsOpen, forKey: Self.presetsOpenKey)
     }
 
     /// The open tools, in order.
@@ -98,6 +109,8 @@ struct AdjustColumn: View {
         ScrollViewReader { reader in
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
+                    // 预设 first, above the tools, in their folding form; not a tool: no grip, never moves (§6).
+                    EditPresetsSection(session: session, layout: layout)
                     ForEach(layout.order) { t in
                         section(t)
                             .id(t)
@@ -289,6 +302,7 @@ struct AdjustControl: View {
         case .wheels: ColourWheelsTool(session: session, height: height, zone: $state.zone)
         case .curve: CurveTool(session: session, height: height - 10, channel: $state.curveChannel, mode: state.curveMode)
         case .lens: LensControls(session: session)
+        case .lut: LUTToolControls(session: session)
         default: AdjustSliders(session: session, tool: tool, tone: state.tone)
         }
     }

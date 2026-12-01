@@ -1,4 +1,9 @@
 // The original spectral, curve and trilinear operations, kept in registers.
+//
+// lo: [0..2] the table's lower corner, [3] the toe guard's start above it, [4] 1 / its width
+// (0 = off). meta: pixels, the DI's wavelengths, its curve K, the table's side, the print's
+// wavelengths, the paper curve K. Buffers 13..19 are the optical print's (spk_print_fused's
+// pchd, pbase, pixs, e, and the paper's curves), read only under the guard (core/minilab.hpp).
 #include "spk_common.h"
 kernel void spk_minilab(device const float* cmy [[buffer(0)]],
  device const float* chd [[buffer(1)]], device const float* base [[buffer(2)]],
@@ -7,6 +12,10 @@ kernel void spk_minilab(device const float* cmy [[buffer(0)]],
  device const float* inv [[buffer(7)]], device const float* y [[buffer(8)]],
  device const float* lut [[buffer(9)]], device const float* lo [[buffer(10)]],
  device const float* inv_span [[buffer(11)]], device float* out [[buffer(12)]],
+ device const float* pchd [[buffer(13)]], device const float* pbase [[buffer(14)]],
+ device const float* pixs [[buffer(15)]], device const float* pe [[buffer(16)]],
+ device const float* pxa [[buffer(17)]], device const float* pinv [[buffer(18)]],
+ device const float* py [[buffer(19)]],
  uint3 pos [[thread_position_in_grid]]) {
  uint i=pos.x, gid=i, n=meta[0], nl=meta[1], mode=0u, K=meta[2], S=meta[3];
  if (i>=n) return;
@@ -27,6 +36,39 @@ kernel void spk_minilab(device const float* cmy [[buffer(0)]],
  positive[0]=interp_channel(xa,inv,y,K,0u,v0);
  positive[1]=interp_channel(xa,inv,y,K,1u,v1);
  positive[2]=interp_channel(xa,inv,y,K,2u,v2);
+ // The toe guard (lo[3]: its start above the film base's positive, lo[4]: 1 / its width, 0 = off).
+ // Where the three layers together sit in the film's toe the table is not consulted: the paper
+ // prints the negative itself, as the optical print does. See Pipeline::node_minilab.
+ float guard = 1.0f;
+ float optical[3] = {0.0f, 0.0f, 0.0f};
+ if (lo[4] > 0.0f) {
+    float m = (positive[0] + positive[1] + positive[2]) * (1.0f / 3.0f);
+    guard = clamp((m - lo[1] - lo[3]) * lo[4], 0.0f, 1.0f);
+    if (guard < 1.0f) {
+        guard = guard * guard * (3.0f - 2.0f * guard);
+        uint pl = meta[4], PK = meta[5];
+        float b0 = 0.0f, b1 = 0.0f, b2 = 0.0f;
+        for (uint l = 0u; l < pl; ++l) {
+            float d = c0 * pchd[3u * l] + c1 * pchd[3u * l + 1u] + c2 * pchd[3u * l + 2u] + pbase[l];
+            float t = exp2(-d * 3.321928094887362f);
+            b0 += t * pixs[3u * l]; b1 += t * pixs[3u * l + 1u]; b2 += t * pixs[3u * l + 2u];
+        }
+        // spk_print_fused's expressions: the enlarger, the print exposure, the paper's curves.
+        float w0 = log10(max(b0 * pe[0] + pe[3], 0.0f) + 1e-10f);
+        float w1 = log10(max(b1 * pe[1] + pe[4], 0.0f) + 1e-10f);
+        float w2 = log10(max(b2 * pe[2] + pe[5], 0.0f) + 1e-10f);
+        w0 = log10(max(exp2(w0 * 3.321928094887362f) * pe[6], 0.0f) + 1e-10f);
+        w1 = log10(max(exp2(w1 * 3.321928094887362f) * pe[7], 0.0f) + 1e-10f);
+        w2 = log10(max(exp2(w2 * 3.321928094887362f) * pe[8], 0.0f) + 1e-10f);
+        optical[0] = interp_channel(pxa, pinv, py, PK, 0u, w0);
+        optical[1] = interp_channel(pxa, pinv, py, PK, 1u, w1);
+        optical[2] = interp_channel(pxa, pinv, py, PK, 2u, w2);
+    }
+ }
+ if (guard <= 0.0f) {
+    out[3*gid] = optical[0]; out[3*gid + 1u] = optical[1]; out[3*gid + 2u] = optical[2];
+    return;
+ }
  { // The original lookup's c0/c1/c2 names are deliberately unchanged.
     float fS = (float)(S - 1);
     float c0 = (positive[0] - lo[0]) * inv_span[0];
@@ -62,7 +104,8 @@ kernel void spk_minilab(device const float* cmy [[buffer(0)]],
         float c01 = c010 * u0 + c011 * u1;
         float c10 = c100 * u0 + c101 * u1;
         float c11 = c110 * u0 + c111 * u1;
-        out[3*gid + ch] = (c00 * v0 + c01 * v1) * w0 + (c10 * v0 + c11 * v1) * w1;
+        float table = (c00 * v0 + c01 * v1) * w0 + (c10 * v0 + c11 * v1) * w1;
+        out[3*gid + ch] = guard < 1.0f ? optical[ch] + guard * (table - optical[ch]) : table;
     }
  }
 }

@@ -38,6 +38,8 @@ struct LensCorrectionPart: View {
     /// macOS's or the file's own).
     @State private var automatic: LensResolution?
     @State private var automaticFor: String?
+    /// The photograph's camera and lens as its EXIF names them (the popup's default for this camera).
+    @State private var camera: LensDatabase.Frame?
 
     private var edit: FrameEdit { session.edit }
     private var decode: DecodeSettings { edit.decode }
@@ -128,7 +130,26 @@ struct LensCorrectionPart: View {
                     onEditingChanged: session.editing(.shoot))
             .rowEnabled(r?.adjustsLightFalloff == true)
             .accessibilityIdentifier("adjust.lens.falloff")
-        LensPartLine(text: r.map { LensWords.line($0) } ?? "")
+        HStack(spacing: 8) {
+            Color.clear.frame(width: 92, height: 1)
+            Button {
+                session.change { $0.decode.lensChromaticAberration.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    TickBox(on: decode.lensChromaticAberration, side: 16)
+                    Text(L("Chromatic Aberration")).font(Theme.Font.ui(13, .medium)).foregroundStyle(Theme.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L("Chromatic Aberration"))
+            .accessibilityValue(decode.lensChromaticAberration ? L("On") : L("Off"))
+            .accessibilityIdentifier("adjust.lens.ca")
+            .rowEnabled(r?.adjustsChromaticAberration == true)
+            Spacer(minLength: 0)
+        }
+        LensPartLine(text: r.map { LensWords.line($0) + LensWords.aberration($0) } ?? "")
             .accessibilityIdentifier("adjust.lens.why")
     }
 
@@ -148,7 +169,12 @@ struct LensCorrectionPart: View {
             recommended: session.recommendedLenses.map(\.lens),
             makers: LensLibrary.shared.makers,
             databaseEmpty: databaseEmpty,
-            revision: LensLibrary.shared.revision)
+            revision: LensLibrary.shared.revision,
+            camera: camera.flatMap(Self.cameraName),
+            perLens: !(camera?.lens.isEmpty ?? true),
+            cameraDefault: camera.flatMap { LensDefaults.entry($0)?.pick.name },
+            canMakeDefault: decode.lensCorrection && r?.corrector == .database && r?.lens != nil
+                && camera.flatMap { LensDefaults.lookup($0)?.key } != r?.lens?.key)
     }
 
     private func act(_ a: LensProfilePopUp.Act) {
@@ -168,6 +194,12 @@ struct LensCorrectionPart: View {
                 guard let file = await MacOpenPanel.chooseLensProfile() else { return }
                 await addProfile(file)
             }
+        case .makeDefault:
+            guard let camera, let lens = resolution?.lens else { return }
+            LensLibrary.shared.setDefault(DecodeSettings.LensPick(key: lens.key, name: lens.name), for: camera)
+        case .removeDefault:
+            guard let camera else { return }
+            LensLibrary.shared.setDefault(nil, for: camera)
         case .openSettings:
             guard router.cover == nil else { return }
             router.dismissAllSheets()
@@ -182,11 +214,17 @@ struct LensCorrectionPart: View {
         session.change { $0.decode.lensCorrection = true; $0.decode.lensProfile = DecodeSettings.LensPick(key: lens.key, name: lens.name) }
     }
 
+    /// "TG-7", "OM-1 · OLYMPUS M.7-14mm F2.8": what a default is made for, as the popup's subtitle says it.
+    static func cameraName(_ f: LensDatabase.Frame) -> String? {
+        guard LensDefaults.key(f) != nil else { return nil }
+        return f.lens.isEmpty ? f.model : f.model + " · " + f.lens
+    }
+
     // MARK: automatic, whatever is chosen
 
     private var automaticKey: String {
         guard let frame = session.frame, frame.developsFromRAW, !frame.isComposite, let url = frame.developSource else { return "" }
-        return url.path + "|\(LensLibrary.shared.revision)"
+        return url.path + "|\(LensLibrary.shared.revision)" + RawDecoderChoice.forFile(url).keyWord
     }
 
     private func resolveAutomatic() async {
@@ -196,9 +234,10 @@ struct LensCorrectionPart: View {
         var d = decode
         d.lensCorrection = true
         d.lensProfile = nil
-        let made = await Task.detached(priority: .utility) { await LensResolver.resolve(url, decode: d) }.value
+        let (made, facts) = await Task.detached(priority: .utility) { (await LensResolver.resolve(url, decode: d), LensResolver.facts(url)) }.value
         guard !Task.isCancelled else { return }
         automatic = made
+        camera = facts
         automaticFor = key
     }
 }
@@ -253,6 +292,21 @@ enum LensWords {
         case .chosenMissing: return L("Not corrected: the chosen lens is not in the lens library.")
         case .noProfile: return L("Not corrected: no profile of this lens on this Mac.")
         case .profileWithoutDistortion: return L("Not corrected: the profile has no distortion model.")
+        case .cameraDefault: return L("Corrected with \(name), this camera's default.")
+        case .camera: return L("Corrected with \(name) from the lens library, profiled on this camera.")
+        case .libRawNoCoreImage: return L("Not corrected: macOS's correction does not apply to LibRaw's decode, and no other profile matches this lens.")
+        case .microscope: return L("Not corrected: the file's lens parameters in Microscope mode are not verified.")
+        }
+    }
+
+    /// What 色差 does for this frame, where the switch alone would not say it (" " and a sentence, or ""): nothing where
+    /// macOS corrects, nothing where the profile carries no aberration the app applies.
+    static func aberration(_ r: LensResolution) -> String {
+        guard r.on, !r.adjustsChromaticAberration else { return "" }
+        switch r.corrector {
+        case .coreImage: return " " + L("The app adds no chromatic aberration correction to macOS's.")
+        case .embedded, .database: return " " + L("This profile corrects no chromatic aberration here.")
+        case .nobody: return ""
         }
     }
 }
@@ -275,8 +329,16 @@ struct LensProfilePopUp: UIViewRepresentable {
         var makers: [String]
         var databaseEmpty: Bool
         var revision: Int
+        /// The photograph's camera (and lens) as a default is made for it; nil where its EXIF names no camera.
+        var camera: String? = nil
+        /// Whether a default is made per lens (the EXIF names one) or per camera.
+        var perLens = false
+        /// The default set for it, by name; nil where none is.
+        var cameraDefault: String? = nil
+        /// Whether the lens in effect is a database lens that is not already the default.
+        var canMakeDefault = false
     }
-    enum Act { case manufacturer, lens(LensDatabase.Lens), none, add, openSettings }
+    enum Act { case manufacturer, lens(LensDatabase.Lens), none, add, openSettings, makeDefault, removeDefault }
 
     let state: State
     let act: (Act) -> Void
@@ -378,10 +440,28 @@ struct LensProfilePopUp: UIViewRepresentable {
             }
             let add = UIAction(title: L("Add .lcp File…")) { _ in act(.add) }
             let none = UIAction(title: L("None", as: "a lens profile"), state: s.on ? .off : .on) { _ in act(.none) }
+            // This camera's default (`LensDefaults`): the lens in effect made automatic's first answer for every photograph
+            // of the camera (and lens), or the default there is taken away.
+            var defaults: [UIMenuElement] = []
+            if let camera = s.camera {
+                if s.canMakeDefault {
+                    let a = UIAction(title: s.perLens ? L("Make Default for This Camera and Lens") : L("Make Default for This Camera")) { _ in act(.makeDefault) }
+                    a.subtitle = camera
+                    a.accessibilityIdentifier = "lens.menu.makeDefault"
+                    defaults.append(a)
+                }
+                if let current = s.cameraDefault {
+                    let a = UIAction(title: L("Remove This Camera's Default")) { _ in act(.removeDefault) }
+                    a.subtitle = camera + " · " + current
+                    a.accessibilityIdentifier = "lens.menu.removeDefault"
+                    defaults.append(a)
+                }
+            }
             return [UIMenu(options: .displayInline, children: [manufacturer]),
                     UIMenu(options: .displayInline, children: recommended),
-                    UIMenu(options: .displayInline, children: makers),
-                    UIMenu(options: .displayInline, children: [add, none])]
+                    UIMenu(options: .displayInline, children: makers)]
+                + (defaults.isEmpty ? [] : [UIMenu(options: .displayInline, children: defaults)])
+                + [UIMenu(options: .displayInline, children: [add, none])]
         }
     }
 }

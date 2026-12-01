@@ -40,6 +40,9 @@ struct LensProfile: Codable, Equatable, Sendable {
     enum Source: String, Codable, Sendable {
         /// A Sony ARW's own parameters (`LensProfileReader.sony`).
         case sonyEmbedded = "sony-embedded.1"
+        /// An Olympus or OM System ORF's own parameters (`LensProfileReader.olympus`): applied only to LibRaw's decode,
+        /// which no one else corrects (Core Image corrects these files itself).
+        case olympusEmbedded = "olympus-embedded.1"
         /// A DNG's WarpRectilinear and FixVignetteRadial opcodes (`LensProfileReader.dngOpcodes`).
         case dngOpcodes = "dng-opcodes.1"
         /// An Adobe lens profile from the app's lens database, made for one frame (`LCP.profile`, `LensDatabase`); its

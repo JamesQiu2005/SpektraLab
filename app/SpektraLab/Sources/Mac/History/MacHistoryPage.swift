@@ -332,7 +332,7 @@ final class MacHistoryPageModel {
         var out: [Row] = []
         out.reserveCapacity(listing.steps.count + 1)
         for step in listing.steps.reversed() {
-            out.append(Row(seq: step.seq, title: step.label.text, time: time(step.at, now: now), origin: originWord(step.origin),
+            out.append(Row(seq: step.seq, title: step.label.shown(for: step.origin).text, time:time(step.at, now: now), origin: originWord(step.origin),
                            isCurrent: step.seq == listing.cursorSeq, isAhead: step.seq > listing.cursorSeq, isBase: false))
         }
         out.append(Row(seq: listing.base.seq, title: listing.baseIsEarlier ? L("Earlier edits") : L("Original", as: "the history"),
@@ -353,7 +353,8 @@ final class MacHistoryPageModel {
         switch origin {
         case .develop, .flow: L("Develop")
         case .paste: L("Paste")
-        case .preset: L("Preset")
+        case .combination: L("Combination")
+        case .editPreset: L("Preset")
         case .composite: L("Combine")
         case .elsewhere: ""
         }

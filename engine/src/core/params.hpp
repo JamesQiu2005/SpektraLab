@@ -46,6 +46,7 @@ struct GrainParams {
     /// and skips the mix, so a frame that never sets it is byte for byte what
     /// it was; 0 skips the node's work entirely.
     double amount = 1.0;
+    double softness_um = 0.0; // Extra grain-only smoothing, in film micrometres.
 };
 
 struct HalationParams {

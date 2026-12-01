@@ -57,6 +57,10 @@ struct MacSource: Identifiable, Codable, Hashable, Sendable {
     /// A SpektraLab catalog copied from a Capture One catalog (*Copy to SpektraLab Catalog…*, spklib
     /// 0.3.0): where from, and when it was last updated. Kept, and read again each time it opens.
     var copiedFrom: MacCopiedFrom?
+    /// A SpektraLab catalog's own identity, independent of its Finder path.
+    var catalogUUID: String?
+    /// Prior roots of this catalog, kept so a later launch can finish rebinding its originals.
+    var previousCatalogPaths: [String]?
 
     // Not kept: found again at each look.
     var status: Status = .unknown
@@ -67,7 +71,8 @@ struct MacSource: Identifiable, Codable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id = "id", kind = "kind", name = "name", path = "path", libraryPath = "libraryPath", addedAt = "addedAt",
-            openedAt = "openedAt", copiedFrom = "copiedFrom"
+            openedAt = "openedAt", copiedFrom = "copiedFrom", catalogUUID = "catalogUUID",
+            previousCatalogPaths = "previousCatalogPaths"
     }
 
     var url: URL? { path.map { URL(fileURLWithPath: $0) } }
@@ -281,7 +286,7 @@ struct MacImage: Identifiable, Hashable, Sendable {
     let exposure: String?
     let pixelSize: PixelSize?
     /// Its file is not where the library says (a disk away, moved, deleted).
-    let isOffline: Bool
+    var isOffline: Bool
     let isTrashed: Bool
     /// Gone from a kept folder (listed only when asked).
     let isRemoved: Bool
@@ -570,6 +575,15 @@ protocol MacLibraryData: AnyObject, Observable {
     func putOnLightTable(_ images: [MacImage.ID]) async throws
     /// The pictures' frames in the app's library, made for those without (Develop's and Export's way in).
     func frames(for images: [MacImage.ID], focus: MacImage.ID?) async throws -> (frames: [MacImage.ID: LibraryFrame.ID], files: [URL])
+    /// The same, for rows a caller holds itself (a scope paged from the helper, `scopePage`) rather than ones the
+    /// browser has loaded. At most `carryLimit`.
+    func frames(forRows rows: [MacImage]) async throws -> [MacImage.ID: LibraryFrame.ID]
+    /// The frames the app already has of `rows`, made for none: a row read before its frame was made says it has none.
+    func knownFrames(of rows: [MacImage]) -> [MacImage.ID: LibraryFrame.ID]
+    /// One page of a scope's pictures (Develop with Defaults, DESIGN 2.5.0 §5): a collection of the selected source, or
+    /// the whole source with `collection` nil, from the helper itself — whatever the browser has loaded, and whatever
+    /// its search and filters are — every variant a row. `next` is the offset of the page after; nil at the end.
+    func scopePage(collection: MacCollection.ID?, offset: Int, limit: Int) async throws -> (rows: [MacImage], total: Int, next: Int?)
 
     // The import flow (`Sources/Mac/Import/`, 2026-10-24).
     /// Every file a SpektraLab catalog or session holds, trashed ones included, for *Exclude Duplicates*.

@@ -15,7 +15,10 @@ import os
 @MainActor
 @Observable
 final class AppServices {
+    /// The Edit Combinations (编辑组合; 预设 until 2.5.0): settings across Develop and Edit, in `look-presets.json`.
     let presets: PresetStore
+    /// 编辑's own Presets (DESIGN 2.5.0 §6): Layer 2's groups alone, in `edit-presets.json`; read off the main actor.
+    let editPresets: EditPresetStore
     /// 水印's library: the person's PNGs (`WatermarkStore`, Settings › Watermarks).
     let watermarks: WatermarkStore
     /// The app's side of the engine: which one runs, and what a job hands it.
@@ -26,6 +29,8 @@ final class AppServices {
     let settings: AppSettings
     /// The saved export recipes (`export-recipes.json`, beside the library's file).
     let recipes: ExportRecipeStore
+    /// The print recipes (`print-recipes.json`, beside it): Print Layout's sheets, apart from the export recipes.
+    let printRecipes: PrintRecipeStore
     /// Originals that stay in Photos, brought here while they are worked on,
     /// and no more of them than the limit (`Originals`, `WorkingCopies`).
     let originals: Originals
@@ -105,19 +110,45 @@ final class AppServices {
         scheduler.developsBesideCamera = false
         library = FrameCatalog(DemoLibrary.seed(scenario, now: pinnedNow))
         presets = PresetStore(url: realLibrary && persists ? ImportService.root.appendingPathComponent("look-presets.json") : nil)
+        let editPresets = EditPresetStore(url: realLibrary && persists ? ImportService.root.appendingPathComponent("edit-presets.json") : nil)
+        self.editPresets = editPresets
+        Task { await editPresets.load() }
+        // The managed LUTs (DESIGN 2.5.0 §7): `<root>/LUTs` where the library is kept; elsewhere (a check, the drawings, a
+        // snapshot) the library's scratch folder of its own, gone with the run. Read off the main actor.
+        if realLibrary && persists {
+            Task { await LUTLibrary.shared.use(folder: LUTLibrary.folder(in: ImportService.root)) }
+        } else {
+            Task { await LUTLibrary.shared.load() }
+        }
         // 水印's library (PRD-8 §4.1): `<root>/Watermarks` where the library is kept; a test's, the drawings' and the
         // snapshot harness's are a scratch folder of their own, gone with the run.
         watermarks = WatermarkStore(folder: realLibrary && persists ? WatermarkStore.folder(in: ImportService.root) : nil)
         settings = AppSettings(defaults: persists ? defaults : nil)
         // A LibRaw decode that fell back to Core Image's says so in the log (Settings' RAW decoder, `LibRawDecode`).
         LibRawDecode.report = { message, fields in Log.warn(.engine, message, fields) }
+        // A file LibRaw refused is Apple's from then on, under Apple's keys (2.5.0, `LibRawVerdicts`); kept beside the lens
+        // verdicts where the library is kept.
+        LibRawVerdicts.libraw = { LibRawDecode.version }
+        // Read off the main actor: the helper is asked its LibRaw's version (a process, ~70 ms cold) to know the verdicts are its.
+        let verdicts = realLibrary && persists ? ImportService.root.appendingPathComponent("LensProfiles/libraw-verdicts.json") : nil
+        Task.detached(priority: .userInitiated) { LibRawVerdicts.load(from: verdicts) }
+        LibRawDecode.verdict = { url, refused, why in
+            LibRawVerdicts.record(url, refused: refused, why: why)
+            if refused { Log.note(.engine, "LibRaw refused a file: Apple's decoder develops it", ["file": url.lastPathComponent, "why": why ?? ""]) }
+        }
+        RawDecoderChoice.refuses = { LibRawVerdicts.refuses($0) }
         // Kept only where the library is: the drawings' own library, and a test, save nothing.
         recipes = ExportRecipeStore(url: realLibrary && persists ? ImportService.root.appendingPathComponent(ExportRecipeStore.fileName) : nil,
                                     defaults: realLibrary && persists ? defaults : nil)
+        printRecipes = PrintRecipeStore(url: realLibrary && persists ? ImportService.root.appendingPathComponent(PrintRecipeStore.fileName) : nil)
         // Working copies are kept only where the library is.
         originals = Originals(library: library, folder: realLibrary && persists ? ImportService.workingCopies : nil,
                               limit: settings.workingCopiesLimit)
         exporter = ExportService(library: library, scheduler: scheduler, darkroom: darkroom)
+        // A LUT is not removed under an export (each file resolves its LUT when it starts: DESIGN 2.5.0 §7).
+        LUTLibrary.shared.removeRefusal = { [exporter] in
+            exporter.isExporting ? L("An export is running. The LUT can be removed when it has finished.") : nil
+        }
         // Cards are kept on disk where the library is; the drawings' own library makes none.
         stockPreviews = StockPreviews(scheduler: scheduler, darkroom: darkroom, library: library,
                                       folder: realLibrary && persists ? StorageTidy.cardsFolder(in: ImportService.previews) : nil)
@@ -378,6 +409,12 @@ final class AppServices {
         #if SPK_ENGINE
         // `--finished-layers-check [--out DIR]`: PRD-E's 成片 layers on the page, the histogram, the zoom, a tile and the export.
         if real { MacFinishedLayersCheck.run(model, arguments: arguments) }
+        // `--lut-check --out DIR`: the managed LUTs on the page, a tile, the export, missing and healed (DESIGN 2.5.0 §7).
+        if real { MacLUTCheck.run(model, arguments: arguments) }
+        // `--repair-check OUT --repair-truth JSON`: 修复 driven on a photograph with dust of known place (tools/repair_check.sh).
+        if real { MacRepairCheck.run(model, arguments: arguments) }
+        // `--repair-burst OUT [--repair-marks N] [--repair-burst-relaunch RUN1]`: 修复's render scheduling on a 45 MP frame.
+        if real { MacRepairBurstCheck.run(model, arguments: arguments) }
         // `--masks-check OUT [--masks-check-relaunch RUN1]`: a photograph's mask layers in the window (M1a).
         if real { MacMasksCheck.run(model, arguments: arguments) }
         // `--lens-check OUT [--lens-check-relaunch RUN1]`: 镜头校正's panel, popup and Settings row (tools/lens_check.sh).
@@ -958,6 +995,9 @@ final class AppServices {
     func rawDecoderChanged() {
         for case let session? in sessions.values.map(\.session) where session.frame?.developsFromRAW == true {
             session.sourceChanged()
+            // Automatic is another answer under LibRaw's decode (`LensResolver`: Core Image does not correct it), kept by
+            // decoder: the panel's line, and a frame the settled answer moves, follow.
+            session.resolveLens()
         }
         Log.note(.engine, "RAW decoder", ["decoder": settings.rawDecoder.rawValue, "libraw": LibRawDecode.version ?? "none"])
     }
@@ -1008,7 +1048,7 @@ final class AppServices {
     @discardableResult
     private func queueDevelop(_ frame: LibraryFrame, kind: JobKind) -> UUID? {
         let job = RenderJob(frameID: frame.id, kind: kind, tier: .preview, canvas: frame.canvas(frame.edit),
-                            what: StockCatalog.shared.pairText(frame.edit.params),
+                            what: StockCatalog.shared.pairText(frame.edit),
                             decodesOriginal: true, original: darkroom.openSize(frame, edit: frame.edit),
                             printLayers: darkroom.printLayers(frame, edit: frame.edit),
                             // A cropped frame's decode is larger than its canvas (`previewDevelopLongEdge`).

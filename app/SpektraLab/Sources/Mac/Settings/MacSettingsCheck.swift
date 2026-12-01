@@ -8,7 +8,7 @@
 //  A. **Every way in opens this page**: ⌘,'s own action (`SettingsRequest.openFromMenu`, what
 //     `AppMenuCommands`' item calls), and the Mac library's "+" › Settings and › Sources (the very closures
 //     the sidebar's two items call, handed here as the sidebar appears). Each must show the Mac page
-//     (never the window's `SettingsScreen`) on its section: General, General, Sources.
+//     (never the window's `SettingsScreen`) on its section: General, General, Library (Sources until 2.5.0).
 //  B. **Every Settings item is shown**: each one `MacSettingsCoverage.table` says is shown must have been
 //     shown on its section (the page's views note what they stand for as they appear, `macSettingsItem`).
 //  C. **The three storage budgets**: each control's own setter (`MacSettingsStorage.budgets`) moved to
@@ -67,7 +67,13 @@ enum MacSettingsCheck {
     static func detach() { section = nil; select = nil }
     static func saw(_ keys: [String]) { seen.formUnion(keys) }
     static func sawSource(_ id: MacSource.ID) { sources.insert(id) }
-    private static func forget() { seen = []; sources = [] }
+    /// The sources whose Folders kept in step were drawn, and how many folders each listed (2.5.0 DESIGN §2).
+    private(set) static var keptFolders: [MacSource.ID: Int] = [:]
+    static func sawKeptFolders(_ id: MacSource.ID, _ count: Int) { keptFolders[id] = count }
+    /// The kept folders a Locate… button was drawn for (2.5.0 DESIGN §2: on a folder that is not connected only).
+    private(set) static var locateButtons: Set<MacWatchedFolder.ID> = []
+    static func sawLocate(_ id: MacWatchedFolder.ID) { locateButtons.insert(id) }
+    private static func forget() { seen = []; sources = []; keptFolders = [:]; locateButtons = [] }
 
     // MARK: running
 
@@ -151,7 +157,7 @@ enum MacSettingsCheck {
         let ways: [(String, () -> Void, MacSettingsSection)] = [
             ("⌘, (AppMenuCommands' Settings item)", { SettingsRequest.openFromMenu(model.router) }, .general),
             ("the library's \"+\" › Settings", { plusMenu?.settings() }, .general),
-            ("the library's \"+\" › Sources", { plusMenu?.sources() }, .sources),
+            ("the library's \"+\" › Library Settings", { plusMenu?.sources() }, .library),
         ]
         var opened: [[String: Any]] = []
         for (i, way) in ways.enumerated() {
@@ -265,7 +271,7 @@ enum MacSettingsCheck {
         var added: MacSource?
         do { added = try await store.open(scratch) } catch { r.check(false, "D: a scratch folder opens as a source: \(error.localizedDescription)") }
         forget()
-        select?(.sources)
+        select?(.library)
         try? await Task.sleep(for: .milliseconds(900))
         let listed = store.sources.map { ["id": $0.id.uuidString, "kind": $0.kind.rawValue, "name": $0.name, "drawn": sources.contains($0.id)] as [String: Any] }
         // No app library source on the Mac since the library became catalogs (2026-10-24): the scratch folder at least.
@@ -273,6 +279,54 @@ enum MacSettingsCheck {
         r.check(store.sources.allSatisfy { sources.contains($0.id) }, "D: every source of the Mac library is drawn on Sources")
         r.check(added.map { sources.contains($0.id) } == true, "D: the scratch folder's source is drawn")
         snapshot("sources-with-folder", out: out)
+
+        // ---- L. Library (2.5.0 DESIGN §2): the sidebar's order, and the folders every catalog keeps, shown or not. ----
+        r.check(MacSettingsSection.allCases == [.general, .appearance, .library, .develop, .export, .watermarks, .storage, .diagnostics]
+                && MacSettingsSection(.sources) == .library && MacSettingsSection.library.rawValue == "library",
+                "L: the sidebar's order is General, Appearance, Library, Develop, Export, Watermarks, Storage, Diagnostics, and Sources lands on Library")
+        let keptDir = out.appending(path: "work/Kept Folder")
+        try? fm.removeItem(at: keptDir)
+        try? fm.createDirectory(at: keptDir, withIntermediateDirectories: true)
+        if let first = try? fm.contentsOfDirectory(at: scratch, includingPropertiesForKeys: nil).first {
+            try? fm.copyItem(at: first, to: keptDir.appending(path: first.lastPathComponent))
+        }
+        var keptCatalog: MacSource?
+        do {
+            let made = try await store.newCatalog(named: "Kept Folders", in: out.appending(path: "work"))
+            try await store.addFolder(keptDir, to: made.id)
+            keptCatalog = made
+        } catch { r.check(false, "L: a catalog keeping a folder is made: \(error.localizedDescription)") }
+        if let keptCatalog, let added {
+            // Another source shown: the catalog's folders are no longer the store's `watchedFolders`.
+            await store.select(source: added.id)
+            forget()
+            select?(.general)
+            try? await Task.sleep(for: .milliseconds(400))
+            select?(.library)
+            _ = await until(10) { keptFolders[keptCatalog.id] != nil }
+            r.check(keptFolders[keptCatalog.id] == 1 && store.selectedSourceID != keptCatalog.id,
+                    "L: a catalog the library does not show lists its folder kept in step (\(keptFolders[keptCatalog.id] ?? 0))")
+            r.check(MacLocateMissingOriginals.openFolder != nil && locateButtons.isEmpty,
+                    "L: Locate… is wired, and no Locate… button is drawn on a connected folder (\(locateButtons.count))")
+            snapshot("library-kept-folders", out: out)
+            // The folder moved away: it is not connected, drawn in the danger colour with Locate… (DESIGN §2).
+            let movedAway = out.appending(path: "work/Kept Folder moved")
+            try? fm.removeItem(at: movedAway)
+            if (try? fm.moveItem(at: keptDir, to: movedAway)) != nil {
+                forget()
+                select?(.general)
+                try? await Task.sleep(for: .milliseconds(400))
+                select?(.library)
+                _ = await until(10) { !locateButtons.isEmpty }
+                r.check(locateButtons.count == 1, "L: a kept folder that is not connected is drawn with Locate… (\(locateButtons.count))")
+                snapshot("library-kept-folder-not-connected", out: out)
+                try? fm.moveItem(at: movedAway, to: keptDir)
+            } else {
+                r.check(false, "L: the kept folder could be moved away for the not-connected case")
+            }
+            store.remove(source: keptCatalog.id)
+            await store.select(source: added.id)
+        }
 
         // ---- F. The selected library's previews (2026-11-05, `LibraryPreviews`). ----
         t0 = ContinuousClock.now
@@ -491,6 +545,38 @@ enum MacSettingsCheck {
         }
         if let added { await store.select(source: added.id) }
         r.step("H: a catalog moved, then its Cache deleted", ms(since: t0), moveFacts)
+
+        if let picture {
+            do {
+                let managed = try await store.newCatalog(named: "Moved Managed Check", in: libraries)
+                guard let oldRoot = managed.url else { throw MacLibraryError.notSupported("the catalog has no path") }
+                _ = try await store.importFiles([picture], into: managed.id, mode: .copy)
+                await store.select(source: managed.id)
+                guard let row = store.images.first, let frame = try await store.frames(for: [row.id]).frames[row.id] else {
+                    throw MacLibraryError.notSupported("the managed picture made no frame")
+                }
+                model.library.update(frame) { $0.edit.params.exposureCompensationEV = 1 }
+                let oldHandle = try await store.handle(managed)
+                try await store.client.close(oldHandle)
+                let elsewhere = libraries.appending(path: "Restored Catalog")
+                try fm.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+                let newRoot = elsewhere.appending(path: oldRoot.lastPathComponent)
+                try fm.moveItem(at: oldRoot, to: newRoot)
+                let reopened = try await store.open(newRoot)
+                let again = try await store.frames(for: [row.id]).frames[row.id]
+                let kept = model.library.frame(frame)
+                r.check(reopened.id == managed.id, "I: a moved managed catalog keeps its source ID")
+                r.check(again == frame && kept?.edit.params.exposureCompensationEV == 1,
+                        "I: a moved managed picture carries its original edited frame")
+                r.check(kept?.picture.fileURL?.path.hasPrefix(newRoot.appending(path: "Originals").path + "/") == true,
+                        "I: the edited frame opens its original in the moved catalog")
+                r.step("I: a moved managed catalog", 0, ["sameSource": reopened.id == managed.id, "sameFrame": again == frame])
+                store.remove(source: reopened.id)
+                if reopened.id != managed.id { store.remove(source: managed.id) }
+            } catch {
+                r.check(false, "I: the managed catalog is moved and opened: \(error.localizedDescription)")
+            }
+        }
 
         // ---- E. The pictures, in four languages at two sizes (the scratch source still listed). ----
         let sizes: [(String, CGSize)] = [("min", CGSize(width: 847, height: 539)), ("large", CGSize(width: 1440, height: 900))]

@@ -379,6 +379,62 @@ struct ChannelMixer: Codable, Equatable, Sendable {
     }
 }
 
+/// **The LUT** (DESIGN 2.5.0 §7): a reference to a managed 3D LUT, the last step of Layer 2's colour. The table and its
+/// declared encoding are the asset's (`LUTLibrary`, `Services/LUTStore.swift`), found by `id` — the table's content
+/// hash, so a removed table imported again is the same asset and every reference to it heals. `name` is the asset's
+/// name when it was chosen, so a reference whose asset is gone can say *Missing: name*. Off keeps the choice and the
+/// intensity; off, 0 % or no asset, the pass does not run.
+struct LUTReference: Codable, Equatable, Sendable {
+    /// The keys as they are written: renaming a property must not move its key.
+    enum CodingKeys: String, CodingKey { case id = "id", name = "name", on = "on", intensity = "intensity" }
+    var id: String
+    var name: String
+    var on: Bool = true
+    /// 0…100 %, 100 at rest.
+    var intensity: Double = 100
+
+    static let intensityRange: ClosedRange<Double> = 0...100
+
+    init(id: String, name: String, on: Bool = true, intensity: Double = 100) {
+        self.id = id; self.name = name; self.on = on
+        self.intensity = min(max(intensity, Self.intensityRange.lowerBound), Self.intensityRange.upperBound)
+    }
+
+    /// Lenient: a reference written by a later build with more keys reads; one missing a key reads its rest.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        on = try c.decodeIfPresent(Bool.self, forKey: .on) ?? true
+        let v = try c.decodeIfPresent(Double.self, forKey: .intensity) ?? 100
+        intensity = v.isFinite ? min(max(v, Self.intensityRange.lowerBound), Self.intensityRange.upperBound) : 100
+    }
+
+    /// Whether it can move a pixel at all, the asset aside: switched on, above 0 %, naming a table.
+    var acts: Bool { on && intensity > 0 && !id.isEmpty }
+
+    /// Whether a table is there for `id`, as the app's LUTs have it (`LUTRegistry.availability`, which installs itself
+    /// here when the app's registry is first used). A self-test that installs nothing finds every table there.
+    nonisolated(unsafe) static var availability: @Sendable (String) -> LUTAvailability = { _ in .present }
+
+    /// Whether it draws: it acts, and its table is not missing. **A missing table's reference is neutral** for "does
+    /// Layer 2 have anything to do" (2026-11-25: an export of a frame whose only edit was a missing LUT went through
+    /// Layer 2 with nothing to draw, and its edited copy was made of the develop): the reference stays in the saved edit
+    /// — so the LUT comes back with its table — and the surfaces still say Missing. The library not yet read at launch
+    /// is neither: such a reference draws (nothing treats it as missing), and the pictures are drawn again when it is read.
+    var draws: Bool { acts && Self.availability(id) != .missing }
+}
+
+/// What a LUT reference's table is, as the app's LUTs have it now.
+enum LUTAvailability: Equatable, Sendable {
+    /// The table is there to draw.
+    case present
+    /// The library has it nowhere: removed, its copy deleted or damaged, or never here.
+    case missing
+    /// The library has not been read yet (the first moments of a launch): nothing is to be taken for missing.
+    case loading
+}
+
 struct Adjustments: Codable, Equatable, Sendable {
     var enabled: Bool = true
     // White balance, post-print (Capture One's model, but as an offset).
@@ -407,6 +463,9 @@ struct Adjustments: Codable, Equatable, Sendable {
     var vibrance: Double = 0
     var hsl = HSLSet()
     var channelMixer = ChannelMixer()
+    /// The LUT (DESIGN 2.5.0 §7): nil when none is chosen, and then absent from the JSON, so an edit without one is
+    /// today's byte for byte and keeps its `key`. A 2.4.2 build reads an edit with one as no LUT (it ignores the key).
+    var lut: LUTReference?
 
     static let `default` = Adjustments()
 
@@ -416,6 +475,7 @@ struct Adjustments: Codable, Equatable, Sendable {
             shadows = "shadows"
         case blackPoint = "blackPoint", whitePoint = "whitePoint", curves = "curves", colorBalance = "colorBalance",
             vignette = "vignette", vibrance = "vibrance", hsl = "hsl", channelMixer = "channelMixer"
+        case lut = "lut"
     }
 
     init() {}
@@ -442,6 +502,8 @@ struct Adjustments: Codable, Equatable, Sendable {
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
         hsl = try c.decodeIfPresent(HSLSet.self, forKey: .hsl) ?? HSLSet()
         channelMixer = try c.decodeIfPresent(ChannelMixer.self, forKey: .channelMixer) ?? ChannelMixer()
+        // A reference this build cannot read is no reason to refuse the edit: no LUT.
+        lut = (try? c.decodeIfPresent(LUTReference.self, forKey: .lut)) ?? nil
     }
 
     /// The desktop's fields always, as they were written before; vibrance, HSL
@@ -467,6 +529,7 @@ struct Adjustments: Codable, Equatable, Sendable {
         if vibrance != 0 { try c.encode(vibrance, forKey: .vibrance) }
         if !hsl.isNeutral { try c.encode(hsl, forKey: .hsl) }
         if !channelMixer.isNeutral { try c.encode(channelMixer, forKey: .channelMixer) }
+        try c.encodeIfPresent(lut, forKey: .lut)
     }
 
     // MARK: Lightroom's names for the two points
@@ -485,15 +548,16 @@ struct Adjustments: Codable, Equatable, Sendable {
 
     // MARK: the three tools
 
-    /// The three of Edit's tools that are this layer (design/v5 §2).
+    /// The groups of Edit's tools that are this layer (design/v5 §2), and since 2.5.0 the LUT (DESIGN §7).
     enum Tool: String, CaseIterable, Codable, Sendable, Identifiable {
-        case light, curve, colour
+        case light, curve, colour, lut
         var id: String { rawValue }
         var title: String {
             switch self {
             case .light: L("Light")
             case .curve: L("Curve")
             case .colour: L("Colour")
+            case .lut: "LUT"
             }
         }
     }
@@ -511,6 +575,10 @@ struct Adjustments: Codable, Equatable, Sendable {
         case .colour:
             temperature == 0 && tint == 0 && saturation == 0 && colorBalance.isNeutral
                 && vibrance == 0 && hsl.isNeutral && channelMixer.isNeutral
+        case .lut:
+            // Off, 0 %, none, or its table missing: the pass does not run (`LUTReference.draws`; the missing state is the
+            // surfaces' to say, `LUTLibrary.state`).
+            !(lut?.draws ?? false)
         }
     }
 
@@ -536,6 +604,8 @@ struct Adjustments: Codable, Equatable, Sendable {
         case .colour:
             temperature = 0; tint = 0; saturation = 0; colorBalance = ColorBalance()
             vibrance = 0; hsl = HSLSet(); channelMixer = ChannelMixer()
+        case .lut:
+            lut = nil
         }
     }
 
@@ -552,6 +622,8 @@ struct Adjustments: Codable, Equatable, Sendable {
             temperature = other.temperature; tint = other.tint; saturation = other.saturation
             colorBalance = other.colorBalance
             vibrance = other.vibrance; hsl = other.hsl; channelMixer = other.channelMixer
+        case .lut:
+            lut = other.lut
         }
     }
 
@@ -571,6 +643,9 @@ struct Adjustments: Codable, Equatable, Sendable {
             }
         case .curve:
             parts = curves.changedChannels.map(\.tab)
+        case .lut:
+            // "Kodak 2383 D65 · 80 %", "Kodak 2383 D65 · Off"; None without one.
+            if let l = lut { parts = [l.name, l.on ? "\(Int(l.intensity.rounded())) %" : L("Off")] }
         }
         return parts.isEmpty ? L("None") : parts.joined(separator: " · ")
     }
@@ -608,6 +683,7 @@ struct Adjustments: Codable, Equatable, Sendable {
         case "colorBalance": return (["edit.colour"] + rest).joined(separator: ".")
         case "hsl": return (["edit.colour.hsl"] + rest).joined(separator: ".")
         case "channelMixer": return (["edit.colour.channel"] + rest).joined(separator: ".")
+        case "lut": return (["edit.lut"] + rest).joined(separator: ".")
         case "curves":
             if rest.first == "parametric" { return (["edit.curve"] + rest.dropFirst()).joined(separator: ".") }
             return (["edit.curve"] + rest).joined(separator: ".")

@@ -182,7 +182,8 @@ extension HalfFramePair {
                 index: side.rawValue, url: url, isRAW: frame.developsFromRAW, settings: hole.decode,
                 longEdge: PieceAsk.longEdge(original: own, framed: framed, window: window, hole: layout.hole),
                 cut: hole.geometry, quarterTurns: hole.placement.quarterTurns, window: window,
-                hole: layout.rect(side), exposure: exposure, meterWire: look.meterWire(method: method)))
+                hole: layout.rect(side), exposure: exposure, meterWire: look.meterWire(method: method),
+                decoder: RawDecoderChoice.forFile(url)))
         }
         return PieceAsk(size: PixelSize(width: Int(layout.size.width), height: Int(layout.size.height)), pictures: pictures)
     }
@@ -225,6 +226,8 @@ extension FrameEdit {
         look.filmEdge.turn = 0
         // No watermark on a pair in this version (W5, `WatermarkRules.placements`): its look holds none.
         look.watermarks = []
+        // Nor a repair layer: a pair's piece takes none, as it takes no mask layer (`RepairRules.acting`).
+        look.repairs = []
         return look
     }
 

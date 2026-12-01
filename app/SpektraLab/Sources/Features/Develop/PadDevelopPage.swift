@@ -402,7 +402,12 @@ extension DevelopWorkspace {
         let item = row.map(MacInfoStrip.Item.init) ?? MacInfoStrip.Item(name: frame.fileName)
         // 仅显示蒙版 (MASKS-SPEC §6.1): while the picked layer's mask is shown alone, the strip's line says so.
         let line = MaskTools.shared.aloneShown(session) ? (L("Show Mask Alone"), false) : (status.text, status.busy)
-        return MacInfoStrip(image: item, chosen: MacLibraryBrowser.shared.selection.count, status: line)
+        // 修复's marks waiting for the film (DESIGN 2.5.0 §1): Develop Now at the line's end, greyed while it develops.
+        let session = session
+        let developNow = session.repairsPending > 0
+            ? MacInfoStrip.Action(title: L("Develop Now"), enabled: !status.busy, id: "repair.develop-now") { session.developRepairsNow() }
+            : nil
+        return MacInfoStrip(image: item, chosen: MacLibraryBrowser.shared.selection.count, status: line, action: developNow)
     }
 
     /// What Export takes on the Mac: the frames chosen in the browser, in the browser's order, and with
@@ -425,6 +430,12 @@ extension DevelopWorkspace {
         return session.pickedMark
     }
 
+    /// The repair layer whose page the column is, in either mode (修复): nil with any other row picked.
+    private var repairPage: RepairLayer? {
+        guard case .repair = session.layerPick else { return nil }
+        return session.pickedRepairLayer
+    }
+
     /// The picked watermark wears its handles on the canvas: the arrows and ⌫ are its (`watermarkKeys`), not the
     /// photographs' and the rows'.
     private var watermarkKeysOn: Bool { watermarkPage != nil && session.watermarkSelected && columnShown }
@@ -432,6 +443,8 @@ extension DevelopWorkspace {
     @ViewBuilder private func columnPanel(width: CGFloat, room: CGFloat) -> some View {
         if let mark = watermarkPage {
             WatermarkPage(session: session, placement: mark)
+        } else if let repair = repairPage {
+            RepairPage(session: session, layer: repair, source: frame.originalSize)
         } else if let layer = maskPage {
             MaskPage(session: session, layer: layer)
         } else if session.layerPick.isPicture {
@@ -456,9 +469,13 @@ extension DevelopWorkspace {
             // `StripSplit`). The column scrolls the panel as one, as before: a strip nobody dragged fits the room,
             // so at rest both strips and Decode's shortest part are on screen where the room holds them.
             ScrollView(.vertical) {
-                StockPreviewPanel(session: session, strip: stockStrip, compact: compact, crop: nil,
-                                  decode: decodeSection, status: nil, foldable: true, room: room, width: width)
-                    .frame(maxWidth: .infinity, alignment: .top)
+                VStack(spacing: 0) {
+                    // Film simulation off: the one line, with Turn On, above the strips it dims (DESIGN 2.5.0 §9).
+                    if FilmOffNotice.shows(session) { FilmOffNotice(session: session).padding(.vertical, 6) }
+                    StockPreviewPanel(session: session, strip: stockStrip, compact: compact, crop: nil,
+                                      decode: decodeSection, status: nil, foldable: true, room: room, width: width)
+                }
+                .frame(maxWidth: .infinity, alignment: .top)
             }
             .scrollIndicators(.hidden)
         } else if navigation.surface == .develop {
@@ -509,7 +526,7 @@ extension DevelopWorkspace {
             // there is no panel to walk, and a single frame has one row.
             let layerKeys = macPhotoKeysFree && columnShown && !watermarkKeysOn
                 && (!session.layerPiece.isSingle || (LayerRules.takesMasks(session.layerPiece) && !(session.maskLayers?.items.isEmpty ?? true))
-                    || !session.edit.watermarks.isEmpty)
+                    || !session.edit.watermarks.isEmpty || !session.edit.repairs.isEmpty)
             HiddenKeyEquivalent(title: L("Previous Layer"), key: .upArrow, enabled: layerKeys) { stepLayer(-1) }
             HiddenKeyEquivalent(title: L("Next Layer"), key: .downArrow, enabled: layerKeys) { stepLayer(1) }
             // ⌫ removes the picked mask layer (MASKS-SPEC §8). Held against the Curve panel's Delete Point: that one is
@@ -517,10 +534,15 @@ extension DevelopWorkspace {
             // page is, and this one only while a mask layer is picked; no field is being edited (`macPhotoKeysFree`
             // reads `typing`, which a row being renamed sets).
             // ⌫ also removes the chosen part first (MASKS-SPEC §8): with one chosen, that part; with none, the layer.
-            HiddenKeyEquivalent(title: watermarkPage != nil ? L("Delete Watermark") : maskTools.chosenPart != nil ? L("Remove") : L("Delete Layer"),
-                                key: .delete, enabled: macPhotoKeysFree && columnShown && (maskPage != nil || watermarkPage != nil)) {
-                // ⌫ with a watermark's row picked takes that watermark (one step; Undo brings it back).
-                if let mark = watermarkPage { session.removeWatermark(mark.id) } else { maskTools.delete(session) }
+            HiddenKeyEquivalent(title: watermarkPage != nil ? L("Delete Watermark") : repairPage != nil ? L("Delete Repair")
+                                    : maskTools.chosenPart != nil ? L("Remove") : L("Delete Layer"),
+                                key: .delete, enabled: macPhotoKeysFree && columnShown
+                                    && (maskPage != nil || watermarkPage != nil || (repairPage != nil && session.repairSelection != nil))) {
+                // ⌫ with a watermark's row picked takes that watermark (one step; Undo brings it back); with a repair layer's,
+                // the repair picked on the canvas (the layer itself goes by − or its menu).
+                if let mark = watermarkPage { session.removeWatermark(mark.id) }
+                else if repairPage != nil { session.deleteSelectedRepair() }
+                else { maskTools.delete(session) }
             }
             watermarkKeys
             if FeatureFlags.maskLayers, LayerRules.takesMasks(session.layerPiece) { maskKeys }

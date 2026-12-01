@@ -43,6 +43,7 @@ enum Fmt {
     }
 
     /// "1.00×".
+    static func micrometres(_ v: Double) -> String { String(format: "%.1f µm", locale: .current, v) }
     static func times(_ v: Double) -> String { String(format: "%.2f×", v) }
 
     /// English writes its dates as the drawings do ("28 Sep 2026"). Chinese writes them its own

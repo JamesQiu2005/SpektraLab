@@ -274,6 +274,68 @@ func recipeChecks(_ c: inout Checker, scratch: URL) {
     moved.update(ExportRecipe.builtIn[0].id, with: { var r = ExportRecipe.builtIn[0]; r.size = .megapixels(12); return r }())
     c.expect(ExportRecipeStore(url: file, defaults: defaults).recipe(ExportRecipe.builtIn[0].id)?.size == .megapixels(12),
              "once only: a built-in set to 12 MP afterwards stays at 12 MP")
+    recipeKeepingChecks(&c, scratch: scratch)
+}
+
+/// 2026-11-25: the store keeps what a later SpektraLab wrote, as every store of 2.5.0 does (`PresetStore`): a field this
+/// build does not know, a size or a format it cannot read, an entry that is not a recipe at all — each written back
+/// exactly as read when something else in the list is saved, and replaced only where the person changes that field.
+/// And a list with nothing unknown in it is written in the very bytes it always was (2.4.2's: `persisted_check`).
+@MainActor
+func recipeKeepingChecks(_ c: inout Checker, scratch: URL) {
+    let file = scratch.appendingPathComponent("recipes-later-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    func list() -> [Any] {
+        (try? Data(contentsOf: file)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [Any] ?? []
+    }
+    func object(_ id: String) -> [String: Any]? {
+        list().compactMap { $0 as? [String: Any] }.first { ($0["id"] as? String) == id }
+    }
+    let a = "5B1D0001-0000-4000-8000-0000000000A1", b = "5B1D0001-0000-4000-8000-0000000000B2"
+    let later = """
+    [{"id":"\(a)","title":"Poster","format":"WEBP","size":{"poster":{"_0":{"sheet":"A0"}}},"colour":"sRGB","quality":90,\
+    "destination":"Files","sharpen":{"amount":2}},\
+    "a later entry that is not a recipe",\
+    {"id":"\(b)","title":"Web","format":"JPEG","size":{"longEdge":{"_0":2048}},"colour":"sRGB","quality":85,"destination":"Files"}]
+    """
+    try? Data(later.utf8).write(to: file)
+    let store = ExportRecipeStore(url: file)
+    c.expect(store.problem == nil && store.recipes.count == 2, "a later build's list is read: its two recipes (\(store.recipes.count))")
+    store.rename(UUID(uuidString: b)!, to: "Web small")
+    let poster = object(a)
+    c.expect(poster?["sharpen"] as? [String: Int] == ["amount": 2], "a field this build does not know is written back as read")
+    c.expect((poster?["size"] as? [String: Any]).map { Array($0.keys) } == ["poster"],
+             "a size this build cannot read is written back as read, never as this build's fallback (\(poster?["size"] ?? "none"))")
+    c.expect(poster?["format"] as? String == "WEBP", "a format this build cannot read is written back as read")
+    c.expect(list().count == 3 && list()[1] as? String == "a later entry that is not a recipe",
+             "an entry that is not a recipe keeps its place in the list")
+    c.expect(object(b)?["title"] as? String == "Web small", "and the change asked for is written")
+    guard var posterNow = store.recipe(UUID(uuidString: a)!) else {
+        c.expect(false, "the later build's Poster recipe is in the list")
+        return
+    }
+    posterNow.size = .longEdge(4096)
+    store.update(UUID(uuidString: a)!, with: posterNow)
+    let changed = object(a)
+    c.expect((changed?["size"] as? [String: Any]).map { Array($0.keys) } == ["longEdge"],
+             "a size the person changes is theirs: one size, the new one (\(changed?["size"] ?? "none"))")
+    c.expect(changed?["sharpen"] as? [String: Int] == ["amount": 2] && changed?["format"] as? String == "WEBP",
+             "and what this build does not know stays beside it")
+    c.expect(ExportRecipeStore(url: file).recipes.map(\.id) == store.recipes.map(\.id), "the file still reads as the same list")
+
+    // A list with nothing unknown: the bytes are the ones this store has always written.
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    var kept = ExportRecipe.builtIn
+    kept.append(ExportRecipe(title: "Post", format: .heif, size: .longEdge(2048), colour: .displayP3, quality: 80, destination: .share))
+    try? encoder.encode(kept).write(to: file)
+    let plain = ExportRecipeStore(url: file)
+    plain.rename(kept.last!.id, to: "Post 2")
+    plain.rename(kept.last!.id, to: "Post")
+    c.expect((try? Data(contentsOf: file)) == (try? encoder.encode(kept)),
+             "a 2.4.2 list saved again is the same bytes")
+    plain.add(ExportRecipe(format: .png, size: .full, colour: .sRGB, quality: 100, destination: .files), named: "Lab")
+    c.expect((try? Data(contentsOf: file)) == (try? encoder.encode(plain.recipes)), "and a recipe added is written as before")
 }
 
 // MARK: - the plan
@@ -405,7 +467,7 @@ func planChecks(_ c: inout Checker, _ rules: PlanRules) {
             c.expect(p.output.longEdge <= edge + 1, "\(what): no longer than the edge named (\(p.output.longEdge) for \(edge))")
         case .shortEdge(let edge):
             c.expect(min(p.output.width, p.output.height) <= edge + 1, "\(what): no longer than the short edge named (\(p.output) for \(edge))")
-        case .full, .preview: break
+        case .full, .preview, .print: break
         }
     }
 
@@ -502,6 +564,197 @@ func planChecks(_ c: inout Checker, _ rules: PlanRules) {
     }
 }
 
+// MARK: - a print's size and its resolution (DESIGN 2.5.0 §8.1)
+
+/// The print's rules under test, so a broken one can be put in its place: the plan, and a measure's field.
+struct PrintRules {
+    var name = "the app's"
+    var plan: (ExportPlan.Ask) -> ExportPlan = { ExportPlan.make($0, canvas: toyCanvas) }
+    var typed: (String, PrintSize.Unit, Double?) -> Double? = { PrintMeasure.typed($0, unit: $1, kept: $2) }
+
+    static let broken: [PrintRules] = [
+        PrintRules(name: "a print enlarged past the picture's own pixels (the PRD's upscale)", plan: { ask in
+            var p = ExportPlan.make(ask, canvas: toyCanvas)
+            if let box = ask.size.printSize, let ppi = ask.ppi, let w = box.widthMM, let h = box.heightMM {
+                let long = PrintMeasure.pixels(max(w, h), ppi: ppi)
+                if long > p.output.longEdge {
+                    let s = Double(long) / Double(p.output.longEdge)
+                    p.output = PixelSize(width: Int((Double(p.output.width) * s).rounded()), height: Int((Double(p.output.height) * s).rounded()))
+                    p.resolution?.ppi = ppi
+                }
+            }
+            return p
+        }),
+        PrintRules(name: "the measures not turned to the picture (10 × 8 is always 10 wide)", plan: { ask in
+            guard let box = ask.size.printSize, let w = box.widthMM, let h = box.heightMM, ask.film == nil, ask.photo.isIdentity else {
+                return ExportPlan.make(ask, canvas: toyCanvas)
+            }
+            let ppi = ask.ppi ?? 300, pic = ask.source
+            let s = min(Double(PrintMeasure.pixels(w, ppi: ppi)) / Double(pic.width), Double(PrintMeasure.pixels(h, ppi: ppi)) / Double(pic.height))
+            var literal = ask
+            literal.size = .longEdge(Int((Double(pic.longEdge) * s).rounded()))
+            var p = ExportPlan.make(literal, canvas: toyCanvas)
+            p.resolution = ExportPlan.make(ask, canvas: toyCanvas).resolution
+            return p
+        }),
+        PrintRules(name: "the tag left at the PPI asked when the picture has fewer pixels", plan: { ask in
+            var p = ExportPlan.make(ask, canvas: toyCanvas)
+            if let r = p.resolution { p.resolution?.ppi = r.asked }
+            return p
+        }),
+        PrintRules(name: "a measure read again from its shown text, so a unit switched back and forth drifts", typed: { t, u, _ in
+            Double(t.replacingOccurrences(of: ",", with: ".")).map { $0 * u.millimetres }
+        }),
+    ]
+}
+
+func printChecks(_ c: inout Checker, _ rules: PrintRules) {
+    let inch = PrintMeasure.mmPerInch
+    func ask(_ source: PixelSize, _ size: ExportRecipe.Size, ppi: Int? = 300, photo: Geometry = .default,
+             film: ExportPlan.Ask.Film? = nil, cap: Double = 48, box: PrintSize? = nil) -> ExportPlan.Ask {
+        var a = ExportPlan.Ask(source: source, photo: photo, film: film, filmFormatMM: 36, size: size, capMegapixels: cap)
+        a.ppi = ppi
+        a.box = box
+        return a
+    }
+    func inches(_ w: Double?, _ h: Double?) -> PrintSize { PrintSize(widthMM: w.map { $0 * inch }, heightMM: h.map { $0 * inch }, unit: .inch) }
+    /// What every print plan holds to: never more pixels than the picture's file at full size, its shape kept, and
+    /// the file printing inside the measures at its tag (to half a pixel).
+    func holds(_ a: ExportPlan.Ask, _ p: ExportPlan, _ what: String) {
+        let full = ExportPlan.make({ var f = a; f.size = .full; f.ppi = nil; return f }(), canvas: toyCanvas).output
+        c.expect(p.output.width <= full.width && p.output.height <= full.height,
+                 "\(what): never larger than the picture (\(p.output.text) of \(full.text))")
+        c.expect(abs(p.output.aspect - full.aspect) < 0.01, "\(what): the picture's shape kept (\(p.output.text), \(full.text))")
+        guard let r = p.resolution, let box = a.size.printSize ?? a.box else { return }
+        let (w, h) = PrintMeasure.sides(of: box, for: p.output)
+        let slack = inch / Double(r.ppi)
+        if let w { c.expect(r.printedWidthMM <= w + slack, "\(what): prints no wider than asked (\(r.printedWidthMM) of \(w) mm at \(r.ppi))") }
+        if let h { c.expect(r.printedHeightMM <= h + slack, "\(what): prints no taller than asked (\(r.printedHeightMM) of \(h) mm at \(r.ppi))") }
+        c.expect(abs(r.printedWidthMM - PrintMeasure.millimetres(p.output.width, ppi: r.ppi)) < 1e-9, "\(what): the printed size is the file's pixels at its tag")
+    }
+    let land = PixelSize(width: 6000, height: 4000), port = PixelSize(width: 4000, height: 6000)
+
+    // The PRD's example: 10 × 8 in at 300 PPI is 3,000 × 2,400; a 3:2 picture fits it at 3,000 × 2,000.
+    var a = ask(land, .print(inches(10, 8))); var p = rules.plan(a)
+    holds(a, p, "a landscape 3:2 in 10 × 8 in")
+    c.expect(p.output == PixelSize(width: 3000, height: 2000) && p.resolution?.ppi == 300 && p.resolution?.isLower == false,
+             "a landscape picture in 10 × 8 in at 300 PPI is 3,000 × 2,000 px tagged 300: \(p.output.text) at \(p.resolution?.ppi ?? 0)")
+    a = ask(port, .print(inches(10, 8))); p = rules.plan(a)
+    holds(a, p, "a portrait 3:2 in 10 × 8 in")
+    c.expect(p.output == PixelSize(width: 2000, height: 3000) && p.resolution?.ppi == 300,
+             "the box turns to the picture: a portrait one is 10 in tall, 2,000 × 3,000: \(p.output.text)")
+    a = ask(land, .print(inches(8, 10))); p = rules.plan(a)
+    c.expect(p.output == PixelSize(width: 3000, height: 2000), "8 × 10 holds a landscape picture as 10 × 8 does: \(p.output.text)")
+    a = ask(land, .print(inches(10, 5))); p = rules.plan(a)
+    holds(a, p, "a 3:2 picture in a 2:1 box")
+    c.expect(p.output.height == 1500 && p.output.width == 2250, "a box wider than the picture holds it by its short side: \(p.output.text)")
+    // One measure: that side alone, the first the picture's width.
+    a = ask(land, .print(inches(10, nil))); p = rules.plan(a)
+    c.expect(p.output.width == 3000 && p.resolution?.ppi == 300, "a width alone sets the width (landscape): \(p.output.text)")
+    a = ask(port, .print(inches(10, nil))); p = rules.plan(a)
+    holds(a, p, "a width alone, portrait")
+    c.expect(p.output.width == 3000 && p.output.height == 4500, "a width alone sets the width (portrait): \(p.output.text)")
+    a = ask(land, .print(inches(nil, 4))); p = rules.plan(a)
+    c.expect(p.output.height == 1200 && p.output.width == 1800, "a height alone sets the height: \(p.output.text)")
+    // Both empty: refused, and nothing to fit.
+    var refused = ExportRecipe(format: .tiff, size: .print(PrintSize(unit: .inch)), colour: .proPhoto, quality: 80)
+    refused.ppi = 240
+    c.expect(refused.isRefused && PrintMeasure.target(picture: land, box: PrintSize(), ppi: 300) == nil,
+             "a print with neither measure is refused")
+    let back = (try? JSONEncoder().encode(refused)).flatMap { try? JSONDecoder().decode(ExportRecipe.self, from: $0) }
+    c.expect(back == refused && back?.ppi == 240 && back?.size.printSize?.unit == .inch, "and its values are kept, written and read back")
+
+    // The original is smaller: its own size, tagged lower so it prints at the size asked (DESIGN §8.1's 240 PPI).
+    let small = PixelSize(width: 2400, height: 1600)
+    a = ask(small, .print(inches(10, 8))); p = rules.plan(a)
+    holds(a, p, "a 2,400 px picture in 10 × 8 in")
+    c.expect(p.output == small && p.decodeLongEdge == nil, "a picture smaller than the print is its own size, never enlarged: \(p.output.text)")
+    c.expect(p.resolution?.ppi == 240 && p.resolution?.isLower == true && abs((p.resolution?.printedWidthMM ?? 0) - 254) < 1e-9,
+             "and is tagged 240 PPI, so it prints 25.4 cm wide: \(p.resolution?.ppi ?? 0)")
+    // This Mac's limit: held under the size asked, and the tag says what it then prints at.
+    let big = PixelSize(width: 11648, height: 8736)
+    a = ask(big, .print(inches(40, 30)), cap: 48); p = rules.plan(a)
+    holds(a, p, "a 102 MP file at 40 × 30 in under a 48 MP cap")
+    c.expect(p.isCapped && (p.resolution?.ppi ?? 999) < 300, "past this Mac's limit the file is the limit's and its tag is lower: \(p.output.text) at \(p.resolution?.ppi ?? 0)")
+    // A cropped frame: the crop is what is fitted.
+    var half = Geometry(); half.crop = CropRect(x: 0.25, y: 0, width: 0.5, height: 1)
+    a = ask(PixelSize(width: 8064, height: 6048), .print(inches(6, 4)), photo: half); p = rules.plan(a)
+    holds(a, p, "half of a 48 MP frame in 6 × 4 in")
+    c.expect(p.output.height == 1800 && p.output.width < p.output.height && p.resolution?.ppi == 300,
+             "a cropped frame is fitted as its crop, upright 4 × 6: \(p.output.text)")
+    // A frame in its film edge: the file is the film, larger than the picture, and it is the film that is fitted.
+    var framing = Geometry(); framing.crop = CropRect(x: 0, y: 0.0556, width: 1, height: 0.8889)
+    let film = ExportPlan.Ask.Film(framing: framing, hostCut: framing, hostTurns: 0)
+    a = ask(PixelSize(width: 8064, height: 6048), .print(inches(10, 8)), film: film); p = rules.plan(a)
+    holds(a, p, "a frame in its film in 10 × 8 in")
+    let filmFull = ExportPlan.make(ask(PixelSize(width: 8064, height: 6048), .full, ppi: nil, film: film), canvas: toyCanvas).output
+    c.expect(abs(p.output.aspect - filmFull.aspect) < 0.01 && (p.output.longEdge == 3000 || p.output.shortEdge == 2400),
+             "the film round the picture is what fits the print: \(p.output.text) of the film's \(filmFull.text)")
+    // Absurd measures: a millimetre at 72 PPI is still a file of 16 px, and its tag says what that prints at; ten
+    // metres at 1200 PPI is the picture's own size.
+    a = ask(land, .print(PrintSize(widthMM: 1, heightMM: 1)), ppi: 72); p = rules.plan(a)
+    holds(a, p, "a print a millimetre square")
+    c.expect(p.output.shortEdge >= PrintMeasure.smallestEdge, "no side under 16 px: \(p.output.text)")
+    a = ask(land, .print(PrintSize(widthMM: 10_000, heightMM: 10_000)), ppi: 1200); p = rules.plan(a)
+    holds(a, p, "a print ten metres square")
+    c.expect(p.output == land && (p.resolution?.ppi ?? 0) >= 1, "ten metres at 1200 PPI is the picture, tagged as low as it takes: \(p.resolution?.ppi ?? 0)")
+    c.expect(PrintSize(widthMM: -4, heightMM: 1e9).held == PrintSize(widthMM: nil, heightMM: PrintMeasure.mmRange.upperBound),
+             "a measure held: none below nothing, ten metres at most")
+    // A batch of mixed shapes, one box.
+    for (i, shape) in [land, port, PixelSize(width: 5000, height: 5000), PixelSize(width: 9000, height: 3000), PixelSize(width: 1200, height: 800)].enumerated() {
+        a = ask(shape, .print(inches(7, 5))); p = rules.plan(a)
+        holds(a, p, "shape \(i) (\(shape.text)) in 7 × 5 in")
+    }
+    // The original away: the preview copy's size, tagged to print at the measures.
+    a = ask(PixelSize(width: 1600, height: 1067), .preview, box: inches(10, 8)); p = rules.plan(a)
+    c.expect(p.output == PixelSize(width: 1600, height: 1067) && p.resolution?.ppi == 160, "the preview copy prints at the size asked, at its own PPI: \(p.resolution?.ppi ?? 0)")
+    // Resolution alone: the pixels as they are, tagged at the PPI asked; off, no tag.
+    a = ask(land, .longEdge(2048), ppi: 300); p = rules.plan(a)
+    c.expect(p.output.longEdge == 2048 && p.resolution?.ppi == 300 && abs((p.resolution?.printedWidthMM ?? 0) - 2048 * inch / 300) < 1e-9,
+             "a long edge tagged at 300 PPI prints 2,048 ÷ 300 in wide")
+    a = ask(land, .longEdge(2048), ppi: nil); p = rules.plan(a)
+    c.expect(p.resolution == nil, "Resolution off: no tag")
+
+    // The unit: kept in millimetres, so switched back and forth it never moves a measure.
+    for mm in [254.0, 203.2, 100, 123.45, 1, 9999.9, 88.9, 33.333] {
+        var kept: Double? = mm
+        for k in 0..<12 {
+            let unit: PrintSize.Unit = k % 2 == 0 ? .inch : .cm
+            kept = rules.typed(PrintMeasure.text(kept!, unit), unit, kept)
+        }
+        c.expect(kept == mm, "\(mm) mm shown in inches and centimetres six times each and left as shown is \(mm) mm, got \(kept ?? -1)")
+    }
+    c.expect(rules.typed("10", .inch, nil) == 254 && rules.typed("25,4", .cm, nil) == 254 && rules.typed("", .cm, 254) == nil,
+             "typed: 10 in is 254 mm, a comma is a point, an emptied field leaves its side free")
+    c.expect(rules.typed("x", .cm, 50) == 50 && rules.typed("0", .cm, 50) == nil && rules.typed("99999", .cm, nil) == PrintMeasure.mmRange.upperBound,
+             "typed: not a number keeps the measure, nothing is free, past ten metres is held to it")
+    c.expect(PrintMeasure.text(203.2, .cm) == "20.32" && PrintMeasure.text(254, .inch) == "10" && PrintMeasure.text(203.2, .inch) == "8",
+             "a measure written in its unit with no zeros after the point")
+    c.expect(PrintMeasure.pixels(254, ppi: 300) == 3000 && abs(PrintMeasure.millimetres(3000, ppi: 300) - 254) < 1e-9,
+             "the one conversion: 254 mm at 300 PPI is 3,000 px, and back")
+
+    // A recipe: a print saved, read back and planned again makes the same file; one kept by 2.4.2 reads as it was.
+    var print = ExportRecipe(format: .jpeg, size: .print(inches(10, 8)), colour: .sRGB)
+    print.ppi = 240
+    let kept = (try? JSONEncoder().encode(print)).flatMap { try? JSONDecoder().decode(ExportRecipe.self, from: $0) }
+    c.expect(kept == print && kept?.resolutionInEffect == 240, "a recipe with a print size is written and read back the same")
+    if let kept {
+        var a1 = ask(land, print.size, ppi: print.resolutionInEffect), a2 = ask(land, kept.size, ppi: kept.resolutionInEffect)
+        a1.box = nil; a2.box = nil
+        c.expect(rules.plan(a1) == rules.plan(a2), "and, read back, makes the same pixels and the same tag")
+    }
+    let old = #"{"id":"5B1D0001-0000-4000-8000-53504B524543","format":"JPEG","size":{"longEdge":{"_0":2048}},"colour":"Display P3","quality":95,"destination":"Files"}"#
+    let read = try? JSONDecoder().decode(ExportRecipe.self, from: Data(old.utf8))
+    c.expect(read?.ppi == 300 && read?.tagsResolution == false && read?.resolutionInEffect == nil, "a 2.4.2 recipe opens with no tag")
+    let enc = JSONEncoder(); enc.outputFormatting = [.sortedKeys]
+    let again = read.flatMap { try? enc.encode($0) }.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    c.expect(!again.contains("ppi") && !again.contains("resolution"), "and is written back without 2.5.0's keys: \(again)")
+    let loud = try? JSONDecoder().decode(ExportRecipe.self, from: Data(#"{"ppi":5000,"resolution":true}"#.utf8))
+    c.expect(loud?.ppi == 1200 && loud?.resolutionInEffect == 1200, "a PPI past 1200 is held to it")
+    var tagged = ExportRecipe(); tagged.tagsResolution = true
+    c.expect(!tagged.sameSettings(as: ExportRecipe()), "a recipe that tags its file is not the same as one that does not")
+}
+
 // MARK: - the file
 
 /// The writer under test, so a broken one can be put in its place.
@@ -510,8 +763,18 @@ struct WriterRules {
     var write: (CGImage, ExportRecipe.Format, Int, URL, URL?) throws -> ExportWriter.Written = {
         try ExportWriter.write($0, format: $1, quality: $2, to: $3, metadataFrom: $4)
     }
+    /// A write with 2.5.0's resolution tag, or none (nil), from the camera's file.
+    var tagged: (CGImage, ExportRecipe.Format, URL, URL?, Int?) throws -> ExportWriter.Written = {
+        try ExportWriter.write($0, format: $1, quality: 90, to: $2, metadataFrom: $3, ppi: $4)
+    }
 
     static let broken: [WriterRules] = [
+        WriterRules(name: "the resolution left out of the file, as 2.4.2 left it", tagged: { image, format, url, source, _ in
+            try ExportWriter.write(image, format: format, quality: 90, to: url, metadataFrom: source)
+        }),
+        WriterRules(name: "a resolution written when none is asked (ImageIO's 72)", tagged: { image, format, url, source, ppi in
+            try ExportWriter.write(image, format: format, quality: 90, to: url, metadataFrom: source, ppi: ppi ?? 72)
+        }),
         WriterRules(name: "the picture's profile lost on the way to the file") { image, format, quality, url, source in
             let plain = image.copy(colorSpace: CGColorSpaceCreateDeviceRGB()) ?? image
             return try ExportWriter.write(plain, format: format, quality: quality, to: url, metadataFrom: source)
@@ -658,6 +921,38 @@ func writerChecks(_ c: inout Checker, _ rules: WriterRules, scratch: URL) {
         do { _ = try ExportWriter.write(sixteen, format: .jpeg, quality: 90, to: url) } catch ExportWriter.Failure.depth { refused = true } catch {}
         c.expect(refused && !FileManager.default.fileExists(atPath: url.path), "a 16-bit picture is not written as an 8-bit file: the depth is made by the transform")
     }
+    // 2.5.0's resolution tag (DESIGN §8.1), in every container, read back from the file by ImageIO; and none without it.
+    // The camera's file is first given a resolution of its own, which must never travel.
+    let tagged = folder.appendingPathComponent("camera-300.jpg")
+    if let image = ramp(CGColorSpace(name: CGColorSpace.sRGB)!, bits: 8),
+       let made = CGImageDestinationCreateWithURL(tagged as CFURL, UTType.jpeg.identifier as CFString, 1, nil) {
+        CGImageDestinationAddImage(made, image, [kCGImagePropertyDPIWidth: 300, kCGImagePropertyDPIHeight: 300] as CFDictionary)
+        c.expect(CGImageDestinationFinalize(made), "the test's own camera file with a resolution of its own is written")
+    }
+    for format in ExportRecipe.Format.allCases {
+        guard let image = ramp(CGColorSpace(name: CGColorSpace.displayP3)!, bits: format.bitDepth) else { continue }
+        for ppi in [240, 72, 1200, nil] as [Int?] {
+            let what = "\(format.rawValue) tagged \(ppi.map { "\($0) PPI" } ?? "with nothing")"
+            let url = folder.appendingPathComponent("ppi-\(ppi ?? 0).\(format.fileExtension)")
+            guard (try? rules.tagged(image, format, url, tagged, ppi)) != nil,
+                  let file = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let found = CGImageSourceCopyPropertiesAtIndex(file, 0, nil) as? [CFString: Any] else {
+                c.expect(false, "\(what): written and read back"); continue
+            }
+            let read = ExportWriter.resolution(found)
+            if let ppi {
+                c.expect(read == ppi, "\(what): the file says \(ppi) PPI, read back \(read.map(String.init) ?? "none")")
+                let tiff = found[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+                if format != .png {
+                    c.expect((tiff[kCGImagePropertyTIFFResolutionUnit] as? NSNumber)?.intValue == 2, "\(what): its unit is the inch")
+                }
+            } else {
+                let tiff = found[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+                c.expect(read == nil && tiff[kCGImagePropertyTIFFXResolution] == nil,
+                         "\(what): no resolution at all, as before 2.5.0 (and not the camera's 300), read back \(read.map(String.init) ?? "none")")
+            }
+        }
+    }
     c.expect(((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).allSatisfy { !$0.contains(".partial-") },
              "nothing half-written is left beside the files")
 }
@@ -692,6 +987,12 @@ struct ExportSelfTest {
                 planChecks(&c, rule)
                 if c.failed == 0 { print("  NOT CAUGHT: \(rule.name)") } else { caught += 1 }
             }
+            let prints = PrintRules.broken
+            for rule in prints {
+                var c = Checker(quiet: true)
+                printChecks(&c, rule)
+                if c.failed == 0 { print("  NOT CAUGHT: \(rule.name)") } else { caught += 1 }
+            }
             let writers = WriterRules.broken
             for rule in writers {
                 var c = Checker(quiet: true)
@@ -713,13 +1014,14 @@ struct ExportSelfTest {
                 wordChecks(&c, words: split)
                 if c.failed == 0 { print("  NOT CAUGHT: \(name)") } else { caught += 1 }
             }
-            let total = lists.count + rules.count + writers.count + splitters.count
+            let total = lists.count + rules.count + prints.count + writers.count + splitters.count
             print("export self-test: \(caught) of \(total) broken rules caught")
             exit(caught == total ? 0 : 1)
         }
         var c = Checker()
         recipeChecks(&c, scratch: scratch)
         planChecks(&c, PlanRules())
+        printChecks(&c, PrintRules())
         writerChecks(&c, WriterRules(), scratch: scratch)
         print("export checks: \(c.passed) passed, \(c.failed) failed")
         exit(c.failed == 0 ? 0 : 1)

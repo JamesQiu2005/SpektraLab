@@ -53,7 +53,11 @@ enum MacLensCheck {
         }
     }
 
-    struct Kept: Codable { var arw: UUID; var canon: UUID; var distortion: Double; var lens: String; var lenses: Int }
+    struct Kept: Codable {
+        var arw: UUID; var canon: UUID; var distortion: Double; var lens: String; var lenses: Int
+        /// The ORF case's (issue #144): the TG-7, and the lens made its camera's default (nil where the case did not run).
+        var orf: UUID? = nil; var orfDefault: String? = nil
+    }
 
     static func run(_ model: AppServices, arguments: [String] = CommandLine.arguments) {
         guard let i = arguments.firstIndex(of: "--lens-check"), i + 1 < arguments.count else { return }
@@ -182,6 +186,10 @@ enum MacLensCheck {
         await menu(m, r, canon)
         await settings(m, r)
         await adobeFolder(m, r, adobe, canon: canon, lcp: lcp)
+        // O. An Olympus / OM System ORF under LibRaw's decode (issue #144), where the run imported one ("f-").
+        var orfKept: (UUID, String)?
+        if let orf = named("f-") { orfKept = await olympus(m, r, orf, others: [arw, canon], out: out) }
+        else { print("lens-check: SKIPPED O: no ORF imported (lens_check.sh copies one from build/orf-samples when it is there)") }
         // What run 2 holds: the ARW at 畸变 50, the Canon on its chosen lens.
         if let s = await open(m, arw.id) {
             MacHistoryCheck.gesture(s) { $0.decode.lensDistortion = 50 }
@@ -194,7 +202,8 @@ enum MacLensCheck {
         await m.history.drained()
         m.router.toLibrary()
         await pause(1.5)
-        let kept = Kept(arw: arw.id, canon: canon.id, distortion: 50, lens: chosen?.key ?? "", lenses: LensLibrary.shared.lensCount)
+        let kept = Kept(arw: arw.id, canon: canon.id, distortion: 50, lens: chosen?.key ?? "", lenses: LensLibrary.shared.lensCount,
+                        orf: orfKept?.0, orfDefault: orfKept?.1)
         try? JSONEncoder().encode(kept).write(to: out.appendingPathComponent("kept.json"))
     }
 
@@ -506,6 +515,114 @@ enum MacLensCheck {
         if let lcp { lib.install(from: [lcp]); await lib.installed() }
     }
 
+    // MARK: O. an Olympus ORF under LibRaw (issue #144)
+
+    /// The TG-7 under Apple's decoder (Core Image corrects it, nothing changed) and under LibRaw's (the file's own
+    /// parameters): the part's words, the canvas against the uncorrected decode, an export against the canvas at two
+    /// sizes; a lens of the database made the camera's default; the frame's lens choice pasted onto two others. Returns
+    /// what run 2 holds: the ORF and its default's key.
+    static func olympus(_ m: AppServices, _ r: R, _ orf: LibraryFrame, others: [LibraryFrame], out: URL) async -> (UUID, String)? {
+        let wasDecoder = m.settings.rawDecoder
+        defer { if m.settings.rawDecoder != wasDecoder { m.settings.rawDecoder = wasDecoder; m.rawDecoderChanged() } }
+        guard let a = await open(m, orf.id) else { r.check(false, "O: the ORF opened"); return nil }
+        r.check(a.edit.decode.lensCorrection && a.lensResolution?.corrector == .coreImage, "O: under Apple's decoder macOS corrects the TG-7",
+                shown(a)?.description ?? "none")
+        await captured("panel-f-apple")
+        guard LibRawDecode.isAvailable else { print("lens-check: SKIPPED O (LibRaw): no LibRaw helper in this build"); return nil }
+        m.settings.rawDecoder = .libraw
+        m.rawDecoderChanged()
+        await resolved(a, m)
+        _ = await until(60, every: 100) { a.lensResolution?.settled == true && !a.isCatchingUp }
+        await MacMasksCheck.settle(m)
+        let lr = a.lensResolution
+        r.check(lr?.corrector == .embedded && lr?.base.profile?.source == .olympusEmbedded && lr?.why == .embedded,
+                "O: under LibRaw's decoder the TG-7 is corrected from the file's own parameters", shown(a)?.description ?? "none")
+        r.check(lr?.adjustsDistortion == true && lr?.adjustsChromaticAberration == false,
+                "O: 畸变 is live; 色差 is greyed, and the line says so", LensWords.line(lr!) + LensWords.aberration(lr!))
+        let corrected = a.developedCGImage
+        await captured("panel-f-libraw")
+        // The uncorrected LibRaw decode, to tell the correction is there.
+        let stamp = a.developed?.stamp
+        a.change { $0.decode.lensCorrection = false }
+        let uncorrected = await landed(a, m, from: stamp)
+        r.check(difference(thumb(corrected), thumb(uncorrected)) > 1.0, "O: the canvas is corrected (it differs from the uncorrected decode)",
+                String(format: "%.2f of 255", difference(thumb(corrected), thumb(uncorrected))))
+        let stamp2 = a.developed?.stamp
+        a.change { $0.decode.lensCorrection = true }
+        let again = await landed(a, m, from: stamp2)
+        // The export matches the canvas at every tier asked (the owner's bar): a preview-sized export and the full size.
+        for edge in [1600, 0] {
+            let file = out.appendingPathComponent("orf-export-\(edge).png")
+            guard let e = await exported(m, orf.id, longEdge: edge, as: file), let c = again else { r.check(false, "O: an export at \(edge) made"); continue }
+            let d = difference(thumb(e), thumb(c)), u = difference(thumb(e), thumb(uncorrected))
+            r.check(d < 1.5 && u > d, "O: the export (\(edge == 0 ? "full size" : "\(edge) px")) is the canvas's picture, the corrected one",
+                    String(format: "export vs canvas %.2f, vs uncorrected %.2f of 255, %d × %d", d, u, e.width, e.height))
+        }
+        // A lens of the database chosen for it, made the camera's default; the frame back on Manufacturer Profile resolves to it.
+        guard let url = orf.developSource else { r.check(false, "O: the ORF's file"); return nil }
+        let lcp = out.appendingPathComponent("TG-7 (made here).lcp")
+        try? Data(Self.tg7LCP.utf8).write(to: lcp)
+        guard let lens = await LensLibrary.shared.add(file: lcp) else { r.check(false, "O: a TG-7 profile added", "\(LensLibrary.shared.lastResult.map { "\($0)" } ?? "")"); return nil }
+        let pick = DecodeSettings.LensPick(key: lens.key, name: lens.name)
+        a.change { $0.decode.lensCorrection = true; $0.decode.lensProfile = pick }
+        await resolved(a, m)
+        LensLibrary.shared.setDefault(pick, for: LensResolver.facts(url))
+        a.change { $0.decode.lensProfile = nil }
+        await resolved(a, m)
+        _ = await until(30, every: 100) { a.lensResolution?.settled == true }
+        r.check(a.lensResolution?.why == .cameraDefault && a.lensResolution?.lens?.key == lens.key,
+                "O: made the TG-7's default, it is what Manufacturer Profile resolves to", shown(a)?.description ?? "none")
+        await captured("panel-f-default")
+        // The lens choice onto two other photographs: Copy Settings with Lens Correction, Paste onto the selection.
+        a.change { $0.decode.lensProfile = pick }
+        await resolved(a, m)
+        m.copySettings(of: orf.id, groups: [.lensCorrection])
+        if let clip = m.library.clipboard {
+            _ = m.pasteOntoLibrary(clip, onto: Set(others.map(\.id)))
+            let ok = others.allSatisfy { m.library.frame($0.id)?.edit.decode.lensProfile == pick && m.library.frame($0.id)?.edit.decode.lensCorrection == true }
+            r.check(ok, "O: Paste Settings with Lens Correction gives every chosen photograph the TG-7's lens choice",
+                    others.map { m.library.frame($0.id)?.edit.decode.lensProfile?.name ?? "auto" }.joined(separator: ", "))
+            // Back to their own lens choice (run 2 holds the ARW's and the Canon's).
+            for o in others { m.change(o.id, as: .elsewhere, HistoryLabel("Lens correction")) { $0.decode.lensProfile = nil } }
+        } else { r.check(false, "O: Copy Settings made a clip") }
+        a.change { $0.decode.lensProfile = nil }
+        await resolved(a, m)
+        return (orf.id, lens.key)
+    }
+
+    /// A TG-7 profile written here (Adobe's format, the TG-7's own distortion roughly): what the reporter of #144 made
+    /// from the embedded data, so the default per camera has a database lens to point at. No profile ships with the app.
+    static let tg7LCP = """
+    <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+     <rdf:Description rdf:about="" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" xmlns:stCamera="http://ns.adobe.com/photoshop/1.0/camera-profile">
+      <photoshop:CameraProfiles><rdf:Seq>
+       <rdf:li><rdf:Description stCamera:Make="OM Digital Solutions" stCamera:Model="TG-7" stCamera:CameraPrettyName="OM System TG-7"
+         stCamera:LensPrettyName="OM System TG-7 (check)" stCamera:CameraRawProfile="True" stCamera:SensorFormatFactor="5.57"
+         stCamera:ImageWidth="4000" stCamera:ImageLength="3000" stCamera:FocalLength="4.5" stCamera:FocusDistance="10" stCamera:ApertureValue="2">
+        <stCamera:PerspectiveModel><rdf:Description stCamera:Version="2" stCamera:FocalLengthX="0.86" stCamera:FocalLengthY="0.86"
+          stCamera:ImageXCenter="0.5" stCamera:ImageYCenter="0.5" stCamera:RadialDistortParam1="-0.08" stCamera:RadialDistortParam2="0"
+          stCamera:RadialDistortParam3="0"/></stCamera:PerspectiveModel>
+       </rdf:Description></rdf:li>
+      </rdf:Seq></photoshop:CameraProfiles>
+     </rdf:Description></rdf:RDF></x:xmpmeta>
+    """
+
+    static func exported(_ model: AppServices, _ id: LibraryFrame.ID, longEdge: Int, as file: URL) async -> CGImage? {
+        var recipe = ExportRecipe()
+        recipe.format = .png
+        if longEdge > 0 { recipe.size = .longEdge(longEdge) }
+        model.exporter.start([id], recipe: recipe)
+        for _ in 0..<1800 {
+            if let b = model.exporter.batch, b.finished { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard let url = model.exporter.batch?.files.first,
+              let src = CGImageSourceCreateWithURL(url as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        try? FileManager.default.removeItem(at: file)
+        try? FileManager.default.copyItem(at: url, to: file)
+        return image
+    }
+
     // MARK: K. run 2
 
     static func kept(_ m: AppServices, _ r: R, run1: URL) async {
@@ -524,6 +641,15 @@ enum MacLensCheck {
         r.check(s.lensResolution?.corrector == .database && s.lensResolution?.lens?.key == k.lens, "K: and resolves to it after the relaunch",
                 shown(s)?.description ?? "none")
         await captured("panel-b-relaunch")
+        // The ORF's camera default, kept with the lens library.
+        if let orf = k.orf, let want = k.orfDefault, let f = m.library.frame(orf), let url = f.developSource {
+            r.check(LensDefaults.lookup(LensResolver.facts(url))?.key == want, "K: the TG-7's camera default is kept", want)
+            if let o = await open(m, orf) {
+                r.check(o.lensResolution?.why == .cameraDefault && o.lensResolution?.lens?.key == want,
+                        "K: and the TG-7, on Manufacturer Profile, resolves to it after the relaunch", shown(o)?.description ?? "none")
+                await captured("panel-f-relaunch")
+            }
+        }
     }
 }
 #endif

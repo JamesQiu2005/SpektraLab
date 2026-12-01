@@ -82,6 +82,34 @@ struct DecodeSection: View {
     }
 
     private var appliesFilm: Bool { session.edit.appliesFilm }
+
+    /// **Decoded by Apple** (2.5.0): with LibRaw chosen, a RAW LibRaw refused (`LibRawVerdicts`) is decoded by Apple's
+    /// decoder, said once, here, under Decode's title, where what is done to the scene before the film is shown. No alert,
+    /// no failure. Nil for every other frame.
+    static func appleNote(_ frame: LibraryFrame) -> String? {
+        guard frame.developsFromRAW, RawDecoderChoice.current == .libraw, let url = frame.developSource,
+              RawDecoderChoice.forFile(url) == .system else { return nil }
+        return L("Decoded by Apple’s decoder: LibRaw cannot read this file.")
+    }
+    #if DEBUG
+    /// The frames the note was drawn for (`MacExportPreviewRawCheck` R8).
+    @MainActor static var appleNoteDrawn: Set<UUID> = []
+    #endif
+
+    @ViewBuilder private var appleNoteLine: some View {
+        if let note = Self.appleNote(frame) {
+            Text(note).font(Theme.Font.ui(12)).foregroundStyle(Theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, FoldHeader<EmptyView, EmptyView>.titleInset).padding(.trailing, 16).padding(.bottom, 6)
+                .accessibilityIdentifier("v5.decode.apple")
+                .onAppear {
+                    #if DEBUG
+                    Self.appleNoteDrawn.insert(frame.id)
+                    #endif
+                }
+        }
+    }
     private func enabled(_ tool: DecodeTool) -> Bool { appliesFilm || !tool.isFilms }
 
     var body: some View {
@@ -98,6 +126,7 @@ struct DecodeSection: View {
             ColumnSectionHeader(title: L("Decode"), folded: prefs.decodeCollapsed, id: "decode",
                                 toggleFold: { prefs.decodeCollapsed.toggle() })
             if !prefs.decodeCollapsed {
+                appleNoteLine
                 ForEach(DecodeTool.allCases) { t in
                     // On a pair or a double the white balance is each picture's (R3): the whole has none, and
                     // says where it is (`LayerWhiteBalanceLinks`).
@@ -143,6 +172,7 @@ struct DecodeSection: View {
             }
             .padding(.horizontal, 16)
             .frame(height: Self.header, alignment: .bottom)
+            appleNoteLine
             HStack(spacing: 8) {
                 ChipRow(options: DecodeTool.allCases, selection: $tool, title: \.title, height: 28, size: 12.5, padding: 12)
                 Spacer(minLength: 0)

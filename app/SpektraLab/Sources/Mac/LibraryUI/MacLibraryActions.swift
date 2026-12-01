@@ -132,18 +132,30 @@ final class MacLibraryActions {
 
     /// The words are the dialogs' (`RemovalWords`, through the environment's library).
 
+    /// A half-frame pair's second frame is being asked for, over the library (`MacPairPicker`, 2.5.0 DESIGN §4): Make
+    /// Half-Frame Pair on one picture. Nothing is made until it is answered: not the pair, not either frame.
+    struct PairSecond: Identifiable, Equatable {
+        var first: MacImage
+        var id: MacImage.ID { first.id }
+    }
+    var pairSecond: PairSecond?
+
     /// 组成半格组 Make Half-Frame Pair, from a picture's menu (`MacLibraryPage.makePair` until
     /// 2026-10-26): the frames of the chosen pictures (made for those without, as Develop makes them),
     /// then `AppServices.makePair`. Two fill the holes in the library's order
-    /// and the pair lands as a row beside them, chosen (`landing`); one asks for the second
-    /// (`PairWay.ask`, the window library's *Pair With*), which then opens the pair's darkroom as it does there.
+    /// and the pair lands as a row beside them, chosen (`landing`); one asks for the second near it
+    /// (`pairSecond`, `MacPairPicker`: the library's own rows, its folder first), which then opens the pair's darkroom.
     func makePair(_ images: [MacImage], store: any MacLibraryData, model: AppServices) {
         guard (1...2).contains(images.count), !images.contains(where: { $0.kind == .pair }) else { return }
+        if images.count == 1, let first = images.first {
+            pairSecond = PairSecond(first: first)
+            return
+        }
         Task {
             do {
                 let (frames, _) = try await store.frames(for: images.map(\.id), focus: images[0].id)
                 let ids = images.compactMap { frames[$0.id] }
-                guard let first = ids.first, !ids.contains(where: { model.library.frame($0)?.isComposite != false }) else { return }
+                guard !ids.isEmpty, !ids.contains(where: { model.library.frame($0)?.isComposite != false }) else { return }
                 if ids.count > 1 {
                     guard let pair = model.makePair(ids[0], ids[1]) else {
                         refusal = L("This half-frame pair could not be made.")
@@ -154,12 +166,30 @@ final class MacLibraryActions {
                         model.changePair(pair) { piece, look in piece.swap(look: &look.params) }
                     }
                     landing = pair
-                } else {
-                    PairWay.ask(for: first, on: model.router)
                 }
             } catch {
                 refusal = error.localizedDescription
             }
+        }
+    }
+
+    /// The second frame was chosen for a pair that begins with `first` (`pairSecond`): `first`'s frame made, as
+    /// Develop makes one, then the pair, which keeps `first` in its first hole (`PairWay.make`) and opens its darkroom.
+    /// True when the pair was made.
+    @discardableResult
+    func makePair(from first: MacImage, with second: LibraryFrame.ID, store: any MacLibraryData, model: AppServices) async -> Bool {
+        pairSecond = nil
+        do {
+            guard let made = try await store.frames(for: [first.id], focus: first.id).frames[first.id],
+                  model.library.frame(made)?.isComposite == false,
+                  PairWay.make(made, with: second, keepFilmEdge: false, model: model) != nil else {
+                refusal = L("This half-frame pair could not be made.")
+                return false
+            }
+            return true
+        } catch {
+            refusal = error.localizedDescription
+            return false
         }
     }
 
@@ -518,6 +548,16 @@ struct MacLibraryDialogs: ViewModifier {
             }
             // Delete Variant's question (MacVariantActions.swift), on the same pages.
             .modifier(MacVariantDialogs())
+            // Develop with Defaults' sheet (DESIGN 2.5.0 §5).
+            .sheet(item: Binding(get: { MacBatchDevelop.shared.asking }, set: { MacBatchDevelop.shared.asking = $0 })) { asking in
+                MacBatchDevelopSheet(asking: asking).appEnvironment(model)
+            }
+            // Locate Missing Originals (DESIGN 2.5.0 §3), when the grid's or the develop browser's menu asked for it.
+            .sheet(item: Binding(get: { MacRelink.shared.asking?.place == .library ? MacRelink.shared.asking : nil },
+                                 set: { if $0 == nil, MacRelink.shared.asking?.place == .library { MacRelink.shared.close() } })) { asking in
+                MacLocateSheet(asking: asking).appEnvironment(model)
+            }
+            .onAppear { MacRelink.shared.model = model }
     }
 }
 

@@ -1061,17 +1061,17 @@ struct EffectsPanel: View {
     /// EngineRouter's Effects tile leaves Scene Placement to Decode (`EffectsPage.darkroom`).
     var pages: [EffectsPage] = EffectsPage.allCases
     /// Develop › Film & Paper's
-    /// effects in a wide window, "平铺" — Grain, Halation, Scatter, Glare and Couplers, every ruler shown,
+    /// effects in a wide window, "平铺" — Grain, Grain Softness, Halation, Scatter, Glare and Couplers, every ruler shown,
     /// no chips (`flatHeight`). Grain's Sub-layers switch is not among them: its value keeps rendering.
     var flat = false
 
-    /// The flat panel's height: its title line, and five rulers 56 pt apart, as the basic page's three. The title
+    /// The flat panel's height: its title line, and six rulers 56 pt apart. The title
     /// line is the column's folding header since 2026-11-11 (`DevelopWorkspace.wideFormatTail`), drawn there, not
     /// here: the band is the height less it.
     static let flatHeader: CGFloat = 30
     static let flatPitch: CGFloat = 56
     static var flatHeight: CGFloat {
-        flatHeader + PanelY.Effects.strengths[0] + 4 * flatPitch + PanelY.Part.rulerDrop + PanelY.Part.rulerHalf + 8
+        flatHeader + PanelY.Effects.strengths[0] + 5 * flatPitch + PanelY.Part.rulerDrop + PanelY.Part.rulerHalf + 8
     }
 
     private var params: FilmParams { session.edit.params }
@@ -1099,8 +1099,13 @@ struct EffectsPanel: View {
         if flat { flatPage } else { pagedBody }
     }
 
+    private var pagedHeight: CGFloat {
+        if pro { return page == .grain ? PanelY.Effects.grainHeight : PanelY.height }
+        return placementOpen ? PanelY.height : PanelY.Effects.basicHeight
+    }
+
     private var pagedBody: some View {
-        DrawnBand(height: PanelY.height) {
+        DrawnBand(height: pagedHeight) {
             if pro {
                 proPage
             } else if placementOpen {
@@ -1118,10 +1123,11 @@ struct EffectsPanel: View {
             DrawnBand(height: Self.flatHeight - Self.flatHeader) {
                 let first = PanelY.Effects.strengths[0]
                 grain.baseline(first)
-                halation.baseline(first + Self.flatPitch)
-                scatter.baseline(first + 2 * Self.flatPitch)
-                glare.baseline(first + 3 * Self.flatPitch)
-                couplers.baseline(first + 4 * Self.flatPitch)
+                grainSoftness.baseline(first + Self.flatPitch)
+                halation.baseline(first + 2 * Self.flatPitch)
+                scatter.baseline(first + 3 * Self.flatPitch)
+                glare.baseline(first + 4 * Self.flatPitch)
+                couplers.baseline(first + 5 * Self.flatPitch)
             }
         }
         .accessibilityElement(children: .contain)
@@ -1130,12 +1136,12 @@ struct EffectsPanel: View {
 
     // MARK: basic
 
-    /// The three strengths on one page, each named for what leaves it: the
-    /// film on its size, the film, the paper. Under them, Scene Placement.
+    /// The basic effects on one page, with Scene Placement below.
     @ViewBuilder private var strengths: some View {
         grain.baseline(PanelY.Effects.strengths[0])
-        halation.baseline(PanelY.Effects.strengths[1])
-        glare.baseline(PanelY.Effects.strengths[2])
+        grainSoftness.baseline(PanelY.Effects.strengths[1])
+        halation.baseline(PanelY.Effects.strengths[2])
+        glare.baseline(PanelY.Effects.strengths[3])
         Rectangle().fill(Theme.rule).frame(height: Theme.Metric.rule)
             .padding(.horizontal, Theme.Metric.margin).top(PanelY.Effects.rule - 0.5)
         Button { withAnimation(.easeOut(duration: 0.18)) { placementOpen = true } } label: {
@@ -1189,7 +1195,8 @@ struct EffectsPanel: View {
         switch page {
         case .grain:
             grain.baseline(PanelY.Effects.first)
-            panelNote(PanelNotes.grain(film: film, size: sizeName)).baseline(PanelY.Effects.noteAfterOne)
+            grainSoftness.baseline(PanelY.Effects.second)
+            panelNote(PanelNotes.grain(film: film, size: sizeName)).baseline(PanelY.Effects.noteAfterTwo)
             // A black-and-white film's grain is one layer whatever the frame
             // says (`StockCatalog.silver`): the switch would move nothing
             // there, so it stands down and shows what is sent.
@@ -1230,6 +1237,15 @@ struct EffectsPanel: View {
         rulerRow(L("Grain"), Fmt.times(params.effects.grain), sub: film + Fmt.dot + sizeName,
                  value: session.binding(\.params.effects.grain), range: EffectStrengths.grainRange, step: 1.0 / 30,
                  majorEvery: 3, snap: 0.01, home: 1, onEditingChanged: session.editing(.shoot))
+    }
+
+    private var grainSoftness: some View {
+        rulerRow(L("Grain Softness"), Fmt.micrometres(params.effects.grainSoftnessUM),
+                 value: session.binding(\.params.effects.grainSoftnessUM),
+                 range: EffectStrengths.grainSoftnessRange, step: 0.25, majorEvery: 4, snap: 0.1,
+                 home: 0, onEditingChanged: session.editing(.shoot))
+            .rowEnabled(params.grainActive && params.effects.grain > 0)
+            .accessibilityIdentifier("develop.effects.grainSoftness")
     }
 
     private var halation: some View {

@@ -211,6 +211,8 @@ final class LibraryPersistence {
     let variantsURL: URL
     /// The watermarks' own record (`WatermarkShelf.url`, PRD-8): every frame's marks, which `library.json` never holds.
     let watermarksURL: URL
+    /// The repair layers' own record (`RepairShelf.url`): every frame's repairs, which `library.json` never holds.
+    let repairsURL: URL
     private var pending: Task<Void, Never>?
     /// The items of `doubles.json` this build did not read (a later build's), written back as they were
     /// (`LibraryShelf.read`); and whether the file was there and did not read at all, so that it is not
@@ -226,6 +228,9 @@ final class LibraryPersistence {
     /// `watermarks.json`'s entries this build did not read, and whether the file did not read at all (`WatermarkShelf`).
     private var unreadWatermarks: [UUID: ShelfJSON] = [:]
     private var watermarksUnreadable = false
+    /// `repairs.json`'s entries this build did not read, and whether the file did not read at all (`RepairShelf`).
+    private var unreadRepairs: [UUID: ShelfJSON] = [:]
+    private var repairsUnreadable = false
 
     init(url: URL = ImportService.root.appendingPathComponent(fileName)) {
         self.url = url
@@ -233,6 +238,7 @@ final class LibraryPersistence {
         layersURL = LayerShelf.url(beside: url)
         variantsURL = LibraryShelf.variantsURL(beside: url)
         watermarksURL = WatermarkShelf.url(beside: url)
+        repairsURL = RepairShelf.url(beside: url)
     }
 
     /// The library as it was kept; nil when there is none, or none this build can read. A file that
@@ -303,6 +309,18 @@ final class LibraryPersistence {
             Log.warn(.library, "watermarks.json: watermarks this build does not read, kept", ["count": marks.unread.count])
         }
         stored.frames = WatermarkShelf.joined(stored.frames, marks, id: \.id, edit: \.edit)
+        // The repair layers, from their own record (`RepairShelf`), the same way.
+        let repairs = RepairShelf.read(try? Data(contentsOf: repairsURL))
+        unreadRepairs = repairs.unread
+        repairsUnreadable = repairs.unreadable
+        if repairs.unreadable {
+            let aside = RepairShelf.setAside(repairsURL)
+            Log.warn(.library, "repairs.json does not read: kept as it is, not written over", ["aside": aside?.lastPathComponent ?? "nowhere"])
+        }
+        if !repairs.unread.isEmpty {
+            Log.warn(.library, "repairs.json: repair layers this build does not read, kept", ["count": repairs.unread.count])
+        }
+        stored.frames = RepairShelf.joined(stored.frames, repairs, id: \.id, edit: \.edit)
         return stored
     }
 
@@ -322,7 +340,7 @@ final class LibraryPersistence {
     /// Brightness drag on a library of two frames, growing with the library.
     func save(_ frames: [LibraryFrame], folders: [LinkedFolder] = [], selectedID: UUID?) {
         let url = self.url, doublesURL = self.doublesURL, variantsURL = self.variantsURL, layersURL = self.layersURL,
-            watermarksURL = self.watermarksURL
+            watermarksURL = self.watermarksURL, repairsURL = self.repairsURL
         pending?.cancel()
         // Unsaved for that second: a quit then writes it first (`AppServices.settleForQuit`, on entering the
         // background, which a Catalyst quit passes through: `flush`, `saveNow`).
@@ -332,7 +350,7 @@ final class LibraryPersistence {
             let stored = self.stored(frames, folders: folders, selectedID: selectedID)
             await Task.detached(priority: .utility) {
                 Self.write(stored, to: url, doublesTo: doublesURL, variantsTo: variantsURL, layersTo: layersURL,
-                           watermarksTo: watermarksURL)
+                           watermarksTo: watermarksURL, repairsTo: repairsURL)
             }.value
         }
     }
@@ -346,7 +364,7 @@ final class LibraryPersistence {
         pending?.cancel()
         pending = nil
         Self.write(stored(frames, folders: folders, selectedID: selectedID), to: url, doublesTo: doublesURL, variantsTo: variantsURL,
-                   layersTo: layersURL, watermarksTo: watermarksURL)
+                   layersTo: layersURL, watermarksTo: watermarksURL, repairsTo: repairsURL)
     }
 
     /// What is written, split by file (`LibraryShelf.split`): the photographs, pairs and every image's primary variant
@@ -359,7 +377,9 @@ final class LibraryPersistence {
         let (layerless, record, madeLayers) = LayerShelf.split(frames.filter { !$0.isDemo }.map(StoredFrame.init), unread: unreadLayers,
                                                                id: \.id, edit: \.edit)
         // The watermarks too (`WatermarkShelf`): none of the three files carries them.
-        let (bare, marks, madeMarks) = WatermarkShelf.split(layerless, unread: unreadWatermarks, id: \.id, edit: \.edit)
+        let (markless, marks, madeMarks) = WatermarkShelf.split(layerless, unread: unreadWatermarks, id: \.id, edit: \.edit)
+        // And the repair layers (`RepairShelf`).
+        let (bare, repairs, madeRepairs) = RepairShelf.split(markless, unread: unreadRepairs, id: \.id, edit: \.edit)
         let (rest, doubles) = LibraryShelf.split(bare, isDouble: { $0.double != nil })
         let (kept, variants) = LibraryShelf.split(rest, isDouble: { $0.variant != nil })
         return StoredFiles(library: StoredLibrary(frames: kept, selectedID: selectedID,
@@ -369,7 +389,8 @@ final class LibraryPersistence {
                            variants: .init(items: variants.map { ShelfItem.read($0) } + unreadVariants.map { .unread($0) },
                                            made: variants.count, unreadable: variantsUnreadable),
                            layers: record, madeLayers: madeLayers, layersUnreadable: layersUnreadable,
-                           watermarks: marks, madeWatermarks: madeMarks, watermarksUnreadable: watermarksUnreadable)
+                           watermarks: marks, madeWatermarks: madeMarks, watermarksUnreadable: watermarksUnreadable,
+                           repairs: repairs, madeRepairs: madeRepairs, repairsUnreadable: repairsUnreadable)
     }
 
     /// One shelf file's contents, and what decides whether it is written (`LibraryShelf.writes`).
@@ -391,13 +412,17 @@ final class LibraryPersistence {
         var watermarks: WatermarkShelf.Record
         var madeWatermarks: Int
         var watermarksUnreadable: Bool
+        var repairs: RepairShelf.Record
+        var madeRepairs: Int
+        var repairsUnreadable: Bool
     }
 
     /// `doubles.json` first, then `library.json`, each atomically (`LibraryShelf`: what an app ended between
     /// the two leaves). A library with no double exposure and no `doubles.json` makes none: the library on
     /// disk of someone who never made one is the one file it was.
     nonisolated private static func write(_ stored: StoredFiles, to url: URL, doublesTo doublesURL: URL, variantsTo variantsURL: URL,
-                                          layersTo layersURL: URL, watermarksTo watermarksURL: URL) {
+                                          layersTo layersURL: URL, watermarksTo watermarksURL: URL,
+                                          repairsTo repairsURL: URL) {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
@@ -415,6 +440,13 @@ final class LibraryPersistence {
                                  unreadable: stored.watermarksUnreadable),
            let data = WatermarkShelf.encode(stored.watermarks) {
             try? data.write(to: watermarksURL, options: .atomic)
+        }
+        // The repair layers' record beside them, by the same rule (`RepairShelf`).
+        if RepairShelf.writes(entries: stored.repairs.frames.count, made: stored.madeRepairs,
+                              fileExists: FileManager.default.fileExists(atPath: repairsURL.path),
+                              unreadable: stored.repairsUnreadable),
+           let data = RepairShelf.encode(stored.repairs) {
+            try? data.write(to: repairsURL, options: .atomic)
         }
         // The shelves next, then `library.json`: an app ended between them leaves a shelf one change newer, never a
         // variant's frame on no file at all (it would be read from neither).

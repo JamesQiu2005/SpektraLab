@@ -64,7 +64,17 @@ final class RenderQueue {
     // MARK: what the pages read
 
     /// Every job that has not finished, queued or running.
-    private(set) var snapshots: [JobSnapshot] = []
+    private(set) var snapshots: [JobSnapshot] = [] { didSet { noteForeground() } }
+    /// The same without the strips' cards (`JobKind.stockPreview`), observed apart: what a page's status line reads
+    /// (`foregroundSnapshot`). A card's job is queued, started, moved along and ended a hundred times in a walk down
+    /// 121 films, and each change of `snapshots` drew the page's status, the browser and the layout round them again
+    /// (a Release `sample`, 2026-11-24: SwiftUI's graph most of the main thread's busy time; `tools/stock_perf.py`).
+    private(set) var foregroundSnapshots: [JobSnapshot] = []
+
+    private func noteForeground() {
+        let now = snapshots.filter { $0.job.kind != .stockPreview }
+        if now != foregroundSnapshots { foregroundSnapshots = now }
+    }
     /// The last plan made: the budget, the mode, the prediction. Diagnostics.
     private(set) var lastPlan: RenderPlan?
     /// R8: the last 200 jobs, each with its mode, budget, prediction and measurement.
@@ -226,6 +236,13 @@ final class RenderQueue {
         var reason: CancelReason?
     }
 
+    #if DEBUG
+    /// Every job the queue has started, by frame and kind, since launch: what a check counts the renders an act asked
+    /// for by (`MacRepairCheck`: 修复's burst asks for none while Repair owns the canvas). A job started counts once,
+    /// however it ends — a cancelled develop has rendered part of a picture all the same.
+    @ObservationIgnored private(set) var startedJobs: [UUID: [JobKind: Int]] = [:]
+    #endif
+
     @ObservationIgnored private var queue: [RenderJob] = []
     @ObservationIgnored private var running: Running?
     @ObservationIgnored private var waits: [UUID: [WaitReason]] = [:]
@@ -346,6 +363,12 @@ final class RenderQueue {
     }
 
     /// The job a frame's page should show: the one running, else the first waiting.
+    /// `snapshot(frameID:where:)` among the jobs that are not cards, observed apart from the cards' (`foregroundSnapshots`).
+    func foregroundSnapshot(frameID: UUID, where matches: (RenderJob) -> Bool = { _ in true }) -> JobSnapshot? {
+        let mine = foregroundSnapshots.filter { $0.job.frameID == frameID && matches($0.job) }
+        return mine.first { if case .running = $0.state { true } else { false } } ?? mine.first
+    }
+
     func snapshot(frameID: UUID, where matches: (RenderJob) -> Bool = { _ in true }) -> JobSnapshot? {
         let mine = snapshots.filter { $0.job.frameID == frameID && matches($0.job) }
         return mine.first { if case .running = $0.state { true } else { false } } ?? mine.first
@@ -572,6 +595,9 @@ final class RenderQueue {
         let first: RenderStage = job.decodesOriginal ? .decode : (job.isReprint ? .print : .film)
         update(job.id) { $0.state = .running(RenderProgress(stage: first, fraction: 0)); $0.mode = plan.mode }
         if job.kind == .canvasReprint { lastReprintStart = Date() }
+        #if DEBUG
+        startedJobs[job.frameID, default: [:]][job.kind, default: 0] += 1
+        #endif
         let started = Date()
         running = Running(job: job, plan: plan, started: started, reading: reading, reason: nil)
         let predictedMB = plan.estimate.peakBytes.megabytes, budgetMB = plan.budget.bytes.megabytes

@@ -259,6 +259,20 @@ enum DevelopStamp { static let decoder = "decode.1" }
         var lens = a; lens.isRAW = true; lens.decode.lensCorrection = true
         var plain = a; plain.isRAW = true
         expect(plain.tag != lens.tag && lens.madeOn.lensCorrection && !plain.madeOn.lensCorrection, "a RAW's tag and madeOn carry its lens correction")
+        // Settings' RAW decoder (2.5.0): a source made under LibRaw is another decode of the same frame, whose canonical decode
+        // 修复 must not take from Apple's memo (its frame can be a pixel or two another size); the provenance a found mask keeps
+        // (`decodeGeometry`) does not move with it.
+        let was = RawDecoderChoice.current
+        RawDecoderChoice.current = .system
+        let apple = FindSource(frame: a.frame, url: png, isRAW: true, decode: DecodeSettings())
+        let appleJPEG = FindSource(frame: a.frame, url: png, isRAW: false, decode: DecodeSettings())
+        RawDecoderChoice.current = .libraw
+        let libRaw = FindSource(frame: a.frame, url: png, isRAW: true, decode: DecodeSettings())
+        let libRawJPEG = FindSource(frame: a.frame, url: png, isRAW: false, decode: DecodeSettings())
+        RawDecoderChoice.current = was
+        expect(apple.tag != libRaw.tag && apple.tag.geometry == libRaw.tag.geometry,
+               "a RAW's tag carries the decoder it is decoded by, and its kept geometry does not move")
+        expect(appleJPEG.tag == libRawJPEG.tag, "a JPEG's tag is the same under either RAW decoder")
         expect(await late({ await finder.focus(FindTag(frame: a.frame, geometry: "raw|lens=1")) }) == .dropped,
                "a result that lands after the frame's decode geometry changed (镜头校正) is dropped")
         // The memo: 人 a second time answers at once, without asking the detector.

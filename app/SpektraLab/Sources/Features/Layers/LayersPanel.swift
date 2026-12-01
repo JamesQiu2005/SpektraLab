@@ -61,6 +61,7 @@ extension OpenFrameSession {
         switch layerPiece {
         case .single:
             if let id = watermarkPick, LayerRules.held(.watermark(id), in: .single, marks: shownMarks) != .film { .watermark(id) }
+            else if let id = repairPick, LayerRules.held(.repair(id), in: .single, repairs: edit.repairs) != .film { .repair(id) }
             else { LayerRules.held(maskPick.map(LayerPick.mask) ?? .film, in: .single, layers: edit.layers) }
         case .pair: LayerPick(layer)
         case .double: LayerPick(doubleLayer)
@@ -74,6 +75,8 @@ extension OpenFrameSession {
         case .single:
             maskPick = row.maskID
             watermarkPick = row.watermarkID
+            repairPick = row.repairID
+            if row.repairID != nil { prepareRepairs() }
         case .pair: if let l = row.pairLayer { pick(l) }
         case .double:
             if let l = row.doubleLayer { pickLayer(l) }
@@ -99,7 +102,7 @@ struct LayersPanel: View {
         let masks = LayerRules.takesMasks(piece) ? LayerRules.maskRows(session.maskLayers).count : 0
         // A single photograph's watermark rows are rows of the same list (`LayerRules.watermarkRows`): 30 each, inside
         // the list's cap; the mask layers' own rows under the list (不透明度, the buttons) only where there are masks.
-        let marks = piece.isSingle ? session.shownMarks.count : 0
+        let marks = piece.isSingle ? session.shownMarks.count + (LayerRules.takesMasks(piece) ? session.edit.repairs.count : 0) : 0
         let folded = folded(piece, prefs: prefs)
         let foot = folded || foot(piece, session: session) == nil ? 0 : LayersStage.shared.footHeight
         let list = LayerRules.takesMasks(piece) && !folded && !LayerRules.isOneLine(piece)
@@ -127,10 +130,11 @@ struct LayersPanel: View {
     private var rows: [LayerRow] {
         LayerRules.rows(piece, layers: session.chromeMaskLayers, lensCorrection: session.edit.decode.lensCorrection,
                         lensWord: session.lensWord,
-                        alone: session.alone, marks: session.shownMarks, names: model.watermarks.namesNow, has: has)
+                        alone: session.alone, marks: session.shownMarks, names: model.watermarks.namesNow,
+                        repairs: session.edit.repairs, has: has)
     }
     private var maskCount: Int { rows.filter { $0.pick.maskID != nil }.count }
-    private var markCount: Int { rows.filter { $0.pick.watermarkID != nil }.count }
+    private var markCount: Int { rows.filter { $0.pick.watermarkID != nil || $0.pick.repairID != nil }.count }
 
     var body: some View {
         let rows = rows
@@ -182,6 +186,8 @@ struct LayersPanel: View {
                                      session: session)
                 } else if let id = row.pick.watermarkID, let mark = session.shownMarks.first(where: { $0.id == id }) {
                     WatermarkLayerRowView(row: row, placement: mark, picked: row.pick == session.layerPick, session: session)
+                } else if let id = row.pick.repairID, let layer = session.edit.repairs.first(where: { $0.id == id }) {
+                    RepairLayerRowView(row: row, layer: layer, picked: row.pick == session.layerPick, session: session)
                 } else {
                     pictureRow(row)
                 }
@@ -196,7 +202,16 @@ struct LayersPanel: View {
         }
     }
 
-    private func pictureRow(_ row: LayerRow) -> some View {
+    /// A pair's empty slot also takes a picture dragged from the library's browser (2.5.0 DESIGN §4, `MacPairDrop.swift`).
+    @ViewBuilder private func pictureRow(_ row: LayerRow) -> some View {
+        if case .pair(let pair) = piece, case .frame(let side) = row.pick, row.isEmpty {
+            pictureRowBody(row).macPairSlotDrop(pairID: frame.id, side: side, turned: pair.turned, model: model)
+        } else {
+            pictureRowBody(row)
+        }
+    }
+
+    private func pictureRowBody(_ row: LayerRow) -> some View {
         // 摆放 open: a picture's row moves 摆放 to that picture; 胶片 stands down until it closes.
         let arranging = stage.arranging(frame.id) != nil
         return LayerRowView(row: row, picked: row.pick == session.layerPick, picture: picture(row),
@@ -245,14 +260,18 @@ struct LayersPanel: View {
                 // Folded, the head is its title and its words alone (drawing 12's inset): nothing to act on is shown.
                 WatermarkAddDisc(session: session)
                     .padding(.leading, 8)
-                MaskHeadButtons(takesMasks: LayerRules.takesMasks(piece), picked: session.layerPick.maskID ?? session.layerPick.watermarkID,
+                MaskHeadButtons(takesMasks: LayerRules.takesMasks(piece),
+                                picked: session.layerPick.maskID ?? session.layerPick.watermarkID ?? session.layerPick.repairID,
                                 add: { session.makeLayer() },
+                                repair: { session.newRepairLayerPressed() },
                                 remove: {
                                     if let id = session.layerPick.maskID { session.removeLayer(id) }
                                     else if let id = session.layerPick.watermarkID { session.removeWatermark(id) }
+                                    else if let id = session.layerPick.repairID { session.removeRepairLayer(id) }
                                 },
                                 menu: { headMenu },
-                                menuEnabled: !piece.isSingle || session.chromeMaskLayer != nil || session.pickedMark != nil)
+                                menuEnabled: !piece.isSingle || session.chromeMaskLayer != nil || session.pickedMark != nil
+                                    || session.pickedRepairLayer != nil)
                     .padding(.leading, 6)
             } else if !single {
                 Menu { LayerMenu(session: session, frame: frame, row: session.layerPick) } label: {
@@ -272,6 +291,8 @@ struct LayersPanel: View {
     @ViewBuilder private var headMenu: some View {
         if let mark = session.pickedMark {
             WatermarkLayerMenu(session: session, placement: mark)
+        } else if let repair = session.pickedRepairLayer {
+            RepairLayerMenu(session: session, layer: repair)
         } else if let layer = session.chromeMaskLayer {
             MaskLayerMenu(session: session, layer: layer, rename: { LayersStage.shared.renaming = layer.id })
         } else {
@@ -379,8 +400,9 @@ struct LayerRowView: View {
             }
         case .empty:
             RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .strokeBorder(picked ? Theme.onSelection.opacity(0.5) : Theme.dim, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))        case .mask, .watermark:
-            // A mask layer's row is `MaskLayerRowView`'s, a watermark's `WatermarkLayerRowView`'s, never this one's.
+                .strokeBorder(picked ? Theme.onSelection.opacity(0.5) : Theme.dim, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))        case .mask, .watermark, .repair:
+            // A mask layer's row is `MaskLayerRowView`'s, a watermark's `WatermarkLayerRowView`'s, a repair layer's
+            // `RepairLayerRowView`'s, never this one's.
             Color.black
         }
     }

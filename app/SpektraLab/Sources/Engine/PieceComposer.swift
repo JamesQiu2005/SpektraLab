@@ -124,6 +124,9 @@ struct PieceAsk: Equatable, Sendable {
         /// 镜头校正 as this picture's key names it, taken once (`resolvingLens`): its decode is made with it. Nil asks the
         /// resolver wherever the key or the decode is made.
         var lens: LensResolution? = nil
+        /// The RAW decoder this picture's key names (`PieceAsk.key`, through `DecodeSettings.pixelsKey`), taken when the
+        /// piece was laid out: its decode is that decoder's whatever Settings says by then.
+        var decoder: RawDecoderChoice = .current
     }
 
     /// The piece, in pixels.
@@ -145,7 +148,8 @@ struct PieceAsk: Equatable, Sendable {
     var key: String {
         var words = ["piece \(size.width)x\(size.height)"]
         for p in pictures {
-            let decode: String = p.isRAW ? "raw " + p.settings.pixelsKey(source: p.url, lens: p.lens) : ""
+            // Under the picture's own decoder (`decoder`, its file's: a file LibRaw refused is Apple's).
+            let decode: String = p.isRAW ? "raw " + RawDecoderChoice.keyed(as: p.decoder) { p.settings.pixelsKey(source: p.url, lens: p.lens) } : ""
             let edge: String = p.longEdge.map { "\($0)" } ?? "whole"
             let turns: String = "turned \(((p.quarterTurns % 4) + 4) % 4)"
             let window: String = "\(p.window.minX),\(p.window.minY),\(p.window.width),\(p.window.height)"

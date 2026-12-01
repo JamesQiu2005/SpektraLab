@@ -56,7 +56,13 @@ enum EditTool: String, CaseIterable, Codable, Sendable, Identifiable {
 /// a word this build does not know (`order(from:)`), and Lens takes its place at the end.
 enum AdjustTool: String, CaseIterable, Codable, Sendable, Identifiable {
     case brightness, contrast, tone, hsl, channel, wheels, vibrance, saturation, temperature, curve, lens
+    /// **LUT** (DESIGN 2.5.0 §7): a managed 3D LUT, its switch and its intensity. The Mac's column only: the host's
+    /// narrow strip (`AdjustInspector`) shows `stripCases`, as it did before.
+    case lut
     var id: String { rawValue }
+
+    /// The tiles of the host's narrow strip, which has no LUT (the iPad's pages are unchanged in 2.5.0).
+    static var stripCases: [AdjustTool] { allCases.filter { $0 != .lut } }
 
     /// A saved order read leniently: a word this build does not know (the retired `vignette`) is dropped, a repeat
     /// is dropped, and a tool the list does not name keeps its place at the end.
@@ -87,6 +93,7 @@ enum AdjustTool: String, CaseIterable, Codable, Sendable, Identifiable {
         case .temperature: L("Temperature")
         case .curve: L("Curve")
         case .lens: L("Lens", as: "the edit section")
+        case .lut: "LUT"
         }
     }
 
@@ -104,6 +111,7 @@ enum AdjustTool: String, CaseIterable, Codable, Sendable, Identifiable {
         case .temperature: "thermometer.medium"
         case .curve: "point.topleft.down.to.point.bottomright.curvepath"
         case .lens: "camera.metering.center.weighted"
+        case .lut: "cube"
         }
     }
 
@@ -113,6 +121,7 @@ enum AdjustTool: String, CaseIterable, Codable, Sendable, Identifiable {
         case .brightness, .contrast, .tone, .lens: .light
         case .curve: .curve
         case .hsl, .channel, .wheels, .vibrance, .saturation, .temperature: .colour
+        case .lut: .lut
         }
     }
 
@@ -128,7 +137,7 @@ enum AdjustTool: String, CaseIterable, Codable, Sendable, Identifiable {
         case .saturation: [.saturation]
         case .temperature: [.temperature, .tint]
         case .lens: [.vignette, .vignetteMidpoint]
-        case .hsl, .channel, .wheels, .curve: []
+        case .hsl, .channel, .wheels, .curve, .lut: []
         }
     }
 
@@ -140,6 +149,7 @@ enum AdjustTool: String, CaseIterable, Codable, Sendable, Identifiable {
         case .wheels: a.colorBalance.isNeutral
         case .curve: a.curves.isIdentity
         case .lens: a.vignette.isNeutral
+        case .lut: a.isNeutral(.lut)
         default: controls.allSatisfy { !$0.isMoved(in: a) }
         }
     }
@@ -160,6 +170,7 @@ enum AdjustTool: String, CaseIterable, Codable, Sendable, Identifiable {
         case .wheels: a.colorBalance = ColorBalance()
         case .curve: a.curves = CurveSet()
         case .lens: a.vignette = Vignette()
+        case .lut: a.lut = nil
         default: for control in controls { a[control] = control.rest }
         }
     }

@@ -525,13 +525,28 @@ struct LibraryLocation: Decodable, Sendable, Equatable, Identifiable {
     let relinked: Bool?
     let imageCount: Int?
     let online: Bool
+    /// `absolute`, `library` (inside the library: it moves with it) or `origin` (2.5.0 reads it: only an absolute
+    /// location can be relinked, `location.relink`'s own rule).
+    let base: String?
+    /// `local` or `capture_one`.
+    let origin: String?
 
     var id: String { uuid }
 
     enum CodingKeys: String, CodingKey {
         case uuid = "uuid", path = "path", volume = "volume", relinked = "relinked", online = "online"
-        case imageCount = "image_count"
+        case imageCount = "image_count", base = "base", origin = "origin"
     }
+}
+
+/// `location.relink`'s reply: the location's folder now, whether it is there, and every location the call moved (one,
+/// with `all_matching: false`).
+struct LibraryRelinked: Decodable, Sendable {
+    let location: String
+    let path: String
+    let online: Bool
+    let relinked: [String]
+    enum CodingKeys: String, CodingKey { case location = "location", path = "path", online = "online", relinked = "relinked" }
 }
 
 struct LibraryEdit: Decodable, Sendable {
@@ -1042,10 +1057,17 @@ struct LibraryClient: Sendable {
         return try await call("locations.list", LocationsReply.self, [("library", .string(library))]).locations
     }
 
-    func relink(_ library: String, location: String, to folder: URL?) async throws {
-        _ = try await call("location.relink", LibraryAck.self, [
+    /// `location.relink`: SpektraLab's own column of one location (`relinked_dir`) set to `folder`, or cleared (`nil`:
+    /// back to where the catalog first had it). In one transaction of the helper's; it checks only that the location is
+    /// there, is absolute, and that `folder` is a folder. **`allMatching` is false here** unless asked: the helper's
+    /// default (true) also moves every location under the same changed prefix, which for a folder moved within one disk
+    /// is every other folder beside it, connected or not (spklib `Library::relink_location`, read 2026-11-25).
+    @discardableResult
+    func relink(_ library: String, location: String, to folder: URL?, allMatching: Bool = false) async throws -> LibraryRelinked {
+        try await call("location.relink", LibraryRelinked.self, [
             ("library", .string(library)), ("location", .string(location)),
             ("path", folder.map { .string($0.path) } ?? .null),
+            ("all_matching", .bool(allMatching)),
         ])
     }
 

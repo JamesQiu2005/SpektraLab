@@ -1593,6 +1593,29 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
     // every strip of a striped run comes from the same grain field.
     const uint32_t seed = film_seed_;
     Image grain;
+    // Grain Softness (`grain_softness_um`): where its sigma in film pixels is larger than the stock's own grain blur,
+    // only the grain's deviation from the clean density takes it, and the clean density keeps the stock's blur. On
+    // both paths: the one-layer path is every black-and-white film's, and the Sub-layers switch's off (until
+    // 2026-11-24 it ignored the field, so the ruler moved and the picture did not). False where the field does not act,
+    // which leaves each path's own tail, byte for byte.
+    const double soft_sigma = g.softness_um > 0.0 ? g.softness_um / px : 0.0;
+    auto soften = [&](const Image& grained, bool& done) -> bool {
+        done = soft_sigma > g.blur;
+        if (!done) return true;
+        double one[3], neg[3], sigma[3];
+        fill3(one, 1.0);
+        fill3(neg, -1.0);
+        Image deviation, softened, base = in;
+        if (!blur_.lincomb(grained, in, one, neg, deviation, error)) return false;
+        fill3(sigma, soft_sigma);
+        if (!blur_.gaussian(deviation, sigma, softened, error)) return false;
+        if (g.blur > 0.0) {
+            fill3(sigma, g.blur);
+            if (!blur_.gaussian(in, sigma, base, error)) return false;
+        }
+        return blur_.lincomb(base, softened, one, one, out, error);
+    };
+    bool softened = false;
 
     if (g.sublayers_active) {
         const Profile& film = params_.film;
@@ -1700,6 +1723,8 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
         for (int c = 0; c < 3; ++c) t0[c] = -g.density_min[c];
         Image scaled;
         if (!blur_.affine(grain, s, t0, scaled, error)) return false;
+        if (!soften(scaled, softened)) return false;
+        if (softened) return true;
         if (g.blur > kMinEffectiveBlurSigma) {
             double sigma[3];
             fill3(sigma, g.blur);
@@ -1737,6 +1762,9 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
     for (int c = 0; c < 3; ++c) t0[c] = -g.density_min[c];
     Image shifted;
     if (!blur_.affine(grain, s, t0, shifted, error)) return false;
+    // Keep the picture's existing blur and apply the larger film-space sigma only to the grain deviation.
+    if (!soften(shifted, softened)) return false;
+    if (softened) return true;
     if (g.blur > 0.0) {
         double sigma[3];
         fill3(sigma, g.blur);
@@ -2067,16 +2095,46 @@ bool Pipeline::minilab_enlarger(float ep[6], std::string& error) {
 bool Pipeline::node_minilab(const Image& in, Image& out, std::string& error) {
     Timer t(this, "printing.minilab");
     if (!alloc_like(in, out, error)) return false;
-    const uint32_t meta[4] = {uint32_t(in.pixels()), di_rows_.n, uint32_t(di_.curve.k), minilab_side_};
+    const uint32_t meta[6] = {uint32_t(in.pixels()), di_rows_.n, uint32_t(di_.curve.k), minilab_side_,
+                              print_rows_.n, uint32_t(baked_.print_curve_k)};
+    float pe[9];
+    for (int c = 0; c < 3; ++c) {
+        pe[c] = float(print_gain_[c]);
+        pe[3 + c] = float(print_offset_[c]);
+        pe[6 + c] = float(print_exposure_gain_[c]);
+    }
     float ep[6] = {1, 1, 1, 0, 0, 0};
     if (!minilab_enlarger(ep, error)) return false;
+    // The toe guard (core/minilab.hpp): lo[3] its start, lo[4] 1 / its width, both in the table's
+    // own log-positive, which is density over Cineon's 0.6. `SPK_MINILAB_TOE_GUARD=0` is the table
+    // alone, for the comparison (tests/minilab_toe_checks.py shows its bars red with it).
+    float lo_guard[5] = {minilab_lo_[0], minilab_lo_[1], minilab_lo_[2],
+                         float(kMinilabToeDensityLo / kDiCineonNegativeGamma),
+                         float(kDiCineonNegativeGamma / (kMinilabToeDensityHi - kMinilabToeDensityLo))};
+    if (const char* sw = std::getenv("SPK_MINILAB_TOE_GUARD"); sw && std::string(sw) == "0") lo_guard[4] = 0.0f;
+#ifndef __APPLE__
+    // spk_minilab.comp has not been given the guard yet (it needs the print's seven buffers and
+    // a Vulkan run to hold it to Metal): off Apple the table prints alone, as it did.
+    const uint32_t meta_table[4] = {meta[0], meta[1], meta[2], meta[3]};
     return gpu_->dispatch("spk_minilab", {
         gpu::Arg::buf(in.buf), gpu::Arg::buf(di_rows_.chd), gpu::Arg::buf(di_rows_.base),
-        gpu::Arg::buf(di_rows_.ixs), gpu::Arg::inline_bytes(ep, 6), gpu::Arg::inline_bytes(meta, 4),
+        gpu::Arg::buf(di_rows_.ixs), gpu::Arg::inline_bytes(ep, 6), gpu::Arg::inline_bytes(meta_table, 4),
         gpu::Arg::buf(baked_.di_curve_x), gpu::Arg::buf(baked_.di_curve_inv), gpu::Arg::buf(baked_.di_curve_y),
         gpu::Arg::buf(minilab_table_), gpu::Arg::inline_bytes(minilab_lo_, 3),
         gpu::Arg::inline_bytes(minilab_inv_, 3), gpu::Arg::buf(out.buf)
     }, in.pixels(), error);
+#else
+    return gpu_->dispatch("spk_minilab", {
+        gpu::Arg::buf(in.buf), gpu::Arg::buf(di_rows_.chd), gpu::Arg::buf(di_rows_.base),
+        gpu::Arg::buf(di_rows_.ixs), gpu::Arg::inline_bytes(ep, 6), gpu::Arg::inline_bytes(meta, 6),
+        gpu::Arg::buf(baked_.di_curve_x), gpu::Arg::buf(baked_.di_curve_inv), gpu::Arg::buf(baked_.di_curve_y),
+        gpu::Arg::buf(minilab_table_), gpu::Arg::inline_bytes(lo_guard, 5),
+        gpu::Arg::inline_bytes(minilab_inv_, 3), gpu::Arg::buf(out.buf),
+        gpu::Arg::buf(print_rows_.chd), gpu::Arg::buf(print_rows_.base), gpu::Arg::buf(print_rows_.ixs),
+        gpu::Arg::inline_bytes(pe, 9), gpu::Arg::buf(baked_.print_curve_x),
+        gpu::Arg::buf(baked_.print_curve_inv), gpu::Arg::buf(baked_.print_curve_y)
+    }, in.pixels(), error);
+#endif
 }
 
 // The enlarger's filters, as the negative's reading sees them. A filter shift is a

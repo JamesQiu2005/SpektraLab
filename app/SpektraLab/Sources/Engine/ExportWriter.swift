@@ -73,6 +73,11 @@ struct ExportOrder: Equatable, Sendable {
     var slideHeadroom: Double? = nil
     /// How the file carries its map (RFC-046): the recipe's `hdrLayoutInEffect`. Nothing without a map.
     var hdrLayout: ExportRecipe.HDRLayout = .iso
+    /// The file's resolution tag (`ExportPlan.resolution`): a print's PPI, or Resolution's. Nil: none, as before 2.5.0.
+    var ppi: Int? = nil
+    /// Print Layout (DESIGN 2.5.0 §8.2): the finished picture laid on this sheet (`PrintSheetComposer`) and the sheet
+    /// written in its place, SDR, tagged at the sheet's PPI. Nil: the picture alone, as before.
+    var sheet: PrintSheetPlan? = nil
 }
 
 /// What became of an export job's file.
@@ -131,10 +136,15 @@ enum ExportWriter {
     /// attaches a gain map beside the unchanged picture, JPEG and HEIF only, as
     /// `layout` stores and declares it (`HDRProfile`), a JPEG's also as hdrgm; nil
     /// writes exactly what was written before it existed.
+    ///
+    /// `ppi` (2.5.0's Resolution, DESIGN §8.1; `ExportPlan.resolution`) tags the file at that many pixels an inch, as
+    /// each container holds it: ImageIO's DPI, which it writes as Exif/TIFF XResolution, YResolution and an inch unit
+    /// in a JPEG, a TIFF and a HEIF, and as `pHYs` in a PNG; read back before the file is called written. Nil writes
+    /// none: the properties are the ones every export before 2.5.0 was written with, key for key.
     @discardableResult
     static func write(_ image: CGImage, format: ExportRecipe.Format, quality: Int, to url: URL,
                       metadataFrom source: URL? = nil, gainMap: HDRGainMap.Attachment? = nil,
-                      layout: ExportRecipe.HDRLayout = .appleCamera) throws -> Written {
+                      layout: ExportRecipe.HDRLayout = .appleCamera, ppi: Int? = nil) throws -> Written {
         let started = DispatchTime.now().uptimeNanoseconds
         guard image.bitsPerComponent == format.bitDepth else {
             throw Failure.depth(asked: format.bitDepth, given: image.bitsPerComponent)
@@ -171,6 +181,17 @@ enum ExportWriter {
         tiff[kCGImagePropertyTIFFOrientation] = 1
         // LZW: lossless, and a 16-bit film scan is otherwise 6 bytes a pixel on disk.
         if format == .tiff { tiff[kCGImagePropertyTIFFCompression] = 5 }
+        #if DEBUG
+        let ppi = dropsResolution ? nil : ppi
+        #endif
+        if let ppi {
+            // The source's own resolution never travels (`metadata(from:)`): this is the file's, and the only one.
+            properties[kCGImagePropertyDPIWidth] = ppi
+            properties[kCGImagePropertyDPIHeight] = ppi
+            tiff[kCGImagePropertyTIFFXResolution] = ppi
+            tiff[kCGImagePropertyTIFFYResolution] = ppi
+            tiff[kCGImagePropertyTIFFResolutionUnit] = 2
+        }
         properties[kCGImagePropertyTIFFDictionary] = tiff
         if format.takesQuality {
             properties[kCGImageDestinationLossyCompressionQuality] = Double(quality.clamped(to: 1...100)) / 100
@@ -216,6 +237,11 @@ enum ExportWriter {
                 throw Failure.notAsWritten("it is \(w) x \(h), not \(image.width) x \(image.height)")
             }
             guard depth == format.bitDepth else { throw Failure.notAsWritten("it holds \(depth) bits a channel, not \(format.bitDepth)") }
+            if let ppi, let read = resolution(found), read != ppi {
+                throw Failure.notAsWritten("it is tagged at \(read) PPI, not \(ppi)")
+            } else if let ppi, resolution(found) == nil {
+                throw Failure.notAsWritten("it carries no resolution, not \(ppi) PPI")
+            }
             if let stored {
                 if let missing = profile.declarations.first(where: { !$0.isPresent(in: written) }) {
                     throw Failure.notAsWritten("its \(missing.name) is not in it")
@@ -273,6 +299,21 @@ enum ExportWriter {
                        seconds: Double(DispatchTime.now().uptimeNanoseconds - started) / 1e9, hdr: said,
                        phases: phases.mapValues { ($0 * 1000).rounded() / 1000 })
     }
+
+    /// The resolution a file's properties say, in whole pixels an inch: ImageIO's DPI, which it reads from each
+    /// container's own field (Exif/TIFF XResolution, PNG's pHYs). Nil: none, or not the same both ways.
+    static func resolution(_ properties: [CFString: Any]) -> Int? {
+        guard let w = (properties[kCGImagePropertyDPIWidth] as? NSNumber)?.doubleValue,
+              let h = (properties[kCGImagePropertyDPIHeight] as? NSNumber)?.doubleValue,
+              w > 0, abs(w - h) < 0.5 else { return nil }
+        return Int(w.rounded())
+    }
+
+    #if DEBUG
+    /// A check's switch (`MacExportPreviewCheck`, `--export-preview-check-break resolution`): on, the tag is left out of
+    /// every file, as 2.4.2 left it, and nothing says so.
+    nonisolated(unsafe) static var dropsResolution = false
+    #endif
 
     /// What of a file's metadata an export of it carries: the exposure and the
     /// lens (Exif, and the documented half of its auxiliary block), the camera
