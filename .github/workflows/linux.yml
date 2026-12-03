@@ -1,0 +1,111 @@
+# Develop for Linux: the .deb and the snap made from it.
+#
+#   engine/build-linux.sh                                       the engine host, with lensfun (Lens Correction)
+#   SPEKTRALAB_BUNDLES=deb node scripts/package.mjs linux       desktop/release/linux/Develop_<v>_amd64.deb
+#   sh scripts/build-snap.sh                                    desktop/release/snap/develop_<v>_amd64.snap
+#
+# The snap is `snap pack`ed from the .deb (no snapcraft or LXD); its libraries come from the gnome-core26 and
+# mesa-2604 runtime snaps (desktop/packaging/snap/snap.yaml.in). release.yml puts both on the draft release.
+
+name: Linux (deb, snap)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - engine/**
+      - desktop/**
+      - '!desktop/src-tauri/gen/android/**'
+      - .github/workflows/linux.yml
+  pull_request:
+    paths:
+      - engine/**
+      - desktop/**
+      - '!desktop/src-tauri/gen/android/**'
+      - .github/workflows/linux.yml
+  workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: linux-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deb-snap:
+    name: .deb + snap (amd64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      # The engine's toolchain (as desktop.yml's engine-linux), lensfun (package.mjs refuses a host without it),
+      # Tauri's WebKitGTK build dependencies, and what build-snap.sh copies into the snap: lensfun's library and
+      # database and the film edge's fonts.
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build nasm glslang-tools pkg-config python3 python3-venv \
+            libvulkan1 mesa-vulkan-drivers liblensfun-dev liblensfun1 liblensfun-data-v1 \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
+            libxdo-dev libssl-dev patchelf file \
+            fonts-urw-base35 fonts-liberation-sans-narrow fonts-dejavu-core
+          python3 -m venv "$RUNNER_TEMP/spk-build-python"
+          "$RUNNER_TEMP/spk-build-python/bin/pip" install meson==1.9.2
+          echo "$RUNNER_TEMP/spk-build-python/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/cache@v4
+        with:
+          path: build/deps
+          key: engine-deps-${{ runner.os }}-native-${{ hashFiles('engine/setup-*.sh', 'engine/setup-*.py', 'engine/cmake/*pins.json', 'engine/cmake/input-dependencies/**') }}
+
+      - name: Engine host (Linux x64)
+        run: engine/build-linux.sh
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - name: npm ci
+        working-directory: desktop
+        run: npm ci
+
+      - name: .deb
+        working-directory: desktop
+        env:
+          SPEKTRALAB_BUNDLES: deb
+        run: node scripts/package.mjs linux
+
+      # build-snap.sh takes desktop-launch from an installed GNOME runtime snap.
+      - name: GNOME runtime snap
+        run: sudo snap install gnome-core26 || sudo snap install gnome-46-2404
+
+      - name: Snap
+        working-directory: desktop
+        run: sh scripts/build-snap.sh
+
+      - name: Collect
+        run: |
+          mkdir -p out
+          cp desktop/release/linux/*_amd64.deb desktop/release/snap/*_amd64.snap out/
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: |
+            out/*.deb
+            out/*.snap
+          if-no-files-found: error
+          retention-days: 14

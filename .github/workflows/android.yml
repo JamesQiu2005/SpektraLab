@@ -1,0 +1,197 @@
+# The two Android apps, as unsigned release APKs (arm64, Android 17):
+#
+#   editor   Develop for Android (desktop/, Tauri): the engine host built with the NDK
+#            (engine/build-android.sh), staged into the APK (desktop/scripts/stage-android.sh, which refuses a
+#            host older than the engine), then `tauri android build`.
+#   camera   Develop Camera (camera/): engine resources + SPIR-V kernels, the viewfinder's film LUTs baked on
+#            Mesa's CPU Vulkan (lavapipe), then Gradle (camera/BUILD.md).
+#
+# Neither APK is signed here: the signing key never reaches CI. release.yml puts both on a draft release;
+# download them from the draft, sign them, and upload the signed APKs before publishing.
+
+name: Android (editor, camera)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - engine/**
+      - desktop/**
+      - camera/**
+      - .github/workflows/android.yml
+  pull_request:
+    paths:
+      - engine/**
+      - desktop/**
+      - camera/**
+      - .github/workflows/android.yml
+  workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: android-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NDK_VERSION: 30.0.16248370
+  # What both apps compile against (camera/BUILD.md; desktop/src-tauri/gen/android/app/build.gradle.kts).
+  SDK_PACKAGES: >-
+    platform-tools platforms;android-37.0 build-tools;37.0.0 ndk;30.0.16248370 cmake;4.1.2
+
+jobs:
+  editor:
+    name: Develop for Android (unsigned APK)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Android SDK packages
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null
+          # shellcheck disable=SC2086 # the list is meant to split into words
+          "$sdkmanager" --install $SDK_PACKAGES >/dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: glslang (the engine's Vulkan kernels)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends glslang-tools
+
+      # LibRaw 0.22.2 + Vulkan-Headers, pinned and checksum-verified by the script.
+      - uses: actions/cache@v4
+        with:
+          path: build/deps
+          key: engine-deps-android-${{ hashFiles('engine/setup-*.sh') }}
+
+      - name: Engine dependencies
+        run: engine/setup-deps.sh
+
+      - name: Engine host for Android (arm64)
+        run: |
+          toolchain="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          ANDROID_CLANG="$toolchain/bin/clang++" ANDROID_SYSROOT="$toolchain/sysroot" \
+            GLSLANG="$(command -v glslangValidator)" engine/build-android.sh
+
+      - name: Stage the host into the APK
+        run: desktop/scripts/stage-android.sh
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - name: npm ci
+        working-directory: desktop
+        run: npm ci
+
+      - name: tauri android build
+        working-directory: desktop
+        run: npx tauri android build --apk --target aarch64
+
+      - name: Name the APK
+        run: |
+          shopt -s globstar nullglob
+          apks=(desktop/src-tauri/gen/android/app/build/outputs/apk/**/*-release-unsigned.apk)
+          [ ${#apks[@]} -eq 1 ] || { echo "expected one unsigned release APK, found ${#apks[@]}: ${apks[*]}"; exit 1; }
+          version=$(node -p "require('./desktop/package.json').version")
+          mkdir -p out
+          cp "${apks[0]}" "out/DevelopAndroid-$version-unsigned.apk"
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android-editor
+          path: out/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  camera:
+    name: Develop Camera (unsigned APK)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: camera
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Android SDK packages
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null
+          # shellcheck disable=SC2086 # the list is meant to split into words
+          "$sdkmanager" --install $SDK_PACKAGES >/dev/null
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      # glslang for the kernels; the LUT baker runs the engine on Mesa's CPU Vulkan.
+      - name: glslang, Vulkan loader, lavapipe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            glslang-tools libvulkan1 mesa-vulkan-drivers python3 build-essential
+
+      # The baker compiles against the pinned Vulkan-Headers (engine/setup-deps.sh), not the system's.
+      - uses: actions/cache@v4
+        with:
+          path: build/deps
+          key: engine-deps-android-${{ hashFiles('engine/setup-*.sh') }}
+
+      - name: Engine dependencies
+        working-directory: .
+        run: engine/setup-deps.sh
+
+      - name: Engine resources and kernels
+        run: bash tools/engine/stage.sh
+
+      - name: Bake the viewfinder's film LUTs (lavapipe)
+        env:
+          CPATH: ${{ github.workspace }}/build/deps/Vulkan-Headers/include
+        run: |
+          bash tools/lut-bake/build.sh
+          tools/lut-bake/out/bake app/src/main/assets/engine tools/lut-bake/out/jobs.tsv tools/lut-bake/out/luts
+          sh tools/lut-bake/stage.sh
+
+      - name: Gradle assembleRelease
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Name the APK
+        run: |
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*-release-unsigned.apk)
+          [ ${#apks[@]} -eq 1 ] || { echo "expected one unsigned release APK, found ${#apks[@]}: ${apks[*]}"; exit 1; }
+          version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          [ -n "$version" ] || { echo "no versionName in app/build.gradle.kts"; exit 1; }
+          mkdir -p ../out
+          cp "${apks[0]}" "../out/DevelopCamera-$version-unsigned.apk"
+          ls -l ../out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android-camera
+          path: out/*.apk
+          if-no-files-found: error
+          retention-days: 14
