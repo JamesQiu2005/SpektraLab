@@ -1,0 +1,68 @@
+# Dependency updates for the three apps and the CI that builds them.
+#
+#   desktop/                         npm: the frontend shared by Develop for Linux and Develop for Android
+#   desktop/src-tauri/               cargo: the Tauri shell (Linux and Android)
+#   desktop/src-tauri/gen/android/   gradle: Develop for Android's Android project
+#   camera/                          gradle: Develop Camera
+#   .github/workflows/               GitHub Actions
+#
+# A 14-day cooldown keeps to the projects' rule for versions: "the latest stable releases at least two weeks
+# old" (camera/build.gradle.kts). Minor and patch updates come grouped, one pull request per ecosystem and
+# folder; major updates come one at a time.
+
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: /desktop
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      desktop-npm:
+        update-types: [minor, patch]
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: cargo
+    directory: /desktop/src-tauri
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      desktop-cargo:
+        update-types: [minor, patch]
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: gradle
+    directory: /desktop/src-tauri/gen/android
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      editor-android-gradle:
+        update-types: [minor, patch]
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: gradle
+    directory: /camera
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      camera-gradle:
+        update-types: [minor, patch]
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      actions:
+        update-types: [minor, patch, major]

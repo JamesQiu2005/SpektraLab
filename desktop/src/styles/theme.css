@@ -1002,6 +1002,8 @@ input {
 .layout-sheet { position: relative; box-shadow: 0 2px 18px rgba(0, 0, 0, 0.5); }
 .layout-cell { position: absolute; overflow: hidden; cursor: pointer; background: rgba(127, 127, 127, 0.25); }
 .layout-cell.on { outline: 2px solid var(--selection-frame, #f0a030); outline-offset: -2px; z-index: 1; }
+.layout-canvas { display: flex; align-items: center; justify-content: center; }
+.layout-canvas-bar { position: absolute; top: 8px; left: 10px; z-index: 2; display: flex; gap: 6px; }
 .layout-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 11px; color: var(--dim); padding: 6px; }
 .layout-picks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .layout-pick { padding: 0; border: 2px solid transparent; background: none; cursor: pointer; aspect-ratio: 1; overflow: hidden; border-radius: 3px; }

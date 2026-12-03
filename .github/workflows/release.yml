@@ -1,0 +1,82 @@
+# A draft release with every build: the two unsigned Android APKs (android.yml) and the Linux .deb and snap
+# (linux.yml), under the tag develop-v<desktop/package.json version>.
+#
+#   Push the tag (git tag develop-v1.1.2 && git push origin develop-v1.1.2), or run this workflow by hand from
+#   the Actions tab: the draft then names the tag and points it at the commit it built.
+#
+# Then, by hand: download DevelopAndroid-…-unsigned.apk and DevelopCamera-…-unsigned.apk from the draft, sign
+# them, upload the signed APKs, delete the unsigned ones, and publish. Running this again for the same version
+# replaces the files on the draft; a release that is already published is never touched.
+
+name: Release drafts
+
+on:
+  push:
+    tags: ['develop-v*']
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    uses: ./.github/workflows/android.yml
+
+  linux:
+    uses: ./.github/workflows/linux.yml
+
+  draft:
+    name: Draft release
+    needs: [android, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Create or update the draft
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./desktop/package.json').version")
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; else tag="develop-v$version"; fi
+          [ "$tag" = "develop-v$version" ] || { echo "::error::tag $tag does not match desktop/package.json ($version)"; exit 1; }
+          ls -l dist
+
+          # Checksums for what ships as built. The APKs are signed afterwards, which changes their bytes.
+          (cd dist && sha256sum ./*.deb ./*.snap | sed 's| \./| |' > SHA256SUMS)
+
+          {
+            echo "Draft built by CI from [\`${GITHUB_SHA::8}\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)"
+            echo "([run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID))."
+            echo
+            echo 'Before publishing: sign `DevelopAndroid-*-unsigned.apk` and `DevelopCamera-*-unsigned.apk`,'
+            echo 'upload the signed APKs and delete the unsigned ones. `SHA256SUMS` covers the .deb and the snap.'
+          } > notes.md
+
+          state=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          case "$state" in
+            true)
+              gh release upload "$tag" dist/* --clobber
+              gh release edit "$tag" --notes-file notes.md
+              echo "Updated the draft $tag" ;;
+            false)
+              echo "::error::$tag is already published; not touching it. Bump the version for a new draft."
+              exit 1 ;;
+            *)
+              gh release create "$tag" dist/* --draft --target "$GITHUB_SHA" --title "Develop $version" --notes-file notes.md
+              echo "Created the draft $tag" ;;
+          esac

@@ -41,6 +41,22 @@ import { HostCallError, host } from '../host/client';
 import { type FileEntry, baseName, dirName, platform } from '../platform';
 import { settingsStore } from './settings';
 import { frameImages, makeThumbFromPrint } from './frames';
+import { type LayoutDoc, LAYOUT_DEFAULT, decodeLayout } from '@shared/layouts';
+
+const LAYOUT_KEY = 'develop.layout';
+function loadLayoutDoc(): LayoutDoc {
+  try {
+    const raw = localStorage.getItem(LAYOUT_KEY);
+    return raw ? decodeLayout(JSON.parse(raw)) : LAYOUT_DEFAULT;
+  } catch {
+    return LAYOUT_DEFAULT;
+  }
+}
+
+/** The layout's photographs, in cell order (empty cells left out). */
+export function layoutPaths(doc: LayoutDoc): string[] {
+  return doc.cells.flatMap((c) => (c ? [c.path] : []));
+}
 import { thumbs } from './thumbs';
 import { tz } from '../i18n';
 import type { LensCorrectionReply } from '@shared/lens';
@@ -118,6 +134,10 @@ export interface SessionState {
   exportOpen: boolean;
   /** Develop's multi-photo layout page (windows/LayoutPage.tsx). */
   layoutOpen: boolean;
+  /** The multi-photo layout (LayoutPage builds it; kept in localStorage across launches). */
+  layoutDoc: LayoutDoc;
+  /** The canvas shows the layout: every cell's photograph, the selected one edited in the rails. */
+  layoutView: boolean;
   settingsOpen: boolean;
   aboutOpen: boolean;
   batchExporting: boolean;
@@ -162,6 +182,8 @@ const INITIAL: SessionState = {
   clipboardGroups: [...CLIPBOARD_GROUPS],
   exportOpen: false,
   layoutOpen: false,
+  layoutDoc: loadLayoutDoc(),
+  layoutView: false,
   settingsOpen: false,
   aboutOpen: false,
   batchExporting: false,
@@ -955,6 +977,37 @@ export function setComparePosition(p: number) {
 export function setPages(p: Partial<Pick<SessionState, 'exportOpen' | 'layoutOpen' | 'settingsOpen' | 'aboutOpen' | 'batchExporting' | 'clipboardGroups'>>) {
   set(p);
 }
+/** An edit of the layout (LayoutPage). A layout left with no photograph takes the canvas back to one. */
+export function setLayoutDoc(fn: (d: LayoutDoc) => LayoutDoc) {
+  const doc = fn(get().layoutDoc);
+  set({ layoutDoc: doc, ...(layoutPaths(doc).length ? {} : { layoutView: false }) });
+  try {
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify(doc));
+  } catch {
+    /* the layout lasts the session */
+  }
+}
+
+/**
+ * The canvas shows the layout (on) or one photograph (off). On: the photograph being edited stays selected if it
+ * is in the layout, otherwise the first cell's is opened, so the rails always edit a photograph on the sheet.
+ */
+export function showLayout(on: boolean) {
+  const s = get();
+  if (s.batchExporting) return;
+  const paths = layoutPaths(s.layoutDoc);
+  if (on && !paths.length) return;
+  set({ layoutView: on });
+  if (on && !paths.includes(s.selection ?? '')) click(paths[0]!);
+}
+
+/** The Layout button: back to the layout on the canvas when there is one to show, else the layout page. */
+export function openLayout() {
+  const s = get();
+  if (!s.layoutView && layoutPaths(s.layoutDoc).length) showLayout(true);
+  else setPages({ layoutOpen: true });
+}
+
 export function setStatus(status: string) {
   set({ status });
 }

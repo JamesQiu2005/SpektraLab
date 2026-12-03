@@ -7,23 +7,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { PillMenu, ScrubSlider } from '../controls/controls';
 import { tz } from '../i18n';
-import { addFrames, setPages, useSession } from '../state/session';
+import { addFrames, layoutPaths, setLayoutDoc, setPages, showLayout, useSession } from '../state/session';
 import { thumbs } from '../state/thumbs';
 import { platform } from '../platform';
-import { type CellPhoto, type LayoutDoc, LAYOUT_ASPECTS, LAYOUT_DEFAULT, LAYOUT_TEMPLATES, cellRects, coverPlacement, decodeLayout, sheetSize, templateOf } from '@shared/layouts';
+import { type CellPhoto, type LayoutDoc, LAYOUT_ASPECTS, LAYOUT_TEMPLATES, cellRects, coverPlacement, sheetSize, templateOf } from '@shared/layouts';
 import { exportLayout } from '../export/layoutExport';
 import { SHARED_PICTURES, destination } from '../export/exporter';
 import type { ExportSpace } from '../export/recipes';
-
-const KEY = 'develop.layout';
-function loadDoc(): LayoutDoc {
-  try {
-    const raw = localStorage.getItem(KEY);
-    return raw ? decodeLayout(JSON.parse(raw)) : LAYOUT_DEFAULT;
-  } catch {
-    return LAYOUT_DEFAULT;
-  }
-}
 
 const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
@@ -49,7 +39,9 @@ function CellView({ photo, w, h }: { photo: CellPhoto | null; w: number; h: numb
 export function LayoutPage() {
   const open = useSession((s) => s.layoutOpen);
   const frames = useSession((s) => s.frames);
-  const [doc, setDoc] = useState<LayoutDoc>(loadDoc);
+  // The layout is the session's (state/session.ts): the main canvas shows it too, and it is kept across launches.
+  const doc = useSession((s) => s.layoutDoc);
+  const setDoc = setLayoutDoc;
   const [active, setActive] = useState(0);
   const [format, setFormat] = useState<'jpeg' | 'png' | 'tiff16'>('jpeg');
   const [space, setSpace] = useState<ExportSpace>('sRGB');
@@ -58,13 +50,6 @@ export function LayoutPage() {
   const area = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 800, h: 600 });
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(doc));
-    } catch {
-      /* the layout lasts the session */
-    }
-  }, [doc]);
   useEffect(() => {
     const el = area.current;
     if (!el) return;
@@ -129,7 +114,16 @@ export function LayoutPage() {
       <div className="topbar">
         <span style={{ fontWeight: 700, fontSize: 'var(--fs-rail-title)' }}>{tz('Layout', '排版')}</span>
         <span className="bar-status">{status}</span>
-        <button className="btn" disabled={busy} onClick={() => setPages({ layoutOpen: false })} style={{ marginRight: 8 }}>
+        <button
+          className="btn"
+          disabled={busy}
+          onClick={() => {
+            setPages({ layoutOpen: false });
+            // Back in the editor the canvas shows the layout, each photograph edited in place (LayoutCanvas.tsx).
+            if (layoutPaths(doc).length) showLayout(true);
+          }}
+          style={{ marginRight: 8 }}
+        >
           {tz('OK', '确定')}
         </button>
         <button className="btn" disabled={busy || cells.every((c) => !c)} onClick={() => void runExport()}>
