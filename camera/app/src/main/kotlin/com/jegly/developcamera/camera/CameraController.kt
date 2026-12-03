@@ -365,14 +365,26 @@ class CameraController(context: Context) {
                     main.post { onShot(shot) }
                 }
             }
+            // Frames left in the readers belong to an earlier capture: a burst that timed out (burst() delivers
+            // after 2.5 s, later frames still arrive) would otherwise be taken as this shot's RAW, and every shot
+            // after it would be one frame behind. Close them, and take the newest image when this shot's arrives.
+            drain(jr); rr?.let(::drain)
             jr.setOnImageAvailableListener({ r ->
-                r.acquireNextImage()?.use { im ->
-                    val b = im.planes[0].buffer
-                    jpeg = ByteArray(b.remaining()).also { b.get(it) }
+                r.acquireLatestImage()?.use { im ->
+                    if (!finished) {
+                        val b = im.planes[0].buffer
+                        jpeg = ByteArray(b.remaining()).also { b.get(it) }
+                    }
                 }
                 finish()
             }, handler)
-            rr?.setOnImageAvailableListener({ r -> raw = r.acquireNextImage(); finish() }, handler)
+            rr?.setOnImageAvailableListener({ r ->
+                val im = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+                if (finished) { im.close(); return@setOnImageAvailableListener }   // after a failed capture
+                raw?.close()
+                raw = im
+                finish()
+            }, handler)
             val request = d.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                 addTarget(jr.surface)
                 rr?.let { addTarget(it.surface) }
@@ -449,6 +461,14 @@ class CameraController(context: Context) {
             return
         }
         handler.postDelayed({ deliver() }, 2500)
+    }
+
+    /** Closes every image waiting in [reader] (camera thread). */
+    private fun drain(reader: ImageReader) {
+        while (true) {
+            val im = try { reader.acquireNextImage() } catch (e: IllegalStateException) { null } ?: return
+            im.close()
+        }
     }
 
     /** The Bayer data and this frame's corrections, copied out before the Image is closed. */

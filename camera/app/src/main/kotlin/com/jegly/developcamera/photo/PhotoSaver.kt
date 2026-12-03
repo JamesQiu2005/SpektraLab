@@ -130,7 +130,10 @@ object PhotoSaver {
                         engineMeter = fromJpeg, evThirds = first.evThirds))
             } finally { input.recycle() }
         }
-        context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(encode(developed)) } ?: error("Cannot rewrite the photo")
+        // Encode before opening: "wt" truncates the quick version, so a failed encode (out of memory on a large
+        // picture) must not be able to leave an empty file behind.
+        val bytes = encode(developed)
+        context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: error("Cannot rewrite the photo")
         writeExif(context, uri, original, film, s, first, developed = true)
         return SavedPhoto(uri, thumbnail(developed, first.rotation).asImageBitmap()).also { developed.recycle() }
     }
