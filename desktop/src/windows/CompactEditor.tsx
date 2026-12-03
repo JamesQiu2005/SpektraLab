@@ -9,6 +9,7 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { type ComponentType, type ReactNode, useEffect, useState } from 'react';
 import { Canvas } from '../canvas/Canvas';
+import { LayoutCanvas } from '../canvas/LayoutCanvas';
 import { SectionHeldOpen, SegmentedSwitch } from '../controls/controls';
 import { BeforeAfter, ChevronLeft, Crop, Ellipsis, Export, Import, Redo, Undo } from '../controls/icons';
 import { t, tz } from '../i18n';
@@ -42,7 +43,7 @@ import {
   WatermarkSection,
   WhiteBalanceSection,
 } from '../panels/RightRail';
-import { copySettings, pasteSettings, redo, setOriginal, setPages, setTool, solveNow, toggleCompare, undo, useSession } from '../state/session';
+import { copySettings, openLayout, pasteSettings, redo, setOriginal, setPages, setTool, solveNow, toggleCompare, undo, useSession } from '../state/session';
 import { settingsStore, useSettings } from '../state/settings';
 import { openFilesDialog } from './actions';
 import { Filmstrip } from './Filmstrip';
@@ -166,7 +167,7 @@ function Editing({ onPhotos }: { onPhotos: () => void }) {
         <ProcessButton />
       </div>
       <div className="compact-canvas">
-        <Canvas />
+        <CanvasOrLayout />
         <HostFailure />
       </div>
       <StatusLine />
@@ -254,7 +255,7 @@ function BottomBar() {
               <span className="check">{tool === 'crop' ? '✓' : ''}</span>
               {tz('Crop on the photograph', '在照片上裁剪')}
             </DropdownMenu.Item>
-            <DropdownMenu.Item className="menu-item" onSelect={() => setPages({ layoutOpen: true })}>
+            <DropdownMenu.Item className="menu-item" onSelect={openLayout}>
               {tz('Layout', '排版')}
             </DropdownMenu.Item>
             <DropdownMenu.Item className="menu-item" onSelect={() => setPages({ settingsOpen: true })}>
@@ -281,4 +282,10 @@ function BottomBar() {
       </button>
     </div>
   );
+}
+
+/** The canvas, or the multi-photo layout when it is shown (LayoutCanvas.tsx). */
+export function CanvasOrLayout() {
+  const layoutView = useSession((s) => s.layoutView);
+  return layoutView ? <LayoutCanvas /> : <Canvas />;
 }

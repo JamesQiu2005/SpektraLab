@@ -1,7 +1,6 @@
 // EditorWindow.tsx — three regions and a filmstrip (ARCHITECTURE §7.1):
 // Film and Print (left) | top bar + canvas + filmstrip | Parameters (right). Narrow screens: CompactEditor.
 
-import { Canvas } from '../canvas/Canvas';
 import { LeftRail } from '../panels/LeftRail';
 import { RightRail } from '../panels/RightRail';
 import { useSettings } from '../state/settings';
@@ -11,7 +10,7 @@ import { TopBar } from './TopBar';
 import { AboutDialog, HostFailure, SettingsDialog } from './Dialogs';
 import { LayoutPage } from './LayoutPage';
 import { ExportPage } from '../export/ExportPage';
-import { CompactEditor, useCompact } from './CompactEditor';
+import { CanvasOrLayout, CompactEditor, useCompact } from './CompactEditor';
 
 export function EditorWindow() {
   const left = useSettings((s) => s.leftCollapsed);
@@ -41,7 +40,7 @@ export function EditorWindow() {
         {left ? <div /> : <LeftRail />}
         <main className="centre" style={{ position: 'relative' }}>
           <TopBar />
-          <Canvas />
+          <CanvasOrLayout />
           {!strip && <Filmstrip />}
           <HostFailure />
         </main>
