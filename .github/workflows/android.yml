@@ -54,6 +54,10 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      # Gradle's own downloads (the wrapper's distribution, the plugins, the dependencies), cached between runs:
+      # downloaded fresh every time, Maven Central rate-limits GitHub's shared runners (HTTP 429, 2026-12-03).
+      - uses: gradle/actions/setup-gradle@v4
+
       - name: Android SDK packages
         run: |
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
@@ -138,6 +142,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+
+      # Gradle's own downloads (the wrapper's distribution, the plugins, the dependencies), cached between runs:
+      # downloaded fresh every time, Maven Central rate-limits GitHub's shared runners (HTTP 429, 2026-12-03).
+      - uses: gradle/actions/setup-gradle@v4
 
       - name: Android SDK packages
         run: |
