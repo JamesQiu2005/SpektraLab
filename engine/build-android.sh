@@ -118,6 +118,11 @@ fi
 "$CXX" "${TARGET[@]}" "${LINKDIRS[@]}" -stdlib=libc++ -static-libstdc++ -fuse-ld=lld -pie -pthread -Wl,--gc-sections \
   -Wl,-z,max-page-size=16384 "${objs[@]}" -ldl -lm -llog -o "$out/spektralab-host"
 echo "linked $out/spektralab-host" >&2
+# The commit this host was linked from, for desktop/scripts/stage-android.sh. Written at every link (the link always
+# runs; SPEKTRALAB_HOST_VERSION above is only recompiled with host/*.cpp, so it can name an older commit). A host
+# older than the frontend ignores the wire keys it does not know, e.g. `open.no_film`, and the app shows the
+# default film on every import with no error.
+git -C "$repo" rev-parse --verify -q HEAD > "$out/spektralab-host.rev" 2>/dev/null || echo unknown > "$out/spektralab-host.rev"
 
 # Resources the host reads (--resources): engine/resources plus the SPIR-V kernels, compiled exactly as
 # CMakeLists.txt does (SPEKTRALAB_VULKAN_KERNELS, glslangValidator -V --target-env vulkan1.0).
