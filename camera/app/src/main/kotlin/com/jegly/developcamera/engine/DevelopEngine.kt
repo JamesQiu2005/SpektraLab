@@ -51,6 +51,8 @@ class RawWindow(val data: ByteBuffer, val ox: Int, val oy: Int, val width: Int, 
 object DevelopEngine {
     /** Settings (CameraScreen keeps these current). Off: RAW frames are developed exactly as before. */
     @Volatile var cleanSensorNoise = false
+    /** Settings > Remove hot pixels (on by default). Off: the sensor's hot pixels stay in the developed photo. */
+    @Volatile var removeHotPixels = true
     /** Settings > Film grain. Off: no grain in the developed photo (and none in the viewfinder). */
     @Volatile var filmGrain = true
 
@@ -112,7 +114,7 @@ object DevelopEngine {
                 return nativeDevelopRaw(
                     h, raw.data, raw.width, raw.height, raw.rowStride, raw.cfa, raw.black, raw.white, raw.neutral,
                     raw.forward, raw.shading, raw.shadingW, raw.shadingH, raw.distortion, raw.intrinsics,
-                    raw.noise?.takeIf { cleanSensorNoise }, cropAspect.toFloat(), zoom, max.toInt(), gain, previewMedian, params,
+                    raw.noise?.takeIf { cleanSensorNoise }, removeHotPixels, cropAspect.toFloat(), zoom, max.toInt(), gain, previewMedian, params,
                 )
             } catch (e: RuntimeException) {
                 if (attempt == 2 || e.message?.contains("maxStorageBufferRange") != true) throw e
@@ -139,7 +141,7 @@ object DevelopEngine {
                 return nativeDevelopRawBurst(
                     h, raw.data, raw.width, raw.height, raw.rowStride, raw.cfa, raw.black, raw.white, raw.neutral,
                     raw.forward, raw.shading, raw.shadingW, raw.shadingH, raw.distortion, raw.intrinsics,
-                    raw.noise?.takeIf { cleanSensorNoise }, data, geom, raw.noise, cropAspect.toFloat(), zoom, max.toInt(),
+                    raw.noise?.takeIf { cleanSensorNoise }, removeHotPixels, data, geom, raw.noise, cropAspect.toFloat(), zoom, max.toInt(),
                     gain, previewMedian, params,
                 )
             } catch (e: RuntimeException) {
@@ -159,7 +161,7 @@ object DevelopEngine {
         library
         return nativeRawToBitmap(
             raw.data, raw.width, raw.height, raw.rowStride, raw.cfa, raw.black, raw.white, raw.neutral, raw.forward,
-            raw.shading, raw.shadingW, raw.shadingH, raw.distortion, raw.intrinsics, raw.noise?.takeIf { cleanSensorNoise },
+            raw.shading, raw.shadingW, raw.shadingH, raw.distortion, raw.intrinsics, raw.noise?.takeIf { cleanSensorNoise }, removeHotPixels,
             cropAspect, zoom, Int.MAX_VALUE, gain, previewMedian,
         )
     }
@@ -251,20 +253,20 @@ object DevelopEngine {
     private external fun nativeDevelopRaw(
         engine: Long, raw: ByteBuffer, w: Int, h: Int, rowStride: Int, cfa: Int, black: FloatArray, white: Float,
         neutral: FloatArray, forward: FloatArray, shading: FloatArray, gw: Int, gh: Int, distortion: FloatArray?,
-        intrinsics: FloatArray?, noise: FloatArray?, cropAspect: Float, zoom: Float, maxPixels: Int, gain: Float,
+        intrinsics: FloatArray?, noise: FloatArray?, hotPixels: Boolean, cropAspect: Float, zoom: Float, maxPixels: Int, gain: Float,
         previewMedian: Float, params: String,
     ): Bitmap
     private external fun nativeDevelopRawBurst(
         engine: Long, raw: ByteBuffer, w: Int, h: Int, rowStride: Int, cfa: Int, black: FloatArray, white: Float,
         neutral: FloatArray, forward: FloatArray, shading: FloatArray, gw: Int, gh: Int, distortion: FloatArray?,
-        intrinsics: FloatArray?, noise: FloatArray?, burstData: Array<ByteBuffer>, burstGeom: IntArray,
+        intrinsics: FloatArray?, noise: FloatArray?, hotPixels: Boolean, burstData: Array<ByteBuffer>, burstGeom: IntArray,
         burstNoise: FloatArray?, cropAspect: Float, zoom: Float, maxPixels: Int, gain: Float, previewMedian: Float,
         params: String,
     ): Bitmap
     private external fun nativeRawToBitmap(
         raw: ByteBuffer, w: Int, h: Int, rowStride: Int, cfa: Int, black: FloatArray, white: Float, neutral: FloatArray,
         forward: FloatArray, shading: FloatArray, gw: Int, gh: Int, distortion: FloatArray?, intrinsics: FloatArray?,
-        noise: FloatArray?, cropAspect: Float, zoom: Float, maxPixels: Int, gain: Float, previewMedian: Float,
+        noise: FloatArray?, hotPixels: Boolean, cropAspect: Float, zoom: Float, maxPixels: Int, gain: Float, previewMedian: Float,
     ): Bitmap
 }
 

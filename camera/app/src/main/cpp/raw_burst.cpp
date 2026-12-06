@@ -176,6 +176,9 @@ std::vector<float> raw_burst_to_prophoto(const RawInput& in, int& ow, int& oh, s
     float invRange[4];
     for (int k = 0; k < 4; ++k) invRange[k] = 1.0f / std::max(1.0f, white - in.black[k]);
     std::vector<float> scale(nf, 1.0f);   // brightness match to the reference
+    // Hot pixels (Settings): a property of the sensor, so found once on the reference (the whole sensor) and
+    // filled in every frame from that frame's own neighbours.
+    const HotPixels hot = in.hotPixels ? find_hot_pixels(in.base, W, H, in.rowStride, in.black) : HotPixels{};
     // A site of frame f at sensor (x, y): its signal, white balanced and shading corrected; false outside.
     // [saturated] (when given) says the site clipped: its value is then gmax (the brightest white), which is right
     // for luminance but not for colour (see the merge).
@@ -184,9 +187,16 @@ std::vector<float> raw_burst_to_prophoto(const RawInput& in, int& ow, int& oh, s
         const BurstFrame& fr = frames[f];
         const int lx = x - fr.ox, ly = y - fr.oy;
         if (lx < 0 || ly < 0 || lx >= fr.w || ly >= fr.h) return false;
-        const uint16_t raw = reinterpret_cast<const uint16_t*>(fr.base + size_t(ly) * fr.rowStride)[lx];
+        float raw = reinterpret_cast<const uint16_t*>(fr.base + size_t(ly) * fr.rowStride)[lx];
+        if (hot.at(x, y))
+            raw = hot_pixel_fill(hot, x, y, [&](int sx, int sy, float& out) {
+                const int ax = sx - fr.ox, ay = sy - fr.oy;
+                if (ax < 0 || ay < 0 || ax >= fr.w || ay >= fr.h) return false;
+                out = reinterpret_cast<const uint16_t*>(fr.base + size_t(ay) * fr.rowStride)[ax];
+                return true;
+            });
         const int pos = (y & 1) * 2 + (x & 1);
-        const float n = (float(raw) - in.black[pos]) * invRange[pos];
+        const float n = (raw - in.black[pos]) * invRange[pos];
         const bool sat = n >= 0.98f;
         if (saturated) *saturated = sat;
         v = sat ? gmax : std::max(0.0f, n) * gain[size_t(y - ry0) * RW + (x - rx0)] * scale[f];

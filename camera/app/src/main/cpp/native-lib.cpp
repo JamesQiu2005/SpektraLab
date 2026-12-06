@@ -143,7 +143,7 @@ JNIEXPORT jobject JNICALL
 Java_com_jegly_developcamera_engine_DevelopEngine_nativeDevelopRaw(
     JNIEnv* env, jobject, jlong handle, jobject raw, jint w, jint h, jint rowStride, jint cfa, jfloatArray jblack,
     jfloat white, jfloatArray jneutral, jfloatArray jforward, jfloatArray jshading, jint gw, jint gh,
-    jfloatArray jdistortion, jfloatArray jintrinsics, jfloatArray jnoise, jfloat cropAspect, jfloat zoom, jint maxPixels, jfloat gain,
+    jfloatArray jdistortion, jfloatArray jintrinsics, jfloatArray jnoise, jboolean hotPixels, jfloat cropAspect, jfloat zoom, jint maxPixels, jfloat gain,
     jfloat previewMedian, jstring params) {
     RawInput in;
     in.base = static_cast<const uint8_t*>(env->GetDirectBufferAddress(raw));
@@ -152,6 +152,7 @@ Java_com_jegly_developcamera_engine_DevelopEngine_nativeDevelopRaw(
     in.shading = floats(env, jshading); in.gw = gw; in.gh = gh;
     in.dist = floats(env, jdistortion); in.intr = floats(env, jintrinsics);
     in.noise = floats(env, jnoise);   // null: no noise cleanup (Settings)
+    in.hotPixels = hotPixels == JNI_TRUE;   // Settings > Remove hot pixels
     in.cropAspect = cropAspect; in.zoom = zoom; in.maxPixels = maxPixels; in.gain = gain; in.previewMedian = previewMedian;
     if (!(gain > 0 && previewMedian > 0)) in.targetMedian = 0.18f;   // no meter reading: median to mid grey
     int ow = 0, oh = 0;
@@ -168,7 +169,7 @@ JNIEXPORT jobject JNICALL
 Java_com_jegly_developcamera_engine_DevelopEngine_nativeDevelopRawBurst(
     JNIEnv* env, jobject, jlong handle, jobject raw, jint w, jint h, jint rowStride, jint cfa, jfloatArray jblack,
     jfloat white, jfloatArray jneutral, jfloatArray jforward, jfloatArray jshading, jint gw, jint gh,
-    jfloatArray jdistortion, jfloatArray jintrinsics, jfloatArray jnoise, jobjectArray burstData, jintArray burstGeom,
+    jfloatArray jdistortion, jfloatArray jintrinsics, jfloatArray jnoise, jboolean hotPixels, jobjectArray burstData, jintArray burstGeom,
     jfloatArray jburstNoise, jfloat cropAspect, jfloat zoom, jint maxPixels, jfloat gain, jfloat previewMedian,
     jstring params) {
     RawInput in;
@@ -178,6 +179,7 @@ Java_com_jegly_developcamera_engine_DevelopEngine_nativeDevelopRawBurst(
     in.shading = floats(env, jshading); in.gw = gw; in.gh = gh;
     in.dist = floats(env, jdistortion); in.intr = floats(env, jintrinsics);
     in.noise = floats(env, jnoise);
+    in.hotPixels = hotPixels == JNI_TRUE;   // Settings > Remove hot pixels
     in.burstNoise = floats(env, jburstNoise);
     in.cropAspect = cropAspect; in.zoom = zoom; in.maxPixels = maxPixels; in.gain = gain; in.previewMedian = previewMedian;
     if (!(gain > 0 && previewMedian > 0)) in.targetMedian = 0.18f;
@@ -205,7 +207,7 @@ JNIEXPORT jobject JNICALL
 Java_com_jegly_developcamera_engine_DevelopEngine_nativeRawToBitmap(
     JNIEnv* env, jobject, jobject raw, jint w, jint h, jint rowStride, jint cfa, jfloatArray jblack, jfloat white,
     jfloatArray jneutral, jfloatArray jforward, jfloatArray jshading, jint gw, jint gh, jfloatArray jdistortion,
-    jfloatArray jintrinsics, jfloatArray jnoise, jfloat cropAspect, jfloat zoom, jint maxPixels, jfloat gain, jfloat previewMedian) {
+    jfloatArray jintrinsics, jfloatArray jnoise, jboolean hotPixels, jfloat cropAspect, jfloat zoom, jint maxPixels, jfloat gain, jfloat previewMedian) {
     RawInput in;
     in.base = static_cast<const uint8_t*>(env->GetDirectBufferAddress(raw));
     in.w = w; in.h = h; in.rowStride = rowStride; in.cfa = cfa;
@@ -213,6 +215,7 @@ Java_com_jegly_developcamera_engine_DevelopEngine_nativeRawToBitmap(
     in.shading = floats(env, jshading); in.gw = gw; in.gh = gh;
     in.dist = floats(env, jdistortion); in.intr = floats(env, jintrinsics);
     in.noise = floats(env, jnoise);   // null: no noise cleanup (Settings)
+    in.hotPixels = hotPixels == JNI_TRUE;   // Settings > Remove hot pixels
     in.cropAspect = cropAspect; in.zoom = zoom; in.maxPixels = maxPixels; in.gain = gain; in.previewMedian = previewMedian;
     if (!(gain > 0 && previewMedian > 0)) in.targetMedian = 0.18f;
     int ow = 0, oh = 0;

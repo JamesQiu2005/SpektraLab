@@ -170,9 +170,13 @@ fun CameraScreen() {
                 grid = prefs.getBoolean("grid", true), level = prefs.getBoolean("level", false),
                 peaking = prefs.getBoolean("peaking", false), histogram = prefs.getBoolean("histogram", false),
                 cleanSensorNoise = prefs.getBoolean("clean_sensor_noise", false), filmGrain = prefs.getBoolean("film_grain", true),
+                removeHotPixels = prefs.getBoolean("remove_hot_pixels", true),
                 volumeShutter = prefs.getBoolean("volume_shutter", true),
                 multiFrame = prefs.getBoolean("multi_frame", false),
-            ).also { DevelopEngine.cleanSensorNoise = it.cleanSensorNoise; DevelopEngine.filmGrain = it.filmGrain }
+            ).also {
+                DevelopEngine.cleanSensorNoise = it.cleanSensorNoise; DevelopEngine.filmGrain = it.filmGrain
+                DevelopEngine.removeHotPixels = it.removeHotPixels
+            }
         )
     }
     val controller = remember { CameraController(context) }
@@ -270,8 +274,9 @@ fun CameraScreen() {
             .putBoolean("grid", a.grid).putBoolean("level", a.level).putBoolean("peaking", a.peaking)
             .putBoolean("histogram", a.histogram).putBoolean("clean_sensor_noise", a.cleanSensorNoise)
             .putBoolean("film_grain", a.filmGrain).putBoolean("volume_shutter", a.volumeShutter)
-            .putBoolean("multi_frame", a.multiFrame).apply()
+            .putBoolean("multi_frame", a.multiFrame).putBoolean("remove_hot_pixels", a.removeHotPixels).apply()
         DevelopEngine.cleanSensorNoise = a.cleanSensorNoise
+        DevelopEngine.removeHotPixels = a.removeHotPixels
         DevelopEngine.filmGrain = a.filmGrain
     }
 

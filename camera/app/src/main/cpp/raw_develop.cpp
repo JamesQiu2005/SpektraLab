@@ -14,7 +14,97 @@ using rawcommon::kSaturated;
 using rawcommon::rows_in_parallel;
 // How far the cleanup moves each site to its neighbours' average (clean_sensor_noise).
 constexpr float kCleanAmount = 0.5f;
+
+// find_hot_pixels: how far above its brightest same-colour neighbour a site must be, as the larger of
+// kHotRange x those neighbours' spread (max - min; about 2.9 noise on a flat patch, more on texture),
+// kHotSigma x the frame's dark noise and kHotMinDn sensor levels. Then light from the scene: the 4 touching sites
+// (other colours) lit above the ring beyond them by more than kHotLight of the site's excess (a faint point of
+// light), or by more than kHotLightSigma x the noise of that difference and kHotBleed of the excess (a bright one,
+// strongly coloured; a strong hot pixel's charge bleeds a little into its neighbours, hence the bleed).
+// kHotRatio: the excess must also be this many times the brightest neighbour's own signal. A hot pixel's charge is
+// the sensor's (dark current), the same on black as on a lit wall, so it shows on dark; glitter, sparkle and
+// highlights are the scene's light, and scale with the surface they sit on. The Pixel's RAW is sharp enough for
+// a single site of glitter to stand alone (the 23 mm's anti-vandal paint, 2026-12-03 DNG): without this the test
+// dimmed one colour of each fleck.
+constexpr float kHotRatio = 1.0f;
+constexpr float kHotRange = 1.5f;
+constexpr float kHotSigma = 6.0f;
+constexpr float kHotMinDn = 2.0f;
+constexpr float kHotLight = 0.15f;
+constexpr float kHotLightSigma = 4.0f;
+constexpr float kHotBleed = 0.05f;
 }  // namespace
+
+HotPixels find_hot_pixels(const uint8_t* base, int w, int h, int rowStride, const std::vector<float>& black) {
+    HotPixels hp;
+    hp.w = w; hp.h = h;
+    if (!base || w < 16 || h < 16 || black.size() != 4) return hp;
+    auto s = [&](int x, int y) {
+        return float(reinterpret_cast<const uint16_t*>(base + size_t(y) * rowStride)[x]) - black[(y & 1) * 2 + (x & 1)];
+    };
+
+    // 1. The frame's noise in its darker half, per 2x2 position: each sampled site against the mean of its 4 nearest
+    //    same-colour neighbours (that difference's spread is the noise x sqrt(1.25)), robustly (median absolute).
+    //    Texture only raises it, which makes the test stricter, never looser.
+    float sigma[4];
+    {
+        std::vector<float> lvl[4], dev[4];
+        for (int y = 2; y < h - 2; y += 3)
+            for (int x = 2; x < w - 2; x += 3) {
+                const int pos = (y & 1) * 2 + (x & 1);
+                const float m4 = 0.25f * (s(x - 2, y) + s(x + 2, y) + s(x, y - 2) + s(x, y + 2));
+                lvl[pos].push_back(m4);
+                dev[pos].push_back(std::fabs(s(x, y) - m4));
+            }
+        for (int p = 0; p < 4; ++p) {
+            sigma[p] = 1.0f;
+            const size_t n = lvl[p].size();
+            if (n < 64) continue;
+            std::vector<float> sorted = lvl[p];
+            std::nth_element(sorted.begin(), sorted.begin() + n / 2, sorted.end());
+            const float darkUpTo = sorted[n / 2];
+            std::vector<float> d;
+            d.reserve(n / 2 + 1);
+            for (size_t i = 0; i < n; ++i) if (lvl[p][i] <= darkUpTo) d.push_back(dev[p][i]);
+            std::nth_element(d.begin(), d.begin() + d.size() / 2, d.end());
+            sigma[p] = std::max(0.5f, 1.4826f * d[d.size() / 2] / std::sqrt(1.25f));
+        }
+    }
+
+    // The noise of (4 touching - 4 beyond) / 4: sqrt(8) / 4 of a site's, the 4 positions' average.
+    const float litNoise = 0.25f * (sigma[0] + sigma[1] + sigma[2] + sigma[3]) * std::sqrt(8.0f) / 4;
+
+    // 2. The sites (3 from the edge: the ring beyond the touching sites is 3 away).
+    hp.mask.assign(size_t(w) * h, 0);
+    std::vector<size_t> found(size_t(h), 0);
+    rows_in_parallel(h, [&](int y0, int y1) {
+        for (int y = std::max(y0, 3); y < std::min(y1, h - 3); ++y)
+            for (int x = 3; x < w - 3; ++x) {
+                const float v = s(x, y);
+                float hi = -1e30f, lo = 1e30f;
+                for (int dy = -2; dy <= 2; dy += 2)
+                    for (int dx = -2; dx <= 2; dx += 2) {
+                        if (!(dx || dy)) continue;
+                        const float n = s(x + dx, y + dy);
+                        hi = std::max(hi, n);
+                        lo = std::min(lo, n);
+                    }
+                const float excess = v - hi;
+                const float need = std::max({kHotRange * (hi - lo), kHotSigma * sigma[(y & 1) * 2 + (x & 1)], kHotMinDn,
+                                             kHotRatio * hi});
+                if (excess <= need) continue;
+                const float touching = s(x - 1, y) + s(x + 1, y) + s(x, y - 1) + s(x, y + 1);
+                const float beyond = s(x - 3, y) + s(x + 3, y) + s(x, y - 3) + s(x, y + 3);
+                const float lit = 0.25f * (touching - beyond);
+                if (lit > kHotLight * excess || lit > std::max(kHotLightSigma * litNoise, kHotBleed * excess)) continue;
+                hp.mask[size_t(y) * w + x] = 1;
+                ++found[size_t(y)];
+            }
+    });
+    for (size_t n : found) hp.count += n;
+    if (hp.count == 0) std::vector<uint8_t>().swap(hp.mask);
+    return hp;
+}
 
 void clean_sensor_noise(std::vector<float>& m, int w, int h, const std::vector<float>& noise, float amount) {
     if (noise.size() != 8 || w < 8 || h < 8 || m.size() != size_t(w) * h || !(amount > 0)) return;
@@ -109,12 +199,20 @@ std::vector<float> raw_to_prophoto(const RawInput& in, int& ow, int& oh, std::st
     // 1. The mosaic: black subtracted, scaled to white (saturated sites marked -1), the sensor noise cleaned if
     //    asked (in these, the sensor's own units, which its noise model is in), then lens shading and white balance
     //    applied. Saturated sites go to the brightest white so clipped highlights stay neutral.
+    //    Hot pixels (Settings) first: the median of their same-colour neighbours instead, in sensor levels.
+    const HotPixels hot = in.hotPixels ? find_hot_pixels(base, w, h, rowStride, black) : HotPixels{};
+    auto rawAt = [&](int x, int y, float& out) {
+        if (x < 0 || y < 0 || x >= w || y >= h) return false;
+        out = float(reinterpret_cast<const uint16_t*>(base + size_t(y) * rowStride)[x]);
+        return true;
+    };
     std::vector<float> m(size_t(w) * h);
     for (int y = 0; y < h; ++y) {
         const auto* row = reinterpret_cast<const uint16_t*>(base + size_t(y) * rowStride);
         for (int x = 0; x < w; ++x) {
             const float b = black[(y & 1) * 2 + (x & 1)];
-            const float v = (float(row[x]) - b) / std::max(1.0f, white - b);
+            const float raw = hot.at(x, y) ? hot_pixel_fill(hot, x, y, rawAt) : float(row[x]);
+            const float v = (raw - b) / std::max(1.0f, white - b);
             m[size_t(y) * w + x] = v >= 0.98f ? kSaturated : v;
         }
     }
