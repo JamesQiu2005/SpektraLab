@@ -20,7 +20,7 @@ import Foundation
 
 struct DecodeSettings: Codable, Equatable, Hashable, Sendable {
     /// The keys as they are written: renaming a property must not move its key.
-    enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey, CaseIterable {
         case whiteBalance = "whiteBalance", temperature = "temperature", tint = "tint",
             lensCorrection = "lensCorrection", rawExposureTreatment = "rawExposureTreatment"
         case lensProfile = "lensProfile", lensDistortion = "lensDistortion", lensLightFalloff = "lensLightFalloff",
@@ -198,6 +198,9 @@ struct DecodeSettings: Codable, Equatable, Hashable, Sendable {
     var lensLightFalloff: Double = DecodeSettings.defaultLensLightFalloff
     /// 隐藏畸变区域: the corrected picture enlarged just enough that no empty corner shows (the app's step's, on).
     var lensHideDistortedAreas: Bool = true
+    /// What a later build wrote here that this one does not know (2.5.0's 色差, `lensChromaticAberration`): written
+    /// back as read, never applied (`KeptKeys`).
+    var keptKeys = KeptKeys()
 
     static let defaultLensDistortion = 100.0
     static let defaultLensLightFalloff = 0.0
@@ -221,6 +224,7 @@ struct DecodeSettings: Codable, Equatable, Hashable, Sendable {
         lensHideDistortedAreas = (try? c.decodeIfPresent(Bool.self, forKey: .lensHideDistortedAreas)).flatMap { $0 } ?? true
         // Absent before 2.4.1: the tint's mode is the white balance's.
         tintAsShotOverride = (try? c.decodeIfPresent(Bool.self, forKey: .tintAsShotOverride)).flatMap { $0 }
+        keptKeys = KeptKeys(from: decoder, besides: CodingKeys.self)
     }
 
     /// As the synthesised encoding wrote the five fields 2.3 had, in its order, and the lens's others only when they
@@ -237,6 +241,7 @@ struct DecodeSettings: Codable, Equatable, Hashable, Sendable {
         if lensLightFalloff != Self.defaultLensLightFalloff { try c.encode(lensLightFalloff, forKey: .lensLightFalloff) }
         if !lensHideDistortedAreas { try c.encode(lensHideDistortedAreas, forKey: .lensHideDistortedAreas) }
         try c.encodeIfPresent(tintAsShotOverride, forKey: .tintAsShotOverride)
+        try keptKeys.encode(to: encoder)
     }
 
     /// The lens correction's own fields (the profile, the amounts, hide distorted areas), as one value: what a copy
@@ -303,7 +308,7 @@ struct DecodeSettings: Codable, Equatable, Hashable, Sendable {
     }
 
     var exposureKey: String {
-        (rawExposureTreatment == .legacy ? "" : "|raw=\(rawExposureTreatment.rawValue)") + RawDecoderChoice.current.keyWord
+        (rawExposureTreatment == .legacy ? "" : "|raw=\(rawExposureTreatment.rawValue)") + RawDecoderChoice.keying.keyWord
     }
 }
 
@@ -322,6 +327,82 @@ enum RawDecoderChoice: String, CaseIterable, Sendable {
 
     /// What it adds to a key: "" for Apple's, so those keys are 2.4.1's.
     var keyWord: String { self == .libraw ? "|decoder=libraw.1" : "" }
+
+    // MARK: a file's own decoder (2.4.3)
+
+    /// Whether LibRaw has refused `url` as it is now (`LibRawVerdicts.refuses`, set at launch; a self-test has none).
+    nonisolated(unsafe) static var refuses: (URL) -> Bool = { _ in false }
+
+    /// **The decoder of this file**: Settings', except that a file LibRaw refused (it ran and said it cannot read it) is
+    /// Apple's while LibRaw is chosen — so its request, its keys, its stamp, its proxy and its export all say Apple, and a
+    /// switch of Settings to Apple finds those pixels already made. A file LibRaw has not been asked about is Settings'.
+    /// Never for a helper that is missing or failed: that is a broken installation and stays a failure (`LibRawFailure`).
+    static func forFile(_ url: URL?) -> RawDecoderChoice {
+        guard current == .libraw, let url, refuses(url) else { return current }
+        return .system
+    }
+
+    /// The decoder a key made now names: the file's, inside `resolving` (where the router makes a frame's keys), else
+    /// Settings'. Every key that carries a decoder reads this (`DecodeSettings.exposureKey`, the lens words).
+    static var keying: RawDecoderChoice { override ?? current }
+    /// The decoder of `url` as a key made now names it: an enclosing `resolving` or `keyed(as:)`'s, else the file's own.
+    static func of(_ url: URL?) -> RawDecoderChoice { override ?? forFile(url) }
+    @TaskLocal static var override: RawDecoderChoice?
+
+    /// `body`, its keys made with `url`'s own decoder (`forFile`).
+    static func resolving<T>(_ url: URL?, _ body: () throws -> T) rethrows -> T {
+        try $override.withValue(override ?? forFile(url)) { try body() }
+    }
+
+    /// `body`, its keys made with `decoder` whatever Settings says: a request's Apple twin (`EngineHost.Request.ifRefused`).
+    static func keyed<T>(as decoder: RawDecoderChoice, _ body: () throws -> T) rethrows -> T {
+        try $override.withValue(decoder) { try body() }
+    }
+}
+
+/// **A LibRaw decode that did not happen** (2.4.3, docs/rfc/2026-11-22-libraw-export-preview.md). Until 2.4.3 a file LibRaw
+/// could not read, or a helper that was missing or failed, fell back to Apple's decode under LibRaw's keys: an Apple picture
+/// kept, shown and exported as LibRaw's. Now it is a failure of the develop, the export or the find that asked, said in
+/// these words where it is shown and never kept: the engine's failure carries `record` (English, for the log), and a page
+/// shows `words(of:)`.
+enum LibRawFailure: String, Sendable {
+    /// No helper in the app (`Contents/Helpers/spkraw-host`, or `SPEKTRALAB_RAW_HOST`).
+    case missing
+    /// The helper could not be started, stopped on a signal, or answered nothing a decode can use.
+    case helper
+    /// The helper ran and refused the file: LibRaw cannot read it.
+    case refused
+
+    static let prefix = "LibRaw could not decode this picture ("
+
+    /// What an engine failure says, for the log and the records: "LibRaw could not decode this picture (refused: …)".
+    func record(_ why: String) -> String { Self.prefix + rawValue + ": " + why + ")" }
+
+    /// The failure an engine message records, where it is LibRaw's.
+    static func of(_ message: String) -> LibRawFailure? {
+        guard let start = message.range(of: prefix) else { return nil }
+        let rest = message[start.upperBound...]
+        return LibRawFailure(rawValue: String(rest.prefix { $0 != ":" }))
+    }
+
+    /// A page's words for it: the title, and what to do.
+    var title: String { L("LibRaw could not decode this picture") }
+    var detail: String {
+        switch self {
+        case .missing: L("The LibRaw helper is missing from this copy of SpektraLab.")
+        case .helper: L("The LibRaw helper stopped before it finished.")
+        case .refused: L("LibRaw cannot read this file.")
+        }
+    }
+    var action: String {
+        switch self {
+        // LibRaw's answer for this file will not change (an iPhone's ProRAW DNG is one: RAW_decode_tests' IMG_9826.DNG).
+        case .refused: L("Choose Apple's decoder in Settings › Develop to develop it.")
+        case .missing, .helper: L("Try again, or choose Apple's decoder in Settings › Develop.")
+        }
+    }
+    /// One line: the title and the detail.
+    var line: String { title + Fmt.dot + detail }
 }
 
 /// Read from the same RAW filter that supplies pixels. A report, never an
@@ -456,6 +537,11 @@ struct FrameEdit: Codable, Equatable, Sendable {
     /// edit. No part of a develop: a 成片 mark is drawn over the finished picture (`WatermarkComposite`).
     var watermarks: [WatermarkPlacement] = []
 
+    /// **What a later SpektraLab wrote into the edit that this build does not know** (2.4.3, `KeptKeys`): 2.5.0's repair
+    /// layers (`repairs`, in a history step, a preset or a pasted clip; the library keeps them in `repairs.json`, which
+    /// this build never opens). Written back as read, never applied, never part of `==`.
+    var keptKeys = KeptKeys()
+
     /// Whether Edit's pass draws anything on this edit: switched on, and its own controls or a 成片 layer move
     /// something (`Layer2Local.acts`, PRD-E). What a surface asks before it lays the pass on; `adjustments.isActive` alone
     /// misses a layer over a neutral whole.
@@ -509,7 +595,7 @@ struct FrameEdit: Codable, Equatable, Sendable {
     init() {}
 
     /// Every field's key, as the synthesised encoding named them.
-    enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey, CaseIterable {
         case schemaVersion = "schemaVersion", decoder = "decoder", decode = "decode", params = "params",
             geometry = "geometry", filmEdge = "filmEdge", dateBack = "dateBack", solvedEV = "solvedEV",
             placementNeedsFit = "placementNeedsFit", frameSeed = "frameSeed", adjustments = "adjustments",
@@ -546,6 +632,7 @@ struct FrameEdit: Codable, Equatable, Sendable {
         lensBox = Boxed((try? c.decodeIfPresent(LensSettings.self, forKey: .lens)) ?? LensSettings())
         layers = ((try? c.decodeIfPresent(LocalLayers.self, forKey: .layers)) ?? nil)?.kept
         watermarks = ((try? c.decodeIfPresent([WatermarkPlacement].self, forKey: .watermarks)) ?? nil) ?? []
+        keptKeys = KeptKeys(from: decoder, besides: CodingKeys.self)
         schemaVersion = max(schemaVersion, Self.currentSchema)
     }
 
@@ -582,6 +669,8 @@ struct FrameEdit: Codable, Equatable, Sendable {
         try c.encodeIfPresent(layers?.kept, forKey: .layers)
         // Only with a mark (PRD-8): an edit without one is the same JSON as before the field existed.
         if !watermarks.isEmpty { try c.encode(watermarks, forKey: .watermarks) }
+        // What a later build wrote that this one does not know (2.4.3, `KeptKeys`): an edit without any is the same JSON.
+        try keptKeys.encode(to: encoder)
     }
 
     /// What changed against the defaults a new frame starts with, as the Info

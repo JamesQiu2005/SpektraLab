@@ -190,6 +190,12 @@ func recipeChecks(_ c: inout Checker, scratch: URL) {
     c.expect(read?.naming.chosen == [.originalName] && read?.naming.separator == "_",
              "a recipe kept before naming came back (issue #111) names its files as it always did: the original name alone")
     namingChecks(&c)
+    // Quality typed past Int (twenty 9s, as `SliderField.number(from:)` reads them: 1e20), ±∞ and NaN: held, never a trap.
+    c.expect(ExportRecipe.quality(typed: 1e20) == 100 && ExportRecipe.quality(typed: .infinity) == 100
+             && ExportRecipe.quality(typed: -.infinity) == 1 && ExportRecipe.quality(typed: .nan) == 1,
+             "a quality typed past Int, or not a number, is held to 1…100 and the app goes on")
+    c.expect(ExportRecipe.quality(typed: 95.4) == 95 && ExportRecipe.quality(typed: 0) == 1 && ExportRecipe.quality(typed: 250) == 100,
+             "an ordinary quality is rounded and held")
     // A window's recipe for the Photos library, which this app does not have: it saves to Files.
     let photos = #"{"format":"HEIF","colour":"Display P3","quality":80,"destination":"Photos"}"#
     let toFiles = try? JSONDecoder().decode(ExportRecipe.self, from: Data(photos.utf8))
@@ -274,6 +280,68 @@ func recipeChecks(_ c: inout Checker, scratch: URL) {
     moved.update(ExportRecipe.builtIn[0].id, with: { var r = ExportRecipe.builtIn[0]; r.size = .megapixels(12); return r }())
     c.expect(ExportRecipeStore(url: file, defaults: defaults).recipe(ExportRecipe.builtIn[0].id)?.size == .megapixels(12),
              "once only: a built-in set to 12 MP afterwards stays at 12 MP")
+    recipeKeepingChecks(&c, scratch: scratch)
+}
+
+/// 2026-11-25: the store keeps what a later SpektraLab wrote, as every store of 2.5.0 does (`PresetStore`): a field this
+/// build does not know, a size or a format it cannot read, an entry that is not a recipe at all — each written back
+/// exactly as read when something else in the list is saved, and replaced only where the person changes that field.
+/// And a list with nothing unknown in it is written in the very bytes it always was (2.4.2's: `persisted_check`).
+@MainActor
+func recipeKeepingChecks(_ c: inout Checker, scratch: URL) {
+    let file = scratch.appendingPathComponent("recipes-later-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    func list() -> [Any] {
+        (try? Data(contentsOf: file)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [Any] ?? []
+    }
+    func object(_ id: String) -> [String: Any]? {
+        list().compactMap { $0 as? [String: Any] }.first { ($0["id"] as? String) == id }
+    }
+    let a = "5B1D0001-0000-4000-8000-0000000000A1", b = "5B1D0001-0000-4000-8000-0000000000B2"
+    let later = """
+    [{"id":"\(a)","title":"Poster","format":"WEBP","size":{"poster":{"_0":{"sheet":"A0"}}},"colour":"sRGB","quality":90,\
+    "destination":"Files","sharpen":{"amount":2}},\
+    "a later entry that is not a recipe",\
+    {"id":"\(b)","title":"Web","format":"JPEG","size":{"longEdge":{"_0":2048}},"colour":"sRGB","quality":85,"destination":"Files"}]
+    """
+    try? Data(later.utf8).write(to: file)
+    let store = ExportRecipeStore(url: file)
+    c.expect(store.problem == nil && store.recipes.count == 2, "a later build's list is read: its two recipes (\(store.recipes.count))")
+    store.rename(UUID(uuidString: b)!, to: "Web small")
+    let poster = object(a)
+    c.expect(poster?["sharpen"] as? [String: Int] == ["amount": 2], "a field this build does not know is written back as read")
+    c.expect((poster?["size"] as? [String: Any]).map { Array($0.keys) } == ["poster"],
+             "a size this build cannot read is written back as read, never as this build's fallback (\(poster?["size"] ?? "none"))")
+    c.expect(poster?["format"] as? String == "WEBP", "a format this build cannot read is written back as read")
+    c.expect(list().count == 3 && list()[1] as? String == "a later entry that is not a recipe",
+             "an entry that is not a recipe keeps its place in the list")
+    c.expect(object(b)?["title"] as? String == "Web small", "and the change asked for is written")
+    guard var posterNow = store.recipe(UUID(uuidString: a)!) else {
+        c.expect(false, "the later build's Poster recipe is in the list")
+        return
+    }
+    posterNow.size = .longEdge(4096)
+    store.update(UUID(uuidString: a)!, with: posterNow)
+    let changed = object(a)
+    c.expect((changed?["size"] as? [String: Any]).map { Array($0.keys) } == ["longEdge"],
+             "a size the person changes is theirs: one size, the new one (\(changed?["size"] ?? "none"))")
+    c.expect(changed?["sharpen"] as? [String: Int] == ["amount": 2] && changed?["format"] as? String == "WEBP",
+             "and what this build does not know stays beside it")
+    c.expect(ExportRecipeStore(url: file).recipes.map(\.id) == store.recipes.map(\.id), "the file still reads as the same list")
+
+    // A list with nothing unknown: the bytes are the ones this store has always written.
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    var kept = ExportRecipe.builtIn
+    kept.append(ExportRecipe(title: "Post", format: .heif, size: .longEdge(2048), colour: .displayP3, quality: 80, destination: .share))
+    try? encoder.encode(kept).write(to: file)
+    let plain = ExportRecipeStore(url: file)
+    plain.rename(kept.last!.id, to: "Post 2")
+    plain.rename(kept.last!.id, to: "Post")
+    c.expect((try? Data(contentsOf: file)) == (try? encoder.encode(kept)),
+             "a 2.4.2 list saved again is the same bytes")
+    plain.add(ExportRecipe(format: .png, size: .full, colour: .sRGB, quality: 100, destination: .files), named: "Lab")
+    c.expect((try? Data(contentsOf: file)) == (try? encoder.encode(plain.recipes)), "and a recipe added is written as before")
 }
 
 // MARK: - the plan

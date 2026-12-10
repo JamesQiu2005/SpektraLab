@@ -35,7 +35,8 @@ struct QualitySliderRow: View {
                         .accessibilityLabel(L("Quality"))
                         .accessibilityValue("\(recipe.quality)")
                     SliderField(shown: "\(recipe.quality)", width: 46, parse: SliderField.number(from:),
-                                commit: { v in recipe.quality = Int(v.rounded()).clamped(to: 1...100) },
+                                // Held before it is made whole: twenty 9s typed are 1e20, past Int (`ExportRecipe.quality(typed:)`).
+                                commit: { v in recipe.quality = ExportRecipe.quality(typed: v) },
                                 scrub: .init(value: Double(recipe.quality), mapping: SliderMapping(range: 1...100, width: 1, step: 1),
                                              began: {}, moved: { recipe.quality = Int($0.rounded()).clamped(to: 1...100) }, ended: {}))
                 } else {

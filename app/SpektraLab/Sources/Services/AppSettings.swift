@@ -15,6 +15,11 @@ final class AppSettings {
     /// it is set, and a save writes them all: without this, the first value
     /// read back would write the others' defaults over what was kept.
     @ObservationIgnored private var isLoading = true
+    /// `settings.recipe` as it was read, and the recipe it read as (2.4.3): written back in its own bytes while the
+    /// recipe is still that one, so a later build's recipe (2.5.0's print size, its ppi, its resolution tag, which this
+    /// build reads as Full and without) is not rewritten by a save of another setting. Once Export uses another recipe
+    /// it is that one's, written by this build.
+    @ObservationIgnored private var recipeAsRead: (data: Data, recipe: ExportRecipe)?
 
     /// What a new frame develops with. Nil is *Last used*.
     var newFrameFilm: String? { didSet { save() } }
@@ -144,6 +149,7 @@ final class AppSettings {
         if d.object(forKey: "settings.finishInBackground") != nil { finishInBackground = d.bool(forKey: "settings.finishInBackground") }
         if let data = d.data(forKey: "settings.recipe"), let r = try? JSONDecoder().decode(ExportRecipe.self, from: data) {
             recipe = r
+            recipeAsRead = (data, r)
             // The 12 MP every recipe began at, once, to Full (`ExportRecipe.movedToFullKey`).
             if !d.bool(forKey: ExportRecipe.movedToFullKey + ".settings") {
                 if recipe.size == ExportRecipe.formerDefaultSize {
@@ -201,7 +207,11 @@ final class AppSettings {
         d.set(lastPaper, forKey: "settings.lastPaper")
         d.set(previewLongEdge, forKey: "settings.previewLongEdge")
         d.set(finishInBackground, forKey: "settings.finishInBackground")
-        if let data = try? JSONEncoder().encode(recipe) { d.set(data, forKey: "settings.recipe") }
+        if let kept = recipeAsRead, kept.recipe == recipe {
+            d.set(kept.data, forKey: "settings.recipe")
+        } else if let data = try? JSONEncoder().encode(recipe) {
+            d.set(data, forKey: "settings.recipe")
+        }
         d.set(bodySeed, forKey: "settings.bodySeed")
         d.set(proControl, forKey: "settings.proControl")
         d.set(NSNumber(value: workingCopiesLimit), forKey: "settings.workingCopiesLimit")

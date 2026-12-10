@@ -534,7 +534,7 @@ struct SceneLatitudeSettings: Codable, Equatable, Sendable {
 /// draws (65 µm wide on the negative), glare's is the paper's veiling flare.
 struct EffectStrengths: Codable, Equatable, Sendable {
     /// The keys as they are written: renaming a property must not move its key.
-    enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey, CaseIterable {
         case grain = "grain", grainLayered = "grainLayered", halation = "halation", scatter = "scatter",
             couplersActive = "couplersActive", couplers = "couplers", glare = "glare"
     }
@@ -555,6 +555,9 @@ struct EffectStrengths: Codable, Equatable, Sendable {
     /// `glare_amount`: the print's veil, as an area multiplier (RFC-034). 1 is
     /// the paper's own.
     var glare = 1.0                // 0…30
+    /// What a later build wrote here that this one does not know (2.5.0's Grain Softness, `grainSoftnessUM`): written
+    /// back as read, never developed (`KeptKeys`).
+    var keptKeys = KeptKeys()
 
     static let grainRange = 0.0...2.0
     static let halationRange = 0.0...4.0
@@ -589,6 +592,20 @@ struct EffectStrengths: Codable, Equatable, Sendable {
         couplersActive = try c.decodeIfPresent(Bool.self, forKey: .couplersActive) ?? d.couplersActive
         couplers = try c.decodeIfPresent(Double.self, forKey: .couplers) ?? d.couplers
         glare = try c.decodeIfPresent(Double.self, forKey: .glare) ?? d.glare
+        keptKeys = KeptKeys(from: decoder, besides: CodingKeys.self)
+    }
+
+    /// As the synthesised encoding wrote it, field for field in its order, and then what a later build wrote (2.4.3).
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(grain, forKey: .grain)
+        try c.encode(grainLayered, forKey: .grainLayered)
+        try c.encode(halation, forKey: .halation)
+        try c.encode(scatter, forKey: .scatter)
+        try c.encode(couplersActive, forKey: .couplersActive)
+        try c.encode(couplers, forKey: .couplers)
+        try c.encode(glare, forKey: .glare)
+        try keptKeys.encode(to: encoder)
     }
 }
 

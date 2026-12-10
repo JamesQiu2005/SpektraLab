@@ -139,7 +139,9 @@ import Foundation
 
     /// A stored property never written: a copy of another field's state, which the walk sees there.
     /// `FilmParams.yieldsToHDR` is `FrameEdit.hdrChoice == true`, kept beside the params for EDR's default (2026-11-16).
-    static let derived: Set<String> = ["yieldsToHDR"]
+    /// `keptKeys` (2.4.3, `KeptKeys`) is never a key of its own: it holds a later build's keys, written in place beside
+    /// the type's, which no control of this build moves and so no step of the history names.
+    static let derived: Set<String> = ["yieldsToHDR", "keptKeys"]
 
     static func json(_ r: DevelopRevision) -> Any {
         let enc = JSONEncoder()

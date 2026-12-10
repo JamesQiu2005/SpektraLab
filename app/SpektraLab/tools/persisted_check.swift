@@ -144,6 +144,21 @@ enum Persisted {
                 if let p = store.problem { return "ExportRecipeStore refused the file: \(p)" }
                 return diff(try expected(try read(dir, "export-recipes.json")), try json(try coders().1.encode(store.recipes)))
             }),
+            ("export-recipes.json saved again", {
+                // 2026-11-25: the store keeps what it does not know (`ExportRecipeStore`'s header); a list with nothing
+                // unknown, as 2.1.4's, is still written in exactly the bytes the store's own encoding makes.
+                let url = dir.appendingPathComponent("export-recipes.json")
+                let store = ExportRecipeStore(url: url)
+                guard let first = store.recipes.first else { return "no recipe read" }
+                store.rename(first.id, to: "Persisted check")
+                store.rename(first.id, to: first.title ?? " ")
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                guard try Data(contentsOf: url) == (try encoder.encode(store.recipes)) else {
+                    return "a 2.1.4 list saved again is not the bytes the store's encoding makes"
+                }
+                return nil
+            }),
             ("look-presets.json", {
                 let store = PresetStore(url: dir.appendingPathComponent("look-presets.json"))
                 if let e = store.error { return "PresetStore refused the file: \(e)" }

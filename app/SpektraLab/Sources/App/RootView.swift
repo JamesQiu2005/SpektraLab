@@ -53,6 +53,7 @@ struct RootView: View {
         .onAppear { MacHistoryCheck.startIfAsked(model: model) }         // the Mac: `--history-check <dir>` (Sources/Mac/History)
         .onAppear { MacHDRChoiceCheck.startIfAsked(model: model) }       // the Mac: `--hdr-choice-check <dir>` (Enable HDR remembered)
         .onAppear { MacEditRefreshCheck.startIfAsked(model: model) }     // the Mac: `--edit-refresh-check <dir>` (issue #123)
+        .onAppear { MacExportPreviewCheck.startIfAsked(model: model) }   // the Mac: `--export-preview-check <dir>` (issue #148)
         #endif
         #if SPK_LOG_UPLOAD
         .modifier(ShareLogAsk())                                          // the log: may it be shared? (a testers' build's)

@@ -28,7 +28,7 @@ import Foundation
 /// A frame as it is written.
 struct StoredFrame: Codable {
     /// The keys as they are written: renaming a property must not move its key.
-    enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey, CaseIterable {
         case id = "id", fileName = "fileName", captureDate = "captureDate", camera = "camera", exposure = "exposure",
             originalSize = "originalSize", previewSize = "previewSize", isRAW = "isRAW", source = "source",
             original = "original", assetIdentifier = "assetIdentifier", picture = "picture",
@@ -88,6 +88,68 @@ struct StoredFrame: Codable {
     /// and never written then (an Optional is encoded only when present). A build before it reads the key as nothing:
     /// it would show such a frame as a second frame of the file, and join the file's row to whichever it indexed last.
     var variant: String? = nil
+    /// What a later build wrote into the frame's entry that this one does not know (2.4.3, `KeptKeys`): 2.5.0's
+    /// `cameraCropReadVersion`, which tells its 3FR crop reader from the DNG one; dropped, 2.5.0 would read a 3FR's camera
+    /// crop again and undo a Reset to the whole picture. Carried through the frame (`LibraryFrame.keptKeys`).
+    var keptKeys = KeptKeys()
+
+    /// The synthesised decoding, field for field (each optional one `decodeIfPresent`, every other required), and what a
+    /// later build wrote besides (2.4.3).
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        fileName = try c.decode(String.self, forKey: .fileName)
+        captureDate = try c.decode(Date.self, forKey: .captureDate)
+        camera = try c.decodeIfPresent(String.self, forKey: .camera)
+        exposure = try c.decodeIfPresent(String.self, forKey: .exposure)
+        originalSize = try c.decode(PixelSize.self, forKey: .originalSize)
+        previewSize = try c.decode(PixelSize.self, forKey: .previewSize)
+        isRAW = try c.decode(Bool.self, forKey: .isRAW)
+        source = try c.decode(FrameOrigin.self, forKey: .source)
+        original = try c.decode(OriginalState.self, forKey: .original)
+        assetIdentifier = try c.decodeIfPresent(String.self, forKey: .assetIdentifier)
+        picture = try c.decode(Picture.self, forKey: .picture)
+        originalPicture = try c.decodeIfPresent(Picture.self, forKey: .originalPicture)
+        developed = try c.decodeIfPresent(Developed.self, forKey: .developed)
+        isFavourite = try c.decode(Bool.self, forKey: .isFavourite)
+        edit = try c.decode(FrameEdit.self, forKey: .edit)
+        importedAt = try c.decode(Date.self, forKey: .importedAt)
+        pair = try c.decodeIfPresent(HalfFramePair.self, forKey: .pair)
+        double = try c.decodeIfPresent(DoubleExposure.self, forKey: .double)
+        shotHere = try c.decodeIfPresent(Bool.self, forKey: .shotHere)
+        cameraCropRead = try c.decodeIfPresent(Bool.self, forKey: .cameraCropRead)
+        variant = try c.decodeIfPresent(String.self, forKey: .variant)
+        keptKeys = KeptKeys(from: decoder, besides: CodingKeys.self)
+    }
+
+    /// The synthesised encoding, field for field in its order (each optional one only when present), and then what a
+    /// later build wrote: a frame without any is the JSON it always was.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(fileName, forKey: .fileName)
+        try c.encode(captureDate, forKey: .captureDate)
+        try c.encodeIfPresent(camera, forKey: .camera)
+        try c.encodeIfPresent(exposure, forKey: .exposure)
+        try c.encode(originalSize, forKey: .originalSize)
+        try c.encode(previewSize, forKey: .previewSize)
+        try c.encode(isRAW, forKey: .isRAW)
+        try c.encode(source, forKey: .source)
+        try c.encode(original, forKey: .original)
+        try c.encodeIfPresent(assetIdentifier, forKey: .assetIdentifier)
+        try c.encode(picture, forKey: .picture)
+        try c.encodeIfPresent(originalPicture, forKey: .originalPicture)
+        try c.encodeIfPresent(developed, forKey: .developed)
+        try c.encode(isFavourite, forKey: .isFavourite)
+        try c.encode(edit, forKey: .edit)
+        try c.encode(importedAt, forKey: .importedAt)
+        try c.encodeIfPresent(pair, forKey: .pair)
+        try c.encodeIfPresent(double, forKey: .double)
+        try c.encodeIfPresent(shotHere, forKey: .shotHere)
+        try c.encodeIfPresent(cameraCropRead, forKey: .cameraCropRead)
+        try c.encodeIfPresent(variant, forKey: .variant)
+        try keptKeys.encode(to: encoder)
+    }
 
     struct Developed: Codable {
         /// The keys as they are written: renaming a property must not move its key.
@@ -127,6 +189,7 @@ struct StoredFrame: Codable {
         isFavourite = f.isFavourite; edit = f.edit; importedAt = f.importedAt
         pair = f.pair; double = f.double; shotHere = f.shotHere; cameraCropRead = f.cameraCropRead
         variant = f.variant
+        keptKeys = f.keptKeys
     }
 
     var frame: LibraryFrame {
@@ -138,6 +201,7 @@ struct StoredFrame: Codable {
                      develop: .developed, isFavourite: isFavourite,
                      edit: edit, importedAt: importedAt, pair: pair, double: double, shotHere: shotHere, cameraCropRead: cameraCropRead)
         f.variant = variant
+        f.keptKeys = keptKeys
         return f
     }
 }

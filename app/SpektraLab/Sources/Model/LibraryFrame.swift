@@ -171,6 +171,9 @@ struct LibraryFrame: Identifiable, Equatable, Sendable {
     /// library joins a cell to its frame by (file, variant) — `CatalogSourcesStore.frameID(path:variant:primary:)` —
     /// so one file may have several frames, but only one per variant. Never set on a pair or a double exposure.
     var variant: String? = nil
+    /// What a later build wrote into this frame's entry of the library that this one does not know (2.5.0's crop
+    /// reader's version, `cameraCropReadVersion`), carried from the read to the next write (`StoredFrame`, `KeptKeys`).
+    var keptKeys = KeptKeys()
 
     /// The library photographs this item is made of: a pair's frames, a double exposure's exposures — each
     /// once, in their own order. Empty for a photograph.

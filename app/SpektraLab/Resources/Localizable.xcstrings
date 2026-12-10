@@ -1255,6 +1255,28 @@
         }
       }
     },
+    "%@ pictures were added." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 枚の写真を追加しました。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已添加 %@ 张照片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已加入 %@ 張照片。"
+          }
+        }
+      }
+    },
     "%@ pixels" : {
       "localizations" : {
         "ja" : {
@@ -6799,6 +6821,28 @@
         }
       }
     },
+    "Choose Apple's decoder in Settings › Develop to develop it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「設定 › 現像」で Apple のデコーダを選ぶと現像できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“设置 › 冲洗”中选择 Apple 解码器即可冲洗它。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「設定 › 沖洗」中選擇 Apple 解碼器即可沖洗它。"
+          }
+        }
+      }
+    },
     "Choose Folder…" : {
       "localizations" : {
         "ja" : {
@@ -9259,6 +9303,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "解碼曲線"
+          }
+        }
+      }
+    },
+    "Decoded by Apple’s decoder: LibRaw cannot read this file." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple のデコーダでデコードしました：LibRaw はこのファイルを読み込めません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由 Apple 的解码器解码：LibRaw 无法读取这个文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由 Apple 的解碼器解碼：LibRaw 無法讀取這個檔案。"
           }
         }
       }
@@ -16633,6 +16699,28 @@
         }
       }
     },
+    "Last export" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前回の書き出し"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次导出"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次匯出"
+          }
+        }
+      }
+    },
     "Last used" : {
       "localizations" : {
         "ja" : {
@@ -17223,6 +17311,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "橫放"
+          }
+        }
+      }
+    },
+    "LibRaw cannot read this file." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LibRaw はこのファイルを読み込めません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LibRaw 无法读取此文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LibRaw 無法讀取此檔案。"
+          }
+        }
+      }
+    },
+    "LibRaw could not decode this picture" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LibRaw でこの写真をデコードできませんでした"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LibRaw 无法解码这张照片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LibRaw 無法解碼這張照片"
           }
         }
       }
@@ -17971,6 +18103,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "由較新版本的 Capture One 建立"
+          }
+        }
+      }
+    },
+    "Made by a newer SpektraLab" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいバージョンの SpektraLab で作成"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由更新版本的 SpektraLab 创建"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由更新版本的 SpektraLab 建立"
           }
         }
       }
@@ -21121,6 +21275,28 @@
         }
       }
     },
+    "One file was not added." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルを1件追加できませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有 1 个文件未添加。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有 1 個檔案未加入。"
+          }
+        }
+      }
+    },
     "One film for both exposures: a film chosen here is the whole's." : {
       "localizations" : {
         "ja" : {
@@ -21205,6 +21381,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "其中有一個是它所屬照片唯一的變體。"
+          }
+        }
+      }
+    },
+    "One picture was added." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 枚の写真を追加しました。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已添加 1 张照片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已加入 1 張照片。"
           }
         }
       }
@@ -22965,6 +23163,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法讀取預設"
+          }
+        }
+      }
+    },
+    "Presets were saved by a newer SpektraLab" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プリセットは新しいバージョンの SpektraLab で保存されています"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预设由更新版本的 SpektraLab 存储"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預設由更新版本的 SpektraLab 儲存"
           }
         }
       }
@@ -28843,6 +29063,50 @@
         }
       }
     },
+    "The LibRaw helper is missing from this copy of SpektraLab." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この SpektraLab には LibRaw ヘルパーがありません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此份 SpektraLab 缺少 LibRaw 辅助程序。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此份 SpektraLab 缺少 LibRaw 輔助程式。"
+          }
+        }
+      }
+    },
+    "The LibRaw helper stopped before it finished." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LibRaw ヘルパーが完了前に停止しました。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LibRaw 辅助程序在完成前停止了。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LibRaw 輔助程式在完成前停止了。"
+          }
+        }
+      }
+    },
     "The RAW file's white balance, before the film." : {
       "localizations" : {
         "ja" : {
@@ -31923,6 +32187,28 @@
         }
       }
     },
+    "This preset could not be read" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このプリセットを読み込めませんでした"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取此预设"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法讀取此預設"
+          }
+        }
+      }
+    },
     "This removes the previews kept in the library for every Mac that opens it. Each picture is developed again when it is next opened, exported or laid on the Light Table. Edits are kept." : {
       "localizations" : {
         "ja" : {
@@ -32491,6 +32777,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重試"
+          }
+        }
+      }
+    },
+    "Try again, or choose Apple's decoder in Settings › Develop." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "もう一度試すか、「設定 › 現像」で Apple のデコーダを選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请重试，或在“设置 › 冲洗”中选择 Apple 解码器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請重試，或在「設定 › 沖洗」中選擇 Apple 解碼器。"
           }
         }
       }
@@ -33085,6 +33393,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "解鎖比例"
+          }
+        }
+      }
+    },
+    "Unnamed preset" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名前のないプリセット"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未命名预设"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未命名預設"
           }
         }
       }

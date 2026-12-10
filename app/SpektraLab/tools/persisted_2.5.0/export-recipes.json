@@ -1,0 +1,81 @@
+[
+  {
+    "colour" : "sRGB",
+    "destination" : "Files",
+    "format" : "JPEG",
+    "id" : "5B1D0005-0000-4000-8000-53504B524543",
+    "quality" : 95,
+    "size" : {
+      "full" : {
+
+      }
+    }
+  },
+  {
+    "colour" : "Display P3",
+    "destination" : "Files",
+    "format" : "JPEG",
+    "id" : "5B1D0001-0000-4000-8000-53504B524543",
+    "quality" : 95,
+    "size" : {
+      "full" : {
+
+      }
+    }
+  },
+  {
+    "colour" : "Display P3",
+    "destination" : "Files",
+    "format" : "HEIF",
+    "id" : "5B1D0002-0000-4000-8000-53504B524543",
+    "quality" : 95,
+    "size" : {
+      "full" : {
+
+      }
+    }
+  },
+  {
+    "colour" : "ProPhoto",
+    "destination" : "Files",
+    "format" : "TIFF",
+    "id" : "5B1D0003-0000-4000-8000-53504B524543",
+    "quality" : 95,
+    "size" : {
+      "full" : {
+
+      }
+    }
+  },
+  {
+    "colour" : "sRGB",
+    "destination" : "Files",
+    "format" : "PNG",
+    "id" : "5B1D0004-0000-4000-8000-53504B524543",
+    "quality" : 95,
+    "size" : {
+      "full" : {
+
+      }
+    }
+  },
+  {
+    "colour" : "Display P3",
+    "destination" : "Files",
+    "format" : "TIFF",
+    "id" : "932CF863-3664-4A02-8535-DD1137C6FD80",
+    "ppi" : 360,
+    "quality" : 95,
+    "resolution" : true,
+    "size" : {
+      "print" : {
+        "_0" : {
+          "height_mm" : 203.2,
+          "unit" : "in",
+          "width_mm" : 254
+        }
+      }
+    },
+    "title" : "Print 10 x 8"
+  }
+]

@@ -83,11 +83,29 @@ final class StockStrip {
     /// screen again — the newest replacing what was asked before.
     var edit: FrameEdit {
         didSet {
-            var before = oldValue
-            before.adjustments = edit.adjustments
-            // Enable HDR does not ask for the cards again (compared by the stored choice).
-            before.hdrChoice = edit.hdrChoice
-            if edit != before { owner?.editChanged(self) }
+            if Self.asksAgain(from: oldValue, to: edit) { owner?.editChanged(self) }
+        }
+    }
+
+    /// Whether the strip asks for its cards again when its edit goes from `old` to `new`: what reaches a card moved
+    /// (the edit but its adjustments). **Enable HDR** reaches a card only where it moves one's wire: a slide's card is
+    /// its stretched scan with HDR on (`HDRGain.sdrWire`). Until 2.4.3 HDR never asked (compared by the stored
+    /// choice, a performance choice of 2026-11-09), so Velvia's and Provia's cards stayed unstretched with HDR on and
+    /// a tap developed another picture than its card; now a switch asks again only where a strip holds a card it
+    /// moves (from the 2.5.0 line's 76544d6b).
+    static func asksAgain(from old: FrameEdit, to new: FrameEdit) -> Bool {
+        var before = old
+        before.adjustments = new.adjustments
+        if !hdrReachesCards(old, new) { before.hdrChoice = new.hdrChoice }
+        return new != before
+    }
+
+    /// Whether Enable HDR, moved between `a` and `b`, moves the wire of any card the two strips can show.
+    static func hdrReachesCards(_ a: FrameEdit, _ b: FrameEdit) -> Bool {
+        guard a.hdrChoice != b.hdrChoice else { return false }
+        let cards = StockPreviewRules.filmStrip() + StockPreviewRules.paperStrip(under: b.params.filmStock)
+        return cards.contains { c in
+            HDRGain.sdrWire(for: StockPreviewRules.edit(c, from: a)) != HDRGain.sdrWire(for: StockPreviewRules.edit(c, from: b))
         }
     }
     /// What each card shows, by its id.

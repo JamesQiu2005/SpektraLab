@@ -111,6 +111,17 @@ final class AppServices {
         settings = AppSettings(defaults: persists ? defaults : nil)
         // A LibRaw decode that fell back to Core Image's says so in the log (Settings' RAW decoder, `LibRawDecode`).
         LibRawDecode.report = { message, fields in Log.warn(.engine, message, fields) }
+        // A file LibRaw refused is Apple's from then on, under Apple's keys (2.4.3, `LibRawVerdicts`); kept beside the lens
+        // verdicts where the library is kept.
+        LibRawVerdicts.libraw = { LibRawDecode.version }
+        // Read off the main actor: the helper is asked its LibRaw's version (a process, ~70 ms cold) to know the verdicts are its.
+        let verdicts = realLibrary && persists ? ImportService.root.appendingPathComponent("LensProfiles/libraw-verdicts.json") : nil
+        Task.detached(priority: .userInitiated) { LibRawVerdicts.load(from: verdicts) }
+        LibRawDecode.verdict = { url, refused, why in
+            LibRawVerdicts.record(url, refused: refused, why: why)
+            if refused { Log.note(.engine, "LibRaw refused a file: Apple's decoder develops it", ["file": url.lastPathComponent, "why": why ?? ""]) }
+        }
+        RawDecoderChoice.refuses = { LibRawVerdicts.refuses($0) }
         // Kept only where the library is: the drawings' own library, and a test, save nothing.
         recipes = ExportRecipeStore(url: realLibrary && persists ? ImportService.root.appendingPathComponent(ExportRecipeStore.fileName) : nil,
                                     defaults: realLibrary && persists ? defaults : nil)

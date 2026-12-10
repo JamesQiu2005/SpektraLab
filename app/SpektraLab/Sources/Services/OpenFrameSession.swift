@@ -108,7 +108,7 @@ final class OpenFrameSession {
     /// The photograph's 成片 watermarks as the page's pass lays them (`WatermarkRules.finished`): nil on a pair or a
     /// double, and while a watermark's row is picked — the canvas's overlay draws them then, at the pointer's rate.
     private func shownMarks(_ e: FrameEdit) -> WatermarkComposite.Laid? {
-        guard let frame, !watermarkOverlayLive else { return nil }
+        guard let frame, !watermarkOverlayLive || canvasCovered else { return nil }
         return WatermarkComposite.Laid(e, isComposite: frame.isComposite)
     }
 
@@ -116,6 +116,13 @@ final class OpenFrameSession {
     /// without them, so they are not drawn twice.
     var watermarkOverlayLive = false {
         didSet { if watermarkOverlayLive != oldValue { layer2.show(marks: shownMarks(edit)) } }
+    }
+
+    /// A page lies over the canvas and draws this page's picture itself: the Mac's Export page, whose preview is the
+    /// page's pass (`MacShownFrame.live`, issue #148). The canvas's overlay is not on screen then, so the pass carries
+    /// the 成片 marks even with a watermark's row picked — or the preview of an export would show none of them.
+    var canvasCovered = false {
+        didSet { if canvasCovered != oldValue { layer2.show(marks: shownMarks(edit)) } }
     }
 
     private func shownLayers(_ e: FrameEdit) -> FinishedLayers? {

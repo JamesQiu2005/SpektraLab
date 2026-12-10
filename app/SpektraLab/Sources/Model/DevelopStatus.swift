@@ -74,6 +74,8 @@ struct DevelopStatus: Equatable, Sendable {
         case .waiting(let why):
             return DevelopStatus(text: L(shown: why.text), busy: true, progress: nil)
         case .failed(let message):
+            // A LibRaw decode that did not happen, in its own words (`LibRawFailure`), not the engine's record.
+            if let libRaw = LibRawFailure.of(message) { return DevelopStatus(text: libRaw.line, busy: false, progress: nil) }
             return DevelopStatus(text: L("Could not develop") + Fmt.dot + message, busy: false, progress: nil)
         case .done, .cancelled:
             return DevelopStatus(text: done + Fmt.dot + rest, busy: false, progress: nil)

@@ -104,7 +104,10 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
     }
     static func remember(_ groups: Set<ClipboardGroup>, in defaults: UserDefaults = .standard) {
         guard !groups.isEmpty else { return }
-        defaults.set(stored(groups).map(\.rawValue).sorted(), forKey: rememberedKey)
+        // A word a later build ticked that this one does not know (2.5.0's "lut", "repair", "lensCorrection") stays
+        // ticked for that build (2.4.3): it offers no box here, so nothing here could have unticked it.
+        let later = (defaults.stringArray(forKey: rememberedKey) ?? []).filter { ClipboardGroup(rawValue: $0) == nil }
+        defaults.set(Array(Set(stored(groups).map(\.rawValue) + later)).sorted(), forKey: rememberedKey)
     }
 
     var title: String {

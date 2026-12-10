@@ -15,8 +15,13 @@
 //  - no Core Image lens correction: the app's own step (a database lens, a file's own parameters) still applies;
 //  - no black repair (`RawBlack` repairs Core Image's clamp, which LibRaw does not have).
 //
-//  A file LibRaw cannot read, a helper that is missing or fails: the decode is Apple's, and the log says why
-//  (`report`). The choice is deterministic for a file, so a picture kept under LibRaw's key is always the same one.
+//  A file LibRaw cannot read, a helper that is missing or fails (2.4.3): **no picture from this decode** — it fails with
+//  what went wrong (`Refusal`, said by `LibRawFailure`'s words where it is shown), and the log says why (`report`). Until
+//  2.4.3 it fell back to Apple's decode under LibRaw's keys, so an Apple picture was kept, shown and exported as LibRaw's
+//  (docs/rfc/2026-11-22-libraw-export-preview.md). Nothing is kept of a decode that did not happen: no proxy, no develop.
+//  A file LibRaw *refused* is remembered (`verdict`, `LibRawVerdicts`): from then on it is Apple's file, under Apple's
+//  keys (`RawDecoderChoice.forFile`), and the request that met the refusal is made again as Apple's
+//  (`EngineHost.Request.ifRefused`). A helper missing or failed is never remembered: it stays a failure.
 
 import CoreImage
 import Darwin
@@ -25,6 +30,9 @@ import Foundation
 enum LibRawDecode {
     /// Where the log is told of a decode that fell back (the app sets it to `Log.warn` at launch; a self-test has none).
     nonisolated(unsafe) static var report: (String, [String: String]) -> Void = { _, _ in }
+    /// Where a verdict on a file is kept (2.4.3, `LibRawVerdicts.record`, set at launch): LibRaw refused it (true, with
+    /// its words) or decoded it (false). Never told of a helper that is missing or failed: that is no verdict on the file.
+    nonisolated(unsafe) static var verdict: (URL, Bool, String?) -> Void = { _, _, _ in }
 
     /// `Contents/Helpers/spkraw-host`, where the app's build phase puts it, unless `SPEKTRALAB_RAW_HOST` names another.
     static var executable: URL {
@@ -83,9 +91,23 @@ enum LibRawDecode {
         return (temperature ?? t, tint ?? g)
     }
 
+    /// Why the helper gave no picture: which `LibRawFailure`, and its words for the log.
+    struct Refusal: Error, CustomStringConvertible {
+        var failure: LibRawFailure
+        var why: String
+        var description: String { failure.record(why) }
+    }
+
     /// The whole frame, decoded by the helper. Nil, with the log told, when it cannot be.
-    static func decode(_ url: URL, settings: DecodeSettings) -> Decoded? {
-        guard isAvailable else { report("LibRaw decoder missing", ["file": url.lastPathComponent]); return nil }
+    static func decode(_ url: URL, settings: DecodeSettings) -> Decoded? { try? decoded(url, settings: settings) }
+
+    /// The whole frame, decoded by the helper; `Refusal`, with the log told, when it cannot be.
+    static func decoded(_ url: URL, settings: DecodeSettings) throws -> Decoded {
+        func refuse(_ failure: LibRawFailure, _ what: String, _ why: String) -> Refusal {
+            report(what, ["file": url.lastPathComponent, "why": why])
+            return Refusal(failure: failure, why: why)
+        }
+        guard isAvailable else { throw refuse(.missing, "LibRaw decoder missing", "no helper at \(executable.path)") }
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("spkraw-\(UUID().uuidString).f32")
         defer { unlink(out.path) }
         // The decoder's exposure, as Core Image's: the file's own baseline exposure (a DNG's BaselineExposure, the maker's
@@ -101,19 +123,23 @@ enum LibRawDecode {
         }
         let reply: [String: Any]
         do { reply = try run(args) } catch {
-            report("LibRaw decode failed", ["file": url.lastPathComponent, "why": "\(error)"]); return nil
+            throw refuse(.helper, "LibRaw decode failed", "\(error)")
         }
-        guard reply["ok"] as? Bool == true, let w = (reply["width"] as? Double).map(Int.init),
-              let h = (reply["height"] as? Double).map(Int.init), w > 0, h > 0,
+        // The helper's own refusal (exit 2, `ok` false): LibRaw cannot read the file. A reply that is not a whole picture
+        // is the helper's failure.
+        guard reply["ok"] as? Bool == true else {
+            let why = (reply["message"] as? String) ?? "no message"
+            verdict(url, true, why)
+            throw refuse(.refused, "LibRaw decode refused", why)
+        }
+        guard let w = (reply["width"] as? Double).map(Int.init), let h = (reply["height"] as? Double).map(Int.init), w > 0, h > 0,
               (reply["channels"] as? Double) == 4 else {
-            report("LibRaw decode refused", ["file": url.lastPathComponent,
-                                            "why": (reply["message"] as? String) ?? "no reply"])
-            return nil
+            throw refuse(.helper, "LibRaw decode refused", "a reply with no picture in it")
         }
         // Mapped, not read: the file's pages are the picture's until Core Image has rendered it. Unlinked at once (the
         // `defer`); the mapping holds the pages until the last image made from it is gone.
         guard let data = try? Data(contentsOf: out, options: .alwaysMapped), data.count == w * h * 16 else {
-            report("LibRaw decode short", ["file": url.lastPathComponent]); return nil
+            throw refuse(.helper, "LibRaw decode short", "the picture written is not \(w) x \(h)")
         }
         var image = CIImage(bitmapData: data, bytesPerRow: w * 16, size: CGSize(width: w, height: h),
                             format: .RGBAf, colorSpace: linearProPhoto)
@@ -128,6 +154,7 @@ enum LibRawDecode {
             image = image.clampedToExtent().cropped(to: CGRect(x: 0, y: 0, width: apple.width, height: apple.height))
             size = apple
         }
+        verdict(url, false, nil)
         let camera = reply["camera"] as? [String: Any] ?? [:]
         let shot = camera["as_shot"] as? [String: Any]
         let asShot = ((shot?["temperature"] as? Double) ?? 5500, (shot?["tint"] as? Double) ?? 0)
@@ -152,10 +179,38 @@ enum LibRawDecode {
     static func appleSize(_ url: URL) -> (width: Int, height: Int)? { appleFrame(url).map { ($0.width, $0.height) } }
     private static let appleFrames = Locked<[String: (width: Int, height: Int, baseline: Double)]>([:])
 
+    /// The frame `decoded` makes of `url`, for a file Apple cannot size (`ImportService.rawSize`, public PR #161): asked of
+    /// the helper's `probe` (LibRaw opens the file and reads its sizes; nothing is unpacked), never of a decode. A frame is
+    /// made for each file carried into Develop (`ImportService.adoptLibraryFiles`), and a decode there was a second whole
+    /// decode before the develop's: a 45 MP NEF 1.3 s, 2.5 GB in the helper and 727 MB written; the GFX 100RF 4.2 s
+    /// (measured 2026-12-01, `tools/libraw_decode_check.sh`, which holds this to the decode's size).
+    ///
+    /// The helper's `--crop camera` read off the same sizes: LibRaw's first inset crop (a DNG's DefaultCrop, the maker's
+    /// recommended area) where it lies inside the visible area, turned with the frame (`orientation` 6 or 8: LibRaw's flip
+    /// 5 or 6, the turn `decode` makes); the visible area, turned, where it does not. Core Image's frame plays no part: a
+    /// file Core Image opens is sized by Core Image. Not the decode's for a camera whose pixels are not square (LibRaw
+    /// stretches its output, and the decode then cuts nothing), which no sample here is.
+    static func size(_ url: URL) -> (width: Int, height: Int)? {
+        guard isAvailable, let reply = try? run(["probe", url.path]), reply["ok"] as? Bool == true,
+              let sizes = reply["sizes"] as? [String: Any],
+              let visible = sizes["visible"] as? [Double], visible.count == 2, visible[0] > 0, visible[1] > 0 else { return nil }
+        let turned = [6, 8].contains((reply["camera"] as? [String: Any])?["orientation"] as? Int ?? 1)
+        let (w, h) = (visible[0], visible[1])
+        var frame = (width: w, height: h)
+        let margins = sizes["margins"] as? [Double] ?? [0, 0]
+        if let crop = (sizes["inset_crops"] as? [[Double]])?.first, crop.count == 4, margins.count == 2, crop[0] != 0xFFFF,
+           crop[2] > 0, crop[3] > 0 {
+            let x = crop[0] - margins[0], y = crop[1] - margins[1]
+            if x >= 0, y >= 0, x + crop[2] <= w, y + crop[3] <= h { frame = (crop[2], crop[3]) }
+        }
+        if turned { frame = (frame.height, frame.width) }
+        return (Int(frame.width), Int(frame.height))
+    }
+
     /// `RawExposure.prepare`'s answer from LibRaw's pixels: the same `Prepared`, the app's lens step on it where the frame
     /// has one (`LensResolution`), scaled to `longEdge` the same way.
-    static func prepare(_ url: URL, settings: DecodeSettings, longEdge: Int?, lens: LensResolution?) -> RawExposure.Prepared? {
-        guard let decoded = decode(url, settings: settings) else { return nil }
+    static func prepare(_ url: URL, settings: DecodeSettings, longEdge: Int?, lens: LensResolution?) throws -> RawExposure.Prepared {
+        let decoded = try decoded(url, settings: settings)
         var image = decoded.image
         let resolution = lens ?? LensResolver.current(url, decode: settings)
         LensCorrection.applied.withLock { $0[url.standardizedFileURL.path] = resolution.word }

@@ -15,7 +15,9 @@ struct PresetSheet: View {
                 if let missing { Text(missing).foregroundStyle(.red) }
                 if let error = model.presets.error { Text(error).foregroundStyle(.red) }
                 Section(L("Presets")) {
-                    if model.presets.presets.isEmpty { Text(L("No presets yet")).foregroundStyle(Theme.secondaryText) }
+                    if model.presets.presets.isEmpty && model.presets.held.isEmpty {
+                        Text(L("No presets yet")).foregroundStyle(Theme.secondaryText)
+                    }
                     ForEach(model.presets.presets) { preset in
                         HStack {
                             Button(preset.name) { apply(preset) }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -25,6 +27,18 @@ struct PresetSheet: View {
                             } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
                                 .accessibilityLabel(preset.name + ", " + L("Presets"))
                         }
+                    }
+                    // Kept, listed and not applicable (`HeldPreset`): a newer build's, or one that does not read. Never
+                    // rewritten or dropped, so it offers nothing to do.
+                    ForEach(model.presets.held) { held in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(held.name ?? L("Unnamed preset")).foregroundStyle(Theme.dim)
+                            Text(held.line).font(.caption).foregroundStyle(Theme.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("presets.held")
                     }
                     if model.presets.canRestore { Button(L("Undo Delete")) { model.presets.restoreDeleted() } }
                 }

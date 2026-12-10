@@ -35,6 +35,16 @@ if "$ref/.venv/bin/python" engine/tests/portra_nc_vc_checks.py --dylib engine/bu
 else
   echo "engine_check: FAIL  portra_nc_vc_checks ($(( $(date +%s) - t0 )) s): $(tail -1 "$here/build/engine-check-portra_nc_vc.log")"; status=1
 fi
+# A catalogued pair's shadows (2026-11-20): the print table's toe guard on Portra 400 → Portra Endura, the default pair
+# and the one table that ships — the ramps monotone, the grain on black, the floor, and nothing at or above −2 EV moved.
+# Each bar is shown red with the guard off by the check itself. Needs only numpy and the dylib built above.
+t0=$(date +%s)
+if "$ref/.venv/bin/python" engine/tests/minilab_toe_checks.py --dylib engine/build/libspektralab_engine.dylib \
+     > "$here/build/engine-check-minilab_toe.log" 2>&1; then
+  echo "engine_check: ok    minilab_toe_checks ($(( $(date +%s) - t0 )) s)"
+else
+  echo "engine_check: FAIL  minilab_toe_checks ($(( $(date +%s) - t0 )) s): $(tail -1 "$here/build/engine-check-minilab_toe.log")"; status=1
+fi
 engine/build/gpu_smoke engine/resources/spektralab.metallib > "$here/build/engine-check-gpu_smoke.log" 2>&1 \
   && echo "engine_check: ok    gpu_smoke" || { echo "engine_check: FAIL  gpu_smoke"; status=1; }
 engine/tests/check_math_guard.sh > "$here/build/engine-check-math_guard.log" 2>&1 \

@@ -12,8 +12,13 @@
 //   file's baseline exposure applied by both (another decoder, not another exposure);
 // - a custom white balance moves LibRaw's picture (warmer at 7500 K than at 3500 K: R/B rises), and the neutral pick
 //   (`NeutralPick.decodeBalance`) returns a white balance in range, in one decode;
-// - with no helper (SPEKTRALAB_RAW_HOST naming nothing), every file is Apple's decode, as if LibRaw were not chosen.
-// A file neither decoder reads is a failure; a file only Apple reads is listed, not failed (LibRaw's camera table).
+// - a RAW's size with LibRaw chosen, for a file Apple cannot size (public PR #161): within 4 px of Core Image's frame for
+//   every sample (what the decode is cut to), the decode's own for a sample whose camera model is renamed so that Apple
+//   reads no size, and asked of a header, not a decode: every file in under `sizeBar`;
+// - with no helper (SPEKTRALAB_RAW_HOST naming nothing), no file is decoded, and the failure says the helper is missing
+//   (2.4.3: until then it was Apple's decode under LibRaw's keys, docs/rfc/2026-11-22-libraw-export-preview.md).
+// A file neither decoder reads is a failure; a file only Apple reads is listed, not failed (LibRaw's camera table), with
+// LibRaw's refusal: under LibRaw it is a failure the app says, never Apple's picture.
 //
 //   tools/libraw_decode_check.sh [samples folder]
 //   LIBRAW_CHECK_BREAK_ORIENTATION=1 tools/libraw_decode_check.sh   # LibRaw's picture turned over: every row must fail
@@ -31,6 +36,9 @@ struct LibRawDecodeCheck {
     static let correlationBar = 0.80
     /// LibRaw's mean linear luminance against Core Image's, in EV: the same exposure, give or take the decoders' own.
     static let exposureBar = 0.5
+    /// The longest `LibRawDecode.size` may take, in seconds: the helper's `probe` (an open, nothing unpacked) is a few
+    /// milliseconds and a process; a 45 MP decode is 1.3 s.
+    static let sizeBar = 0.3
     static let edge = 64
     static let context = CIContext(options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!,
                                              .cacheIntermediates: false])
@@ -73,6 +81,24 @@ struct LibRawDecodeCheck {
     }
 
     /// This process's footprint (what jetsam counts), in GB.
+    /// A copy of `url` beside this binary with its camera's model renamed (its last letter changed wherever the header's
+    /// TIFF Model is written): a camera neither decoder has heard of, which LibRaw opens by its maker's format and Apple
+    /// does not. Nil where the file names no model.
+    static func renamedModel(_ url: URL) -> URL? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let model = (props[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFModel] as? String,
+              let old = model.trimmingCharacters(in: .whitespaces).data(using: .ascii), old.count > 1,
+              var data = try? Data(contentsOf: url) else { return nil }
+        var new = old
+        new[new.count - 1] = old.last == UInt8(ascii: "9") ? UInt8(ascii: "8") : UInt8(ascii: "9")
+        var from = data.startIndex
+        while let r = data.range(of: old, in: from..<data.endIndex) { data.replaceSubrange(r, with: new); from = r.upperBound }
+        let copy = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+            .appendingPathComponent("renamed-model." + url.pathExtension)
+        return (try? data.write(to: copy)) == nil ? nil : copy
+    }
+
     static func footprintGB() -> Double {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
@@ -120,22 +146,31 @@ struct LibRawDecodeCheck {
         print("| file | LibRaw | size | aspect Δ | corr | ΔEV vs Apple | WB R/B 3500→7500 K | pick | ms |")
         print("|---|---|---|---:|---:|---:|---|---|---:|")
         var decoded = 0
+        var readByLibRaw: [URL] = []
         for url in raws { autoreleasepool {
             let name = url.deletingLastPathComponent().lastPathComponent + "/" + url.lastPathComponent
             RawDecoderChoice.current = .system
             let apple = RawExposure.prepare(url, settings: decode, longEdge: 1024, lens: lens)
             RawDecoderChoice.current = .libraw
             let start = Date()
-            let lib = RawExposure.prepare(url, settings: decode, longEdge: 1024, lens: lens)
+            var refusal = ""
+            let lib: RawExposure.Prepared?
+            do { lib = try RawExposure.prepared(url, settings: decode, longEdge: 1024, lens: lens) }
+            catch { lib = nil; refusal = "\(error)" }
             let ms = Int(Date().timeIntervalSince(start) * 1000)
             RawDecoderChoice.current = .system
-            guard let lib else { if apple == nil { fail("\(name): neither decoder reads it") }; return }
-            guard lib.facts.decoderVersion.hasPrefix("libraw") else {
-                print("| \(name) | Apple's (LibRaw cannot read it) | | | | | | | |")
+            guard let lib else {
+                print("| \(name) | none: \(refusal.isEmpty ? "no picture" : refusal) | | | | | | | |")
                 if apple == nil { fail("\(name): neither decoder reads it") }
+                if refusal.isEmpty { fail("\(name): LibRaw gave no picture and said nothing") }
+                return
+            }
+            guard lib.facts.decoderVersion.hasPrefix("libraw") else {
+                fail("\(name): LibRaw was chosen and the picture is \(lib.facts.decoderVersion)'s")
                 return
             }
             decoded += 1
+            readByLibRaw.append(url)
             var image = lib.image
             if breakOrientation { image = image.transformed(by: CGAffineTransform(scaleX: 1, y: -1)).transformed(by: .init(translationX: 0, y: image.extent.height)) }
             let e = image.extent.integral
@@ -176,15 +211,60 @@ struct LibRawDecodeCheck {
         } }
         if decoded == 0 { fail("LibRaw decoded none of \(raws.count) files") }
 
-        // No helper: Apple's decode, as if LibRaw were not chosen.
-        setenv("SPEKTRALAB_RAW_HOST", "/nonexistent/spkraw-host", 1)
-        RawDecoderChoice.current = .libraw
-        if let first = raws.first, let p = RawExposure.prepare(first, settings: decode, longEdge: 256, lens: lens),
-           p.facts.decoderVersion.hasPrefix("libraw") {
-            fail("with no helper the decode still says \(p.facts.decoderVersion)")
+        // The size of a RAW Apple cannot size, with LibRaw chosen (`LibRawDecode.size`, `ImportService.rawSize`, public
+        // PR #161): the frame the decode makes, asked for without decoding the picture. A frame is made for every file a
+        // library's row is carried into Develop (`ImportService.adoptLibraryFiles`), so a decode there would be a whole
+        // second decode per file before its develop (a 45 MP NEF: 1.3 s, 2.5 GB in the helper, 727 MB written).
+        // Only the files LibRaw decoded: one it refuses has no LibRaw size, and is Apple's (`RawDecoderChoice.forFile`).
+        var slowest = (name: "", seconds: 0.0)
+        for url in readByLibRaw {
+            let name = url.deletingLastPathComponent().lastPathComponent + "/" + url.lastPathComponent
+            let start = Date()
+            let size = LibRawDecode.size(url)
+            let seconds = Date().timeIntervalSince(start)
+            if seconds > slowest.seconds { slowest = (name, seconds) }
+            guard let size else { fail("\(name): LibRaw gives no size"); continue }
+            // The decode is cut to Core Image's frame where it is within 4 px of it: the size is the decode's to that.
+            if let apple = LibRawDecode.appleSize(url), abs(apple.width - size.width) > 4 || abs(apple.height - size.height) > 4 {
+                fail("\(name): LibRaw's size \(size.width)×\(size.height) is not Core Image's \(apple.width)×\(apple.height)")
+            }
         }
-        RawDecoderChoice.current = .system
-        print("no helper: Apple's decode")
+        if slowest.seconds > sizeBar { fail(String(format: "sizing %@ took %.2f s: a decode, not a header (bar %.2f s)", slowest.name, slowest.seconds, sizeBar)) }
+        print(String(format: "size: %d files, the slowest %@ in %.3f s", readByLibRaw.count, slowest.name, slowest.seconds))
+        // A RAW Apple cannot size: a sample with its camera's model renamed, which LibRaw still opens (an Olympus XZ-10 ORF
+        // was PR #161's). Apple reads no size off its header and its RAW filter does not open it; LibRaw's size of it is
+        // its decode's.
+        // The first sample that is such a file once renamed (LibRaw too knows some bodies by their model) is the case.
+        var apart = false
+        for sample in readByLibRaw where sample.pathExtension.lowercased() != "dng" {
+            guard let renamed = renamedModel(sample) else { continue }
+            defer { try? fm.removeItem(at: renamed) }
+            let header = CGImageSourceCreateWithURL(renamed as CFURL, nil).flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+            guard header?[kCGImagePropertyPixelWidth] == nil, CIRAWFilter(imageURL: renamed)?.outputImage == nil,
+                  let made = try? LibRawDecode.decoded(renamed, settings: DecodeSettings()) else { continue }
+            let size = LibRawDecode.size(renamed)
+            if size?.width != made.width || size?.height != made.height {
+                fail("\(sample.lastPathComponent) renamed: LibRaw's size \(size.map { "\($0.width)×\($0.height)" } ?? "none") is not its decode's \(made.width)×\(made.height)")
+            }
+            print("a RAW Apple cannot size (\(sample.lastPathComponent), its model renamed): LibRaw's size \(size.map { "\($0.width)×\($0.height)" } ?? "none"), its decode's \(made.width)×\(made.height)")
+            apart = true
+            break
+        }
+        if !apart { print("SKIPPED a RAW Apple cannot size: no sample renamed is one (Apple still reads it, or LibRaw does not)") }
+
+        // No helper: no picture, and the failure says why — never Apple's decode in LibRaw's place.
+        setenv("SPEKTRALAB_RAW_HOST", "/nonexistent/spkraw-host", 1)
+        if let first = raws.first {
+            do {
+                let p = try RawExposure.prepared(first, settings: decode, longEdge: 256, lens: lens, decoder: .libraw)
+                fail("with no helper the decode made a picture (\(p?.facts.decoderVersion ?? "none"))")
+            } catch let refusal as LibRawDecode.Refusal {
+                if refusal.failure != .missing { fail("with no helper the failure is \(refusal.failure), not missing") }
+                if LibRawFailure.of(refusal.description) != .missing { fail("the failure's record does not read back: \(refusal)") }
+            } catch { fail("with no helper: \(error)") }
+        }
+        unsetenv("SPEKTRALAB_RAW_HOST")
+        print("no helper: no picture, said as missing")
 
         print(failures == 0 ? "PASS libraw_decode_check (\(decoded) of \(raws.count) files decoded by LibRaw)"
                             : "FAIL libraw_decode_check: \(failures) failure(s)")

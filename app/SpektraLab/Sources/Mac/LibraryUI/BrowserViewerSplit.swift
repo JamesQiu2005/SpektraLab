@@ -15,6 +15,10 @@ struct BrowserViewerSplit: View {
     let open: (MacImage) -> Void
     /// How many pictures are chosen: the strip under the picture says so above one (`MacInfoStrip`).
     var chosen = 1
+    /// The Export page's viewer (2.4.3, docs/rfc/2026-11-22-libraw-export-preview.md): a frame whose develop failed says so
+    /// over its picture with this Try Again, and a frame Develop is developing again wears the develop ring, so the
+    /// picture under either is never taken for the one the export writes. Nil: the library's viewer, as it was.
+    var retry: ((LibraryFrame.ID) -> Void)? = nil
     @Environment(FrameCatalog.self) private var library
     @Environment(AppServices.self) private var model
 
@@ -50,13 +54,21 @@ struct BrowserViewerSplit: View {
 
     @ViewBuilder private func picture(_ image: MacImage, in box: CGSize) -> some View {
         if let id = image.develop?.frameID, let kept = library.frame(id) {
-            let frame = MacShownFrame.of(kept, model: model)
+            let frame = MacShownFrame.of(kept, model: model, pending: retry != nil)
             let a = MacShownFrame.aspect(frame)
             let fit = box.width / box.height > a ? CGSize(width: box.height * a, height: box.height)
                                                  : CGSize(width: box.width, height: box.width / a)
-            FrameView(frame: frame, pointSize: max(fit.width, fit.height), contentMode: .fit)
+            FrameView(frame: frame, pointSize: max(fit.width, fit.height), contentMode: .fit, live: MacShownFrame.live(kept, model: model))
                 .frame(width: fit.width, height: fit.height)
+                #if DEBUG
+                .background { GeometryReader { g in Color.clear.onChange(of: g.frame(in: .global), initial: true) { _, r in MacShownFrame.viewerRect = r } } }
+                #endif
                 .overlay { MacDevelopVeil(frame: frame, ring: MacMetric.pt(30), words: true) }
+                .overlay {
+                    if let retry, case .failed(let message) = frame.develop {
+                        MacDevelopFailure(message: message) { retry(id) }
+                    }
+                }
         } else {
             MacFileThumb(url: image.url, box: box)
         }
@@ -65,11 +77,22 @@ struct BrowserViewerSplit: View {
     /// The develop's line for a picture the library has made a frame of — the open page's own while one
     /// is open on it (`MacShownFrame`), else as the library keeps it; none for a file not yet a frame.
     private func statusLine(_ image: MacImage) -> (text: String, busy: Bool)? {
+        let line = statusWords(image)
+        #if DEBUG
+        MacShownFrame.viewerStatus = line
+        #endif
+        return line
+    }
+
+    private func statusWords(_ image: MacImage) -> (text: String, busy: Bool)? {
         guard let id = image.develop?.frameID, let kept = library.frame(id) else { return nil }
         if let session = model.openSession(id) { return (session.status.text, session.status.busy) }
         switch kept.develop {
         case .developing: return (L("Developing"), true)
         case .queued, .waiting: return (L("Waiting to develop"), true)
+        // A develop that failed, over the picture it could not replace (LibRaw's own words where it was LibRaw's).
+        case .failed(let message) where retry != nil:
+            return (LibRawFailure.of(message)?.title ?? L("Could not develop"), false)
         case .developed, .failed: break
         }
         // A develop of an edit it no longer has (a paste whose develop was stopped, or the app quit first):
@@ -87,13 +110,52 @@ struct BrowserViewerSplit: View {
 /// library only when the page is left (`OpenFrameSession.leave`'s `keep`); a surface drawn over the page
 /// read the library's frame, which for a frame never developed before is its camera's preview. So a
 /// frame with a page open on it is drawn with that page's develop and edit; any other as the library keeps it.
+///
+/// **And with that page's pass** (`live`, issue #148, 2026-11-20: "the image in the export preview appears darker
+/// and less saturated than the preview in the Develop/Edit module"). Edit's layer reaches every other surface as an
+/// edited copy (`Layer2Copies`), which is of the library's kept develop and is made after the page has closed; the
+/// page's own develop has none, so `FrameView` drew it bare. Measured on the report's two captures: a near-white
+/// wall 0.43 stop darker in the Export page than in Edit, whose Exposure stood at +0.41 EV, and every patch less
+/// saturated (Vibrance +15, Saturation +4) — the layer missing, not the recipe's colour space. The exported file had
+/// the layer (an export applies it itself), so the preview disagreed with both.
 @MainActor
 enum MacShownFrame {
-    static func of(_ frame: LibraryFrame, model: AppServices) -> LibraryFrame {
+    /// The pass of the develop page open on `frame`, for `FrameView` to draw its develop through; nil with no page
+    /// open on it (the frame's edited copy is then the picture), and on a pair or a double.
+    static func live(_ frame: LibraryFrame, model: AppServices) -> Layer2Live? {
+        #if DEBUG
+        guard drawsPagePass else { return nil }
+        #endif
+        guard !frame.isComposite, let session = model.openSession(frame.id), session.developed != nil else { return nil }
+        return session.layer2
+    }
+
+    #if DEBUG
+    /// A check's switch (`MacExportPreviewCheck`): off, a surface over an open page draws as 2.4.2 did — red before green.
+    static var drawsPagePass = true
+    /// Where the viewer's picture was last laid out, in the window (`MacExportPreviewCheck` cuts its capture by it).
+    static var viewerRect: CGRect = .zero
+    /// The viewer's status line as it was last drawn (`MacExportPreviewRawCheck`).
+    static var viewerStatus: (text: String, busy: Bool)?
+    #endif
+
+    /// `pending` (the Export page's viewer): the page's develop under way is the frame's, so the develop ring is worn over
+    /// the picture it is to replace — after Settings' RAW decoder moved, the other decoder's — and the page's develop that
+    /// failed is the frame's failure (`MacDevelopFailure`).
+    static func of(_ frame: LibraryFrame, model: AppServices, pending: Bool = false) -> LibraryFrame {
         guard !frame.isComposite, let session = model.openSession(frame.id), let developed = session.developed else { return frame }
         var f = frame
         f.developed = developed
         f.edit = session.edit
+        if pending, let snapshot = model.scheduler.snapshot(frameID: frame.id, where: { $0.kind.isCanvas }) {
+            switch snapshot.state {
+            case .queued: f.develop = .queued
+            case .waiting(let why): f.develop = .waiting(why)
+            case .running(let p): f.develop = .developing(progress: p.fraction)
+            case .failed(let message): f.develop = .failed(message)
+            case .done, .cancelled: break
+            }
+        }
         return f
     }
 
@@ -140,6 +202,38 @@ struct MacDevelopVeil: View {
     }
 }
 
+/// Over a frame whose develop failed, on the Export page's viewer: what went wrong — a LibRaw decode that did not happen
+/// in LibRaw's words (`LibRawFailure`): never Apple's picture in its place — and Try Again. The picture under it is the one
+/// the failed develop was to replace, dimmed, so it is not taken for the one the export writes (docs/rfc/2026-11-22-libraw-
+/// export-preview.md).
+struct MacDevelopFailure: View {
+    let message: String
+    let retry: () -> Void
+    var body: some View {
+        let libRaw = LibRawFailure.of(message)
+        ZStack {
+            Color.black.opacity(0.6)
+            VStack(spacing: MacMetric.pt(6)) {
+                Image(systemName: "exclamationmark.triangle.fill").font(MacMetric.font(18)).foregroundStyle(Theme.danger)
+                Text(libRaw?.title ?? L("Could not develop")).font(MacMetric.font(13, .semibold)).foregroundStyle(Theme.text)
+                if let libRaw {
+                    Text(libRaw.detail).font(MacMetric.font(12, .medium)).foregroundStyle(Theme.text)
+                    Text(libRaw.action).font(MacMetric.font(11.5, .medium)).foregroundStyle(Theme.dim)
+                }
+                TextButton(title: L("Try Again"), color: Theme.accent, font: MacMetric.font(12.5, .semibold), action: retry)
+                    .accessibilityIdentifier("mac.export.retry")
+            }
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, MacMetric.pt(14))
+            .padding(.vertical, MacMetric.pt(10))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: MacMetric.pt(8), style: .continuous))
+            .padding(MacMetric.pt(12))
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
 /// A frame showing a develop of an edit it no longer has: a paste whose develop was stopped, or the app
 /// quit before it ran (a develop's state is not kept across a launch). Its tile is marked and its line
 /// says so, and Develop Previews makes it again (`MacLibraryActions.developPreviews`). The stamp is a
@@ -156,6 +250,9 @@ enum MacPreviewStaleness {
         var size: PixelSize
         /// Settings › Develop's body, which a film edge with no seed of its own is drawn with (`bodySeed`).
         var bodySeed: Int
+        /// Settings › Develop's RAW decoder, which every RAW's stamp names (`RawDecoderChoice.keyWord`): without it a frame
+        /// kept "Developed" after the switch, its other decoder's picture shown as current (2026-11-24).
+        var decoder: RawDecoderChoice
     }
     private static var memo: [LibraryFrame.ID: (key: Key, stale: Bool)] = [:]
 
@@ -166,7 +263,8 @@ enum MacPreviewStaleness {
         // A pair's stamp is of its two frames as well: not kept (there are few, and its key would need both).
         if f.isComposite { return d.needsDevelop(f) }
         let key = Key(edit: f.edit, kept: kept.stamp, longEdge: f.previewDevelopLongEdge(f.edit), cropIsFrame: d.cropIsFrame(),
-                      engine: d.identity, source: f.picture.fileURL, size: f.originalSize, bodySeed: body)
+                      engine: d.identity, source: f.picture.fileURL, size: f.originalSize, bodySeed: body,
+                      decoder: RawDecoderChoice.forFile(f.developSource ?? f.picture.fileURL))
         if let m = memo[f.id], m.key == key { return m.stale }
         let stale = d.needsDevelop(f)
         memo[f.id] = (key, stale)

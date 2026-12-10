@@ -17,7 +17,10 @@
    "tools/persisted_names_baseline.tsv",
    "tools/persisted_2.1.4/",
    "tools/persisted_names.py",
-   "tools/persisted_check.swift"
+   "tools/persisted_check.swift",
+   "tools/persisted_2.5.0/",
+   "tools/keeps_2_5_0_check.swift",
+   "tools/keeps_2_5_0_shim.swift"
   ]
  },
  "shared": {
@@ -196,9 +199,12 @@
     "Sources/Mac/Export/MacExport*",
     "Sources/Services/ExportService.swift",
     "Sources/Services/ExportRecipeStore.swift",
-    "Sources/Services/KeptFileAside.swift"
+    "Sources/Services/KeptFileAside.swift",
+    "tools/export_preview_check.sh"
    ],
-   "checks": []
+   "checks": [
+    "export_preview"
+   ]
   },
   {
    "id": "lighttable",
@@ -241,7 +247,8 @@
    ],
    "checks": [
     "variant",
-    "import_c1"
+    "import_c1",
+    "export_preview"
    ]
   },
   {
@@ -310,7 +317,8 @@
    ],
    "checks": [
     "edit_refresh",
-    "hdr_choice"
+    "hdr_choice",
+    "export_preview"
    ]
   },
   {
@@ -421,6 +429,12 @@
    "full": "bash tools/edit_refresh_check.sh",
    "selftest": "bash tools/edit_refresh_check.sh --self-test",
    "quiet": 180
+  },
+  "export_preview": {
+   "run": "bash tools/export_preview_check.sh",
+   "full": "bash tools/export_preview_check.sh",
+   "selftest": "bash tools/export_preview_check.sh --self-test",
+   "quiet": 600
   }
  },
  "untested": {

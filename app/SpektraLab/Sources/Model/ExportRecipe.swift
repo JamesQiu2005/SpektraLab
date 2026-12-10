@@ -302,6 +302,19 @@ struct ExportRecipe: Codable, Equatable, Hashable, Sendable, Identifiable {
     func fileName(_ context: Naming.Context) -> String { fileName(stem: naming.stem(context)) }
 }
 
+// MARK: - quality, typed
+
+extension ExportRecipe {
+    /// A number typed into Quality's field (`QualitySliderRow`) as the quality it sets: the nearest whole number in
+    /// 1…100, **held to the range before it is made whole**. `SliderField.number(from:)` reads twenty 9s as 1e20 and
+    /// four hundred as +∞, and `Int(_:)` of either stops the app (2.4.2 did; 27eef7d5 on the 2.5.0 line). Not a number:
+    /// the lowest quality.
+    static func quality(typed v: Double) -> Int {
+        guard !v.isNaN else { return 1 }
+        return Int(v.clamped(to: 1...100).rounded())
+    }
+}
+
 // MARK: - naming
 
 extension ExportRecipe {

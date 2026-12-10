@@ -113,3 +113,108 @@ struct PixelSize: Codable, Equatable, Hashable, Sendable {
 extension Comparable {
     func clamped(to range: ClosedRange<Self>) -> Self { min(max(self, range.lowerBound), range.upperBound) }
 }
+
+// MARK: - what a later SpektraLab wrote, kept
+
+/// **The keys a later SpektraLab wrote that this build does not know** (2.4.3). Until 2.4.3 every edit was re-encoded
+/// through this build's coders, which write only the keys they know, so a library a 2.5.0 build wrote lost its LUT
+/// reference, its Grain Softness, its 色差 switch, its repair layers (in a history step or a preset) and a frame's crop
+/// reader's version at this build's next save. Read where a level that a later build extends is decoded — the edit
+/// (`FrameEdit`), its decode (`DecodeSettings`), its effects (`EffectStrengths`), its Layer 2 (`Adjustments`) and a
+/// frame of the library (`StoredFrame`) — and written back where it is encoded, as it was read.
+/// `tools/keeps_2_5_0_check.swift` holds it against files 2.5.0's own types wrote (`tools/persisted_2.5.0`).
+///
+/// - **Never applied**, and never part of `==` or a hash: two values that differ only in what this build cannot read
+///   are the same value to it, so nothing is developed, cached or saved again for it.
+/// - **Left out of a cache's key** (`omitted`, set in the encoder's `userInfo`: `Adjustments.key`): a name on disk made
+///   from an encoding must be this build's own, or an edited copy made without a later build's LUT would take the name
+///   that build gives the copy with it.
+/// - A whole value replaced (a reset, a paste of the whole group) takes what it is replaced with, kept keys and all.
+///
+/// Here because every compile of the model reads this file: the self-tests' lists name it beside `FilmParams.swift`,
+/// `Adjustments.swift` and `FrameEdit.swift`.
+struct KeptKeys: Equatable, Hashable, Sendable {
+    /// The keys as read, and their values.
+    private(set) var values: [String: KeptJSON] = [:]
+    var isEmpty: Bool { values.isEmpty }
+
+    init() {}
+
+    /// Every key of the object `decoder` holds that `Known` does not name. Nothing where it holds no object.
+    init<Known: CodingKey & CaseIterable>(from decoder: Decoder, besides _: Known.Type) {
+        guard let c = try? decoder.container(keyedBy: KeptJSON.Key.self) else { return }
+        let known = Set(Known.allCases.map(\.stringValue))
+        for key in c.allKeys where !known.contains(key.stringValue) {
+            if let value = try? c.decode(KeptJSON.self, forKey: key) { values[key.stringValue] = value }
+        }
+    }
+
+    /// Writes the kept keys into the object `encoder` is writing, beside the ones the type writes itself.
+    func encode(to encoder: Encoder) throws {
+        guard !values.isEmpty, encoder.userInfo[Self.omitted] as? Bool != true else { return }
+        var c = encoder.container(keyedBy: KeptJSON.Key.self)
+        for (key, value) in values { try c.encode(value, forKey: KeptJSON.Key(stringValue: key)) }
+    }
+
+    /// An encoding made for a key (a cache's, a file's name), not to be kept: the kept keys are left out of it.
+    static let omitted = CodingUserInfoKey(rawValue: "spektralab.keptKeys.omitted")!
+
+    static func == (_: KeptKeys, _: KeptKeys) -> Bool { true }
+    func hash(into _: inout Hasher) {}
+}
+
+/// Any JSON, read and written back as it was (`KeptKeys`): a number is kept as an integer where it is one, so an id or
+/// a count is written back as it was read (`ShelfJSON`'s rule, which the library's shelves keep for whole items).
+indirect enum KeptJSON: Codable, Equatable, Sendable {
+    case null
+    case bool(Bool)
+    case integer(Int64)
+    case number(Double)
+    case string(String)
+    case array([KeptJSON])
+    case object([String: KeptJSON])
+
+    struct Key: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    init(from decoder: Decoder) throws {
+        if let object = try? decoder.container(keyedBy: Key.self) {
+            var out: [String: KeptJSON] = [:]
+            for key in object.allKeys { out[key.stringValue] = try object.decode(KeptJSON.self, forKey: key) }
+            self = .object(out)
+            return
+        }
+        if var list = try? decoder.unkeyedContainer() {
+            var out: [KeptJSON] = []
+            while !list.isAtEnd { out.append(try list.decode(KeptJSON.self)) }
+            self = .array(out)
+            return
+        }
+        let one = try decoder.singleValueContainer()
+        if one.decodeNil() { self = .null }
+        else if let b = try? one.decode(Bool.self) { self = .bool(b) }
+        else if let i = try? one.decode(Int64.self) { self = .integer(i) }
+        else if let d = try? one.decode(Double.self) { self = .number(d) }
+        else { self = .string(try one.decode(String.self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        switch self {
+        case .object(let o):
+            var c = encoder.container(keyedBy: Key.self)
+            for (k, v) in o { try c.encode(v, forKey: Key(stringValue: k)) }
+        case .array(let a):
+            var c = encoder.unkeyedContainer()
+            for v in a { try c.encode(v) }
+        case .null: var c = encoder.singleValueContainer(); try c.encodeNil()
+        case .bool(let b): var c = encoder.singleValueContainer(); try c.encode(b)
+        case .integer(let i): var c = encoder.singleValueContainer(); try c.encode(i)
+        case .number(let d): var c = encoder.singleValueContainer(); try c.encode(d)
+        case .string(let s): var c = encoder.singleValueContainer(); try c.encode(s)
+        }
+    }
+}

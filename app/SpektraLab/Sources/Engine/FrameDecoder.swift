@@ -103,6 +103,9 @@ struct DecodeAsk: Sendable {
     /// 镜头校正 as the request's keys named it (`EngineHost.Request.lens`): the decode is made with this answer, never
     /// one that settled after the keys were made. Nil asks the resolver (a decode no key was made for).
     var lens: LensResolution? = nil
+    /// The RAW decoder the request's keys name (`EngineHost.Request.decoder`), taken when they were made: Settings moved
+    /// between the request and its decode does not put one decoder's picture under the other's keys.
+    var decoder: RawDecoderChoice = .current
 }
 
 /// What a decode found out about its file.
@@ -147,7 +150,8 @@ final class FrameDecoder {
             made = try proxied(ask, proxy, with: context, report: &report, cancelled: cancelled)
                 .map { RawExposure.scaled($0, toLongEdge: edge) }
         } else {
-            made = picture(ask.url, isRAW: ask.isRAW, settings: ask.settings, longEdge: ask.longEdge, lens: ask.lens, report: &report)
+            made = try picture(ask.url, isRAW: ask.isRAW, settings: ask.settings, longEdge: ask.longEdge, lens: ask.lens,
+                               decoder: ask.decoder, report: &report)
         }
         guard var image = made else { throw EngineError.failed("the picture could not be decoded") }
         if let cut = ask.cut { image = HostCut.image(image, by: cut) }
@@ -174,7 +178,10 @@ final class FrameDecoder {
     /// still the one rendered.
     private func proxied(_ ask: DecodeAsk, _ proxy: RawProxy.Ask, with context: CIContext,
                          report: inout DecodeReport, cancelled: () -> Bool) throws -> CIImage? {
-        if let kept = RawProxy.read(proxy.url) {
+        // A proxy is of the decoder its name says (`DecodeSettings.pixelsKey`); one whose own words say the other decoder
+        // made it (2.4.2's fallback wrote Apple's picture under LibRaw's name, and a decode that read Settings after it
+        // moved wrote the other's) is not read: it is made again, over it.
+        if let kept = RawProxy.read(proxy.url), RawExposure.madeBy(ask.decoder, how: kept.header.how) {
             let h = kept.header
             report.how = "proxy " + h.how
             if let t = h.asShotTemperature, let n = h.asShotTint { report.asShot = (t, n) }
@@ -182,7 +189,8 @@ final class FrameDecoder {
             report.proxy = RawProxy.Event(url: proxy.url, bytes: Int64(kept.pixels.count), made: false)
             return RawProxy.image(h, pixels: kept.pixels)
         }
-        guard let raw = picture(ask.url, isRAW: true, settings: ask.settings, longEdge: proxy.longEdge, lens: ask.lens, report: &report) else {
+        guard let raw = try picture(ask.url, isRAW: true, settings: ask.settings, longEdge: proxy.longEdge, lens: ask.lens,
+                                    decoder: ask.decoder, report: &report) else {
             return nil
         }
         let extent = raw.extent.integral
@@ -241,7 +249,8 @@ final class FrameDecoder {
             let hw = Int(hole.width), hh = Int(hole.height), x0 = Int(hole.minX), y0 = Int(hole.minY)
             guard hw > 0, hh > 0 else { continue }
             var read = DecodeReport(asShot: nil, how: "")
-            guard let image = picture(p.url, isRAW: p.isRAW, settings: p.settings, longEdge: p.longEdge, lens: p.lens, report: &read) else {
+            guard let image = try picture(p.url, isRAW: p.isRAW, settings: p.settings, longEdge: p.longEdge, lens: p.lens,
+                                          decoder: p.decoder, report: &read) else {
                 throw EngineError.failed("the \(p.index == 0 ? "first" : "second") frame's picture could not be decoded")
             }
             report.how.append(read.how)
@@ -300,7 +309,8 @@ final class FrameDecoder {
                      report: inout PieceReport, meter: (DecodedFrame, PieceAsk.Picture) throws -> Double,
                      cancelled: () -> Bool) throws {
         var read = DecodeReport(asShot: nil, how: "")
-        guard let image = picture(p.url, isRAW: p.isRAW, settings: p.settings, longEdge: p.longEdge, lens: p.lens, report: &read) else {
+        guard let image = try picture(p.url, isRAW: p.isRAW, settings: p.settings, longEdge: p.longEdge, lens: p.lens,
+                                      decoder: p.decoder, report: &read) else {
             throw EngineError.failed("the \(p.index == 0 ? "bottom" : "top") exposure's picture could not be decoded")
         }
         report.how.append(read.how)
@@ -365,11 +375,16 @@ final class FrameDecoder {
     }
 
     /// A file as a picture no larger than `longEdge`: the recipe, with nothing
-    /// rendered yet. Nil when the file cannot be read as a picture.
+    /// rendered yet. Nil when the file cannot be read as a picture; a RAW LibRaw
+    /// did not decode throws its failure (`LibRawFailure.record`), never Apple's
+    /// picture in its place.
     private func picture(_ url: URL, isRAW: Bool, settings: DecodeSettings, longEdge: Int?, lens: LensResolution? = nil,
-                         report: inout DecodeReport) -> CIImage? {
+                         decoder: RawDecoderChoice, report: inout DecodeReport) throws -> CIImage? {
         if isRAW {
-            guard let prepared = RawExposure.prepare(url, settings: settings, longEdge: longEdge, lens: lens) else { return nil }
+            let made: RawExposure.Prepared?
+            do { made = try RawExposure.prepared(url, settings: settings, longEdge: longEdge, lens: lens, decoder: decoder) }
+            catch let refusal as LibRawDecode.Refusal { throw EngineError.failed(refusal.description) }
+            guard let prepared = made else { return nil }
             report.asShot = prepared.asShot
             report.rawExposure = prepared.facts
             report.how = prepared.how

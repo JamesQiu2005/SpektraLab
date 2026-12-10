@@ -407,10 +407,13 @@ struct Adjustments: Codable, Equatable, Sendable {
     var vibrance: Double = 0
     var hsl = HSLSet()
     var channelMixer = ChannelMixer()
+    /// What a later build wrote here that this one does not know (2.5.0's LUT reference, `lut`): written back as read,
+    /// never drawn, and left out of `key` (`KeptKeys`).
+    var keptKeys = KeptKeys()
 
     static let `default` = Adjustments()
 
-    private enum CodingKeys: String, CodingKey {
+    private enum CodingKeys: String, CodingKey, CaseIterable {
         case enabled = "enabled", temperature = "temperature", tint = "tint", exposure = "exposure",
             contrast = "contrast", brightness = "brightness", saturation = "saturation", highlights = "highlights",
             shadows = "shadows"
@@ -442,6 +445,7 @@ struct Adjustments: Codable, Equatable, Sendable {
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
         hsl = try c.decodeIfPresent(HSLSet.self, forKey: .hsl) ?? HSLSet()
         channelMixer = try c.decodeIfPresent(ChannelMixer.self, forKey: .channelMixer) ?? ChannelMixer()
+        keptKeys = KeptKeys(from: decoder, besides: CodingKeys.self)
     }
 
     /// The desktop's fields always, as they were written before; vibrance, HSL
@@ -467,6 +471,7 @@ struct Adjustments: Codable, Equatable, Sendable {
         if vibrance != 0 { try c.encode(vibrance, forKey: .vibrance) }
         if !hsl.isNeutral { try c.encode(hsl, forKey: .hsl) }
         if !channelMixer.isNeutral { try c.encode(channelMixer, forKey: .channelMixer) }
+        try keptKeys.encode(to: encoder)
     }
 
     // MARK: Lightroom's names for the two points
@@ -581,6 +586,9 @@ struct Adjustments: Codable, Equatable, Sendable {
         guard isActive else { return "neutral" }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
+        // This build's own fields only: a later build's LUT, kept but never drawn here, must not give a copy made without
+        // it the name that build gives the copy with it (`KeptKeys.omitted`).
+        encoder.userInfo[KeptKeys.omitted] = true
         let data = (try? encoder.encode(self)) ?? Data()
         return SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
     }

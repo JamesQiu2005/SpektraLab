@@ -18,6 +18,8 @@ struct Layer2Picture<Base: View>: View {
     let live: Layer2Live
     /// The long edge it is drawn at, in points.
     let pointSize: CGFloat
+    /// How the layer's picture fills its place: the base's own (the canvas and every viewer fit it).
+    var contentMode: ContentMode = .fit
     @ViewBuilder let base: () -> Base
 
     @Environment(\.displayScale) private var scale
@@ -38,7 +40,7 @@ struct Layer2Picture<Base: View>: View {
             if let shown {
                 // In HDR where the page gives a look (`HDRImage`): Edit's layer on the develop,
                 // lifted by the same gain a pixel as the develop under it.
-                HDRImage(image: GamutProof.shared.proofed(shown, gamutProof), contentMode: .fit)
+                HDRImage(image: GamutProof.shared.proofed(shown, gamutProof), contentMode: contentMode)
                     .accessibilityHidden(true)
             }
         }

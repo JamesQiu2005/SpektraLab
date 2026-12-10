@@ -26,13 +26,44 @@ enum RawExposure {
     /// It also says whether the file's black is repaired (`LensResolution.rawBlack`, `RawBlack`): a found file's pedestal
     /// is added to Core Image's linear output, before anything reads the pixels.
     ///
-    /// Settings' RAW decoder (`RawDecoderChoice.current`, 2.4.2) chooses whose pixels: LibRaw's, in its helper
-    /// (`LibRawDecode`), where it is chosen and reads the file; Core Image's otherwise — every release's before 2.4.2.
-    static func prepare(_ url: URL, settings: DecodeSettings, longEdge: Int?, lens: LensResolution? = nil) -> Prepared? {
-        if RawDecoderChoice.current == .libraw,
-           let prepared = LibRawDecode.prepare(url, settings: settings, longEdge: longEdge, lens: lens) {
-            return prepared
+    /// Settings' RAW decoder (`RawDecoderChoice`, 2.4.2) chooses whose pixels: LibRaw's, in its helper (`LibRawDecode`);
+    /// Core Image's otherwise — every release's before 2.4.2. `decoder` is the one the asker's keys name, taken when they
+    /// were made (`EngineHost.Request.decoder`): a decode that runs after Settings has moved is still the decoder its keys
+    /// say. (The masks' finder, `SubjectFinder`, still asks with Settings as it stands: 2.4.3 leaves the masks untouched.) Under LibRaw a file the helper does not decode is `LibRawDecode.Refusal`, never Apple's
+    /// picture under LibRaw's keys (2.4.3); nil is a file Core Image cannot read.
+    static func prepared(_ url: URL, settings: DecodeSettings, longEdge: Int?, lens: LensResolution? = nil,
+                         decoder: RawDecoderChoice = .current) throws -> Prepared? {
+        if decoder == .libraw {
+            #if DEBUG
+            // `--export-preview-check-break fallback`: 2.4.2's rule, an Apple decode under LibRaw's keys.
+            if fallsBackToApple, let prepared = try? LibRawDecode.prepare(url, settings: settings, longEdge: longEdge, lens: lens) {
+                return prepared
+            } else if fallsBackToApple { return apple(url, settings: settings, longEdge: longEdge, lens: lens) }
+            #endif
+            return try LibRawDecode.prepare(url, settings: settings, longEdge: longEdge, lens: lens)
         }
+        return apple(url, settings: settings, longEdge: longEdge, lens: lens)
+    }
+
+    /// `prepared`, nil for any failure: for an asker with no words for one (a meter, a probe).
+    static func prepare(_ url: URL, settings: DecodeSettings, longEdge: Int?, lens: LensResolution? = nil,
+                        decoder: RawDecoderChoice = .current) -> Prepared? {
+        (try? prepared(url, settings: settings, longEdge: longEdge, lens: lens, decoder: decoder)) ?? nil
+    }
+
+    /// Whether a decode's own words (`Prepared.how`, `DecodeReport.how`, a proxy's header) say `decoder` made it: LibRaw's
+    /// say "libraw" (`LibRawDecode`'s version), Core Image's never do.
+    static func madeBy(_ decoder: RawDecoderChoice, how: String) -> Bool {
+        how.lowercased().contains("libraw") == (decoder == .libraw)
+    }
+
+    #if DEBUG
+    /// A check's switch (`MacExportPreviewRawCheck`): on, LibRaw's failure is Apple's decode, as 2.4.2 had it.
+    nonisolated(unsafe) static var fallsBackToApple = false
+    #endif
+
+    /// Core Image's decode of `url`.
+    private static func apple(_ url: URL, settings: DecodeSettings, longEdge: Int?, lens: LensResolution?) -> Prepared? {
         guard let filter = CIRAWFilter(imageURL: url) else { return nil }
         let asShot = (Double(filter.neutralTemperature), Double(filter.neutralTint))
         let baseline = filter.baselineExposure

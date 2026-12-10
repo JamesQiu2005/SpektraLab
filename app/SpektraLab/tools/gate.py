@@ -375,8 +375,10 @@ def watched(cmd, quiet):
     process interrupted, and the whole group is killed: the app, its watcher and the watcher's `tail -F` with it (a
     check killed alone used to leave them running: eleven for 17 h, and every wait on them never ended)."""
     import signal
-    p = subprocess.Popen(cmd, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
-                         start_new_session=True)
+    # A byte that is not UTF-8 in a check's output (a log line cut mid-character) is shown as U+FFFD: read strictly it
+    # ended the pump, and every line after it, a FAIL among them, was lost (the masks timing rows, 2026-11-25).
+    p = subprocess.Popen(cmd, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                         bufsize=1, start_new_session=True)
     last = [time.time()]
 
     def pump():

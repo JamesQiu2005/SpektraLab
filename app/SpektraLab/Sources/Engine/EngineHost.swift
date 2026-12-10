@@ -191,6 +191,29 @@ final class EngineHost: FrameSource, @unchecked Sendable {
         /// under a key that names another. Nil (a piece's, whose pictures carry their own; a request no key named a
         /// lens for) asks the resolver.
         var lens: LensResolution? = nil
+        /// Settings' RAW decoder as this request's keys name it (`stamp`, `sourceKey`, `pixelsKey`, its proxy's name, all of
+        /// which read `RawDecoderChoice.current` as the request is made): taken then, and every decode of the request is
+        /// made with it (`DecodeAsk.decoder`). Read at the decode instead, a develop asked under Apple that ran after the
+        /// switch to LibRaw kept LibRaw's picture, and its proxy on disk, under Apple's keys (2026-11-24, the export
+        /// preview check's R4 and R5).
+        var decoder = RawDecoderChoice.keying
+        /// **The same request under Apple's keys** (2.4.3), made with it where LibRaw has not been asked about its RAW yet
+        /// (`EngineRouter`, `LibRawVerdicts.known`): if LibRaw refuses the file, the job goes on as this — Apple's decode,
+        /// Apple's stamp, proxy and keys — instead of failing; the refusal is remembered, so the next request of the file is
+        /// Apple's from the start. Never for a helper that is missing or failed (`LibRawFailure.missing`, `.helper`).
+        var ifRefused: Twin? = nil
+        final class Twin: @unchecked Sendable {
+            let request: Request
+            init(_ request: Request) { self.request = request }
+        }
+        /// The decoder the request's decodes are made with: `decoder`.
+        var decodesWith: RawDecoderChoice {
+            #if DEBUG
+            // `--export-preview-check-break decoder`: 2.4.2's, Settings as it stands when the decode runs.
+            if EngineHost.readsDecoderLate { return .current }
+            #endif
+            return decoder
+        }
 
         /// Whether this request hands the engine (or Apple's decode) the 场景 set its wire names, as `sceneLayers(_:)`
         /// and `digital(_:device:)` will read it (`SceneLayerWire.carries`): a piece is handed none.
@@ -303,6 +326,16 @@ final class EngineHost: FrameSource, @unchecked Sendable {
         #endif
     }
 
+    /// The request registered for `jobID` (`EngineRouter.withTwin` reads the Apple one it just made).
+    func registeredRequest(_ jobID: UUID) -> Request? { request(jobID) }
+
+    /// The Apple twin of `jobID`'s request (`Request.ifRefused`), attached once the file's own request is registered.
+    func attachTwin(_ jobID: UUID, _ twin: Request) {
+        lock.lock()
+        if requests[jobID] != nil { requests[jobID]?.ifRefused = Request.Twin(twin) }
+        lock.unlock()
+    }
+
     #if DEBUG
     /// A check's: told of every request as it is registered, before its job can start (`MacLensCheck` settles a lens
     /// resolution there, the moment the model stage's race needs).
@@ -387,8 +420,38 @@ final class EngineHost: FrameSource, @unchecked Sendable {
 
     // MARK: FrameSource (the engine's queue)
 
+    /// `r`'s frame decoded; where LibRaw refuses the file and the request has its Apple twin, the job becomes the twin
+    /// (registered in its place, so its delivery carries Apple's stamp) and the frame is Apple's decode.
+    private func decodeFrame(_ job: RenderJob, _ r: inout Request) throws -> (DecodedFrame, DecodeReport) {
+        func ask(_ q: Request) -> DecodeAsk {
+            DecodeAsk(url: q.source, isRAW: q.isRAW, settings: q.decode, longEdge: q.longEdge, cut: q.cut, proxy: q.proxy,
+                      lens: q.lens, decoder: q.decodesWith)
+        }
+        do {
+            return try decoder.decode(ask(r))
+        } catch EngineError.failed(let message) where LibRawFailure.of(message) == .refused && r.ifRefused != nil {
+            guard let twin = r.ifRefused?.request, !Self.noTwin else { throw EngineError.failed(message) }
+            lock.lock()
+            var swapped = twin
+            swapped.sourceGeneration = r.sourceGeneration
+            requests[job.id] = swapped
+            lock.unlock()
+            r = swapped
+            let name = swapped.source.lastPathComponent
+            log.info("LibRaw refused \(name, privacy: .public): the job goes on as Apple's decode, under Apple's keys")
+            #if DEBUG
+            Self.twinsTaken.withLock { $0 += 1 }
+            #endif
+            return try decoder.decode(ask(r))
+        }
+    }
+    /// How many jobs went on as their Apple twin (a check's count).
+    static let twinsTaken = Locked<Int>(0)
+    /// A check's switch (`--export-preview-check-break refusal`): the twin is never taken, as tonight's first fix had it.
+    nonisolated(unsafe) static var noTwin = false
+
     func decode(_ job: RenderJob, device: MTLDevice) throws -> DecodedFrame {
-        guard let r = request(job.id) else { throw EngineError.failed("no frame was handed over for this job") }
+        guard var r = request(job.id) else { throw EngineError.failed("no frame was handed over for this job") }
         let generation = r.sourceGeneration ?? feed(for: r.frameID)?.source.generation
         if let piece = r.piece {
             if let strip = r.strip {
@@ -430,8 +493,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
             guard r.decodesStrip || r.proxy.map({ FileManager.default.fileExists(atPath: $0.url.path) }) == true else {
                 throw EngineError.resource(StripSource.givenBack)
             }
-            let (frame, report) = try decoder.decode(DecodeAsk(url: r.source, isRAW: r.isRAW, settings: r.decode,
-                                                               longEdge: r.longEdge, cut: r.cut, proxy: r.proxy, lens: r.lens))
+            let (frame, report) = try decodeFrame(job, &r)
             if let facts = report.rawExposure { onDelivery?(.rawExposure(frame: r.frameID, facts: facts)) }
             if let event = report.proxy { onDelivery?(.proxy(frame: r.frameID, event: event)) }
             if let generation {
@@ -457,14 +519,16 @@ final class EngineHost: FrameSource, @unchecked Sendable {
             log.info("the page's kept decode, \(kept.size.width) x \(kept.size.height), opened clean under a 底片 mark's gesture: no decode")
             return kept
         }
-        let (frame, report) = try decoder.decode(DecodeAsk(url: r.source, isRAW: r.isRAW, settings: r.decode, longEdge: r.longEdge,
-                                                           cut: r.cut, proxy: r.proxy, lens: r.lens))
+        let (frame, report) = try decodeFrame(job, &r)
         if let facts = report.rawExposure { onDelivery?(.rawExposure(frame: r.frameID, facts: facts)) }
         if let event = report.proxy { onDelivery?(.proxy(frame: r.frameID, event: event)) }
         if let wb = report.asShot, r.decode.readsCamera {
             onDelivery?(.asShot(frame: r.frameID, temperature: wb.temperature, tint: wb.tint))
         }
         feedStrip(r, frame, generation: generation)
+        #if DEBUG
+        if r.isRAW { Self.noteRAWDecode(r, how: report.how, size: frame.size) }
+        #endif
         log.info("decoded \(r.source.lastPathComponent, privacy: .public) by \(report.how, privacy: .public): \(frame.size.width) x \(frame.size.height)\(r.cut == nil ? "" : ", cut to the film's framing", privacy: .public)")
         var said = frame
         said.how = Self.recorded(report.how)
@@ -582,6 +646,32 @@ final class EngineHost: FrameSource, @unchecked Sendable {
     /// version like a file ("9.dng"), and the log takes a file's name out of
     /// every string (`LogScrub`): "RAW 9.dng" is written "RAW 9 dng".
     static func recorded(_ how: String) -> String { how.replacingOccurrences(of: ".", with: " ") }
+
+    #if DEBUG
+    /// One RAW decode a job made (`MacExportPreviewRawCheck`): the file, whether the request's keys name LibRaw (they are
+    /// made with the request, `Request.decoder`: its stamp, its proxy's name, its source key), the decoder's own words
+    /// (`DecodeReport.how`, a proxy's header), the job's purpose and the size made.
+    struct RAWDecode: Sendable {
+        var file: String, keyIsLibRaw: Bool, how: String, purpose: String, size: PixelSize
+        /// The decode says LibRaw: a proxy's or the helper's own words.
+        var madeByLibRaw: Bool { how.lowercased().contains("libraw") }
+    }
+    static let rawDecodes = Locked<[RAWDecode]>([])
+    /// A check's switch (`MacExportPreviewRawCheck`): on, a decode reads Settings' decoder when it runs, as 2.4.2's did.
+    nonisolated(unsafe) static var readsDecoderLate = false
+    private static func noteRAWDecode(_ r: Request, how: String, size: PixelSize) {
+        let purpose: String = switch r.purpose {
+        case .canvas: "canvas"
+        case .keep: "keep"
+        case .export: "export"
+        case .card: "card"
+        case .fullView: "fullView"
+        case .alone: "alone"
+        }
+        rawDecodes.withLock { $0.append(RAWDecode(file: r.source.lastPathComponent, keyIsLibRaw: r.decoder == .libraw, how: how,
+                                                  purpose: purpose, size: size)) }
+    }
+    #endif
 
     /// An export whose render the page's zoom kept (`FullRender`): read back,
     /// the engine not asked. Only where the file is whole and of this request's stamp.

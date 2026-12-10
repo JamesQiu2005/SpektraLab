@@ -135,7 +135,8 @@ extension DoubleExposure {
                                             hole: CGSize(width: frame.upright.width, height: frame.upright.height)),
                 cut: e.cut, quarterTurns: e.placement.base.quarterTurns, window: window, hole: whole,
                 exposure: exposure, meterWire: look.doubleMeterWire(method: e.wireMethod),
-                lay: .add, flipped: e.placement.flipped, turnedAfter: (4 - frame.turnsAfter) % 4))
+                lay: .add, flipped: e.placement.flipped, turnedAfter: (4 - frame.turnsAfter) % 4,
+                decoder: RawDecoderChoice.forFile(url)))
         }
         return PieceAsk(size: handed, pictures: pictures)
     }

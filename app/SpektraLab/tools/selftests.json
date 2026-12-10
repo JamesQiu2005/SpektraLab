@@ -38,6 +38,19 @@
    "run": "\"$out/library_browser_selftest\""
   },
   {
+   "id": "libraw_verdicts_selftest",
+   "build": [
+    "-O",
+    "-parse-as-library",
+    "$src/Engine/LibRawVerdicts.swift",
+    "$here/tools/libraw_verdicts_selftest.swift",
+    "-o",
+    "$out/libraw_verdicts_selftest"
+   ],
+   "run": "\"$out/libraw_verdicts_selftest\"",
+   "component": "render"
+  },
+  {
    "id": "scheduler_selftest",
    "build": [
     "-O",
@@ -263,6 +276,91 @@
     "$here/tools/persisted_check.swift"
    ],
    "run": "\"$out/persisted_check\" \"$here/tools/persisted_2.1.4\"",
+   "component": "contract"
+  },
+  {
+   "id": "preset_store_selftest",
+   "build": [
+    "-O",
+    "-parse-as-library",
+    "-o",
+    "$out/preset_store_selftest",
+    "$src/Model/Format.swift",
+    "$src/Model/Localization.swift",
+    "$src/Model/FeatureFlags.swift",
+    "$src/Model/FilmParams.swift",
+    "$src/Model/FrameEdit.swift",
+    "$src/Model/Watermark.swift",
+    "$src/Model/LocalLayers.swift",
+    "$src/Model/Adjustments.swift",
+    "$src/Model/CurveMath.swift",
+    "$src/Model/Geometry.swift",
+    "$src/Model/FilmEdge.swift",
+    "$src/Model/LensEdge.swift",
+    "$src/Model/Stock.swift",
+    "$src/Model/HalfFramePair.swift",
+    "$src/Model/SettingsClipboard.swift",
+    "$src/Model/ExportRecipe.swift",
+    "$src/Services/PresetStore.swift",
+    "$here/tools/selftest_theme_shim.swift",
+    "$here/tools/preset_store_selftest.swift"
+   ],
+   "run": "\"$out/preset_store_selftest\""
+  },
+  {
+   "id": "keeps_2_5_0_check",
+   "build": [
+    "-O",
+    "-parse-as-library",
+    "-o",
+    "$out/keeps_2_5_0_check",
+    "$src/Model/Format.swift",
+    "$src/Model/Localization.swift",
+    "$src/Model/FeatureFlags.swift",
+    "$src/Model/FilmParams.swift",
+    "$src/Model/FrameEdit.swift",
+    "$src/Model/Watermark.swift",
+    "$src/Model/LocalLayers.swift",
+    "$src/Model/Adjustments.swift",
+    "$src/Model/CurveMath.swift",
+    "$src/Model/Geometry.swift",
+    "$src/Model/FilmEdge.swift",
+    "$src/Model/LensEdge.swift",
+    "$src/Model/Stock.swift",
+    "$src/Model/HalfFramePair.swift",
+    "$src/Model/SettingsClipboard.swift",
+    "$src/Model/ExportRecipe.swift",
+    "$src/Model/LibraryFrame.swift",
+    "$src/Model/Sources.swift",
+    "$src/Model/DoubleExposure.swift",
+    "$src/Model/CameraCrop.swift",
+    "$src/Model/CanvasGamut.swift",
+    "$src/Engine/HDRMath.swift",
+    "$src/Engine/HDRGrainGain.swift",
+    "$src/Engine/HDRRendition.swift",
+    "$src/Engine/HDRLook.swift",
+    "$src/Engine/HDRGainMap.swift",
+    "$src/Engine/HDRSessionCurve.swift",
+    "$src/Engine/HDRGain.swift",
+    "$src/Scheduler/DevicePolicy.swift",
+    "$src/Services/Gallery.swift",
+    "$src/Services/AppSettings.swift",
+    "$src/Services/LibraryShelf.swift",
+    "$src/Services/LayerShelf.swift",
+    "$src/Services/WatermarkShelf.swift",
+    "$src/Services/KeptFileAside.swift",
+    "$src/Services/LibraryPersistence.swift",
+    "$src/Services/ExportRecipeStore.swift",
+    "$src/Services/PresetStore.swift",
+    "$here/tools/selftest_theme_shim.swift",
+    "$here/tools/persisted_paths_shim.swift",
+    "$here/tools/keeps_2_5_0_shim.swift",
+    "$here/tools/keeps_2_5_0_check.swift"
+   ],
+   "run": "\"$out/keeps_2_5_0_check\" \"$here/tools/persisted_2.5.0\"",
+   "reads": [
+    "tools/persisted_2.5.0/"
+   ],
    "component": "contract"
   },
   {

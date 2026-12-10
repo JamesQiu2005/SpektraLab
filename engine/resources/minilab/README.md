@@ -21,6 +21,19 @@ profile files fail with an error; they never silently substitute an optical
 render or another pair's calibration. B&W, positive film, scan-film and DI keep
 their own paths. More pairs require independently qualified r=1 bakes.
 
+**The toe guard (2026-11-20).** On the Mac a table is no longer consulted where all
+three layers sit in the film's toe: below 0.09 of density over the film's base (the
+mean of the three recovered positives) the paper prints the negative itself, the
+pair's optical print, and from 0.24 up the table prints alone, to the bit. The
+tables' first cells (the film's base) are rough -- one cell off the neutral axis
+moves the paper's density by 0.33 -- which printed deep shadows on a lifted,
+partly inverted shelf and the film's base grain at 13 times the optical print's.
+So "reproduce the research rendering exactly" now holds from about -2 EV up, and
+below it by design does not. The reasoning and the measurements are in
+`engine/src/core/minilab.hpp`; `engine/tests/minilab_toe_checks.py` holds the bars;
+`SPK_MINILAB_TOE_GUARD=0` is the table alone. The Vulkan kernel does not have the
+guard yet. The table files are unchanged.
+
 ## The catalog entry
 
 `index.json` is `{"version": 1, "pairs": {"<film>|<paper>": {"sRGB": {…},

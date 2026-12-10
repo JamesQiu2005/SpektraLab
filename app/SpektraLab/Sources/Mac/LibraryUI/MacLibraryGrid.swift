@@ -492,7 +492,7 @@ struct MacGridCell: View {
                 let a = MacShownFrame.aspect(frame)
                 let fit = box.width / box.height > a ? CGSize(width: box.height * a, height: box.height)
                                                      : CGSize(width: box.width, height: box.width / a)
-                FrameView(frame: frame, pointSize: max(fit.width, fit.height), contentMode: .fit)
+                FrameView(frame: frame, pointSize: max(fit.width, fit.height), contentMode: .fit, live: MacShownFrame.live(kept, model: model))
                     .frame(width: fit.width, height: fit.height)
                     .overlay { MacDevelopVeil(frame: frame, ring: MacMetric.pt(18)) }
         } else {
@@ -651,9 +651,9 @@ final class MacCameraCrops {
     static let shared = MacCameraCrops()
     private var kept: [URL: CameraCrop.Reading] = [:]
 
-    /// Only a DNG carries DefaultUserCrop: any other file is known to have none without a read.
+    /// A DNG or a Hasselblad 3FR can carry a camera crop; any other file is known to have none without a read.
     func known(_ url: URL) -> CameraCrop.Reading? {
-        url.pathExtension.lowercased() == "dng" ? kept[url] : CameraCrop.Reading.uncropped
+        CameraCrop.supports(url) ? kept[url] : CameraCrop.Reading.uncropped
     }
 
     /// The file's header, read now; nil where it could not be read, which is not kept.
@@ -920,7 +920,7 @@ struct MacBrowserCell: View {
     @ViewBuilder private var shown: some View {
         if let id = image.develop?.frameID, let kept = library.frame(id) {
             let frame = MacShownFrame.of(kept, model: model)
-            FrameView(frame: frame, pointSize: max(picture.width, picture.height), contentMode: .fit)
+            FrameView(frame: frame, pointSize: max(picture.width, picture.height), contentMode: .fit, live: MacShownFrame.live(kept, model: model))
                 .overlay { MacDevelopVeil(frame: frame, ring: MacMetric.pt(18)) }
         } else {
             MacFileThumb(url: image.url, box: picture)
