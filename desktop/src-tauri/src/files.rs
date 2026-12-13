@@ -225,10 +225,25 @@ impl SidecarStore {
     /// The frame's sidecar, or `None` for a frame never edited. Recognises a
     /// moved file by its fingerprint and migrates a neighbour sidecar.
     pub fn load(&self, image: &Path) -> Option<Value> {
+        self.try_load(image).ok().flatten()
+    }
+
+    /// Only a missing file permits migration or starting with default edits.
+    pub fn try_load(&self, image: &Path) -> Result<Option<Value>, String> {
         let own = self.path_for(image);
-        if let Some(v) = read_json(&own) {
-            return Some(v);
+        match fs::read(&own) {
+            Ok(bytes) => {
+                let v: Value = serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", own.display()))?;
+                if !v.is_object() { return Err(format!("Invalid sidecar object: {}", own.display())); }
+                return Ok(Some(v));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{}: {e}", own.display())),
         }
+        Ok(self.migrate_missing(image, &own))
+    }
+
+    fn migrate_missing(&self, image: &Path, own: &Path) -> Option<Value> {
         // Moved or renamed: a sidecar whose remembered file is gone and whose
         // fingerprint is this file's.
         let wanted = identity(image);
