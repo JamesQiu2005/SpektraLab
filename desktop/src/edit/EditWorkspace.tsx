@@ -10,6 +10,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { tz } from '../i18n';
+import { startupMessage } from '../host/messages';
 import { Canvas } from '../canvas/Canvas';
 import { Glyph as G } from '../theme/Glyph';
 import {
@@ -189,16 +190,22 @@ function FailedBar() {
 function EngineStopped() {
   const state = useSession((s) => s.hostState);
   const [details, setDetails] = useState(false);
+  const [copy, setCopy] = useState<'idle' | 'done' | 'failed'>('idle');
   if (state.phase !== 'failed') return null;
+  const summary = [state.reason, state.detail].filter(Boolean).join('\n');
   return (
     <div className="v2-engine-card" role="alert" data-testid="engine-stopped">
       <b>{tz('The engine cannot start', '引擎无法启动')}</b>
-      <span>{state.reason}</span>
+      <span>{startupMessage(state.reason)}</span>
       <span className="dim">{tz('The Library still opens; nothing develops.', '图库仍可打开，但无法冲洗。')}</span>
-      {details && state.detail && <pre className="v2-details">{state.detail}</pre>}
+      {details && <pre className="v2-details">{summary}</pre>}
       <div className="v2-card-buttons">
         <button className="v2-button accent" data-testid="engine-try-again" onClick={() => void restartHost()}>{tz('Try Again', '重试')}</button>
         <button className="v2-button" data-testid="engine-details" onClick={() => setDetails(!details)}>{tz('Show Details', '显示详情')}</button>
+        {details && <button className="v2-button" onClick={async () => {
+          try { await navigator.clipboard.writeText(summary); setCopy('done'); }
+          catch { setCopy('failed'); }
+        }}>{copy === 'done' ? tz('Copied', '已复制') : copy === 'failed' ? tz('Copy failed', '复制失败') : tz('Copy', '复制')}</button>}
       </div>
     </div>
   );

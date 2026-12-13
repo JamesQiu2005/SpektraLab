@@ -1367,7 +1367,11 @@ private:
         if (GlobalMemoryStatusEx(&status) &&
             (status.ullAvailPageFile <= reserve ||
              requirements.size > status.ullAvailPageFile - reserve)) {
-            error = "Insufficient system commit budget for Vulkan allocation; retain preview and retry after freeing resources";
+            error = "Insufficient system commit budget for Vulkan allocation"
+                " (available_bytes=" + std::to_string(status.ullAvailPageFile) +
+                ", requested_bytes=" + std::to_string(requirements.size) +
+                ", reserve_bytes=" + std::to_string(reserve) +
+                ", gpu=" + properties_.deviceName + "). Free system memory and retry.";
             if (memory_pressure) *memory_pressure = true;
             destroy_buffer(&b);
             return false;
