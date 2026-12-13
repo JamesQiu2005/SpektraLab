@@ -154,6 +154,7 @@ function NavigatorBox({ vis, aspect }: { vis: { x: number; y: number; w: number;
 // ---------------------------------------------------------------- Clipboard
 
 const GROUP_LABEL: Record<ClipboardGroup, () => string> = {
+  adjustments: () => tz('Edit adjustments', '编辑调整'),
   filmAndPaper: () => t('clipFilmAndPaper'),
   exposure: () => t('clipExposure'),
   whiteBalance: () => t('clipWhiteBalance'),

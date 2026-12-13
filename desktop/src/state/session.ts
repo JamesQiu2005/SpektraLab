@@ -215,7 +215,7 @@ const INITIAL: SessionState = {
   undo: [],
   redo: [],
   clipboard: null,
-  clipboardGroups: [...CLIPBOARD_GROUPS],
+  clipboardGroups: CLIPBOARD_GROUPS.filter((g) => g !== 'adjustments'),
   exportOpen: false,
   settingsOpen: false,
   aboutOpen: false,
@@ -2472,7 +2472,7 @@ export function copySettings() {
 }
 
 async function pasteOffline(clip: SettingsClip, path: string): Promise<boolean> {
-  const raw = await platform().sidecarLoad(path).catch(() => null);
+  const raw = await platform().sidecarLoad(path);
   const target = raw ? decodeSidecar(raw) : newEditorSidecar(path);
   const applied = applyClip(clip, target);
   const next = filmStageSidecar(applied);
@@ -2481,13 +2481,30 @@ async function pasteOffline(clip: SettingsClip, path: string): Promise<boolean> 
   return true;
 }
 
+async function pasteOtherFrames(clip: SettingsClip, targets: string[], active: string) {
+  let written = 0;
+  const failed: string[] = [];
+  for (const path of targets) {
+    if (path === active) continue;
+    try { if (await pasteOffline(clip, path)) written++; }
+    catch { failed.push(baseName(path)); }
+  }
+  return { written, failed };
+}
+
+function batchFailure(written: number, failed: string[]) {
+  return tz(`Applied to ${written} frames. Failed on ${failed.length}, including ${failed[0]}.`,
+    `已应用到 ${written} 张照片，${failed.length} 张失败，包括 ${failed[0]}。`);
+}
+
 export async function pasteSettings() {
   const s = get();
   const clip = s.clipboard;
   if (!clip || !s.selection || s.batchExporting) return;
   const targets = s.picked.length ? s.picked : [s.selection];
-  let written = 0;
-  for (const p of targets) if (p !== s.selection && (await pasteOffline(clip, p))) written++;
+  const batch = await pasteOtherFrames(clip, targets, s.selection);
+  let written = batch.written;
+  if (get().selection !== s.selection) return;
   const applied = applyClip(clip, get().sidecar);
   const next = filmStageSidecar(applied);
   if (targets.includes(s.selection) && (clipChanges(clip, get().sidecar) || next !== applied)) {
@@ -2504,7 +2521,7 @@ export async function pasteSettings() {
   }
   set({
     status:
-      written === 0
+      batch.failed.length ? batchFailure(written, batch.failed) : written === 0
         ? tz('Nothing to paste — the frames already have these settings.', '无需粘贴——这些照片已经是这些设置。')
         : tz(`Pasted ${clip.groups.length} groups onto ${written} frames.`, `已将 ${clip.groups.length} 组设置粘贴到 ${written} 张照片。`),
   });
@@ -2514,9 +2531,8 @@ export async function syncSettings() {
   const s = get();
   if (s.batchExporting || !s.selection) return;
   const clip = { groups: s.clipboardGroups, settings: s.sidecar, sourceName: baseName(s.selection) };
-  let written = 0;
-  for (const p of s.picked) if (p !== s.selection && (await pasteOffline(clip, p))) written++;
-  set({ status: tz(`Synced to ${written} frames.`, `已同步到 ${written} 张照片。`) });
+  const { written, failed } = await pasteOtherFrames(clip, s.picked, s.selection);
+  set({ status: failed.length ? batchFailure(written, failed) : tz(`Synced to ${written} frames.`, `已同步到 ${written} 张照片。`) });
 }
 
 // --------------------------------------------------------------------- view

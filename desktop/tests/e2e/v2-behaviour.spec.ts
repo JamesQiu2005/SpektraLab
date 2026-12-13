@@ -627,6 +627,11 @@ test('capability gating: a refused feature is absent, a supported one is in its 
   await page.keyboard.press('Control+Alt+Shift+C');
   await expect(page.getByTestId('copy-settings')).toBeVisible();
   await expect(page.getByTestId('copy-settings')).not.toContainText('Scene Placement');
+  const grade = page.getByTestId('copy-settings').getByRole('checkbox', { name: 'Edit adjustments' });
+  await expect(grade).not.toBeChecked();
+  await grade.check();
+  await page.getByTestId('copy-settings-copy').click();
+  expect(await state(page, "s.clipboard.groups.includes('adjustments')")).toBe(true);
   await page.keyboard.press('Escape');
   await page.keyboard.press('Control+,');
   await page.getByTestId('pane-engine').click();

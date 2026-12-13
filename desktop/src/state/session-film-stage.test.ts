@@ -327,6 +327,33 @@ describe('positive film uses direct scanning at every session door', () => {
     expect(decodeSidecar(fake.save.mock.calls.at(-1)?.[1]).params.scanFilm).toBe(true);
   });
 
+  it('opts into grades, skips failed reads and preserves target crop and lens choices', async () => {
+    expect(session.sessionStore.getState().clipboardGroups).not.toContain('adjustments');
+    const source = structuredClone(newSidecar());
+    source.adjustments.contrast = 37;
+    source.adjustments.colorBalance.shadows.hue = 120;
+    const target = structuredClone(newSidecar());
+    target.geometry.quarterTurns = 1;
+    target.decode.lensCorrection = true;
+    fake.load.mockRejectedValueOnce(new Error('busy')).mockResolvedValueOnce(encodeSidecar(target));
+    session.sessionStore.setState({
+      clipboard: { groups: ['adjustments'], settings: source, sourceName: 'source' },
+      picked: ['/owned/a.ARW', '/owned/b.ARW', '/owned/c.ARW'],
+    });
+    await session.pasteSettings();
+    const state = session.sessionStore.getState();
+    expect(state.sidecar.adjustments.contrast).toBe(37);
+    expect(state.status).toContain('b.ARW');
+    expect(fake.save.mock.calls.map(([path]) => path)).toEqual(['/owned/c.ARW']);
+    const saved = decodeSidecar(fake.save.mock.calls[0]![1]);
+    expect(saved.adjustments.contrast).toBe(37);
+    expect(saved.adjustments.colorBalance.shadows.hue).toBe(120);
+    expect(saved.geometry.quarterTurns).toBe(1);
+    expect(saved.decode.lensCorrection).toBe(true);
+    session.undo();
+    expect(session.sessionStore.getState().sidecar.adjustments.contrast).toBe(0);
+  });
+
   it('repairs pasted film settings for the active frame and offline frames', async () => {
     session.sessionStore.setState({
       clipboard: { groups: ['filmAndPaper'], settings: slideSidecar(), sourceName: 'legacy' },
