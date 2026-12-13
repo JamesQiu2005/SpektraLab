@@ -42,6 +42,14 @@ Match match(const Probe& probe) {
     const auto& m=probe.metadata;
     if(m.model.empty()||m.lens.empty()||!m.focal_mm)return {nullptr,nullptr,"camera, lens or focal-length metadata is missing"};
     const lfCamera** cameras=database->FindCameras(nullptr,m.model.c_str());
+    // LibRaw shortens Nikon Z models, but Lensfun indexes the EXIF model
+    // ("NIKON Z 8") under "Nikon Corporation". Never resolve a tie by guessing.
+    if ((!cameras || !cameras[0]) && (m.make=="Nikon" || m.make=="NIKON CORPORATION" || m.make=="NIKON")
+        && m.model.starts_with("Z")) {
+        lf_free(cameras);
+        const auto model="NIKON "+m.model;
+        cameras=database->FindCameras("NIKON CORPORATION",model.c_str());
+    }
     const lfCamera* camera=nullptr;
     if(cameras&&cameras[0]&&!cameras[1])camera=cameras[0];
     lf_free(cameras);

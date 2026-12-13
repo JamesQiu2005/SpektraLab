@@ -23,6 +23,12 @@ int main(int argc,char**argv) {
         const auto dir=std::filesystem::path(argv[1]);std::filesystem::create_directories(dir);
         std::ofstream(dir/"test.xml")<<R"(<lensdatabase version="2">
         <mount><name>Fixture mount</name></mount>
+        <camera><maker>Nikon Corporation</maker><model>Nikon Z 30</model><mount>Fixture mount</mount><cropfactor>1</cropfactor></camera>
+        <camera><maker>Nikon Corporation</maker><model>Nikon Z50_2</model><mount>Fixture mount</mount><cropfactor>1</cropfactor></camera>
+        <camera><maker>Nikon Corporation</maker><model>Nikon Z 8</model><mount>Fixture mount</mount><cropfactor>1</cropfactor></camera>
+        <camera><maker>A</maker><model>Z 9</model><mount>Fixture mount</mount><cropfactor>1</cropfactor></camera>
+        <camera><maker>B</maker><model>Z 9</model><mount>Fixture mount</mount><cropfactor>1</cropfactor></camera>
+        <camera><maker>Nikon Corporation</maker><model>Nikon Z 9</model><mount>Fixture mount</mount><cropfactor>1</cropfactor></camera>
         <camera><maker>Test</maker><model>Fixture Camera</model><mount>Fixture mount</mount><cropfactor>1</cropfactor></camera>
         <lens><maker>Test</maker><model>Fixture Lens 50mm f/4</model><mount>Fixture mount</mount><cropfactor>1</cropfactor>
         <calibration><distortion model="poly3" focal="50" k1="-0.15"/>
@@ -36,6 +42,16 @@ int main(int argc,char**argv) {
         auto info=inspect_lens(p);
         require(info.available&&info.distortion&&info.tca&&info.vignetting,"calibration matching/components");
         require(info.focus_distance_assumed,"missing EXIF focus distance must be disclosed");
+        auto nikon=p;
+        nikon.metadata.make="Nikon";
+        for(const auto* name:{"Z 30","Z50_2","Z 8","NIKON Z 8"}) {
+            nikon.metadata.model=name;
+            require(inspect_lens(nikon).available,"Nikon Z EXIF model matching");
+        }
+        nikon.metadata.model="Z 9";
+        require(!inspect_lens(nikon).available,"ambiguous camera must stay unmatched");
+        nikon.metadata.make="Other";nikon.metadata.model="Z 8";
+        require(!inspect_lens(nikon).available,"other makers must not inherit Nikon profiles");
         p.metadata.extra_exif[0x9206]={5,1,{5,0,0,0,1,0,0,0}};
         info=inspect_lens(p);require(!info.focus_distance_assumed&&info.focus_distance_m==5,"EXIF distance");
         p.metadata.extra_exif.clear();
