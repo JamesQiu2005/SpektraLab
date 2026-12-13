@@ -16,10 +16,12 @@ export const CLIPBOARD_GROUPS = [
   'filmEffects',
   'printEffects',
   'scenePlacement',
+  'adjustments',
 ] as const;
 export type ClipboardGroup = (typeof CLIPBOARD_GROUPS)[number];
 
 export const GROUP_PATHS: Record<ClipboardGroup, string[]> = {
+  adjustments: ['adjustments'],
   filmAndPaper: ['params.filmStock', 'params.printStock', 'params.scanFilm', 'params.digitalIntermediate', 'params.extendedDynamicRange'],
   exposure: ['params.autoExposure', 'params.autoExposureMethod', 'params.exposureCompensationEV', 'params.exposureBaselineEV', 'params.printBrightnessStops'],
   whiteBalance: ['decode.whiteBalance', 'decode.temperature', 'decode.tint', 'params.yFilterShift', 'params.mFilterShift'],
@@ -79,7 +81,7 @@ export function applyClip(clip: SettingsClip, target: Sidecar): Sidecar {
 export function clipChanges(clip: SettingsClip, target: Sidecar): boolean {
   const next = applyClip(clip, target);
   return !jsonEqual(
-    { p: next.params, d: next.decode, f: next.placementNeedsFit },
-    { p: target.params, d: target.decode, f: target.placementNeedsFit },
+    { p: next.params, d: next.decode, f: next.placementNeedsFit, a: next.adjustments },
+    { p: target.params, d: target.decode, f: target.placementNeedsFit, a: target.adjustments },
   );
 }

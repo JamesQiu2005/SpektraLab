@@ -32,13 +32,13 @@ impl Workspace {
     }
     pub fn load(&self,store:&SidecarStore,image:&Path)->Result<Option<Value>,String>{
         let _versions=self.versions.lock().map_err(|e|e.to_string())?;
-        let mut value=store.load(image);let revision=revision(&value);
+        let mut value=store.try_load(image)?;let revision=revision(&value);
         if let Some(v)=value.as_mut(){v["_spkRevision"]=json!({"key":store.path_for(image),"base":revision});}
         Ok(value)
     }
     pub fn save(&self,store:&SidecarStore,image:&Path,value:&Value)->Result<PathBuf,String>{
         let mut versions=self.versions.lock().map_err(|e|e.to_string())?;
-        let key=store.path_for(image);let disk=revision(&store.load(image));
+        let key=store.path_for(image);let disk=revision(&store.try_load(image)?);
         // The token travels with the edit snapshot (Sidecar.raw). Loading a
         // newer version in another UI task must never rebase an older edit.
         if let Some(token)=value.get("_spkRevision"){
@@ -53,7 +53,7 @@ impl Workspace {
             return Err("EXTERNAL_EDIT_CONFLICT: This photo was edited by another process. Your unsaved edits are preserved; reload the photo to use the saved external edits.".into())
         }
         let mut clean=value.clone();if let Some(o)=clean.as_object_mut(){o.remove("_spkRevision");}
-        let path=store.save(image,&clean)?;versions.insert(chain,revision(&store.load(image)));Ok(path)
+        let path=store.save(image,&clean)?;versions.insert(chain,revision(&store.try_load(image)?));Ok(path)
     }
 }
 fn revision(value:&Option<Value>)->String{
@@ -71,6 +71,21 @@ fn revision(value:&Option<Value>)->String{
         let token=w.begin().unwrap();drop(h);assert!(agent_files::acquire(&root).is_err());
         assert!(w.end(token+1).is_err());w.end(token).unwrap();let cli=agent_files::acquire(&root).unwrap();
         assert!(w.enter().is_err());assert!(w.begin().is_err());drop(cli);drop(w.enter().unwrap());
+        let _=std::fs::remove_dir_all(root);
+    }
+    #[test] fn invalid_edits_are_not_replaced_by_defaults_or_neighbour_files(){
+        let root=std::env::temp_dir().join(format!("spk-broken-sidecar-{}",std::process::id()));
+        let image=root.join("input.tif");
+        let store=SidecarStore{dir:root.join("Sidecars")};
+        std::fs::create_dir_all(&store.dir).unwrap();
+        std::fs::write(root.join("input.tif.spektra.json"),b"{}").unwrap();
+        let w=Workspace::new(root.clone());
+        for bytes in ["{", "[]"] {
+            std::fs::write(store.path_for(&image),bytes).unwrap();
+            assert!(w.load(&store,&image).is_err());
+            assert!(w.save(&store,&image,&json!({"params":{}})).is_err());
+            assert_eq!(std::fs::read_to_string(store.path_for(&image)).unwrap(),bytes);
+        }
         let _=std::fs::remove_dir_all(root);
     }
     #[test] fn external_sidecar_edits_are_not_overwritten(){

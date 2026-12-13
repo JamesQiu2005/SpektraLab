@@ -4,7 +4,11 @@
 
 SpektraLab simulates film and photographic paper. The Windows v2 app uses a native Vulkan engine and has Library, Develop and Edit workspaces. A separate library helper stores catalogs and edits.
 
-Windows v2 is under development. The published Windows 1.x installer and portable ZIP are available from the [Windows beta.3 release](https://github.com/JamesQiu2005/SpektraLab/releases/tag/spektralab-windows-v1.3.4-beta.3). The v2 test installer and portable app use their own application identity and do not change RAW/TIFF associations. Windows x64, WebView2 and a Vulkan driver are required for real rendering.
+Download the installer or portable ZIP from [Windows v2 Alpha 3](https://github.com/JamesQiu2005/SpektraLab/releases/tag/spektralab-windows-v2.0.0-alpha.3). This test version uses its own application identity and leaves RAW/TIFF associations unchanged. Rendering requires Windows x64, WebView2 and a Vulkan driver. The older [Windows 1.x beta.3](https://github.com/JamesQiu2005/SpektraLab/releases/tag/spektralab-windows-v1.3.4-beta.3) is still available.
+
+### Copy adjustments in development builds
+
+Press **Ctrl+Alt+Shift+C**, select **Edit adjustments** and click **Copy**. Select the target photos and press **Ctrl+Shift+V**. This optional group includes contrast, curves, colour wheels and the other Edit adjustments. Leave it unchecked to keep each target's grade. Crop and lens correction stay with each photo.
 
 - `desktop/` contains the Tauri application, the scheduler and the library client. Run `npm ci`, `npm run check` and `npm run build:web` there.
 - `engine/` contains the Vulkan host and image pipeline. See [Windows engine build](engine/WINDOWS.md) and [RAW support](RAW-SUPPORT-20261117.md).

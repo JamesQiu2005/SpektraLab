@@ -237,6 +237,7 @@ function PictureMenu() {
 }
 
 const GROUP_WORDS: Record<ClipboardGroup, () => string> = {
+  adjustments: () => tz('Edit adjustments', '编辑调整'),
   filmAndPaper: () => tz('Film & Paper', '胶片与相纸'),
   exposure: () => tz('Exposure', '曝光'),
   whiteBalance: () => tz('White Balance', '白平衡'),
