@@ -1,11 +1,19 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
-import { hostMessage } from './messages';
+import { hostMessage, startupMessage } from './messages';
 
 afterEach(() => setLanguage('english'));
 
 describe('hostMessage', () => {
+  it('explains both commit refusals without blaming the GPU or suggesting a preview at startup', () => {
+    const reason = 'Vulkan math probe failed: Insufficient system commit budget for Vulkan allocation';
+    setLanguage('english');
+    expect(startupMessage(reason + '; retain preview and retry after freeing resources')).toContain('memory commit');
+    setLanguage('simplifiedChinese');
+    expect(startupMessage(reason + ' (available_bytes=123)')).toContain('内存提交额度');
+    expect(startupMessage('Vulkan math probe failed: device lost')).toBe('Vulkan math probe failed: device lost');
+  });
   it('returns the host text unchanged in English', () => {
     setLanguage('english');
     expect(hostMessage('camera profile was not matched uniquely')).toBe('camera profile was not matched uniquely');

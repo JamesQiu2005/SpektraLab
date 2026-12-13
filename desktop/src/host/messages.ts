@@ -10,6 +10,14 @@
 
 import { isChinese } from '../i18n';
 
+/** Keep the original allocation counters in the details, even on older hosts. */
+export function startupMessage(reason: string): string {
+  if (!reason.includes('Insufficient system commit budget for Vulkan allocation')) return hostMessage(reason);
+  return isChinese()
+    ? 'Windows 可用的内存提交额度不足。请关闭占用内存较多的程序后重试。如果仍失败，请检查系统分页文件设置。'
+    : 'Windows has too little available memory commit for startup. Close memory-intensive apps and try again. If this persists, check the Windows paging file settings.';
+}
+
 // A Map, not an object: the host's text is looked up as it is, and a file
 // named `constructor` or `toString` must not meet `Object.prototype`.
 const EXACT = new Map<string, string>([
