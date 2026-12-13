@@ -33,6 +33,25 @@ const mac = {
 };
 
 describe('sidecar', () => {
+  it('keeps unrecognized edits across saves without reviving a reset crop or overriding known edits', () => {
+    const raw = { ...mac, decode: { ...mac.decode, futureCorrection: true, lensCorrection: true },
+      adjustments: { ...mac.adjustments, futureGrade: [1, 2], curves: { futureChannel: { gain: 2 } } },
+      geometry: { ...mac.geometry, futureWarp: 3, lockedRatio: 2, intendedSize: [20, 10] },
+      heldCrop: { ...mac.heldCrop, futureWarp: 4 } };
+    const s = decodeSidecar(raw);
+    s.geometry = newSidecar().geometry;
+    s.decode.lensCorrection = false;
+    s.adjustments.contrast = 37;
+    const out = encodeSidecar(decodeSidecar(encodeSidecar(s)));
+    expect(out.decode).toMatchObject({ futureCorrection: true, lensCorrection: false });
+    expect(out.adjustments).toMatchObject({ contrast: 37, futureGrade: [1, 2], curves: { futureChannel: { gain: 2 } } });
+    expect(out.geometry).toMatchObject({ futureWarp: 3 });
+    expect(out.geometry).not.toHaveProperty('lockedRatio');
+    expect(out.geometry).not.toHaveProperty('intendedSize');
+    expect(out.heldCrop).toMatchObject({ futureWarp: 4 });
+    expect(raw.decode.lensCorrection).toBe(true);
+  });
+
   it('round-trips a per-photo camera reference and discards invalid or removed references', () => {
     const reference = { ev: 1.25, decodeKey: 'camera-preview-v1' };
     const s = decodeSidecar({ ...mac, cameraExposureReference: reference });

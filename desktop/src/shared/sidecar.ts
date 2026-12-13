@@ -109,13 +109,19 @@ export function decodeSidecar(raw: unknown): Sidecar {
 
 /** Carry newer parameter keys without putting them on the engine wire.
  * Current modeled values always win, including false, null and whole arrays.
- * This is deliberately limited to params: optional geometry/state keys have
- * explicit deletion semantics below and must not be revived from raw. */
-function preserveUnknownParams(raw: unknown, current: unknown): unknown {
+ * Optional fields omitted on purpose are cleared separately below. */
+function preserveUnknown(raw: unknown, current: unknown): unknown {
   if (!current || typeof current !== 'object' || Array.isArray(current)) return current;
   const old = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
   const out: Record<string, unknown> = { ...old, ...current };
-  for (const [key, value] of Object.entries(current)) out[key] = preserveUnknownParams(old[key], value);
+  for (const [key, value] of Object.entries(current)) out[key] = preserveUnknown(old[key], value);
+  return out;
+}
+
+function savedGeometry(raw: unknown, geometry: Geometry) {
+  const out = preserveUnknown(raw, encodeGeometry(geometry)) as Record<string, unknown>;
+  if (!geometry.intendedSize) delete out.intendedSize;
+  if (geometry.lockedRatio == null) delete out.lockedRatio;
   return out;
 }
 
@@ -124,13 +130,13 @@ export function encodeSidecar(s: Sidecar): Record<string, unknown> {
   delete out.crop; // legacy key, superseded by geometry
   out.schemaVersion = 3;
   out.decoder = s.decoder;
-  out.decode = s.decode;
-  out.params = preserveUnknownParams(s.raw.params, s.params);
-  out.adjustments = s.adjustments;
-  out.geometry = encodeGeometry(s.geometry);
+  out.decode = preserveUnknown(s.raw.decode, s.decode);
+  out.params = preserveUnknown(s.raw.params, s.params);
+  out.adjustments = preserveUnknown(s.raw.adjustments, s.adjustments);
+  out.geometry = savedGeometry(s.raw.geometry, s.geometry);
   if (s.noFilm) out.noFilm = true;
   else delete out.noFilm;
-  if (s.heldCrop) out.heldCrop = encodeGeometry(s.heldCrop);
+  if (s.heldCrop) out.heldCrop = savedGeometry(s.raw.heldCrop, s.heldCrop);
   else delete out.heldCrop;
   if (s.solvedEV != null) out.solvedEV = s.solvedEV;
   else delete out.solvedEV;
