@@ -5,6 +5,7 @@
 # SKIPPED. The bars are in the .swift.
 #
 #   tools/libraw_decode_check.sh [samples folder]
+#   tools/libraw_decode_check.sh --frame-rewrite SMALLER_RAW LARGER_RAW  (same format, different frames)
 #   LIBRAW_CHECK_BREAK_ORIENTATION=1 tools/libraw_decode_check.sh   # LibRaw's picture turned over: every row must fail
 set -euo pipefail
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -22,6 +23,10 @@ sources=()
 for file in "${files[@]}"; do sources+=("$src/$file"); done
 swiftc -O -parse-as-library "${sources[@]}" "$here/tools/libraw_decode_check.swift" -lsqlite3 -o "$out/libraw_decode_check" \
   2> "$out/build.log" || { grep -E "error" "$out/build.log" | head -30; exit 1; }
+if [[ "${1:-}" == --frame-rewrite ]]; then
+  [[ $# == 3 ]] || { echo "usage: $0 --frame-rewrite SMALLER_RAW LARGER_RAW" >&2; exit 2; }
+  exec "$out/libraw_decode_check" "$@"
+fi
 # The samples sit at the repository's root, gitignored; a worktree reads its main checkout's.
 samples="${1:-}"
 if [ -z "$samples" ]; then

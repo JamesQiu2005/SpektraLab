@@ -108,9 +108,58 @@ struct LibRawDecodeCheck {
         return kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1e9 : -1
     }
 
+    /// Two different camera frames of the same format, smaller file first. Only the scratch copy changes.
+    static func checkFrameRewrite(_ first: URL, _ second: URL) throws {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+        let photo = folder.appendingPathComponent("Revision").appendingPathExtension(first.pathExtension)
+        let replacement = try Data(contentsOf: second)
+        var original = try Data(contentsOf: first)
+        guard first.pathExtension.lowercased() == second.pathExtension.lowercased(),
+              original.count <= replacement.count, let expected = LibRawDecode.appleFrame(second) else {
+            throw CocoaError(.fileReadInvalidFileName)
+        }
+        original.count = replacement.count
+        try original.write(to: photo, options: .withoutOverwriting)
+        var info = stat()
+        guard stat(photo.path, &info) == 0, let before = LibRawDecode.appleFrame(photo), before != expected else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        // Write through the open file. Truncating it can change the file number on exFAT.
+        let handle = try FileHandle(forWritingTo: photo)
+        do {
+            defer { try? handle.close() }
+            try handle.write(contentsOf: replacement)
+            try handle.synchronize()
+        }
+        let times = [info.st_atimespec, info.st_mtimespec]
+        var after = stat()
+        guard utimensat(AT_FDCWD, photo.path, times, 0) == 0, stat(photo.path, &after) == 0,
+              after.st_ino == info.st_ino, after.st_size == info.st_size,
+              after.st_mtimespec.tv_sec == info.st_mtimespec.tv_sec,
+              after.st_mtimespec.tv_nsec == info.st_mtimespec.tv_nsec,
+              let current = LibRawDecode.appleFrame(photo) else { throw CocoaError(.fileReadUnknown) }
+        print("RAW frame before \(before), expected \(expected), read \(current)")
+        guard current == expected else { throw CocoaError(.fileReadCorruptFile) }
+        try fm.removeItem(at: photo)
+        guard let offline = LibRawDecode.appleFrame(photo), offline == expected else {
+            throw CocoaError(.fileReadUnknown)
+        }
+    }
+
     static func main() {
         setvbuf(stdout, nil, _IOLBF, 0)
         let args = CommandLine.arguments
+        if args.count == 4, args[1] == "--frame-rewrite" {
+            do { try checkFrameRewrite(URL(fileURLWithPath: args[2]), URL(fileURLWithPath: args[3])) }
+            catch {
+                print("FAIL RAW frame rewrite: \(error)")
+                exit(1)
+            }
+            return
+        }
         let samples = URL(fileURLWithPath: args.count > 1 ? args[1] : "RAW_decode_tests")
         let breakOrientation = ProcessInfo.processInfo.environment["LIBRAW_CHECK_BREAK_ORIENTATION"] == "1"
         var failures = 0
