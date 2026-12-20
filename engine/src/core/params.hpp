@@ -329,6 +329,8 @@ struct PrintRenderParams {
     // Print-layer EDR master toggle. It defaults off so the legacy print
     // path remains byte-identical until the user opts in.
     bool edr_enabled = false;
+    // Read the print hue from the negative on eligible optical pairs.
+    bool negative_hue = true;
 };
 
 // RFC-023's Scene Latitude Mapping: a pointwise gain before spectral

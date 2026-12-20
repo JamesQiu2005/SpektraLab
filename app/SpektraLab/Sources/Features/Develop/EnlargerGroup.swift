@@ -42,10 +42,25 @@ struct EnlargerGroup: View {
         return nil
     }
 
-    /// Any of the four off its rest.
+    /// A calibrated pair uses its own table. Match MinilabCatalog's film|paper lookup.
+    private static let calibratedPairs: Set<String>? = {
+        guard let file = Bundle.main.resourceURL?.appendingPathComponent("EngineResources/minilab/index.json"),
+              let data = try? Data(contentsOf: file),
+              let index = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let pairs = index["pairs"] as? [String: Any] else { return nil }
+        return Set(pairs.keys)
+    }()
+
+    private var showsHue: Bool {
+        let catalog = StockCatalog.shared
+        return reason == nil && pair?.pickedSide(session.layer) == nil
+            && !catalog.isMonochrome(params.filmStock) && !catalog.isMonochrome(params.printStock)
+            && Self.calibratedPairs?.contains(params.filmStock + "|" + params.printStock) == false
+    }
+
     private var moved: Bool {
         let t = trim
-        return t.brightnessStops != 0 || t.yFilterShift != 0 || t.mFilterShift != 0 || t.preflashExposure != 0
+        return (showsHue && !params.negativeHue) || t.brightnessStops != 0 || t.yFilterShift != 0 || t.mFilterShift != 0 || t.preflashExposure != 0
     }
 
     var body: some View {
@@ -58,6 +73,24 @@ struct EnlargerGroup: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 16).padding(.bottom, 4)
+                }
+                if showsHue {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(L("Negative hue correction")).font(Theme.Font.ui(12.5, .medium)).foregroundStyle(Theme.text)
+                            Text(L("Turn off to keep the optical print’s hues."))
+                                .font(Theme.Font.ui(10.5)).foregroundStyle(Theme.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 8)
+                        Toggle(isOn: session.binding(\.params.negativeHue)) { Text(L("Negative hue correction")) }
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .tint(Theme.accent)
+                            .accessibilityIdentifier("v5.develop.enlarger.negativeHue")
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 5)
                 }
                 Group {
                     row(L("Brightness"), field: .brightness, path: \.params.printBrightnessStops, range: -3...3, step: 0.1,

@@ -106,6 +106,7 @@ enum ChangeDescriber {
             return b.digitalIntermediate ? L("Digital Intermediate") : catalog.stock(b.printStock)?.shortName ?? L("Printed")
         }
         if a.printStock != b.printStock { return catalog.stock(b.printStock)?.shortName ?? b.printStock }
+        if a.negativeHue != b.negativeHue { return L("Negative hue correction") + Fmt.dot + L(b.negativeHue ? "On" : "Off") }
         if a.printBrightnessStops != b.printBrightnessStops { return L("Brightness ") + Fmt.signed(b.printBrightnessStops) }
         if a.yFilterShift != b.yFilterShift { return L("Yellow ") + Fmt.signed(b.yFilterShift, decimals: 2) }
         if a.mFilterShift != b.mFilterShift { return L("Magenta ") + Fmt.signed(b.mFilterShift, decimals: 2) }

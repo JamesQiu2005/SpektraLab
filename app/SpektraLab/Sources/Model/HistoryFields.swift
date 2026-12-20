@@ -257,6 +257,9 @@ enum HistoryFields {
             HistoryLabel("Digital Intermediate", valueKey: on(r.edit.params.digitalIntermediate))
         },
         // Enlarger, and a pair's frames' own prints.
+        f("edit.params.negativeHue", .enlarger, { $0.edit.params.negativeHue }) { r in
+            HistoryLabel("Negative hue correction", valueKey: on(r.edit.params.negativeHue))
+        },
         f("edit.params.printBrightnessStops", .enlarger, { $0.edit.params.printBrightnessStops }) { r in
             HistoryLabel("Brightness", value: Fmt.signed(r.edit.params.printBrightnessStops))
         },

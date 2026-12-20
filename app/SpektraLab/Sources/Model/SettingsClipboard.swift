@@ -424,6 +424,7 @@ struct SettingsClip: Codable, Equatable, Sendable {
         else if tint { out.decode.takeTint(from: s.decode) }
         if decodeAll || groups.contains(.decodeCurve) { out.params.sceneCurve = s.params.sceneCurve }
         if groups.contains(.enlarger) {
+            out.params.negativeHue = s.params.negativeHue
             out.params.printBrightnessStops = s.params.printBrightnessStops
             out.params.yFilterShift = s.params.yFilterShift; out.params.mFilterShift = s.params.mFilterShift
         }

@@ -518,6 +518,10 @@ NATIVE_ONLY = {
         "path": "film_render.leak.edge", "type": "float", "layer": "shoot",
         "default": 0.0, "live": False, "range": [0.0, 4.0],
     },
+    "negative_hue": {
+        "path": "print_render.negative_hue", "type": "bool", "layer": "print",
+        "default": True, "live": False, "range": None,
+    },
 }
 
 

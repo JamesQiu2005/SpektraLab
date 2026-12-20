@@ -774,6 +774,7 @@ extension FrameEdit {
         case .curve: e.adjustments.reset(.curve)
         case .colour: e.adjustments.reset(.colour)
         case .enlarger:
+            e.params.negativeHue = d.negativeHue
             e.params.printBrightnessStops = d.printBrightnessStops
             e.params.yFilterShift = d.yFilterShift; e.params.mFilterShift = d.mFilterShift
         case .placement:

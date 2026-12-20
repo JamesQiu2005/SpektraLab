@@ -22947,6 +22947,28 @@
         }
       }
     },
+    "Negative hue correction" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネガの色相補正"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "负片色相校正"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "負片色相校正"
+          }
+        }
+      }
+    },
     "Neither end can be brought inside: both are too far outside." : {
       "localizations" : {
         "ja" : {
@@ -39597,6 +39619,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "向右旋轉"
+          }
+        }
+      }
+    },
+    "Turn off to keep the optical print’s hues." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オフにすると光学プリントの色相を保ちます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭后保留光学放印的色相。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉後保留光學放印的色相。"
           }
         }
       }

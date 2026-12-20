@@ -244,6 +244,18 @@ default in `params_schema.py`, not be re-decided by the frontend.
 
 ---
 
+### Per-print negative hue correction
+
+The optional boolean `negative_hue` maps to `print_render.negative_hue` on the
+print layer. It defaults to `true` when opening a session. It is not live.
+Changing it with `spk_set_params` invalidates the print for that session.
+On colour negatives printed on colour paper without a calibrated minilab
+table, the default corrects hue using the negative while retaining the optical
+print's lightness and chroma. Set it to `false` for the optical print.
+Calibrated pairs retain their table. Monochrome, slides, film scans and
+Digital Intermediate bypass this correction. Existing process-wide diagnostic
+overrides retain precedence.
+
 ## 5. Stock choice is not a neutral default — measured, not assumed
 
 Every render this session, across the whole dataset benchmark, used

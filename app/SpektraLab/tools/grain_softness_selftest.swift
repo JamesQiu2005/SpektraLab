@@ -74,7 +74,13 @@ struct Rules {
 /// A frame's wire at a softness, and the same frame's wire as the app sent it before the field existed.
 func wires() -> [(name: String, at: (Double) -> Wire)] {
     func make(_ change: @escaping (inout FilmParams) -> Void) -> (Double) -> Wire {
-        { softness in var p = FilmParams.default; change(&p); p.effects.grainSoftnessUM = softness; return p.fullDelta }
+        { softness in
+            var p = FilmParams.default; change(&p); p.effects.grainSoftnessUM = softness
+            var wire = p.fullDelta
+            // Mirror the stock wire at the grain change, before per-frame hue control.
+            wire["negative_hue"] = nil
+            return wire
+        }
     }
     return [
         ("the default", make { _ in }),

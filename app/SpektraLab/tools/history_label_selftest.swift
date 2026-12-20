@@ -68,6 +68,7 @@ import Foundation
         e.leak.kind = .allCases.last!
         e.leak.seed = 7
         e.leak.edge = 1.5
+        e.params.negativeHue = false
         e.params.effects.grainSoftnessUM = 2.5   // Grain Softness (2.5.0), written only once moved off 0
         e.lens.filter = .allCases.first
         e.lens.character = .allCases.first
@@ -146,7 +147,7 @@ import Foundation
 
     /// A stored property's key where its JSON key is not its name.
     static let renamed = ["hdrChoice": "hdr", "hdrPeakStops": "hdrPeak", "lensBox": "lens", "tintAsShotOverride": "tintAsShot",
-                          "edrValue": "extendedDynamicRange", "edrChosenOff": "edrOff"]
+                          "negativeHueValue": "negativeHue", "edrValue": "extendedDynamicRange", "edrChosenOff": "edrOff"]
 
     /// A stored property never written: a copy of another field's state, which the walk sees there.
     /// `FilmParams.yieldsToHDR` is `FrameEdit.hdrChoice == true`, kept beside the params for EDR's default (2026-11-16).

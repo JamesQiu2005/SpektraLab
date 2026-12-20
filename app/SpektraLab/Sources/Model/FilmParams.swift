@@ -624,6 +624,7 @@ struct FilmParams: Codable, Equatable, Sendable {
         case edrValue = "extendedDynamicRange", edrChosenOff = "edrOff", preflashExposure = "preflashExposure",
             contrastMask = "contrastMask", sceneLatitude = "sceneLatitude", effects = "effects",
             printEffects = "printEffects"
+        case negativeHueValue = "negativeHue"
         case digitalIntermediate = "digitalIntermediate"
         case sceneLatitudeOther = "sceneLatitudeOther", placementIsRight = "placementIsRight", pairSplit = "pairSplit",
             sceneCurve = "sceneCurve"
@@ -678,6 +679,12 @@ struct FilmParams: Codable, Equatable, Sendable {
     var printBrightnessStops: Double = 0            // -3…3
     var yFilterShift: Double = 0                     // -1…1  yellow ↔ blue
     var mFilterShift: Double = 0                     // -1…1  magenta ↔ green
+    /// Omit the default from old edits, but always send it to a reused print session.
+    private var negativeHueValue: Bool?
+    var negativeHue: Bool {
+        get { negativeHueValue ?? true }
+        set { negativeHueValue = newValue ? nil : false }
+    }
     var glareActive: Bool = true
     /// "No print profile": scan the developed film instead of printing it, so
     /// a slide film reads as a positive and a negative film reads as the
@@ -883,6 +890,7 @@ struct FilmParams: Codable, Equatable, Sendable {
         printBrightnessStops = try c.decode(Double.self, forKey: .printBrightnessStops)
         yFilterShift = try c.decode(Double.self, forKey: .yFilterShift)
         mFilterShift = try c.decode(Double.self, forKey: .mFilterShift)
+        negativeHueValue = try c.decodeIfPresent(Bool.self, forKey: .negativeHueValue) == false ? false : nil
         glareActive = try c.decode(Bool.self, forKey: .glareActive)
         scanFilm = try c.decode(Bool.self, forKey: .scanFilm)
         digitalIntermediate = try c.decodeIfPresent(Bool.self, forKey: .digitalIntermediate) ?? false
@@ -935,6 +943,7 @@ struct FilmParams: Codable, Equatable, Sendable {
             // the desktop sends it: the engine's own default is 1, the
             // reference's, at which the two rulers move nothing a person can see.
             ("filter_shift_scale", .double(FilmParams.filterShiftCC), .print),
+            ("negative_hue", .bool(negativeHue), .print),
             ("glare_active", .bool(glareActive && printEffects), .print),
             ("scan_film", .bool(scanFilm), .print),
             ("extended_dynamic_range", .bool(effectiveExtendedDynamicRange), .print),

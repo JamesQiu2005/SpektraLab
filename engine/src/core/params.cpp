@@ -280,6 +280,7 @@ const SchemaField kFields[] = {
     // default 0 (none: byte for byte as before), after `leak_seed`. It shares
     // the leak's seed, rate, front share and jitter; `leak_amount` is the kind's.
     {"leak_edge",                "film_render.leak.edge",                       F, SHOOT, true, 0.0, 4.0, false},
+    {"negative_hue",             "print_render.negative_hue",             B, PRINT, false, 0, 0, false},
     // The app's *preview resolution*: the `live` tier's long edge, and so the
     // size every interactive edit renders at. PRINT layer, because it is a
     // decision about the canvas rather than about the film -- but it is one of
@@ -390,6 +391,7 @@ bool* bool_slot(Params& p, const std::string& path) {
     if (path == "io.input_cctf_decoding") return &p.io.input_cctf_decoding;
     if (path == "io.geometry.flip_h") return &p.io.geometry.flip_h;
     if (path == "io.geometry.flip_v") return &p.io.geometry.flip_v;
+    if (path == "print_render.negative_hue") return &p.print_render.negative_hue;
     if (path == "print_render.glare.active") return &p.print_render.glare.active;
     if (path == "print_render.edr_enabled") return &p.print_render.edr_enabled;
     if (path == "scanner.white_correction") return &p.scanner.white_correction;

@@ -357,6 +357,7 @@ enum StockPreviewKey {
         for key in wire.keys.sorted() {
             if key == brokenForCheck { continue }
             if key == "scene_curve", wire[key] == .string("") { continue }
+            if key == "negative_hue", wire[key] == .bool(true) { continue }
             if key == "grain_softness_um", wire[key] == .double(0) { continue }
             guard let value = wire[key] else { continue }
             add(key)
