@@ -79,7 +79,7 @@ final class CatalogSourcesStore: MacLibraryData {
     /// `path#variant uuid` (`variantKey`). Rebuilt when the frames change. **One frame per (file, variant)**:
     /// `frames(for:)`'s one-at-a-time making and `ImportService.adoptLibraryFiles`' lookup keep it so.
     @ObservationIgnored private var frameIndex: [String: LibraryFrame.ID] = [:]
-    /// The paths (keyed) that have a frame of any variant: what "Developed" looks up (`developedImages`).
+    /// The catalog paths and their local aliases for frames of any variant: what "Developed" looks up (`developedImages`).
     @ObservationIgnored private var framedPaths: Set<String> = []
     /// `key(path)` once per path (2026-11-05): the develop column is read again on every develop's state
     /// change (`refreshDevelopInfo`), and standardising and normalising every path of the library each
@@ -283,10 +283,84 @@ final class CatalogSourcesStore: MacLibraryData {
         kind == .captureOneSession ? ["CaptureOne"] : []
     }
 
+    // Rejections stay with this Mac source, never in the original or Capture One's catalog.
+    // A photograph can have several variants. Keep one image identifier for all of them.
+    @ObservationIgnored private var rejectionSource: UUID?
+    private var rejected = Set<String>()
+    private var rejectionUndo: [Set<String>] = []
+    private var rejectionRedo: [Set<String>] = []
+    @ObservationIgnored private var rejectionReadError: Error?
+
+    private func rejectionURL(_ source: UUID) -> URL {
+        Self.registryURL.deletingLastPathComponent().appendingPathComponent("rejected-\(source.uuidString).json")
+    }
+
+    private func loadRejections(_ source: UUID) {
+        rejectionUndo = []
+        rejectionRedo = []
+        rejectionReadError = nil
+        rejected = []
+        do {
+            rejected = try JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: rejectionURL(source)))
+        } catch CocoaError.fileReadNoSuchFile {
+            // No flags yet.
+        } catch {
+            rejectionReadError = error   // never replace a file we could not read
+        }
+    }
+
+    func isRejected(_ id: MacImage.ID) -> Bool {
+        id.source == selectedSourceID && rejected.contains(id.image)
+    }
+
+    private func flipRejections(_ delta: Set<String>) throws {
+        guard let source = selectedSourceID else { return }
+        if let rejectionReadError { throw rejectionReadError }
+        let next = rejected.symmetricDifference(delta)
+        let url = rejectionURL(source)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(next.sorted()).write(to: url, options: .atomic)
+        rejected = next
+        metadataRevision += 1
+    }
+
+    func toggleRejection(_ ids: [MacImage.ID]) throws {
+        let chosen = Set(ids.filter { $0.source == selectedSourceID }.map(\.image))
+        guard !chosen.isEmpty else { return }
+        let fresh = chosen.subtracting(rejected)
+        let delta = fresh.isEmpty ? chosen : fresh
+        try flipRejections(delta)
+        rejectionUndo.append(delta)
+        if rejectionUndo.count > 100 { rejectionUndo.removeFirst() }
+        rejectionRedo = []
+    }
+
+    func undoRejection() throws {
+        guard let delta = rejectionUndo.last else { return }
+        try flipRejections(delta)
+        rejectionUndo.removeLast()
+        rejectionRedo.append(delta)
+    }
+
+    func redoRejection() throws {
+        guard let delta = rejectionRedo.last else { return }
+        try flipRejections(delta)
+        rejectionRedo.removeLast()
+        rejectionUndo.append(delta)
+    }
+
+    var hasRejectionHistory: Bool { !rejectionUndo.isEmpty || !rejectionRedo.isEmpty }
+
+    func refreshRejections() async {
+        if query.rejectedOnly { await reload(keepingRows: true) }
+        else { await refreshFacets() }
+    }
+
     // MARK: - selecting
 
     func select(source id: MacSource.ID) async {
         guard let s = sources.first(where: { $0.id == id }), s.kind != .appLibrary else { return }
+        if rejectionSource != id { loadRejections(id); rejectionSource = id }
         selectedSourceID = id
         update(id) { $0.openedAt = Date() }
         save()
@@ -506,7 +580,9 @@ final class CatalogSourcesStore: MacLibraryData {
             let f = try await client.facets(h, q)
             guard g == generation else { return }
             guard revision == metadataRevision else { await refreshFacets(); return }
-            facets = await facetsFrom(f, source: s, handle: h, base: q)
+            let next = await facetsFrom(f, source: s, handle: h, base: q)
+            guard g == generation, revision == metadataRevision else { return }
+            facets = next
         } catch {
             if g == generation { failed(s, error) }
         }
@@ -616,7 +692,9 @@ final class CatalogSourcesStore: MacLibraryData {
         q.keywords = query.keywords.sorted()
         q.full = true
         q.checkFiles = true
+        let flags = query.rejectedOnly ? rejected : nil
         if query.developedOnly { q.images = try await developedImages(h) }
+        if let flags { q.images = q.images?.filter(flags.contains) ?? flags.sorted() }
         return q
     }
 
@@ -632,6 +710,7 @@ final class CatalogSourcesStore: MacLibraryData {
             let r = try await client.lookup(h, paths: Array(paths[chunk..<min(chunk + 500, paths.count)]))
             out += r.results.compactMap { $0.found ? $0.match?.image : nil }
         }
+        out = Array(Set(out))
         developedCache[sid] = (frameIndexCount, out)
         return out
     }
@@ -684,8 +763,15 @@ final class CatalogSourcesStore: MacLibraryData {
         out.undescribed = f.undescribed
         // "Developed" is the app's knowledge: its frames among this scope, counted by the helper.
         var dq = base
-        dq.images = (try? await developedImages(h)) ?? []
+        let flags = rejected
+        let developed = (try? await developedImages(h)) ?? []
+        dq.images = base.images.map { developed.filter(Set($0).contains) } ?? developed
         out.developed = dq.images?.isEmpty == false ? ((try? await client.facets(h, dq))?.total ?? 0) : 0
+        if !flags.isEmpty {
+            var rq = base
+            rq.images = base.images?.filter(flags.contains) ?? flags.sorted()
+            if rq.images?.isEmpty == false { out.rejected = (try? await client.facets(h, rq))?.total ?? 0 }
+        }
         return out
     }
 
@@ -704,6 +790,9 @@ final class CatalogSourcesStore: MacLibraryData {
             guard let url = f.picture.fileURL else { continue }
             let k = keyed(url.path)
             index[f.variant.map { Self.variantKey(k, $0) } ?? k] = f.id
+            // images.lookup compares catalog paths literally. Foundation can shorten an existing
+            // /private/tmp path to /tmp for our local join. Keep the original spelling too.
+            paths.insert(url.path)
             paths.insert(k)
         }
         frameIndex = index
@@ -1284,6 +1373,7 @@ final class CatalogSourcesStore: MacLibraryData {
 
     /// The facets of the scope as it stands, the rows left as they are.
     private func refreshFacets() async {
+        let revision = metadataRevision
         guard let s = selectedSource, s.kind != .appLibrary else { return }
         let g = generation
         do {
@@ -1291,7 +1381,9 @@ final class CatalogSourcesStore: MacLibraryData {
             let q = try await libraryQuery(s, h)
             let f = try await client.facets(h, q)
             guard g == generation else { return }
-            facets = await facetsFrom(f, source: s, handle: h, base: q)
+            let next = await facetsFrom(f, source: s, handle: h, base: q)
+            guard g == generation, revision == metadataRevision else { return }
+            facets = next
         } catch {
             Log.warn(.library, "mac library: facets not read", ["error": error.localizedDescription])
         }

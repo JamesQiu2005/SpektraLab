@@ -34,6 +34,7 @@
 
 #if DEBUG
 import Foundation
+import UIKit
 
 @MainActor
 enum MacVariantCheck {
@@ -187,6 +188,50 @@ enum MacVariantCheck {
             r.check(exposures == [0.3, -0.4], "6.1 each variant has its own edit (\(exposures))")
             let perVariant = cells.map { c in library.frames.filter { readsFile($0, fileURL) && $0.variant == (c.isPrimaryVariant ? nil : c.variant) }.count }
             r.check(perVariant == [1, 1], "6.1 one frame per (file, variant) (\(perVariant))")
+            // Rejection belongs to a photograph in this source, independent of its variants' metadata.
+            let firstID = cells[0].id, secondID = cells[1].id
+            let originalQuery = store.query
+            var rejects = originalQuery
+            rejects.rejectedOnly = true
+            await store.apply(rejects)
+            r.check(store.total == 0 && store.images.isEmpty, "no rejected pictures means an empty grid")
+            await store.apply(originalQuery)
+            if CommandLine.arguments.contains("--variant-check-x") {
+                let browser = MacLibraryBrowser.shared
+                browser.click(firstID, command: false, shift: false, in: store.images)
+                let registry = MacShortcutRegistry.shared
+                let key = UIKeyCommand(input: "x", modifierFlags: [], action: #selector(MacKeyAnchor.spkShortcut(_:)))
+                let offered = await wait(5) { registry.canPerform(key) }
+                r.check(offered, "the Library offers X on a selected picture")
+                browser.typing = true
+                registry.perform(key)
+                r.check(!registry.canPerform(key) && !store.isRejected(firstID), "typing X cannot reject")
+                browser.typing = false
+                _ = await wait(5) { registry.canPerform(key) }
+                registry.perform(key)
+                _ = await wait(5) { store.facets.rejected == 1 }
+                r.check(store.isRejected(firstID) && store.facets.rejected == 1, "X rejects and updates the count")
+            } else {
+                try store.toggleRejection([firstID])
+            }
+            r.check(store.isRejected(secondID), "a rejection covers the picture's other variant")
+            r.check(!store.isRejected(.init(source: UUID(), image: firstID.image)), "another source does not share it")
+            if let other = store.images.first(where: { $0.id.image != firstID.image }) {
+                try store.toggleRejection([firstID, secondID, other.id])
+                r.check(store.isRejected(firstID) && store.isRejected(other.id), "mixed selection rejects only the unmarked photo")
+                try store.undoRejection()
+                r.check(store.isRejected(firstID) && !store.isRejected(other.id), "undo keeps earlier flags")
+            } else { r.check(false, "mixed selection needs a second picture") }
+            try store.undoRejection()
+            r.check(!store.isRejected(firstID), "undo removes the rejection")
+            try store.redoRejection()
+            r.check(store.isRejected(firstID), "redo restores the rejection")
+            await store.apply(rejects)
+            r.check(store.total == 1 && cellsOf(store, name).count == 2 && store.images.count == 2,
+                    "the filter counts one picture and keeps both variants")
+            await store.apply(originalQuery)
+            cells = cellsOf(store, name)
+
             // Develop opens each on its own.
             for (cell, want, ev) in [(cells[1], f2, -0.4), (cells[0], f1, 0.3)] {
                 try await store.openInDevelop([cell.id], focus: cell.id)
@@ -210,6 +255,18 @@ enum MacVariantCheck {
                     "6.5 each cell shows its own variant's rating")
             var q = store.query.cleared
             q.minimumRating = 4
+            var both = q
+            both.rejectedOnly = true
+            both.developedOnly = true
+            var developedOnly = originalQuery
+            developedOnly.developedOnly = true
+            await store.apply(developedOnly)
+            r.check(store.images.map(\.id) == [firstID, secondID], "developed lookup includes both variants at the catalog path")
+            await store.apply(both)
+            r.note("B. rejection plus 4 stars and developed", ["rows": store.images.count, "match": store.images.map(\.id) == [secondID],
+                    "rejected": store.facets.rejected, "developed": store.facets.developed, "total": store.facets.total])
+            r.check(store.images.map(\.id) == [secondID] && store.facets.rejected == 1 && store.facets.developed == 1,
+                    "rating, rejection and developed filters intersect")
             await store.apply(q)
             let four = store.facets.ratings.first { $0.value == 4 }?.count
             r.note("B. filter 4 stars", ["total": store.total, "cells": store.images.map { "\($0.fileName) \($0.variantNumber)" },
@@ -301,6 +358,16 @@ enum MacVariantCheck {
                 r.check(s.kind == .captureOneCatalog && store.total == 3 && store.images.count == 4, "6.4 three images in four cells")
                 r.check(a.count == 2 && a.map(\.id.variant) == ["VAR-A1", "VAR-A2"] && a.map(\.rating) == [0, 4],
                         "6.4 the mirror's two-variant image shows two cells, each with its own Capture One rating")
+                if let id = a.first?.id {
+                    r.check(!store.isRejected(id), "the mirror starts unmarked")
+                    try store.toggleRejection([id])
+                    await store.refreshRejections()
+                    r.check(a.allSatisfy { store.isRejected($0.id) } && store.facets.rejected == 1,
+                            "a local rejection covers both mirror variants")
+                    try store.toggleRejection(a.map(\.id))
+                    await store.refreshRejections()
+                    r.check(!store.isRejected(id) && store.facets.rejected == 0, "clearing both variants clears the picture once")
+                }
                 let af = try await store.frames(for: a.map(\.id), focus: nil).frames
                 let frames = a.compactMap { af[$0.id] }
                 r.check(frames.count == 2 && Set(frames).count == 2, "6.4 each opens a frame of its own (\(Set(frames).count))")
@@ -498,6 +565,8 @@ enum MacVariantCheck {
                 "6.7 after a relaunch the catalog's cells join to the same frames, one each")
         // The primary is still the primary: the image's first cell joins the frame run 1 made for it (no variant), not a
         // former variant's that lost its uuid.
+        r.check(!cells.isEmpty && cells.allSatisfy { store.isRejected($0.id) },
+                "a relaunch keeps the rejection on every variant")
         let primary = made.frames.first { $0.file == made.fileName && $0.variant == nil }?.id
         r.check(primary != nil && cells.first.flatMap { joined[$0.id] } == primary && cells.first.flatMap { joined[$0.id] }.flatMap { library.frame($0)?.variant } == nil,
                 "6.7 the image's first cell still joins its primary's frame (\(cells.first.flatMap { joined[$0.id] }?.uuidString ?? "none"))")

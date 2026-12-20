@@ -400,6 +400,9 @@ struct MacLibrarySidebar: View {
             FacetRow(id: "developed", title: L("Opened in Develop"), count: f.developed, on: q.developedOnly) {
                 change { $0.developedOnly.toggle() }
             },
+            FacetRow(id: "rejected", title: L("Rejected"), count: f.rejected, on: q.rejectedOnly) {
+                change { $0.rejectedOnly.toggle() }
+            },
         ]))
         return groups.filter { !$0.2.isEmpty }.map { (id: $0.0, title: $0.1, rows: $0.2) }
     }

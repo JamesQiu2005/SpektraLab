@@ -337,6 +337,7 @@ struct MacLibraryGrid: View {
             #endif
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(image.fileName)
+            .accessibilityValue(model.macLibrary.isRejected(image.id) ? L("Rejected") : "")
             .accessibilityAddTraits(browser.selection.contains(image.id) ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction { open(image) }
             .accessibilityIdentifier("mac.library.cell")
@@ -371,6 +372,15 @@ struct MacLibraryGrid: View {
         let chosen = many ? rows.filter { browser.selection.contains($0.id) } : [image]
         let frames = chosen.compactMap { $0.develop?.frameID }
         Button { open(image) } label: { Label(L("Open in Develop"), systemImage: "slider.horizontal.3") }
+        if confirmRemoval != nil {
+            let store = model.macLibrary
+            let clear = chosen.allSatisfy { store.isRejected($0.id) }
+            Button {
+                MacLibraryActions.shared.changeRejection(store) { try store.toggleRejection(chosen.map(\.id)) }
+            } label: {
+                Label(clear ? L("Clear Rejection") : L("Reject"), systemImage: clear ? "minus.circle" : "xmark.circle")
+            }
+        }
         Button { lightTable(chosen) } label: { Label(L("Put on Light Table"), systemImage: "rectangle.on.rectangle") }
         // A half-frame pair of the one or two chosen photographs (the owner, 2026-10-25): two fill its holes;
         // one asks for the second, as the window library's Pair does. A pair is not a frame of another pair.
@@ -922,6 +932,17 @@ struct MacBrowserCell: View {
     var body: some View {
         VStack(spacing: 0) {
             shown.frame(width: picture.width, height: picture.height)
+                .overlay(alignment: .topTrailing) {
+                    if model.macLibrary.isRejected(image.id) {
+                        Image(systemName: "xmark.circle.fill")
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, .black.opacity(0.8))
+                            .font(.system(size: MacMetric.pt(16)))
+                            .padding(3)
+                            .accessibilityHidden(true)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .frame(width: side, height: side)
             MacBadgeLine(image: image).frame(width: side, height: line)
         }

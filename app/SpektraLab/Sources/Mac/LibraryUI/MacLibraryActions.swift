@@ -14,6 +14,16 @@ import SwiftUI
 final class MacLibraryActions {
     static let shared = MacLibraryActions()
 
+    func changeRejection(_ store: CatalogSourcesStore, _ change: () throws -> Void) {
+        do {
+            try change()
+            Task { await store.refreshRejections() }
+        } catch {
+            refusalTitle = L("Cannot Change Rejection")
+            refusal = error.localizedDescription
+        }
+    }
+
     /// Why something was refused: a pair that cannot be made, a picture that cannot be opened.
     var refusal: String?
     /// The refusal's title, where it is not "This picture cannot be opened" (a paste's); cleared with it.

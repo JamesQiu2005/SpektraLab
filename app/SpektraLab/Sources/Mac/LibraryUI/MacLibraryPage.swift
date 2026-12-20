@@ -159,7 +159,18 @@ struct MacLibraryPage: View {
     private func keys(_ rows: [MacImage]) -> some View {
         let typing = browser.typing || browser.modal || router.cover != nil || !router.sheets.isEmpty || actions.confirmingRemoval || actions.refusal != nil   // a field has the keys, or the import or export page is up
         let step = max(browser.columns, 1)
+        let store = model.macLibrary
+        let choosing = !typing && !actions.confirmingDiscard
+        let history = choosing && store.hasRejectionHistory ? UndoRedoActions(
+            undo: { actions.changeRejection(store) { try store.undoRejection() } },
+            redo: { actions.changeRejection(store) { try store.redoRejection() } }
+        ) : nil
         return Group {
+            HiddenKeyEquivalent(title: L("Reject"), key: "x", enabled: choosing && !browser.selection.isEmpty) {
+                guard MacKeyFocus.editingField == nil else { return }
+                let ids = rows.filter { browser.selection.contains($0.id) }.map(\.id)
+                actions.changeRejection(store) { try store.toggleRejection(ids) }
+            }
             HiddenKeyEquivalent(title: L("Previous"), key: .leftArrow, enabled: !typing) { browser.move(-1, extend: false, in: rows) }
             HiddenKeyEquivalent(title: L("Next"), key: .rightArrow, enabled: !typing) { browser.move(1, extend: false, in: rows) }
             HiddenKeyEquivalent(title: L("Up"), key: .upArrow, enabled: !typing) { browser.move(-step, extend: false, in: rows) }
@@ -191,5 +202,6 @@ struct MacLibraryPage: View {
             // The digits (ratings) are the window's (`MainWindowLayout.ratingKeys`): 冲洗 and 编辑 rate too.
         }
         .accessibilityHidden(true)
+        .focusedSceneValue(\.padEditActions, history)
     }
 }
