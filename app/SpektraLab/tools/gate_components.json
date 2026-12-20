@@ -211,11 +211,13 @@
     "Sources/Model/PrintLayout.swift",
     "Sources/Services/PrintRecipeStore.swift",
     "Sources/Engine/PrintSheetComposer.swift",
+    "Sources/Mac/Edit/EnlargerPrintStrip.swift",
     "tools/print_layout_check.sh"
    ],
    "checks": [
     "export_preview",
-    "print_layout"
+    "print_layout",
+    "print_strip"
    ]
   },
   {
@@ -486,6 +488,12 @@
    "quiet": 300,
    "selftest": "bash tools/stock_perf_check.sh --self-test",
    "timing": "python3 tools/stock_perf.py timing"
+  },
+  "print_strip": {
+   "about": "Compare five brightnesses and three papers with independent 16-bit TIFFs using the LUT check's isolated library and pixel reader. Verify bounds, cancellation, one history step, undo and rejection of stale choices.",
+   "run": "bash tools/lut_check.sh --out build/print-strip-check -- --print-strip-check",
+   "full": "bash tools/lut_check.sh --out build/print-strip-check -- --print-strip-check",
+   "quiet": 240
   },
   "print_layout": {
    "about": "Print Layout (2.5.0, DESIGN §8.2; MacPrintLayoutCheck): the preview's plan is the exporter's and its drawn sheet the file's; the file's pixels, PPI, profile and paper white at the plan's edges, its picture an ordinary export's scaled to the plan's rectangle after a crop and a quarter turn; Fill at 600 PPI; a refused layout; a picture with fewer pixels; a batch with a missing original and Stop; the print recipes reopened; File mode untouched. `--measure` (not gated) adds the 13 × 19 in sheets' footprint",

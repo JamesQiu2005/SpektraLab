@@ -1083,7 +1083,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
                     let laid = try WatermarkComposite.finishedSaying(image, crop: cut, marks: marks)
                     image = laid.image
                     if let m = marks {
-                        log.info("\(order.url.lastPathComponent, privacy: .public): \(m.placements.count) watermark\(m.placements.count == 1 ? "" : "s", privacy: .public) laid \(laid.inPlace ? "in place" : "on a copy", privacy: .public)")
+                        log.info("\(order.url?.lastPathComponent ?? "test print", privacy: .public): \(m.placements.count) watermark\(m.placements.count == 1 ? "" : "s", privacy: .public) laid \(laid.inPlace ? "in place" : "on a copy", privacy: .public)")
                     }
                 }
                 // Print Layout: the finished picture — everything above — laid on its sheet as the plan says
@@ -1091,7 +1091,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
                 if let plan = order.sheet, !PrintSheetComposer.dropsSheet {
                     let picture = PixelSize(width: image.width, height: image.height)
                     image = try PrintSheetComposer.compose(image, plan: plan)
-                    log.info("\(order.url.lastPathComponent, privacy: .public): the picture, \(picture.width) x \(picture.height), laid on a \(plan.sheet.width) x \(plan.sheet.height) sheet at \(plan.ppi) PPI, at \(plan.placed.width) x \(plan.placed.height)")
+                    log.info("\(order.url?.lastPathComponent ?? "test print", privacy: .public): the picture, \(picture.width) x \(picture.height), laid on a \(plan.sheet.width) x \(plan.sheet.height) sheet at \(plan.ppi) PPI, at \(plan.placed.width) x \(plan.placed.height)")
                 }
             }
             switch r.purpose {
@@ -1109,6 +1109,11 @@ final class EngineHost: FrameSource, @unchecked Sendable {
                 let picture = try Self.write(image, frameID: r.frameID, stamp: r.stamp)
                 onDelivery?(.kept(job: job.id, frame: r.frameID, picture: picture))
             case .export(let order):
+                guard let url = order.url else {
+                    // A print strip takes the finished Display P3 picture directly, just like an in-memory card.
+                    lock.lock(); cards[job.id] = image; lock.unlock()
+                    return
+                }
                 // The frame's Enable HDR (`order.gainMap`): a gain map beside the unchanged picture, JPEG and HEIF
                 // only, of the curve this render's own session gave (`pixels.hdrCurve`). A slide's map is the ratio
                 // of its two renditions (`HDRGain`, made on the engine's queue); its session's curve stands in
@@ -1117,12 +1122,12 @@ final class EngineHost: FrameSource, @unchecked Sendable {
                 let gainMap = order.gainMap ? exportMap(job, order, pixels, image: image, turns: r.turnsAfter) : nil
                 let written: ExportWriter.Written
                 do {
-                    written = try ExportWriter.write(image, format: order.format, quality: order.quality, to: order.url,
+                    written = try ExportWriter.write(image, format: order.format, quality: order.quality, to: url,
                                                      metadataFrom: order.metadataFrom, gainMap: gainMap, layout: order.hdrLayout,
                                                      ppi: order.ppi)
                 } catch where gainMap != nil {
                     log.error("the file with its gain map was not written (\(String(describing: error), privacy: .public)); written again without it")
-                    written = try ExportWriter.write(image, format: order.format, quality: order.quality, to: order.url,
+                    written = try ExportWriter.write(image, format: order.format, quality: order.quality, to: url,
                                                      metadataFrom: order.metadataFrom, ppi: order.ppi)
                 }
                 if gainMap != nil {
@@ -1135,7 +1140,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
                 let layered = order.layers.map { ", \($0.layers.count) finished-stage mask layer\($0.layers.count == 1 ? "" : "s")" } ?? ""
                 let edited = (order.adjustments.map { $0.isActive ? ", edited after the print (" + $0.changedTools.map(\.rawValue).joined(separator: ", ") + ")" : "" } ?? "") + layered
                 let hdr = written.hdr.map { ", HDR " + $0 } ?? ""
-                log.info("exported \(order.url.lastPathComponent, privacy: .public): \(written.size.width) x \(written.size.height), \(order.format.rawValue, privacy: .public) \(order.format.bitDepth)-bit in \(order.colour.engineName, privacy: .public)\(edited, privacy: .public)\(hdr, privacy: .public), \(Double(written.bytes) / 1_048_576, format: .fixed(precision: 1)) MB, written in \(written.seconds, format: .fixed(precision: 2)) s")
+                log.info("exported \(order.url?.lastPathComponent ?? "test print", privacy: .public): \(written.size.width) x \(written.size.height), \(order.format.rawValue, privacy: .public) \(order.format.bitDepth)-bit in \(order.colour.engineName, privacy: .public)\(edited, privacy: .public)\(hdr, privacy: .public), \(Double(written.bytes) / 1_048_576, format: .fixed(precision: 1)) MB, written in \(written.seconds, format: .fixed(precision: 2)) s")
                 exported(job.id, .written(written))
             case .card:
                 // Kept for the service to take when the job has ended (`takeCard`), as an export's file is.
@@ -1170,7 +1175,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
     /// said, where there is none to make; never a throw (the file is written either way).
     private func exportMap(_ job: RenderJob, _ order: ExportOrder, _ pixels: RenderedPixels, image: CGImage, turns: Int) -> HDRGainMap.Attachment? {
         let started = DispatchTime.now().uptimeNanoseconds
-        let name = order.url.lastPathComponent
+        let name = order.url?.lastPathComponent ?? "test print"
         var made: HDRGainMap.Attachment?, whose = ""
         switch takeSlideMap(job.id) {
         case .made(let rendition, let ratio)?:

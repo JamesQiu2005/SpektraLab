@@ -91,6 +91,106 @@ enum MacLUTCheck {
         session.show(.edit)
         session.pageNavigation.open(.lut)          // the column opens the section and scrolls to it
         guard await developed(session) else { return step("the page developed", false, "no develop landed") }
+        if CommandLine.arguments.contains("--print-strip-check") {
+            session.change { edit in
+                edit.setAppliesFilm(true)
+                edit.hdr = false
+                edit.frameSeed = 3107
+                edit.params.glareActive = false
+                edit.params.printBrightnessStops = 0
+            }
+            for _ in 0..<300 where session.historyLoading { try? await Task.sleep(for: .milliseconds(100)) }
+            guard let strip = PrintStrip(session: session) else { return step("eligible negative", false, "") }
+            let before = session.historyShape.cursorSeq
+            let region = CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
+            var samples: [[UInt16]] = []
+            let papers = Array(strip.papers.prefix(3))
+            let choices = strip.brightness + papers.map(PrintStrip.Choice.paper)
+            for choice in choices {
+                guard let image = await strip.render(choice, model: model, edge: 900),
+                      let crop = PrintStrip.crop(image, to: region), let values = codes(crop)
+                else { return step("test print", false, "\(choice)") }
+                samples.append(values)
+            }
+            step("five brightnesses and three papers", samples.count == 8, "\(samples.count)")
+            step("cancel does not touch edit or history", session.edit == strip.edit && session.historyShape.cursorSeq == before, "")
+            step("outside -3...3 unavailable", strip.candidate(.brightness(-3.01)) == nil && strip.candidate(.brightness(3.01)) == nil, "")
+            step("adopt exactly one step", strip.apply(choices[0], to: session) && session.historyShape.cursorSeq == before + 1, "")
+            step("stale strip cannot overwrite a newer edit", !strip.apply(choices[1], to: session), "")
+            step("undo restores the prior edit", session.undo() && session.edit == strip.edit, "")
+            guard let open = PrintStrip(session: session) else { return step("reopen print strip", false, "") }
+            let original = session.edit
+            let cursor = session.historyShape.cursorSeq
+            let facts = RawExposureFacts(sourcePath: photo.developSource?.path ?? "", treatment: original.decode.rawExposureTreatment,
+                                         decoderVersion: "check", baselineExposureEV: 0, initialExposureEV: 0,
+                                         initialShadowBias: 0, appliedExposureEV: 0, appliedShadowBias: 0)
+            session.readRawExposure(facts)
+            step("decode provenance arrived with no history step", session.edit.rawExposureFacts == facts
+                 && session.historyShape.cursorSeq == cursor && session.edit != original, "")
+            guard let changedPaper = papers.first(where: { $0 != original.params.printStock }) else {
+                return step("a second compatible paper", false, "")
+            }
+            let accepted = open.apply(.paper(changedPaper), to: session)
+            step("paper still applies after decode readback", accepted && session.edit.params.printStock == changedPaper
+                 && session.edit.rawExposureFacts == facts && session.historyShape.cursorSeq == cursor + 1, "")
+            if accepted {
+                step("paper change makes the old strip stale", !open.apply(choices[0], to: session), "")
+                step("paper undo restores the original paper", session.undo()
+                     && session.edit.params.printStock == original.params.printStock, "")
+            }
+            guard let camera = PrintStrip(session: session) else { return step("open before white balance", false, "") }
+            let kelvin = session.edit.decode.temperature + 25
+            let tint = session.edit.decode.tint + 1
+            let position = session.historyShape.cursorSeq
+            session.readAsShot(kelvin, tint)
+            step("As Shot readback preserves the strip and no-op has no history step",
+                 session.edit.decode.temperature == kelvin && session.edit.decode.tint == tint
+                 && camera.apply(camera.brightness[2], to: session) && session.historyShape.cursorSeq == position, "")
+            session.change { $0.decode.tintAsShotOverride = false }
+            step("manual tint stops an older strip", !camera.apply(choices[0], to: session), "")
+            _ = session.undo()
+            for (i, choice) in choices.enumerated() {
+                session.change { edit in
+                    edit = strip.edit
+                    if i < 5 { edit.params.printBrightnessStops = Double(i - 2) / 3 }
+                    else { edit.params.printStock = papers[i - 5] }
+                }
+                guard let image = await exported(model, id, 900, out.appendingPathComponent("individual-\(i).tif")),
+                      let crop = image.cropping(to: CGRect(x: 0.25 * Double(image.width), y: 0.25 * Double(image.height),
+                                                          width: Double(image.width) / 2, height: Double(image.height) / 2).integral),
+                      let values = codes(crop) else { return step("standalone file", false, "\(i)") }
+                step("print \(i) matches independent TIFF", values == samples[i], "\(choice), \(values.count) codes")
+            }
+            // A queued frame is read when its turn comes. Try adopting before the worker gets that turn.
+            guard let queued = PrintStrip(session: session) else { return step("strip before export", false, "") }
+            let saved = session.edit
+            let history = session.historyShape.cursorSeq
+            let recipe = ExportRecipe(format: .tiff, size: .longEdge(900), colour: .displayP3, destination: .files)
+            model.exporter.start([id], recipe: recipe)
+            let held = model.exporter.isExporting && session.exportHolds()
+            let adopted = queued.apply(queued.brightness[3], to: session)
+            step("queued export protects the edit and history", held && !adopted && session.edit == saved
+                 && session.historyShape.cursorSeq == history, "held \(held), adopted \(adopted)")
+            model.exporter.stop()
+            model.exporter.clear()
+            step("same strip works after export stops", !session.exportHolds()
+                 && queued.apply(queued.brightness[3], to: session) && session.historyShape.cursorSeq == history + 1, "")
+            for direction in [-1, 1] {
+                session.change { $0.params.printBrightnessStops = 2 * Double(direction) }
+                var reached = true
+                for _ in 0..<3 {
+                    guard let row = PrintStrip(session: session), row.apply(row.brightness[2 + direction], to: session)
+                    else { reached = false; break }
+                }
+                let limit = session.edit.params.printBrightnessStops
+                step("three thirds reach the signed brightness limit", reached && limit == 3 * Double(direction), "got \(limit)")
+                session.change { $0.params.printBrightnessStops = 2.7 * Double(direction) }
+                guard let edge = PrintStrip(session: session) else { return step("strip near limit", false, "") }
+                step("a real overrun stays unavailable", edge.candidate(edge.brightness[2 + direction]) == nil
+                     && edge.candidate(edge.brightness[2]) == session.edit, "direction \(direction)")
+            }
+            return
+        }
         // Glare is the engine's one unseeded stage (trap 1): every export is a render of its own, and with glare on two
         // renders of one edit differ by up to 0.04 — more than a code-by-code comparison can see past. Off, they are
         // the same picture to the bit, so the LUT's export is held to its arithmetic on the export without it.
@@ -414,8 +514,23 @@ enum MacLUTCheck {
             try? await Task.sleep(for: .milliseconds(100))
         }
         guard let url = model.exporter.batch?.files.first else { return nil }
-        try? FileManager.default.removeItem(at: file)
-        try? FileManager.default.copyItem(at: url, to: file)
+        do {
+            let fm = FileManager.default
+            if fm.fileExists(atPath: file.path) { try fm.removeItem(at: file) }
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  CGImageSourceCopyPropertiesAtIndex(source, 0, nil) != nil else {
+                print("lut-check: cannot read the export before copying \(file.lastPathComponent)")
+                return nil
+            }
+            try fm.copyItem(at: url, to: file)
+            guard fm.contentsEqual(atPath: url.path, andPath: file.path) else {
+                print("lut-check: copied bytes differ for \(file.lastPathComponent)")
+                return nil
+            }
+        } catch {
+            print("lut-check: copying \(file.lastPathComponent) failed: \(error)")
+            return nil
+        }
         // Read from the copy, decoded now: the batch's own file goes with the next batch, and an image over it would
         // decode lazily from a file that is no longer there.
         guard let src = CGImageSourceCreateWithURL(file as CFURL, nil),
