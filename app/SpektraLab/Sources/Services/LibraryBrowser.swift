@@ -44,3 +44,19 @@ struct LibraryBrowser: Equatable {
         }
     }
 }
+
+/// Snapshot the rows after the rated cell before a write changes the filter or sort.
+/// A missing successor ends the visit. Never select an earlier cell or a newly inserted one.
+struct RatingAdvance<ID: Hashable> {
+    private let remaining: ArraySlice<ID>
+
+    init?(order: [ID], selected: Set<ID>, enabled: Bool, typing: Bool) {
+        guard enabled, !typing, selected.count == 1, let current = selected.first,
+              let index = order.firstIndex(of: current) else { return nil }
+        remaining = order.suffix(from: index + 1)
+    }
+
+    func next(in visible: Set<ID>) -> ID? {
+        remaining.first(where: visible.contains)
+    }
+}

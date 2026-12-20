@@ -16,6 +16,9 @@ final class AppSettings {
     /// read back would write the others' defaults over what was kept.
     @ObservationIgnored private var isLoading = true
 
+    /// Move to the next library cell after rating one picture on Mac.
+    var advanceAfterRating = false { didSet { save() } }
+
     /// What a new frame develops with. Nil is *Last used*.
     var newFrameFilm: String? { didSet { save() } }
     var newFramePaper: String? { didSet { save() } }
@@ -156,6 +159,7 @@ final class AppSettings {
         let body = d.integer(forKey: "settings.bodySeed")
         bodySeed = FilmEdgeSettings.bodyRange.contains(body) ? body : Int.random(in: FilmEdgeSettings.bodyRange)
         if body != bodySeed { d.set(bodySeed, forKey: "settings.bodySeed") }
+        advanceAfterRating = d.bool(forKey: "settings.advanceAfterRating")
         proControl = d.bool(forKey: "settings.proControl")
         if let kept = d.object(forKey: "settings.workingCopiesLimit") as? NSNumber, kept.int64Value > 0 { workingCopiesLimit = kept.int64Value }
         if let kept = d.object(forKey: "settings.previewCopiesLimit") as? NSNumber, kept.int64Value > 0 { previewCopiesLimit = kept.int64Value }
@@ -203,6 +207,7 @@ final class AppSettings {
         d.set(finishInBackground, forKey: "settings.finishInBackground")
         if let data = try? JSONEncoder().encode(recipe) { d.set(data, forKey: "settings.recipe") }
         d.set(bodySeed, forKey: "settings.bodySeed")
+        d.set(advanceAfterRating, forKey: "settings.advanceAfterRating")
         d.set(proControl, forKey: "settings.proControl")
         d.set(NSNumber(value: workingCopiesLimit), forKey: "settings.workingCopiesLimit")
         d.set(NSNumber(value: previewCopiesLimit), forKey: "settings.previewCopiesLimit")

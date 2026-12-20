@@ -31,6 +31,27 @@ import Foundation
         var batch = LibraryBrowser(selectedID: b)
         batch.start([a, b, c, d]); batch.reconcile([c, d])
         hold(batch.selectedID == c, "batch deletion chooses the next surviving neighbour in the original order")
+        // Each successful rating removes the current cell from the unrated shelf.
+        // The identity is a cell (including its variant), not an index into the new rows.
+        let original = Array((0..<20).reversed())
+        var unrated = original
+        var current: Int? = original.first
+        var rated: [Int] = []
+        while let id = current, rated.count <= original.count {
+            let step = RatingAdvance(order: unrated, selected: [id], enabled: true, typing: false)
+            rated.append(id)
+            unrated.removeAll { $0 == id }
+            current = step?.next(in: Set(unrated))
+        }
+        hold(rated == original && unrated.isEmpty, "rate twenty once each, in the original descending order")
+        let advance = RatingAdvance(order: [a, b, c, d], selected: [b], enabled: true, typing: false)
+        hold(advance?.next(in: [d, a, c]) == c, "a resort does not change the next cell")
+        hold(advance?.next(in: [a, d]) == d, "skip a neighbour that left the filter")
+        hold(advance?.next(in: [a, b]) == nil, "stop instead of wrapping at the end")
+        hold(RatingAdvance(order: [a, b], selected: [a, b], enabled: true, typing: false) == nil, "never advance a batch")
+        hold(RatingAdvance(order: [a, b], selected: [a], enabled: true, typing: true) == nil, "a field keeps the keys")
+        hold(RatingAdvance(order: [a, b], selected: [a], enabled: false, typing: false) == nil, "off keeps the selection")
+        hold(RatingAdvance(order: [a, b], selected: [c], enabled: true, typing: false) == nil, "ignore stale selection")
         print("library browser: \(count) passed, 0 skipped")
     }
 }

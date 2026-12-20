@@ -30,6 +30,90 @@ final class MacLibraryActions {
     }
     var secondExposure: SecondExposure?
 
+    /// Keep fast, distinct keystrokes in order while the helper writes. Only the
+    /// successful write of the current cell can give the next key a target.
+    private final class RatingRun {
+        var pending: [Int] = []
+        var current: MacImage.ID
+        var selectionRevision: UInt64
+        let source: MacSource.ID?
+        let collection: MacCollection.ID?
+        let query: MacImageQuery
+
+        @MainActor init(_ id: MacImage.ID, _ store: CatalogSourcesStore) {
+            current = id
+            selectionRevision = MacLibraryBrowser.shared.selectionRevision
+            source = store.selectedSourceID
+            collection = store.selectedCollectionID
+            query = store.query
+        }
+
+        @MainActor func matches(_ store: CatalogSourcesStore) -> Bool {
+            source == store.selectedSourceID && collection == store.selectedCollectionID
+                && query == store.query && selectionRevision == MacLibraryBrowser.shared.selectionRevision
+                && MacLibraryBrowser.shared.selection == [current]
+                && !MacLibraryBrowser.shared.modal && !MacShortcutRegistry.shared.typing
+        }
+    }
+    @ObservationIgnored private var ratingRun: RatingRun?
+
+    func rate(_ stars: Int, ids: [MacImage.ID], model: AppServices) {
+        let store = model.macLibrary
+        guard let id = ids.first else { return }
+        let run = RatingRun(id, store)
+        guard model.settings.advanceAfterRating, ids.count == 1, run.matches(store) else {
+            ratingRun = nil
+            Task {
+                do { try await store.setRating(stars, for: ids) }
+                catch { refusal = error.localizedDescription }
+            }
+            return
+        }
+        if let active = ratingRun, active.matches(store) {
+            active.pending.append(stars)
+            return
+        }
+        ratingRun = run
+        Task {
+            defer { if ratingRun === run { ratingRun = nil } }
+            let browser = MacLibraryBrowser.shared
+            @MainActor func stillHere() -> Bool {
+                ratingRun === run && model.settings.advanceAfterRating && run.matches(store)
+            }
+            // The first rating was explicitly addressed to this cell. Moving
+            // elsewhere cancels navigation and queued keys, never that write.
+            var queued: Int?
+            while true {
+                if stillHere(), store.images.last?.id == run.current, store.hasMore {
+                    await store.loadMore()
+                }
+                let step = RatingAdvance(order: store.images.map(\.id), selected: [run.current],
+                                         enabled: stillHere(), typing: browser.typing)
+                // Paging can suspend after a queued key has acquired a target.
+                guard queued == nil || step != nil else { return }
+                let value = queued ?? stars
+                do { try await store.setRating(value, for: [run.current]) }
+                catch { refusal = error.localizedDescription; return }
+                guard let step, stillHere() else { return }
+                if !run.query.acceptsRating(value) {
+                    await store.reload(keepingRows: true)
+                    guard stillHere() else { return }
+                }
+                let visible = Set(store.images.map(\.id))
+                guard let next = step.next(in: visible) else {
+                    if !visible.contains(run.current) { browser.collectionChanged() }
+                    return
+                }
+                browser.click(next, command: false, shift: false, in: store.images)
+                browser.scrollTarget = next
+                run.current = next
+                run.selectionRevision = browser.selectionRevision
+                guard !run.pending.isEmpty else { return }
+                queued = run.pending.removeFirst()
+            }
+        }
+    }
+
     /// Remove, asked first.
     func ask(_ ids: Set<LibraryFrame.ID>) {
         guard !ids.isEmpty else { return }
@@ -506,6 +590,8 @@ final class MacLibraryActions {
     }
 
     #if DEBUG
+    var advancingRating: Bool { ratingRun != nil }
+
     /// A check waits for the pastes in flight (`--clipboard-check`).
     func pastesLanded() async { await making?.value; await feeding?.value }
     #endif

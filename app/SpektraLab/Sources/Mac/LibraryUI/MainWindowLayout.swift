@@ -406,9 +406,8 @@ struct MainWindowLayout: View {
             HiddenKeyEquivalent(title: MacWords.rating(r), key: KeyEquivalent(Character(String(r))), enabled: free) {
                 let ids = rows.filter { browser.selection.contains($0.id) }.map(\.id)
                 guard !ids.isEmpty, store.selectedSource?.isHelperBacked == true else { return }
-                Task {
-                    do { try await store.setRating(r, for: ids) } catch { actions.refusal = error.localizedDescription }
-                }
+                if model.settings.advanceAfterRating && MacAppKitEdit.isKeyRepeat { return }
+                actions.rate(r, ids: ids, model: model)
             }
         }
     }

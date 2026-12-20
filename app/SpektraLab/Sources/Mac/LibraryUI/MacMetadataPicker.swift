@@ -25,6 +25,9 @@ struct MacMetadataPicker: View {
                         else { Text(MacWords.rating(rating)) }
                     }
                 }
+                Divider()
+                @Bindable var settings = model.settings
+                Toggle(L("Advance after rating"), isOn: $settings.advanceAfterRating)
             } else {
                 Button { setColor(.unlabelled) } label: {
                     if colors == [nil] { Label(L("None"), systemImage: "checkmark") } else { Text(L("None")) }
@@ -67,11 +70,7 @@ struct MacMetadataPicker: View {
     }
 
     private func setRating(_ value: Int) {
-        let ids = images.map(\.id)
-        Task {
-            do { try await MacLibraryUI.store(model).setRating(value, for: ids) }
-            catch { MacLibraryActions.shared.refusal = error.localizedDescription }
-        }
+        MacLibraryActions.shared.rate(value, ids: images.map(\.id), model: model)
     }
     private func setColor(_ value: MacColorLabel?) {
         let ids = images.map(\.id)

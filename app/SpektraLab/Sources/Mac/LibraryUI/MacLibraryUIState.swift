@@ -393,7 +393,16 @@ final class MacLibraryBrowser {
     var search = ""
 
     // Selection: the chosen rows, the one the keys move from (focus), the run's anchor.
-    var selection: Set<MacImage.ID> = [] { didSet { if selection != oldValue { order.follow(selection) } } }
+    /// A round trip to another cell is still a change for a pending rating.
+    @ObservationIgnored private(set) var selectionRevision: UInt64 = 0
+    var selection: Set<MacImage.ID> = [] {
+        didSet {
+            if selection != oldValue {
+                selectionRevision &+= 1
+                order.follow(selection)
+            }
+        }
+    }
     /// The order the chosen rows were picked in (`PickOrder`; LAYERS-SPEC gap G1): what 合成 lays its pictures by.
     @ObservationIgnored private var order = PickOrder<MacImage.ID>()
     /// The chosen of `rows` in the order they were picked: the first is a double's bottom, a pair's left (R6).
