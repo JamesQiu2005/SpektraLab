@@ -4775,6 +4775,50 @@
         }
       }
     },
+    "A picture changed or is being exported. Nothing was undone." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更済みまたは書き出し中の写真があります。取り消しは行われませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有照片已更改或正在导出。未撤销任何编辑。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有照片已更改或正在輸出。未還原任何編輯。"
+          }
+        }
+      }
+    },
+    "A picture is unavailable or being exported. No edits were changed." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "利用できない写真または書き出し中の写真があります。編集は変更されませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有照片不可用或正在导出。未更改任何编辑。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有照片無法使用或正在輸出。未更改任何編輯。"
+          }
+        }
+      }
+    },
     "A picture to share: the table on a white desk, with the SpektraLab mark and a code to the app. Its style, format and size are fixed." : {
       "localizations" : {
         "ja" : {
@@ -6249,6 +6293,28 @@
         }
       }
     },
+    "Applied combination to %@ pictures" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@枚に編集の組み合わせを適用しました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已对 %@ 张照片应用编辑组合"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已對 %@ 張照片套用編輯組合"
+          }
+        }
+      }
+    },
     "Applies the preset" : {
       "localizations" : {
         "ja" : {
@@ -6267,6 +6333,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "套用此預設"
+          }
+        }
+      }
+    },
+    "Apply Combination to %@ Photos" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@枚に編集の組み合わせを適用"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用编辑组合到 %@ 张照片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "套用編輯組合到 %@ 張照片"
           }
         }
       }
@@ -34959,6 +35047,28 @@
         }
       }
     },
+    "The combination changed. Choose it again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編集の組み合わせが変更されました。もう一度選択してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑组合已更改，请重新选择。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編輯組合已變更，請重新選擇。"
+          }
+        }
+      }
+    },
     "The developed film" : {
       "localizations" : {
         "ja" : {
@@ -39927,6 +40037,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "復原刪除"
+          }
+        }
+      }
+    },
+    "Undo Edit Combination" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編集の組み合わせを取り消す"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撤销编辑组合"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "還原編輯組合"
           }
         }
       }

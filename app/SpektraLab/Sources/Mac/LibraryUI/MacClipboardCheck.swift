@@ -30,6 +30,7 @@
 //     every one's preview is queued, the main thread's lag is measured while they are fed to the queue and
 //     while they develop, and Stop takes them all out.
 //
+//  --combination-check runs a dedicated saved-combination scenario instead of the paste sequence.
 //  Not in a release build.
 
 #if DEBUG
@@ -156,6 +157,78 @@ enum MacClipboardCheck {
             r.note("catalog", ["rows": rows.map(\.fileName), "framed": rows.filter { $0.develop != nil }.count, "listed": store.images.count])
             r.check(rows.count == 4 && rows.allSatisfy { $0.develop == nil }, "four pictures, none with a frame")
             guard rows.count == 4 else { return }
+            if CommandLine.arguments.contains("--combination-check") {
+                let ids = rows.prefix(3).map(\.id)
+                let frames = try await store.frames(for: ids, focus: nil).frames
+                guard let a = frames[ids[0]], let b = frames[ids[1]], let c = frames[ids[2]] else {
+                    r.check(false, "the three test photos have frames"); return
+                }
+                library.update(a) { $0.edit.adjustments.exposure = -0.3; $0.edit.adjustments.saturation = 17 }
+                library.update(b) { $0.edit.adjustments.exposure = 0.1; $0.edit.adjustments.tint = 20 }
+                func edit(_ id: LibraryFrame.ID) -> Adjustments { library.frame(id)!.edit.adjustments }
+                var look = library.frame(a)!.edit
+                look.params.exposureCompensationEV = 1.1
+                look.adjustments.exposure = 0.65
+                look.adjustments.saturation = 45
+                let clip = SettingsClip(groups: [.filmExposure, .light], settings: look, sourceName: "Stage")
+                guard model.presets.save(name: "Stage", clip: clip),
+                      let preset = model.presets.presets.first(where: { $0.name == "Stage" }) else {
+                    r.check(false, "save the combination"); return
+                }
+                func ev(_ id: LibraryFrame.ID) -> Double { library.frame(id)!.edit.params.exposureCompensationEV }
+                let evA = ev(a), evB = ev(b), evC = ev(c)
+                let oldA = edit(a), oldB = edit(b), oldC = edit(c)
+                let actions = MacLibraryActions.shared
+                let selected = Array(rows.prefix(2))
+                func expected(_ old: Adjustments) -> Adjustments {
+                    var result = old
+                    result.take(.light, from: look.adjustments)
+                    return result
+                }
+                let ok = await actions.applyCombination(preset, to: selected, store: store, model: model)
+                r.check(ok && edit(a) == expected(oldA) && edit(b) == expected(oldB) && ev(a) == 1.1 && ev(b) == 1.1,
+                        "apply film exposure and light to both photos, preserving each colour adjustment")
+                r.check(edit(c) == oldC && ev(c) == evC, "outside the selection stays unchanged")
+                library.update(a) {
+                    $0.edit.adjustments.tint = 27
+                    $0.edit.decode.takeCamera(temperature: 6117, tint: -0.25)
+                    $0.edit.solvedEV = 0.42
+                }
+                var restoredA = oldA
+                restoredA.tint = 27
+                let undone = actions.undoCombination(model)
+                r.check(undone && edit(a) == restoredA && edit(b) == oldB && ev(a) == evA && ev(b) == evB, "batch undo preserves later edits outside the preset")
+                let restored = library.frame(a)!.edit
+                r.check(restored.decode.temperature == 6117 && restored.decode.tint == -0.25 && restored.solvedEV == 0.42,
+                        "batch undo keeps camera and meter readings received after apply")
+                let again = await actions.applyCombination(preset, to: selected, store: store, model: model)
+                var stalePreset = preset
+                stalePreset.name = "Replaced"
+                let staleChoice = await actions.applyCombination(stalePreset, to: Array(rows[1...2]), store: store, model: model)
+                r.check(!staleChoice && edit(c) == oldC && ev(c) == evC, "a stale menu item changes nothing")
+                library.update(b) { $0.edit.adjustments.exposure = -0.8 }
+                let stale = actions.undoCombination(model)
+                r.check(again && !stale && edit(a).exposure == 0.65 && edit(b).exposure == -0.8,
+                        "a conflicting edit refuses the whole undo")
+                library.update(b) { $0.edit.adjustments.exposure = 0.65 }
+                let run = MacExportRun.shared
+                let recipe = ExportRecipe(format: .tiff, size: .full, colour: .proPhoto, destination: .files)
+                let begun = run.start([b, b, b], recipe: recipe, folder: out.appending(path: "export"), exporter: model.exporter)
+                let exporting = await wait(5) { model.exporter.isExporting }
+                let undoDuringExport = actions.undoCombination(model)
+                r.check(!undoDuringExport && edit(a).exposure == 0.65 && edit(b).exposure == 0.65,
+                        "export holds the entire undo")
+                let refused = await actions.applyCombination(preset, to: Array(rows[1...2]), store: store, model: model)
+                r.check(begun && exporting && !refused && edit(b).exposure == 0.65 && edit(c) == oldC && ev(c) == evC,
+                        "a live export prevents partial writes to the selection")
+                run.stop()
+                let stopped = await wait(60) { !model.exporter.isExporting && !run.isRunning }
+                let retry = actions.undoCombination(model)
+                r.check(stopped && retry && edit(a) == restoredA && edit(b) == oldB,
+                        "the refused undo can be retried after export")
+                r.note("saved combination", ["exporting": exporting, "stopped": stopped, "retry": retry])
+                return
+            }
             let (upright, wide, wide2, upright2) = (rows[0], rows[1], rows[2], rows[3])
 
             // 2. The upright one: a 135 film edge lying down it, then ⌘C.

@@ -452,6 +452,27 @@ struct MacLibraryGrid: View {
     /// 按默认冲洗… beside Develop Preview (DESIGN 2.5.0 §5): the sheet, with the chosen pictures its first scope. While a
     /// batch runs it is greyed, and its title says why.
     @ViewBuilder private func batchItem(_ chosen: [MacImage]) -> some View {
+        let actions = MacLibraryActions.shared
+        if chosen.count > 1 && !model.presets.presets.isEmpty {
+            Menu {
+                ForEach(model.presets.presets) { preset in
+                    Button {
+                        Task { await actions.applyCombination(preset, to: chosen, store: store, model: model) }
+                    } label: {
+                        Text(verbatim: preset.name)
+                        Text(preset.clip.groups.sorted { $0.rawValue < $1.rawValue }.map(\.title).joined(separator: ", "))
+                    }
+                }
+            } label: {
+                Label(L("Apply Combination to \(chosen.count) Photos"), systemImage: "slider.horizontal.3")
+            }
+            .disabled(actions.applyingCombination)
+        }
+        if actions.canUndoCombination(in: store.selectedSourceID) {
+            Button { actions.undoCombination(model) } label: {
+                Label(L("Undo Edit Combination"), systemImage: "arrow.uturn.backward")
+            }
+        }
         let running = MacBatchDevelop.shared.isRunning
         Button { MacBatchDevelop.shared.ask(chosen: chosen, store: store, model: model) } label: {
             Label(running ? L("Developing…") : L("Develop with Defaults…"), systemImage: "wand.and.stars")
