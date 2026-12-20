@@ -157,6 +157,7 @@ private struct MacExportScreen: View {
     /// Frames whose develop this page has asked for (`want`), by the stamp it asked for: a frame is asked again when
     /// what it needs moves (Settings' RAW decoder), when it is shown again, and by Try Again, never in a loop.
     @State private var asked: [LibraryFrame.ID: String] = [:]
+    @State private var requireLUTs = false
     @State private var choosingSize = false
     @State private var picking = false
     /// The folder was asked for by Export: the batch begins once it is chosen.
@@ -348,6 +349,14 @@ private struct MacExportScreen: View {
         }
     }
 
+    private func lutWarning(_ frame: LibraryFrame) -> String? {
+        switch LUTLibrary.shared.state(of: frame.edit.requiredExportLUT) {
+        case .missing(let name): L("Missing: \(name)")
+        case .loading: L("Loading LUTs")
+        default: nil
+        }
+    }
+
     /// Naming, Save to and the note under them: File's, and Print Layout's too.
     @ViewBuilder private func namingAndDestination(_ recipe: Binding<ExportRecipe>) -> some View {
         Group {
@@ -358,6 +367,24 @@ private struct MacExportScreen: View {
             }
             .padding(.horizontal, Theme.Metric.margin)
             .padding(.top, 10)
+            let referenced = frames.filter { $0.edit.requiredExportLUT != nil }
+            if !referenced.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(L("Exclude photos with missing LUTs"), isOn: $requireLUTs)
+                        .font(Theme.Font.ui(13, .medium))
+                        .disabled(busy)
+                        .accessibilityIdentifier("export.requireLUTs")
+                    ForEach(referenced) { frame in
+                        if let warning = lutWarning(frame) {
+                            Text(frame.stem + Fmt.dot + warning)
+                                .font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.danger)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .padding(.horizontal, Theme.Metric.margin)
+                .padding(.top, 16)
+            }
             SectionLabel(L("Save to")).padding(.horizontal, 20).padding(.top, 24)
             SegmentedSwitch(options: ExportRecipe.Destination.allCases, selection: recipe.destination,
                             title: \.shownTitle, height: 32, track: Theme.card)
@@ -470,6 +497,14 @@ private struct MacExportScreen: View {
             }
             if run.problems.count > 5 {
                 Text(L("\(run.problems.count - 5) more")).font(Theme.Font.ui(11.5, .medium)).foregroundStyle(Theme.danger)
+            }
+            if run.pictureIDs == pictureIDs, !run.restoredSlots(in: library).isEmpty {
+                Button(L("Retry with restored LUTs in original folder")) {
+                    run.retryRestoredLUTs(in: library, exporter: exporter)
+                }
+                .font(Theme.Font.ui(12.5, .semibold)).foregroundStyle(Theme.accent)
+                .buttonStyle(.plain).disabled(busy || MacBatchDevelop.shared.isRunning)
+                .accessibilityIdentifier("export.retryLUTs")
             }
             if run.isFinished, let folder = run.folder, run.saved > 0 {
                 Button(L("Show in Finder")) { UIApplication.shared.open(folder) }
@@ -612,10 +647,10 @@ private struct MacExportScreen: View {
             let sheet = currentLayout
             model.printRecipes.remember(sheet)
             run.start(frames.map(\.id), leftOut: leftOut, recipe: recipe.forSheet, folder: folder, exporter: exporter, sheet: sheet,
-                      pictureIDs: pictureIDs)
+                      pictureIDs: pictureIDs, requireLUTs: requireLUTs)
             return
         }
-        run.start(frames.map(\.id), leftOut: leftOut, recipe: recipe, folder: folder, exporter: exporter, pictureIDs: pictureIDs)
+        run.start(frames.map(\.id), leftOut: leftOut, recipe: recipe, folder: folder, exporter: exporter, pictureIDs: pictureIDs, requireLUTs: requireLUTs)
     }
 
     /// The page lies over a develop page's canvas, or has left it: the frames with a page open on them are told, so

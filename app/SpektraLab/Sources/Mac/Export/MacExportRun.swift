@@ -57,6 +57,7 @@ final class MacExportRun {
         var ended: Date?
         /// The LUT its file was made without, its table missing when the file started (`ExportService.Item.withoutLUT`).
         var withoutLUT: String?
+        var blockedLUT: LUTReference?
 
         var isEnded: Bool {
             switch state {
@@ -132,12 +133,43 @@ final class MacExportRun {
     /// under way already, no folder for Files, or the service refused it (`ExportService.start`).
     @discardableResult
     func start(_ frames: [LibraryFrame.ID], leftOut: [LeftOut] = [], recipe: ExportRecipe, folder: URL?,
-               exporter: ExportService, sheet layout: PrintLayout? = nil, pictureIDs: Set<MacImage.ID> = []) -> Bool {
+               exporter: ExportService, sheet layout: PrintLayout? = nil, pictureIDs: Set<MacImage.ID> = [],
+               requireLUTs: Bool = false) -> Bool {
+        begin(frames, leftOut: leftOut, recipe: recipe, folder: folder, exporter: exporter, sheet: layout,
+              pictureIDs: pictureIDs, requireLUTs: requireLUTs, retry: [])
+    }
+
+    /// Share owns temporary files only until the next batch. Only a Files receipt can be resumed.
+    func restoredSlots(in library: FrameCatalog) -> [Int] {
+        guard isFinished, recipe?.destination == .files else { return [] }
+        return lines.indices.filter { i in
+            guard let ref = lines[i].blockedLUT, let id = lines[i].frameID,
+                  library.frame(id)?.edit.requiredExportLUT?.id == ref.id,
+                  case .available = LUTLibrary.shared.state(of: ref) else { return false }
+            return true
+        }
+    }
+
+    @discardableResult
+    func retryRestoredLUTs(in library: FrameCatalog, exporter: ExportService) -> Bool {
+        let slots = restoredSlots(in: library)
+        guard !slots.isEmpty, let recipe else { return false }
+        return begin(slots.compactMap { lines[$0].frameID }, leftOut: [], recipe: recipe, folder: folder,
+                     exporter: exporter, sheet: layout, pictureIDs: pictureIDs, requireLUTs: true, retry: slots)
+    }
+
+    private func begin(_ frames: [LibraryFrame.ID], leftOut: [LeftOut], recipe: ExportRecipe, folder: URL?,
+                       exporter: ExportService, sheet layout: PrintLayout?, pictureIDs: Set<MacImage.ID>,
+                       requireLUTs: Bool, retry: [Int]) -> Bool {
         // One batch at a time (DESIGN 2.5.0 §5): an export waits for Develop with Defaults, as it waits for another export.
         guard !isRunning, !exporter.isExporting, !MacBatchDevelop.shared.isRunning, !frames.isEmpty else { return false }
         if recipe.destination == .files, folder == nil { return false }
         // Print Layout (DESIGN 2.5.0 §8.2): one sheet a picture, the same batch, lines, Stop and folder as File's.
-        exporter.start(frames, recipe: recipe, sheet: layout)
+        var restored: [LibraryFrame.ID: LUTReference] = [:]
+        for i in retry {
+            if let id = lines[i].frameID { restored[id] = lines[i].blockedLUT }
+        }
+        exporter.start(frames, recipe: recipe, sheet: layout, requireLUTs: requireLUTs, restored: restored)
         // A refused batch leaves nothing under way: the service says so in its log, the page by its button.
         guard exporter.isExporting, let batch = exporter.batch else { return false }
         self.exporter = exporter
@@ -148,17 +180,25 @@ final class MacExportRun {
         shareFiles = []
         stopping = false
         mostAtOnce = 0
-        var made = batch.items.enumerated().map { i, item in
-            Line(id: i, frameID: item.id, name: item.fileName, state: .waiting(""))
+        let slots = retry.isEmpty ? Array(batch.items.indices) : retry
+        if retry.isEmpty {
+            var made = batch.items.enumerated().map { i, item in
+                Line(id: i, frameID: item.id, name: item.fileName, state: .waiting(""))
+            }
+            for (k, l) in leftOut.enumerated() {
+                made.append(Line(id: batch.items.count + k, frameID: nil, name: l.name, state: .leftOut(l.why)))
+            }
+            lines = made
+        } else {
+            // Keep the original naming date, disambiguation and all unrelated receipts.
+            for i in retry {
+                lines[i] = Line(id: i, frameID: lines[i].frameID, name: lines[i].name, state: .waiting(""))
+            }
         }
-        for (k, l) in leftOut.enumerated() {
-            made.append(Line(id: batch.items.count + k, frameID: nil, name: l.name, state: .leftOut(l.why)))
-        }
-        lines = made
         isRunning = true
         let token = batch.folder
         watcher?.cancel()
-        watcher = Task { [weak self] in await self?.watch(exporter, token: token) }
+        watcher = Task { [weak self] in await self?.watch(exporter, token: token, slots: slots) }
         Log.note(.export, "mac batch", ["pictures": batch.items.count, "left_out": leftOut.count,
                                         "format": recipe.format.rawValue, "colour": recipe.colour.rawValue,
                                         "size": layout.map { "sheet \($0.paper.rawValue) at \($0.ppi) PPI" } ?? recipe.size.title,
@@ -186,7 +226,7 @@ final class MacExportRun {
     }
 
     /// Follows the service's batch until it has ended and every finished file is in the folder.
-    private func watch(_ exporter: ExportService, token: URL?) async {
+    private func watch(_ exporter: ExportService, token: URL?, slots: [Int]) async {
         guard let recipe else { return }
         var placing = false
         while !Task.isCancelled {
@@ -197,7 +237,7 @@ final class MacExportRun {
             }
             let atOnce = exporter.batch?.items.filter { if case .running = $0.state { true } else { false } }.count ?? 0
             mostAtOnce = max(mostAtOnce, atOnce)
-            for (i, item) in batch.items.enumerated() where i < lines.count {
+            for (i, item) in zip(slots, batch.items) {
                 var line = lines[i]
                 // What the file was made without is the service's record of that file, as it started.
                 if line.withoutLUT != item.withoutLUT { line.withoutLUT = item.withoutLUT; lines[i].withoutLUT = item.withoutLUT }
@@ -221,7 +261,7 @@ final class MacExportRun {
                         // Into the folder now, as this picture finishes: the next is under way meanwhile.
                         placing = true
                         lines[i] = line
-                        let name = item.fileName
+                        let name = line.name
                         let placed = await Task.detached(priority: .userInitiated) {
                             Result { try MacExportRun.place(file, named: name, in: folder) }
                         }.value
@@ -243,12 +283,13 @@ final class MacExportRun {
                     line.state = .failed(LibRawFailure.of(why)?.line ?? L("Could not develop"))
                     if line.ended == nil { line.ended = now }
                 case .notSaved(let why):
+                    line.blockedLUT = item.blockedLUT
                     line.state = .failed(L("Not saved") + (why.isEmpty ? "" : Fmt.dot + L(shown: why)))
                     if line.ended == nil { line.ended = now }
                 }
                 if line != lines[i] { lines[i] = line }
             }
-            if batch.finished, !placing, lines.prefix(batch.items.count).allSatisfy(\.isEnded) {
+            if batch.finished, !placing, slots.allSatisfy({ lines[$0].isEnded }) {
                 if recipe.destination == .share { shareFiles = batch.files }
                 break
             }

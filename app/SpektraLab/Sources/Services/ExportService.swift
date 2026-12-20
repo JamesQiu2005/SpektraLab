@@ -71,6 +71,7 @@ final class ExportService {
         /// 2.5.0 §7: the export's summary says so). Recorded as the file is ordered, never worked out later from the
         /// library as it is then (2026-11-25: a LUT removed after a batch made the summary say the batch lacked it).
         var withoutLUT: String?
+        var blockedLUT: LUTReference?
     }
 
     struct Batch: Equatable, Sendable {
@@ -253,7 +254,8 @@ final class ExportService {
     // MARK: running
 
     /// `layout` lays each picture on a sheet of its own (Print Layout); nil writes the picture alone, as before 2.5.0.
-    func start(_ frameIDs: [LibraryFrame.ID], recipe: ExportRecipe, sheet layout: PrintLayout? = nil) {
+    func start(_ frameIDs: [LibraryFrame.ID], recipe: ExportRecipe, sheet layout: PrintLayout? = nil,
+               requireLUTs: Bool = false, restored: [LibraryFrame.ID: LUTReference] = [:]) {
         // A print size with neither measure makes nothing (the Size page says why): refused here too. A sheet's picture
         // is sized by the sheet, so the recipe's own size is not asked.
         guard !frameIDs.isEmpty, layout != nil || !recipe.isRefused else { return }
@@ -281,7 +283,7 @@ final class ExportService {
         guard !items.isEmpty else { return }
         let folder = wroteFiles ? Self.scratchRoot.appendingPathComponent("\(getpid())-\(UUID().uuidString)", isDirectory: true) : nil
         batch = Batch(recipe: recipe, items: items, layout: layout?.held, folder: folder)
-        worker = Task { [weak self] in await self?.run() }
+        worker = Task { [weak self] in await self?.run(requireLUTs: requireLUTs, restored: restored) }
     }
 
     /// Two frames of one name in a batch are two files: "IMG_0001.jpg", "IMG_0001-2.jpg".
@@ -323,7 +325,7 @@ final class ExportService {
         Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: folder) }
     }
 
-    private func run() async {
+    private func run(requireLUTs: Bool, restored: [LibraryFrame.ID: LUTReference]) async {
         guard let count = batch?.items.count, let recipe = batch?.recipe else { return }
         let folder = batch?.folder
         for i in 0..<count {
@@ -413,8 +415,21 @@ final class ExportService {
                 // its row may be a replacement batch's by now (`MacExportCheck` F).
                 guard !Task.isCancelled else { return }
                 var adjustments = frame.edit.editPassActs ? frame.edit.drawnAdjustments : nil
-                let drawn = frame.edit.drawnAdjustments
-                if drawn.enabled, let ref = drawn.lut, ref.acts, LUTRegistry.shared.availability(ref.id) != .present {
+                let required = frame.edit.requiredExportLUT
+                if let expected = restored[item.id], required?.id != expected.id {
+                    let why = L("LUT changed since export")
+                    set(i, .notSaved(why))
+                    noted("not saved", why)
+                    continue
+                }
+                if let ref = required, LUTRegistry.shared.availability(ref.id) != .present {
+                    if requireLUTs {
+                        let why = LUTRegistry.shared.isLoading ? L("Loading LUTs") : L("Missing: \(ref.name)")
+                        batch?.items[i].blockedLUT = ref
+                        set(i, .notSaved(why))
+                        noted("not saved", why)
+                        continue
+                    }
                     adjustments?.lut = nil
                     setWithoutLUT(i, ref.name)
                 }
@@ -501,5 +516,14 @@ final class ExportService {
         guard var b = batch, b.items.indices.contains(i) else { return }
         b.items[i].withoutLUT = name
         batch = b
+    }
+}
+
+extension FrameEdit {
+    /// A missing table does not draw, but its enabled reference still matters to delivery.
+    var requiredExportLUT: LUTReference? {
+        let a = drawnAdjustments
+        guard a.enabled, let ref = a.lut, ref.acts else { return nil }
+        return ref
     }
 }
