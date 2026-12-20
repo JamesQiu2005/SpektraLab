@@ -69,7 +69,11 @@ python3 tools/localization_check.py # 四种语言的全部文案
 
 ## Windows 与 Linux
 
-本仓库还包含独立于 Mac 应用贡献的 C++/Vulkan 引擎后端、原生 LibRaw 解码、RGB16 TIFF 导出和 Windows 桌面界面。构建方法见 [Windows 说明](engine/WINDOWS.md)，已验证功能及限制见 [功能覆盖表](engine/WINDOWS_FEATURE_COVERAGE.md)。[Qt Quick 前端](windows_UI/README.md) 把胶片与相纸编辑布局带到 Windows，同时保留[最小 Win32 窗口](engine/WINDOWS_DESKTOP.md)。上文介绍的 Mac 应用还有它们尚未具备的界面与显示功能。
+**Windows x64**　[Windows v2 分支](https://github.com/JamesQiu2005/SpektraLab/tree/Windows_Linux_v2) 的 `desktop/` 目录包含 Tauri 应用。[v2 Alpha](https://github.com/JamesQiu2005/SpektraLab/releases/tag/spektralab-windows-v2.0.0-alpha.3) 和早期的 [1.x Beta](https://github.com/JamesQiu2005/SpektraLab/releases/tag/spektralab-windows-v1.3.4-beta.3) 是两个独立的预发布版本，均提供安装程序和便携 ZIP 包。
+
+**Linux**　请查看 `Windows_Linux` 分支的 [Tauri 前端](https://github.com/JamesQiu2005/SpektraLab/tree/Windows_Linux/desktop)和[引擎构建指南](https://github.com/JamesQiu2005/SpektraLab/blob/Windows_Linux/engine/LINUX_WINDOWS.md)。该分支的[桌面端构建流程](https://github.com/JamesQiu2005/SpektraLab/blob/Windows_Linux/.github/workflows/desktop.yml)会生成 x64 的 .deb 和 AppImage 安装包，作为 CI 构建产物提供。
+
+**主分支 `main`**　除 Mac 应用外，仍保留 [Qt Quick 编辑器](windows_UI/README.md)和[最小 Win32 查看器](engine/WINDOWS_DESKTOP.md)。本分支的 C++/Vulkan 后端、原生 LibRaw 解码和 RGB16 TIFF 导出，请参阅 [Windows 构建指南](engine/WINDOWS.md)和[功能覆盖表](engine/WINDOWS_FEATURE_COVERAGE.md)。
 
 ## 支持 SpektraLab
 
