@@ -38,11 +38,18 @@ final class MacLibraryActions {
     }
 
     func remove(_ model: AppServices, _ library: FrameCatalog) {
-        model.remove(removing)
+        let frames = removing
         removing = []
-        if library.isEmpty { library.endSelecting() }
-        trash(leaving, store: leavingStore)
+        // Removing a frame also discards its history and preview. For a catalog
+        // selection wait for the move to succeed, even if the dialog is gone.
+        let removeFrames = {
+            model.remove(frames)
+            if library.isEmpty { library.endSelecting() }
+        }
+        if leaving.isEmpty { removeFrames() }
+        else { trash(leaving, store: leavingStore, then: removeFrames) }
         leaving = []
+        leavingStore = nil
         sayKept()
     }
 
@@ -94,12 +101,15 @@ final class MacLibraryActions {
         refusal = kept.words
     }
 
-    func cancelRemoval() { leaving = []; removing = []; kept = nil }
+    func cancelRemoval() { leaving = []; leavingStore = nil; removing = []; kept = nil }
 
-    private func trash(_ ids: [MacImage.ID], store: (any MacLibraryData)?) {
+    private func trash(_ ids: [MacImage.ID], store: (any MacLibraryData)?, then done: @escaping @MainActor () -> Void = {}) {
         guard let store, !ids.isEmpty else { return }
         Task {
-            do { try await store.setTrashed(true, for: ids) } catch { refusal = error.localizedDescription }
+            do {
+                try await store.setTrashed(true, for: ids)
+                done()
+            } catch { refusal = error.localizedDescription }
         }
     }
 

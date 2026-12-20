@@ -185,7 +185,7 @@ Ratings and labels work on SpektraLab catalogs and sessions, linked folders, and
 
 Inside the **Trash** collection, the cell's menu changes:
 
-- **Put Back** takes the picture out of the Trash, as it was.
+- **Put Back** returns the picture to the catalog grid. It cannot recover edits, edit history or previews discarded when you confirmed **Remove from SpektraLab**.
 - **Move to Trash** sends the files to the **system Trash**, after asking. Finder can still put them back. This is the only way SpektraLab ever removes a file from disk, and it is only offered in the Trash collection.
 
 Capture One sources have no SpektraLab Trash, and nothing is ever removed from a Capture One catalog.
