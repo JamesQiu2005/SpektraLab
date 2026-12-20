@@ -519,6 +519,7 @@ struct MacLibraryDialogs: ViewModifier {
     private var actions: MacLibraryActions { MacLibraryActions.shared }
 
     func body(content: Content) -> some View {
+        @Bindable var offset = MacRelativeExposure.shared
         content
             .alert(actions.refusalTitle ?? L("This picture cannot be opened"),
                    isPresented: Binding(get: { actions.refusal != nil },
@@ -548,6 +549,9 @@ struct MacLibraryDialogs: ViewModifier {
             }
             // Delete Variant's question (MacVariantActions.swift), on the same pages.
             .modifier(MacVariantDialogs())
+            .sheet(item: $offset.asking) { request in
+                MacRelativeExposureSheet(request: request).appEnvironment(model)
+            }
             // Develop with Defaults' sheet (DESIGN 2.5.0 §5).
             .sheet(item: Binding(get: { MacBatchDevelop.shared.asking }, set: { MacBatchDevelop.shared.asking = $0 })) { asking in
                 MacBatchDevelopSheet(asking: asking).appEnvironment(model)

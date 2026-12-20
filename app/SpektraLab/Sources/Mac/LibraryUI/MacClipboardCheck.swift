@@ -73,6 +73,53 @@ enum MacClipboardCheck {
         }
     }
 
+    /// Unlike Paste, an offset keeps the differences between photographs.
+    private static func checkOffset(_ model: AppServices, _ rows: [MacImage], _ report: Report, work: URL) async throws {
+        let frames = try await model.macLibrary.frames(for: rows.map(\.id), focus: nil).frames
+        let ids = rows.compactMap { frames[$0.id] }
+        guard Set(ids).count == 4 else { report.check(false, "four distinct exposure targets"); return }
+        let batch = MacRelativeExposure.shared
+        let library = model.library
+        func edits() -> [FrameEdit] { ids.compactMap { model.openSession($0)?.edit ?? library.frame($0)?.edit } }
+        for (id, exposure) in zip(ids, [-0.7, 0, 0.5, 2.9]) {
+            model.change(id, as: .develop, HistoryLabel("Exposure")) {
+                $0.adjustments.enabled = true
+                $0.adjustments.exposure = exposure
+                $0.adjustments.temperature = 17
+                $0.params.exposureCompensationEV = 0.75
+                $0.geometry.crop = CropRect(x: 0.1, y: 0.05, width: 0.8, height: 0.9)
+            }
+        }
+        let before = edits()
+        guard before.count == 4 else { report.check(false, "four edits"); return }
+        let plan = batch.preview(rows, frames: frames, offset: 0.3, model: model)
+        report.check(plan.last?.plan == .outOfRange && edits() == before, "preview excludes +2.9 without writing")
+        report.check(batch.apply(plan, undo: false, model: model), "apply exposure offset")
+        var expected = before
+        for i in 0..<3 { expected[i].adjustments.exposure += 0.3 }
+        report.note("relative exposure", ["values": edits().map(\.adjustments.exposure)])
+        report.check(edits() == expected, "change only Edit exposure and leave the fourth picture alone")
+        model.change(ids[2], as: .develop, HistoryLabel("Exposure")) { $0.adjustments.exposure = 1 }
+        let stale = edits()
+        report.check(!batch.apply(batch.last, undo: true, model: model) && edits() == stale, "reject stale undo before writing any frame")
+        model.change(ids[2], as: .develop, HistoryLabel("Exposure")) { $0.adjustments.exposure = expected[2].adjustments.exposure }
+        model.change(ids[0], as: .develop, HistoryLabel("Tint")) { $0.adjustments.tint = 12 }
+        let store = model.macLibrary
+        let other = try await store.newCatalog(named: "Other", in: work)
+        let held = edits()
+        report.check(store.selectedSourceID == other.id && !batch.canUndo(in: store.selectedSourceID),
+                     "a second catalogue does not offer the first catalogue's undo")
+        report.check(!batch.apply(batch.last, undo: true, model: model) && edits() == held,
+                     "a stale undo action cannot change the previous catalogue")
+        await store.select(source: rows[0].id.source)
+        report.check(batch.canUndo(in: store.selectedSourceID), "returning to the catalogue restores its undo")
+        batch.undo(model)
+        var restored = before
+        restored[0].adjustments.tint = 12
+        report.check(edits() == restored && batch.last.isEmpty, "one undo restores all exposures and keeps newer tint")
+        report.note("after offset undo", ["values": edits().map(\.adjustments.exposure)])
+    }
+
     /// Edit's Copy or Paste, as its menu item does it (and ⌘C, ⌘V, which press it).
     private static func send(_ action: Selector) -> Bool { MacEditCommands.edit(action) }
 
@@ -438,6 +485,7 @@ enum MacClipboardCheck {
                 r.check(stopped, "Stop takes every queued preview out (\(library.developingCount) busy, \(previewJobs()) jobs left)")
                 r.check(MacLibraryActions.shared.notice?.more != L("Their previews are developing."), "and the notice no longer says they are developing")
             }
+            try await checkOffset(model, rows, r, work: work)
         } catch {
             r.check(false, "the check ran (\(error.localizedDescription))")
         }

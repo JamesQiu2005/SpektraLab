@@ -573,6 +573,7 @@
 		53CC1B28785C9CABAF2F77C2 /* Sheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sheets.swift; sourceTree = "<group>"; };
 		5436B67517003D17CA925F6F /* MaskPointer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaskPointer.swift; sourceTree = "<group>"; };
 		548B4BA44F76C00C49192494 /* RecipeChips.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecipeChips.swift; sourceTree = "<group>"; };
+		54DB2CF48D32BB4BFAA6A9E7 /* MacRelativeExposure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ED9755C0AFE7AF661F2A090 /* MacRelativeExposure.swift */; };
 		552FC62CD932EB1BF35E2B1D /* AgentWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentWire.swift; sourceTree = "<group>"; };
 		5583D0E258CCFA605A15094A /* SettingsClipboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsClipboard.swift; sourceTree = "<group>"; };
 		5587FF259227416BF5EC56D5 /* MacLightTablePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5B59C2333841CC8B5A53D7E /* MacLightTablePanel.swift */; };
@@ -949,6 +950,7 @@
 				6893C259018272FF3A972CFD /* MacLocateSheet.swift */,
 				6F3E5E6175E86D3996129B08 /* MacMetadataPicker.swift */,
 				BAE73C9416DD8232815E2DF7 /* MacModeSwitch.swift */,
+				54DB2CF48D32BB4BFAA6A9E7 /* MacRelativeExposure.swift */,
 				C9166ECF597DB5A9B99D8FF6 /* MacSharedControls.swift */,
 				955EE356EC441489A8C3F409 /* MacVariantActions.swift */,
 				8C72AAF1761476B9C849BCB6 /* MainWindowLayout.swift */,
@@ -1401,6 +1403,7 @@
 		8E64F6B4F2B88FDE5DD69BBF /* SpkIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpkIcon.swift; sourceTree = "<group>"; };
 		8E8A77E55D52918BC5778B05 /* Format.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Format.swift; sourceTree = "<group>"; };
 		8EC59C235B45943D46211365 /* MacWatermarkHandCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7165086F9BFB0E066DEB29BD /* MacWatermarkHandCheck.swift */; };
+		8ED9755C0AFE7AF661F2A090 /* MacRelativeExposure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacRelativeExposure.swift; sourceTree = "<group>"; };
 		8F7D9781A4CD00E26D4D55CD /* StockPreviewRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StockPreviewRules.swift; sourceTree = "<group>"; };
 		902EC57EF384C3F937548EEE /* PairOriginalPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AEF1053C986EBC89A174A4A /* PairOriginalPreview.swift */; };
 		9036911B81CC1B40F2E6B7CC /* HistoryLabel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryLabel.swift; sourceTree = "<group>"; };
@@ -1681,6 +1684,7 @@
 				646AD64AFA2A026449AD417C /* MacLocateSheet.swift */,
 				D422D63D8072C1C601B2B438 /* MacMetadataPicker.swift */,
 				D58C6E514707C414C3CBD0B1 /* MacModeSwitch.swift */,
+				8ED9755C0AFE7AF661F2A090 /* MacRelativeExposure.swift */,
 				D5A3568DE16F373C074D695B /* MacSharedControls.swift */,
 				68CDF1B276DE5467D1CB8EB4 /* MacVariantActions.swift */,
 				6612F91AB847363573C055D3 /* MainWindowLayout.swift */,
