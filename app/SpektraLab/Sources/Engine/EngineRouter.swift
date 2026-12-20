@@ -1279,9 +1279,9 @@ final class EngineRouter {
 
     /// The output transform's numbers from the page's Display P3 into `target`, for a proof of the
     /// page's picture in a smaller space (`GamutProof`): asked of the engine on its queue.
-    func proofTransform(to target: OutputTransformer.Target) async throws -> SpkEngine.OutputTransformData? {
+    func proofTransform(to target: OutputTransformer.Target, from source: OutputTransformer.Target = .displayP3) async throws -> SpkEngine.OutputTransformData? {
         guard let engine = engine as? SpkEngine else { return nil }
-        return try await engine.outputTransform(from: OutputTransformer.Target.displayP3.rawValue, to: target.rawValue,
+        return try await engine.outputTransform(from: source.rawValue, to: target.rawValue,
                                                 gamutCompress: OutputTransformer.withoutLightness)
     }
     #endif

@@ -19,6 +19,21 @@ struct BrowserViewerSplit: View {
     /// over its picture with this Try Again, and a frame Develop is developing again wears the develop ring, so the
     /// picture under either is never taken for the one the export writes. Nil: the library's viewer, as it was.
     var retry: ((LibraryFrame.ID) -> Void)? = nil
+    var proofTarget: CanvasGamut? = nil
+    @State private var showsDifference = false
+    @State private var showsGamut = false
+    #if SPK_ENGINE
+    @Environment(\.locale) private var locale
+    @State private var gamutArea: ExportGamutWarning.Area?
+    #endif
+
+    private var comparison: CanvasGamut? {
+        guard let target = proofTarget, target != .proPhoto, let image, !image.isOffline,
+              let id = image.develop?.frameID, let frame = library.frame(id),
+              !MacShownFrame.of(frame, model: model, pending: true).edit.hdr else { return nil }
+        return target
+    }
+
     @Environment(FrameCatalog.self) private var library
     @Environment(AppServices.self) private var model
 
@@ -47,7 +62,43 @@ struct BrowserViewerSplit: View {
                     }
                 }
             }
-            MacInfoStrip(image: image.map(MacInfoStrip.Item.init), chosen: chosen, status: image.flatMap(statusLine))
+            #if SPK_ENGINE
+            .onPreferenceChange(ExportGamutWarning.AreaPreference.self) { gamutArea = $0 }
+            #endif
+            HStack(spacing: 0) {
+                MacInfoStrip(image: image.map(MacInfoStrip.Item.init), chosen: chosen, status: image.flatMap(statusLine))
+                if comparison != nil {
+                    #if SPK_ENGINE
+                    if let id = image?.develop?.frameID, let kept = library.frame(id) {
+                        let shown = MacShownFrame.of(kept, model: model, pending: true)
+                        // Keep the readout outside the photograph, including when the bottom edge clips.
+                        if showsGamut, let gamutArea, gamutArea.key.frame == shown, gamutArea.key.target == comparison {
+                            Text(verbatim: GamutWarningMap.areaLabel(gamutArea.fraction, locale: locale))
+                                .font(MacMetric.font(12, .semibold)).monospacedDigit().fixedSize()
+                                .foregroundStyle(Theme.text)
+                                .accessibilityIdentifier("mac.export.gamutArea")
+                                .padding(.trailing, MacMetric.pt(6))
+                        }
+                        ExportGamutButton(frame: shown,
+                                          showsGamut: $showsGamut, showsDifference: $showsDifference)
+                    }
+                    #endif
+                    Button { showsGamut = false; showsDifference.toggle() } label: {
+                        Text(verbatim: "ΔE00")
+                            .font(MacMetric.font(12, .semibold)).monospacedDigit()
+                            .foregroundStyle(showsDifference ? Theme.onSelection : Theme.secondaryText)
+                            .padding(.horizontal, 9).padding(.vertical, 4)
+                            .background(showsDifference ? Theme.selection : Theme.card, in: Capsule())
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, MacMetric.pt(6))
+                    .help(L("Preview colour differences"))
+                    .accessibilityLabel(L("Preview colour differences"))
+                    .accessibilityAddTraits(showsDifference ? .isSelected : [])
+                    .accessibilityIdentifier("mac.export.proofDifference")
+                }
+            }
         }
         .background(Theme.background)
     }
@@ -63,6 +114,16 @@ struct BrowserViewerSplit: View {
                 #if DEBUG
                 .background { GeometryReader { g in Color.clear.onChange(of: g.frame(in: .global), initial: true) { _, r in MacShownFrame.viewerRect = r } } }
                 #endif
+                .overlay {
+                    #if SPK_ENGINE
+                    if showsGamut, let target = comparison {
+                        ExportGamutWarning(frame: frame, target: target)
+                    }
+                    #endif
+                    if showsDifference, let proofTarget = comparison {
+                        ExportProofMap(frame: frame, live: MacShownFrame.live(kept, model: model), fit: fit, target: proofTarget)
+                    }
+                }
                 .overlay { MacDevelopVeil(frame: frame, ring: MacMetric.pt(30), words: true) }
                 .overlay {
                     if let retry, case .failed(let message) = frame.develop {
@@ -296,6 +357,139 @@ struct MacColorTag: View {
             RoundedRectangle(cornerRadius: MacMetric.pt(1.5), style: .continuous).fill(colour)
                 .frame(width: MacMetric.pt(8), height: MacMetric.pt(8))
                 .accessibilityLabel(MacWords.colorName(label.rawValue))
+        }
+    }
+}
+
+/// Optional, local to Export's single picture. Neither the library nor the written file carries the overlay.
+private struct ExportProofMap: View {
+    @Environment(AppServices.self) private var model
+    let frame: LibraryFrame
+    let live: Layer2Live?
+    let fit: CGSize
+    let target: CanvasGamut
+    @Environment(\.displayScale) private var scale
+    @State private var result: (request: Request, image: CGImage, summary: ProofDifference)?
+    @State private var failed: Request?
+
+    private struct Request: Equatable {
+        let picture: PictureRef
+        let pixels: Int
+        let liveImage: CGImage?
+        let referenceSize: CGSize
+        let crop: Geometry
+        let target: CanvasGamut
+        let ready: Bool
+
+        static func == (a: Self, b: Self) -> Bool {
+            a.picture == b.picture && a.pixels == b.pixels && a.liveImage === b.liveImage
+                && a.referenceSize == b.referenceSize && a.crop == b.crop && a.target == b.target && a.ready == b.ready
+        }
+    }
+
+    // Match FrameView's visible pass and its decoding size. An older edited copy may still
+    // be displayed while the next one is being made, but is never a measurement input.
+    private var request: Request? {
+        guard case .developed = frame.develop, let develop = frame.shownDevelop else { return nil }
+        let size = CGSize(width: develop.size.width, height: develop.size.height)
+        let crop = frame.isPair ? Geometry() : frame.edit.printCrop.onFinished(size)
+        guard !crop.hasPerspective, size.width > 0, size.height > 0 else { return nil }
+        let out = crop.outputSize(for: size)
+        let factor = min(fit.width / out.width, fit.height / out.height)
+        let points = max(fit.width, fit.height, max(size.width, size.height) * factor)
+        guard let pixels = PictureLoading.maxPixel(points: points, scale: scale) else { return nil }
+        var picture = develop.picture
+        var rendered: CGImage?
+        if let live, live.picture == picture {
+            if live.isActive {
+                guard let current = live.shown, live.shownAdjustments == live.adjustments else { return nil }
+                rendered = current
+            }
+        } else if frame.edit.finishedActs(isComposite: frame.isComposite) {
+            guard let current = Layer2Copies.shared.currentPicture(frame) else { return nil }
+            picture = current
+        }
+        var referenceSize = size
+        #if SPK_ENGINE
+        if let plan = FullRenderJobs.made(frame, darkroom: model.darkroom)?.plan {
+            let canvas = plan.engineCanvas
+            referenceSize = plan.turnsAfter.isMultiple(of: 2)
+                ? CGSize(width: canvas.width, height: canvas.height)
+                : CGSize(width: canvas.height, height: canvas.width)
+        }
+        #endif
+        return Request(picture: picture, pixels: pixels, liveImage: rendered, referenceSize: referenceSize,
+                       crop: crop, target: target,
+                       ready: !target.proofs || GamutProof.shared.ready.contains(target))
+    }
+
+    var body: some View {
+        let key = request
+        ZStack(alignment: .topLeading) {
+            if let result, result.request == key {
+                Image(decorative: result.image, scale: 1).resizable().interpolation(.none)
+                    .allowsHitTesting(false)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text(verbatim: "ΔE00   P3 → " + target.title)
+                if let result, result.request == key {
+                    let map = result.summary
+                    Text(verbatim: "\(map.width) × \(map.height) px")
+                    HStack(spacing: 9) {
+                        ForEach(ProofDifference.bands.indices, id: \.self) { i in
+                            let band = ProofDifference.bands[i]
+                            let rgb = band.colour
+                            HStack(spacing: 3) {
+                                Circle().fill(Color(red: Double(rgb.x) / 255, green: Double(rgb.y) / 255,
+                                                    blue: Double(rgb.z) / 255)).frame(width: 7, height: 7)
+                                Text(verbatim: ">\(Int(band.limit))  \(map.areaLabel(above: band.limit))")
+                            }
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("mac.export.proofArea")
+                } else {
+                    Text(key == nil || failed == key ? L("Preview unavailable") : L("Preparing preview…"))
+                }
+            }
+            .font(MacMetric.font(12, .medium)).monospacedDigit().foregroundStyle(.white)
+            .padding(8).background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 8))
+            .padding(6)
+        }
+        .frame(width: fit.width, height: fit.height, alignment: .topLeading)
+        .allowsHitTesting(false)
+        .task(id: key) {
+            result = nil
+            failed = nil
+            guard let key else { return }
+            let source: CGImage
+            if let image = key.liveImage {
+                source = image
+            } else {
+                guard let loaded = await PictureLoading.picture(key.picture, maxPixel: key.pixels),
+                      loaded.imageOrientation == .up, let image = loaded.cgImage else { failed = key; return }
+                source = image
+            }
+            guard !Task.isCancelled else { return }
+            let proof = GamutProof.shared.proofed(source, key.target)
+            guard !key.target.proofs || proof !== source else {
+                #if SPK_ENGINE
+                if !key.ready {
+                    await GamutProof.shared.waitForSetup(key.target)
+                    // The ready change starts a fresh measurement with the new key.
+                    if Task.isCancelled || GamutProof.shared.ready.contains(key.target) { return }
+                }
+                #endif
+                failed = key
+                return
+            }
+            let job = Task.detached(priority: .userInitiated) {
+                ProofDifference.measure(source, proof: proof, crop: key.crop, referenceSize: key.referenceSize)
+            }
+            let map = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
+            guard !Task.isCancelled else { return }
+            guard let map, let image = map.overlay() else { failed = key; return }
+            result = (key, image, map)
         }
     }
 }

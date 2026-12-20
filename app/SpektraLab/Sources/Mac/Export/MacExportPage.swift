@@ -691,7 +691,7 @@ private struct MacExportScreen: View {
                                  live: shown.flatMap { MacShownFrame.live($0, model: model) }, guides: $guides)
         } else {
             BrowserViewerSplit(image: focus.flatMap { pictures.indices.contains($0) ? pictures[$0].image : nil }, open: { _ in },
-                               retry: { retry($0) })
+                               retry: { retry($0) }, proofTarget: CanvasGamut((recipe ?? opening).colour))
         }
     }
 
