@@ -53,6 +53,10 @@ final class Layer2Live {
     /// The page's picture with the edit, at the size the canvas asked for. Nil
     /// until the first pass lands, and while the layer is neutral.
     private(set) var shown: CGImage?
+    // A drag can still show its previous pass. A pinned reference must never keep
+    // that pass (or a failed refresh) as the finished edit.
+    @ObservationIgnored private var finished = false
+    var finishedImage: CGImage? { finished ? shown : nil }
     /// The edit `shown` was made with (what `--edit-refresh-check` holds the canvas to).
     @ObservationIgnored private(set) var shownAdjustments: Adjustments?
     /// The histogram of the picture as shown (`wantsHistogram`).
@@ -229,6 +233,7 @@ final class Layer2Live {
     // MARK: the pass
 
     private func schedule() {
+        finished = false
         guard picture != nil else { return }
         let wantsImage = isActive && displayPixel != nil
         guard wantsImage || wantsHistogram else { return }
@@ -249,7 +254,12 @@ final class Layer2Live {
         // Only what is still of the page's picture and its layer: a pass for an
         // edit since put back to zero is not drawn.
         if ask.picture == picture {
-            if let image = answer.image, isActive { shown = image; shownAdjustments = ask.adjustments }
+            if let image = answer.image, isActive {
+                shown = image
+                shownAdjustments = ask.adjustments
+                finished = !again && displayPixel != nil && ask.adjustments == adjustments
+                    && ask.layers == layers && ask.marks == marks
+            }
             if let h = answer.histogram, wantsHistogram { histogram = h }
         }
         if let t = answer.timing {

@@ -600,10 +600,14 @@ struct DevelopCanvas: View {
                                                showsOriginal: !allowsOriginalHold && showsOriginal && !showsSplit, developed: developed))
     }
 
-    private func fitSize(in whole: CGSize) -> CGSize {
+    static var fitInset: CGFloat {
         // Mac (the owner, 2026-10-27): an even small inset round the picture at the fit — the library
         // viewer's 12 Mac points (its `pt(12)` on a Mac-point page), in this page's scene points.
-        let inset = (12 * 10 / 9 / InterfaceScale.padTarget).rounded()
+        (12 * 10 / 9 / InterfaceScale.padTarget).rounded()
+    }
+
+    private func fitSize(in whole: CGSize) -> CGSize {
+        let inset = Self.fitInset
         let area = CGSize(width: max(whole.width - inset * 2, 1), height: max(whole.height - inset * 2, 1))
         let a = max(aspect, 0.0001)
         return area.width / max(area.height, 1) > a

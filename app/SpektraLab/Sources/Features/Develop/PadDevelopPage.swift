@@ -54,7 +54,23 @@ extension DevelopWorkspace {
                 // Made again for each frame (2.4.0 A2b): the zoom and the pan, the pictures it has decoded (one
                 // frame's never drawn under the next, `FramePicture`, `HDRImage`), the mask stage and its pointer
                 // are a frame's, as they were when the whole page was made again.
-                OwnReads { canvas(cropping: cropping, arranging: arranging) }.id(frame.id).padPart(.canvas)
+                OwnReads {
+                    HStack(spacing: 0) {
+                        if let reference = pad?.reference, let still = reference.still, cropping == nil {
+                            MacReferenceView(reference: reference, still: still, current: frame.id)
+                            Divider()
+                        }
+                        canvas(cropping: cropping, arranging: arranging)
+                            .id(frame.id)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .alert(L("Reference unavailable"), isPresented: Binding(
+                        get: { pad?.reference.unavailable == true },
+                        set: { pad?.reference.unavailable = $0 }
+                    )) { Button(L("OK")) {} } message: {
+                        Text(L("Wait for the finished picture, then try again."))
+                    }
+                }.padPart(.canvas)
                 // Mac (the owner, 2026-10-27): the line under the picture, in the filmstrip's place — the
                 // same strip the library draws under its viewer (`MacInfoStrip`), with the develop's own
                 // line in it, so the column keeps no status row.
@@ -316,6 +332,11 @@ extension DevelopWorkspace {
             compareOn: s.compare, compareEnabled: s.compareEnabled, originalOn: s.original,
             compare: { original = false; comparing.toggle() },
             toggleOriginal: { comparing = false; original.toggle() },
+            reference: pad?.reference,
+            pinReference: {
+                guard let pad, pad.current == session.frameID else { return }
+                pad.reference.pin(session)
+            },
             space: { spaceOriginal($0) },
             export: {
                 // An unfilled pair or double alone: Export answers with why, and the way to fill it (R10; the

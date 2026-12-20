@@ -180,6 +180,31 @@ enum MacEditRefreshCheck {
         } else {
             r.check(false, "S: Compare is enabled on the page (the original is there to compare with)")
         }
+
+        // Surface agreement: pin the finished crop, not the source or an earlier live pass.
+        guard let bar = MacShellBar.shared.develop, let reference = bar.reference else {
+            r.check(false, "R: the page has a reference holder"); return
+        }
+        page.change {
+            $0.printCrop.crop = CropRect(x: 0.12, y: 0.18, width: 0.65, height: 0.7)
+            $0.printCrop.quarterTurns = 1
+        }
+        guard await MacHistoryCheck.until(15, every: 50, {
+            !page.isCatchingUp && page.layer2.finishedImage != nil && current(page)
+        }), let drawn = page.layer2.shown else {
+            r.check(false, "R: the turned crop settles on the canvas"); return
+        }
+        bar.pinReference()
+        guard let still = reference.still else { r.check(false, "R: the finished picture can be pinned"); return }
+        defer { reference.remove() }
+        let canvasSize = DevelopedFrameView.finishedSize(frame: photos[0], edit: page.edit, model: model, developed: page.developed)
+        r.check(still.id == a && still.image === drawn && still.size == canvasSize
+                && still.crop == page.edit.printCrop.onFinished(canvasSize)
+                && still.crop.quarterTurns == 1 && still.crop.crop != .full,
+                "R: the reference has the canvas pass, crop and quarter turn")
+        page.undo()
+        r.check(reference.still?.image === drawn && reference.still?.crop == still.crop && page.edit.printCrop != still.crop,
+                "R: undo on the page leaves the pinned crop and picture alone")
     }
 }
 #endif
