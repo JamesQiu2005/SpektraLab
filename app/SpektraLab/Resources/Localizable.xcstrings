@@ -8163,6 +8163,28 @@
         }
       }
     },
+    "Channel limits" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "両端値の割合"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通道端点占比"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通道端點佔比"
+          }
+        }
+      }
+    },
     "Channels" : {
       "localizations" : {
         "ja" : {
@@ -8313,6 +8335,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "檢查更新"
+          }
+        }
+      }
+    },
+    "Check for a colour edge" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "色の境界に注意"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留意颜色交界处"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留意顏色交界處"
+          }
+        }
+      }
+    },
+    "Check for glare or deep shadows" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "反射や暗い影に注意"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留意反光或深阴影"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留意反光或深陰影"
           }
         }
       }
@@ -9413,6 +9479,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "色輪"
+          }
+        }
+      }
+    },
+    "Colour spread" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "色のばらつき"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "色度离散度"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "色度離散度"
           }
         }
       }
@@ -13967,6 +14055,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "橡皮擦"
+          }
+        }
+      }
+    },
+    "Even colour can still have a tint" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "均一な色でも色かぶりに注意"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "颜色均匀也可能有偏色"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顏色均勻也可能有偏色"
           }
         }
       }

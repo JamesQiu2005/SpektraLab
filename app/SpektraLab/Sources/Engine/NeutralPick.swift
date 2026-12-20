@@ -46,10 +46,20 @@ enum NeutralPick {
         return PrintBalance(temperature: ct, tint: cg, clamped: ct != t || cg != tint)
     }
 
-    /// The mean of a square of `radius` pixels about the normalised point `n` (top-left origin) of `image`, in
-    /// its own colour space's encoded values, 0…1. Nil off the picture.
-    static func sample(_ image: CGImage, at n: CGPoint, radius: Int = 3) -> SIMD3<Double>? {
-        guard (0...1).contains(n.x), (0...1).contains(n.y) else { return nil }
+    struct Patch {
+        let bounds: CGRect
+        let mean: SIMD3<Double>
+        let endpoints: SIMD3<Int>
+        let spread: Double?
+        var count: Int { Int(bounds.width * bounds.height) }
+        // A visual cue at 5 percentage points of normalised RGB, never a condition on the solve.
+        var varied: Bool { (spread ?? 0) >= 0.05 }
+    }
+
+    /// One read for the print solver and its preview. Bounds are in develop pixels, top left origin.
+    static func inspect(_ image: CGImage, at n: CGPoint, radius: Int = 3) -> Patch? {
+        guard radius >= 0, (0...1).contains(n.x), (0...1).contains(n.y) else { return nil }
+        let radius = min(radius, max(image.width, image.height))
         let w = image.width, h = image.height
         let cx = min(max(Int(n.x * CGFloat(w)), 0), w - 1), cy = min(max(Int(n.y * CGFloat(h)), 0), h - 1)
         let x0 = max(cx - radius, 0), y0 = max(cy - radius, 0)
@@ -62,11 +72,25 @@ enum NeutralPick {
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue)
         else { return nil }
         ctx.draw(patch, in: CGRect(x: 0, y: 0, width: pw, height: ph))
-        var sum = SIMD3<Double>(0, 0, 0)
+        var sum = SIMD3<Double>.zero, endpoints = SIMD3<Int>.zero
+        var centre = SIMD3<Double>.zero, squared = 0.0, samples = 0
         for i in 0..<(pw * ph) {
-            sum += SIMD3(Double(px[4 * i]), Double(px[4 * i + 1]), Double(px[4 * i + 2]))
+            let rgb = SIMD3(Double(px[4 * i]), Double(px[4 * i + 1]), Double(px[4 * i + 2]))
+            sum += rgb
+            for k in 0..<3 where rgb[k] == 0 || rgb[k] == 65535 { endpoints[k] += 1 }
+            // RMS distance from the patch's mean RGB proportions. Ignore black only for this
+            // statistic. The encoded RGB average (including black) still drives the balance.
+            let total = rgb.sum()
+            guard total > 0 else { continue }
+            let ratios = rgb / total
+            samples += 1
+            let delta = ratios - centre
+            centre += delta / Double(samples)
+            squared += (delta * (ratios - centre)).sum()
         }
-        return sum / Double(pw * ph) / 65535
+        return Patch(bounds: CGRect(x: x0, y: y0, width: pw, height: ph),
+                     mean: sum / Double(pw * ph) / 65535, endpoints: endpoints,
+                     spread: samples > 0 ? sqrt(max(0, squared) / Double(samples)) : nil)
     }
 
     // MARK: the decode (the RAW's white balance)

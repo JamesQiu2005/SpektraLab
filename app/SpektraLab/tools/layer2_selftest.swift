@@ -234,6 +234,7 @@ func run(_ m: Mutation) -> Checks {
 /// tint it solves, put through the very gains the kernel applies (`Layer2Uniforms.tone`'s `wbGain`, its first
 /// step), make the sampled print grey; out of the sliders' reach it says so and stays inside them.
 func neutralPick(_ c: Checks) {
+    neutralPatchChecks(c)
     let prints: [SIMD3<Double>] = [[0.52, 0.45, 0.38], [0.31, 0.36, 0.44], [0.6, 0.55, 0.62], [0.18, 0.2, 0.19], [0.5, 0.5, 0.5]]
     for p in prints {
         guard let b = NeutralPick.printBalance(r: p.x, g: p.y, b: p.z) else { c.expect(false, "a print of \(p) has a balance"); continue }
@@ -248,6 +249,43 @@ func neutralPick(_ c: Checks) {
                  "a colour no slider reaches is said so, and the balance stays in the sliders' range")
     }
     c.expect(NeutralPick.printBalance(r: 0, g: 0.1, b: 0.1) == nil, "black has no colour to balance")
+}
+
+/// All three symmetric patches have the same mean. Only the red channel of the third reaches an endpoint.
+func neutralPatchChecks(_ c: Checks) {
+    func patch(_ red: Int, _ blue: Int, level: Int = 32768, bias: Int = 0) -> CGImage {
+        var pixels: [UInt16] = []
+        for _ in 0..<7 {
+            for x in 0..<7 {
+                let side = x < 3 ? 1 : x > 3 ? -1 : 0
+                pixels += [UInt16(level + bias + red * side), UInt16(level), UInt16(level + blue * side), 65535]
+            }
+        }
+        let data = pixels.withUnsafeBytes { Data($0) }
+        return CGImage(width: 7, height: 7, bitsPerComponent: 16, bitsPerPixel: 64, bytesPerRow: 56,
+                       space: CGColorSpace(name: CGColorSpace.displayP3)!,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue),
+                       provider: CGDataProvider(data: data as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    }
+    let centre = CGPoint(x: 0.5, y: 0.5), image = patch(0, 0)
+    guard let grey = NeutralPick.inspect(image, at: centre),
+          let edge = NeutralPick.inspect(patch(12000, -12000), at: centre),
+          let red = NeutralPick.inspect(patch(32767, 0), at: centre),
+          let colour = NeutralPick.inspect(patch(0, 0, bias: 3000), at: centre),
+          let black = NeutralPick.inspect(patch(0, 0, level: 0), at: centre) else {
+        c.expect(false, "the print samples can be inspected"); return
+    }
+    c.expect(grey.mean == SIMD3(repeating: 32768.0 / 65535) && grey.mean == edge.mean && grey.mean == red.mean,
+             "identical means retain the same balance")
+    c.expect(grey.endpoints == .zero && !grey.varied && !colour.varied && colour.mean.x != colour.mean.y,
+             "uniform colour need not be grey")
+    c.expect(edge.varied && edge.endpoints == .zero, "a colour boundary without clipped samples")
+    c.expect(red.endpoints == SIMD3(21, 0, 0) && red.count == 49, "only red reaches the upper endpoint")
+    c.expect(black.spread == nil && black.endpoints == SIMD3(repeating: 49), "black has no chromaticity")
+    c.expect(NeutralPick.inspect(image, at: .zero)?.bounds == CGRect(x: 0, y: 0, width: 4, height: 4)
+             && NeutralPick.inspect(image, at: CGPoint(x: 1, y: 1))?.bounds == CGRect(x: 3, y: 3, width: 4, height: 4),
+             "corners display the actual clipped sample box")
+    c.expect(NeutralPick.inspect(image, at: CGPoint(x: -0.1, y: 0)) == nil, "no preview outside the image")
 }
 
 /// An edit's Layer 2 as the build before vibrance, HSL and the channel mixer wrote it: printed by
