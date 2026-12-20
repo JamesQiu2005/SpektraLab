@@ -42,7 +42,7 @@ struct AgentSelfTest {
         if !breaking {
             table()
             paths()
-            mcp()
+            await mcp()
         }
         await socket(breaking: breaking)
         if breaking {
@@ -62,7 +62,7 @@ struct AgentSelfTest {
         expect(Set(names).count == names.count, "every tool has its own name")
         for want in ["list_sources", "open_source", "create_catalog", "create_session", "list_collections", "list_images",
                      "import_images", "trash_images", "restore_images", "set_rating", "set_color_label", "export_images",
-                     "get_develop", "set_develop", "list_stocks"] {
+                     "get_develop", "set_decode", "set_develop", "set_edit", "set_geometry", "render_preview", "list_stocks", "list_luts"] {
             expect(names.contains(want), "the table has \(want)")
         }
         for name in ["empty_trash", "move_to_system_trash", "delete_images", "remove_source"] {
@@ -73,9 +73,15 @@ struct AgentSelfTest {
             expect(t.required.allSatisfy { t.properties[$0] != nil }, "\(t.name)'s required keys are its properties")
             expect(!t.summary.isEmpty && !t.summary.contains("\n"), "\(t.name) has a one-line summary")
         }
-        expect(AgentTools.named("set_develop")?.touchesFrames == true && AgentTools.named("export_images")?.touchesFrames == true,
-               "set_develop and export_images wait for an export batch")
-        expect(AgentTools.named("list_images")?.touchesFrames == false, "a listing does not wait for an export batch")
+        expect(AgentTools.named("set_decode")?.touchesFrames == true
+               && AgentTools.named("set_develop")?.touchesFrames == true
+               && AgentTools.named("set_edit")?.touchesFrames == true
+               && AgentTools.named("set_geometry")?.touchesFrames == true
+               && AgentTools.named("render_preview")?.touchesFrames == true
+               && AgentTools.named("export_images")?.touchesFrames == true,
+               "frame-mutating and rendering tools wait for an export batch")
+        expect(AgentTools.named("list_images")?.touchesFrames == false && AgentTools.named("list_luts")?.touchesFrames == false,
+               "listings do not wait for an export batch")
 
         expect(refusal("list_sources", nil) == nil, "no arguments is {}")
         expect(refusal("list_sources", [:]) == nil, "{} is {}")
@@ -96,8 +102,54 @@ struct AgentSelfTest {
         expect(refusal("list_images", ["limit": 501])?.contains("at most 500") == true, "a page of 501 is refused")
         expect(refusal("list_images", ["color_labels": ["red", "mauve"]]) != nil, "a list with an unknown label is refused")
         expect(refusal("import_images", ["paths": ["/a"], "mode": "move"]) != nil, "an import mode of move is refused")
+        expect(refusal("set_decode", ["image": "a", "white_balance": "Custom", "temperature": 5600, "tint": 8,
+                                      "lens_correction": true, "lens_distortion": 100, "lens_light_falloff": 25,
+                                      "lens_hide_distorted_areas": true, "lens_chromatic_aberration": true,
+                                      "scene_curve": ["rgb": ["points": [["x": 0, "y": 0], ["x": 1, "y": 1]],
+                                                              "parametric": ["highlights": -15, "shadows": 15]]]]) == nil, "full set_decode call is taken")
+        expect(refusal("set_decode", ["image": "a", "white_balance": "Auto"])?.contains("one of") == true, "unknown white_balance is refused")
+        expect(refusal("set_decode", ["image": "a", "temperature": 1500])?.contains("at least 2000") == true, "temperature < 2000 K is refused")
+        expect(refusal("set_decode", ["image": "a", "tint": 180])?.contains("at most 150") == true, "tint > 150 is refused")
+        expect(refusal("set_decode", ["image": "a", "lens_distortion": 120])?.contains("at most 100") == true, "lens_distortion > 100 is refused")
         expect(refusal("set_develop", ["image": "a", "film_exposure_ev": 8.5])?.contains("at most 8") == true, "+8.5 EV is refused")
         expect(refusal("set_develop", ["image": "a", "digital_intermediate": "yes"]) != nil, "a DI of yes is refused")
+        expect(refusal("set_develop", ["image": "a", "grain_amount": 1.2, "grain_softness_um": 4, "grain_layered": true,
+                                       "halation_amount": 0.5, "scatter_amount": 0.8, "couplers_amount": 1.0,
+                                       "glare_amount": 2, "print_brightness_stops": 0.5, "y_filter_shift": -0.2,
+                                       "m_filter_shift": 0.1, "preflash_exposure": 0.05, "print_effects": true,
+                                       "applies_film": true, "auto_exposure": true, "auto_exposure_method": "balanced",
+                                       "film_frame": "120", "film_side": "short", "side_length_mm": 56,
+                                       "edr": false, "hdr": true, "hdr_peak_stops": 2.5]) == nil, "full set_develop call is taken")
+        expect(refusal("set_develop", ["image": "a", "grain_amount": 2.5])?.contains("at most 2") == true, "grain > 2 is refused")
+        expect(refusal("set_develop", ["image": "a", "hdr_peak_stops": 0.2])?.contains("at least 0.5") == true, "hdr_peak_stops < 0.5 is refused")
+        expect(refusal("set_develop", ["image": "a", "auto_exposure_method": "spot"])?.contains("one of") == true, "unknown AE method is refused")
+        expect(refusal("set_edit", ["image": "a", "temperature": 12, "tint": -5, "exposure": 0.3, "contrast": 10,
+                                    "brightness": 5, "highlights": -20, "shadows": 15, "whites": 8, "blacks": -6,
+                                    "saturation": 5, "vibrance": 12,
+                                    "vignette": ["amount": -20, "midpoint": 45],
+                                    "curves": ["rgb": ["points": [["x": 0, "y": 0], ["x": 0.5, "y": 0.55], ["x": 1, "y": 1]],
+                                                       "parametric": ["highlights": -10, "lights": 5, "darks": -5, "shadows": 10]]],
+                                    "color_balance": ["shadows": ["hue": 210, "saturation": 0.15, "luminance": -0.05]],
+                                    "hsl": ["blue": ["hue": -10, "saturation": 20, "luminance": -15]],
+                                    "channel_mixer": ["red": ["red": 5, "green": -5, "blue": 0]],
+                                    "lut": .null]) == nil, "full set_edit call is taken")
+        expect(refusal("set_edit", ["image": "a", "lut": ["id": "abc", "on": true, "intensity": 80]]) == nil, "LUT object is taken")
+        expect(refusal("set_edit", ["image": "a", "lut": ["intensity": 80]])?.contains("needs id") == true, "LUT without id is refused")
+        expect(refusal("set_edit", ["image": "a", "vignette": ["amount": -120]])?.contains("at least -100") == true, "vignette < -100 is refused")
+        expect(refusal("set_edit", ["image": "a", "hsl": ["blue": ["saturation": 101]]])?.contains("at most 100") == true, "HSL saturation > 100 is refused")
+        expect(refusal("set_edit", ["image": "a", "hsl": ["blue": ["extra": 1]]])?.contains("takes no field extra") == true, "unknown nested HSL key is refused")
+        expect(refusal("set_edit", ["image": "a", "curves": ["rgb": ["points": [["x": 0.2], ["x": 0.8, "y": 0.8]]]]])?.contains("needs y") == true, "curve point missing y is refused")
+        expect(refusal("set_edit", ["image": "a", "curves": ["rgb": ["points": [["x": 0, "y": 0]]]]])?.contains("at least 2") == true, "curve with 1 point is refused")
+        expect(refusal("set_edit", ["image": "a", "color_balance": ["master": ["saturation": 1.5]]])?.contains("at most 1") == true, "wheel saturation > 1 is refused")
+        expect(refusal("set_geometry", ["image": "a", "target": "develop", "aspect": "r3x2",
+                                        "crop": ["x": 0.1, "y": 0.1, "width": 0.8, "height": 0.8],
+                                        "angle": -2.5, "quarter_turns": 1, "flip_h": true, "flip_v": false,
+                                        "vertical": 5, "horizontal": -3]) == nil, "full set_geometry call is taken")
+        expect(refusal("set_geometry", ["image": "a", "quarter_turns": 4])?.contains("at most 3") == true, "quarter_turns 4 is refused")
+        expect(refusal("set_geometry", ["image": "a", "angle": 50])?.contains("at most 45") == true, "angle 50 is refused")
+        expect(refusal("set_geometry", ["image": "a", "crop": ["x": 0, "y": 0, "width": 0.5]])?.contains("needs height") == true, "crop missing height is refused")
+        expect(refusal("render_preview", ["image": "a", "max_edge": 1024, "quality": 85, "include_base64": true]) == nil, "render_preview call is taken")
+        expect(refusal("render_preview", ["image": "a", "max_edge": 4096])?.contains("at most 2048") == true, "preview max_edge > 2048 is refused")
         expect(refusal("create_catalog", ["name": "  ", "folder": "/tmp"])?.contains("empty") == true, "a blank name is refused")
         expect(refusal("trash_images", ["images": .array(Array(repeating: "a", count: 501))]) != nil, "501 pictures are refused")
     }
@@ -199,7 +251,7 @@ struct AgentSelfTest {
 
     // MARK: MCP
 
-    static func mcp() {
+    static func mcp() async {
         let c = AgentConnection(path: "/nonexistent/agent-selftest.sock")
         c.mayLaunch = false
         let server = MCPServer(connection: c, send: { _ in })
@@ -229,5 +281,33 @@ struct AgentSelfTest {
         expect(away?["result"]?["isError"] == true && away?["result"]?["content"]?.text().contains("Failed: ") == true,
                "a call with no app to answer is a failed result")
         expect(away?["id"] == 8 && away?["jsonrpc"] == "2.0", "the result carries the request's id")
+
+        // Preview image block framing over a stand-in socket.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("agent-mcp-img-\(getpid())")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let sockPath = dir.appendingPathComponent("img.sock").path
+        let standIn = AgentServer()
+        expect(standIn.start(path: sockPath) { tool, _ in
+            guard tool == "render_preview" else { return ["ok": false, "refused": true, "error": "unexpected"] }
+            return ["ok": true, "result": ["image": "s/1", "mime_type": "image/jpeg", "width": 800, "height": 600, "image_base64": "AQID"]]
+        }, "stand-in server starts for MCP image test")
+        defer { standIn.stop() }
+        let imgConn = AgentConnection(path: sockPath)
+        imgConn.mayLaunch = false
+        let imgMCP = MCPServer(connection: imgConn, send: { _ in })
+        let imgReply = await Task.detached {
+            imgMCP.handle(#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"render_preview","arguments":{"image":"s/1"}}}"#)
+                .flatMap { try? JSONValue.parse($0) }
+        }.value
+        if case .array(let content)? = imgReply?["result"]?["content"], content.count == 2 {
+            expect(content[0]["type"] == "image" && content[0]["data"] == "AQID" && content[0]["mimeType"] == "image/jpeg",
+                   "render_preview emits an MCP image block")
+            let meta = content[1]["text"]?.string.flatMap { try? JSONValue.parse($0) }
+            expect(content[1]["type"] == "text" && meta?["image_base64"] == nil && meta?["width"] == .number(800),
+                   "render_preview omits image_base64 from the companion text block")
+        } else {
+            expect(false, "render_preview returns image + text content blocks")
+        }
     }
 }

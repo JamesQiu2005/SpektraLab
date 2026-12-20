@@ -21,7 +21,9 @@
 //  moves no file. Nothing here calls `moveToSystemTrash`, empties a Trash, or removes a file or a
 //  source. A Capture One source is read one way; the store's own refusals pass through.
 
+import CoreGraphics
 import Foundation
+import ImageIO
 
 @MainActor
 struct AgentExecutor {
@@ -72,7 +74,7 @@ struct AgentExecutor {
             throw AgentError.refused("An export is under way in SpektraLab. Try again when it has finished.")
         }
         // The library is lazy until a view starts it; a hidden launch may have shown none yet.
-        if !["list_stocks", "list_recipes"].contains(name) { await store.start() }
+        if !["list_stocks", "list_recipes", "list_luts"].contains(name) { await store.start() }
         switch name {
         case "list_sources": return listSources()
         case "open_source": return try await openSource(a)
@@ -86,8 +88,13 @@ struct AgentExecutor {
         case "list_recipes": return listRecipes()
         case "export_images": return try await export(a)
         case "list_stocks": return listStocks()
+        case "list_luts": return await listLUTs()
         case "get_develop": return try await getDevelop(a)
+        case "set_decode": return try await setDecode(a)
         case "set_develop": return try await setDevelop(a)
+        case "set_edit": return try await setEdit(a)
+        case "set_geometry": return try await setGeometry(a)
+        case "render_preview": return try await renderPreview(a)
         default: throw AgentError.refused("No tool named \(name).")
         }
     }
@@ -491,10 +498,55 @@ struct AgentExecutor {
                 ]]
     }
 
+    private func listLUTs() async -> JSONValue {
+        let library = LUTLibrary.shared
+        if !library.loaded { await library.load() }
+        return ["luts": .array(library.assets.map { a in
+            ["id": .string(a.id), "name": .string(a.name), "size": .number(Double(a.size)),
+             "encoding": .string(a.encoding.rawValue), "present": .bool(library.present.contains(a.id))]
+        })]
+    }
+
     /// The frame a picture's develop is kept in, if it has one (nothing is made).
     private func frameID(of p: MacImage) -> LibraryFrame.ID? {
         guard let id = p.develop?.frameID, model.library.frame(id) != nil else { return nil }
         return id
+    }
+
+    /// The picture's frame, made now if it has none. Refuses half-frame pairs unless `allowPair` is true.
+    private func ensuredFrame(for p: MacImage, allowPair: Bool = false) async throws -> (LibraryFrame.ID, LibraryFrame) {
+        if !allowPair, p.kind == .pair {
+            throw AgentError.refused("\(p.fileName) is a half-frame pair: change it on its Develop page.")
+        }
+        let id: LibraryFrame.ID
+        if let existing = frameID(of: p) { id = existing } else {
+            guard let made = try await store.frames(for: [p.id], focus: p.id).frames[p.id] else {
+                throw AgentError.failed("\(p.fileName) could not be made a frame.")
+            }
+            id = made
+        }
+        guard let f = model.library.frame(id) else {
+            throw AgentError.failed("\(p.fileName) could not be opened as a frame.")
+        }
+        if !allowPair, f.isPair {
+            throw AgentError.refused("\(p.fileName) is a half-frame pair: change it on its Develop page.")
+        }
+        return (id, f)
+    }
+
+    /// The picture's pixel dimensions (original, falling back to preview).
+    private static func pixelSize(of f: LibraryFrame) -> PixelSize? {
+        if f.originalSize.width > 0 && f.originalSize.height > 0 { return f.originalSize }
+        if f.previewSize.width > 0 && f.previewSize.height > 0 { return f.previewSize }
+        return nil
+    }
+
+    /// Applies an edit via the app's own history/session path and returns the updated develop JSON.
+    private func commitEdit(for p: MacImage, frame id: LibraryFrame.ID, _ mutate: (inout FrameEdit) -> Void) -> JSONValue {
+        model.change(id, as: .elsewhere, .agent, mutate)
+        store.refreshDevelopInfo()
+        let row = store.images.first { $0.id == p.id } ?? p
+        return developJSON(row, frame: id)
     }
 
     /// The edit as it stands: on its develop page when one is open, in the library otherwise.
@@ -524,6 +576,34 @@ struct AgentExecutor {
         case .failed: state = "failed"
         case .notDeveloped: state = "not_developed"
         }
+        let developDetail: JSONValue = [
+            "auto_exposure": .bool(params.autoExposure),
+            "auto_exposure_method": params.autoExposureMethod.map(JSONValue.string) ?? .null,
+            "film_frame": .string(params.filmFrame),
+            "film_side": .string(params.filmSide),
+            "side_length_mm": .number(params.sideLengthMM),
+            "film_format_mm": .number(params.filmFormatMM),
+            "grain_active": .bool(params.grainActive),
+            "grain_amount": .number(params.effects.grain),
+            "grain_softness_um": .number(params.effects.grainSoftnessUM),
+            "grain_layered": .bool(params.effects.grainLayered),
+            "halation_active": .bool(params.halationActive),
+            "halation_amount": .number(params.effects.halation),
+            "scatter_amount": .number(params.effects.scatter),
+            "antihalation_removed": .bool(params.antihalationRemoved),
+            "couplers_active": .bool(params.effects.couplersActive),
+            "couplers_amount": .number(params.effects.couplers),
+            "glare_active": .bool(params.glareActive),
+            "glare_amount": .number(params.effects.glare),
+            "print_brightness_stops": .number(params.printBrightnessStops),
+            "y_filter_shift": .number(params.yFilterShift),
+            "m_filter_shift": .number(params.mFilterShift),
+            "preflash_exposure": .number(params.preflashExposure),
+            "print_effects": .bool(params.printEffects),
+            "edr": .bool(params.extendedDynamicRange),
+            "hdr": .bool(e.hdr),
+            "hdr_peak_stops": .number(e.hdrPeak),
+        ]
         return ["image": .string(Self.idText(p.id)), "has_frame": true,
                 "film": .string(params.filmStock), "film_name": catalog.stock(params.filmStock).map { .string($0.name) } ?? .null,
                 "paper": scanned || di ? .null : .string(params.printStock),
@@ -531,15 +611,208 @@ struct AgentExecutor {
                 "scanned": .bool(scanned && !di), "digital_intermediate": .bool(di),
                 "film_exposure_ev": .number(params.exposureCompensationEV),
                 "applies_film": .bool(e.appliesFilm), "pair": .string(catalog.pairText(params)),
-                "developed": .string(state), "open_in_develop": .bool(model.openSession(id) != nil)]
+                "developed": .string(state), "open_in_develop": .bool(model.openSession(id) != nil),
+                "decode": Self.decodeJSON(e.decode, sceneCurve: e.params.sceneCurve),
+                "develop": developDetail,
+                "adjustments": Self.adjustmentsJSON(e.adjustments),
+                "geometry": Self.geometryJSON(e.geometry),
+                "print_crop": Self.geometryJSON(e.printCrop)]
+    }
+
+    private static func decodeJSON(_ d: DecodeSettings, sceneCurve: CurveSet) -> JSONValue {
+        [
+            "white_balance": .string(d.whiteBalance.rawValue),
+            "temperature": .number(d.temperature),
+            "tint": .number(d.tint),
+            "temperature_as_shot": .bool(d.temperatureAsShot),
+            "tint_as_shot": .bool(d.tintAsShot),
+            "lens_correction": .bool(d.lensCorrection),
+            "lens_distortion": .number(d.lensDistortion),
+            "lens_light_falloff": .number(d.lensLightFalloff),
+            "lens_hide_distorted_areas": .bool(d.lensHideDistortedAreas),
+            "lens_chromatic_aberration": .bool(d.lensChromaticAberration),
+            "scene_curve": curvesJSON(sceneCurve),
+        ]
+    }
+
+    private static func curvesJSON(_ curves: CurveSet) -> JSONValue {
+        var obj: [String: JSONValue] = [:]
+        for ch in CurveChannel.allCases {
+            let pts: [JSONValue] = curves[ch].points.map { ["x": .number(Double($0.x)), "y": .number(Double($0.y))] }
+            let pc = curves.parametric[ch]
+            obj[ch.rawValue] = [
+                "points": .array(pts),
+                "parametric": [
+                    "highlights": .number(pc.highlights), "lights": .number(pc.lights),
+                    "darks": .number(pc.darks), "shadows": .number(pc.shadows),
+                    "shadow_split": .number(pc.shadowSplit), "midtone_split": .number(pc.midtoneSplit),
+                    "highlight_split": .number(pc.highlightSplit),
+                ],
+            ]
+        }
+        return .object(obj)
+    }
+
+    private static func parseCurves(_ value: JSONValue?, base: CurveSet, path: String) throws
+        -> [(CurveChannel, [CGPoint]?, [String: JSONValue]?)] {
+        guard case .object(let curvesObj)? = value else { return [] }
+        var out: [(CurveChannel, [CGPoint]?, [String: JSONValue]?)] = []
+        for (chName, chVal) in curvesObj.sorted(by: { $0.key < $1.key }) {
+            guard let ch = CurveChannel(rawValue: chName), let spec = chVal.object else {
+                throw AgentError.refused("\(path): unknown curve channel \(chName).")
+            }
+            var pts: [CGPoint]? = nil
+            if case .array(let rawPts)? = spec["points"] {
+                let sorted = rawPts.compactMap { v -> CGPoint? in
+                    guard let x = v["x"]?.number, let y = v["y"]?.number else { return nil }
+                    return CGPoint(x: x, y: y)
+                }.sorted { $0.x < $1.x }
+                for i in 1..<sorted.count where sorted[i].x - sorted[i - 1].x < 1e-3 {
+                    throw AgentError.refused("\(path).\(chName).points must have distinct x values (gap >= 0.001).")
+                }
+                pts = sorted
+            }
+            let para = spec["parametric"]?.object
+            if let para {
+                let current = base.parametric[ch]
+                let s0 = para["shadow_split"]?.number ?? current.shadowSplit
+                let s1 = para["midtone_split"]?.number ?? current.midtoneSplit
+                let s2 = para["highlight_split"]?.number ?? current.highlightSplit
+                let g = ParametricCurve.splitGap
+                guard s0 >= g, s1 - s0 >= g, s2 - s1 >= g, s2 <= 1 - g else {
+                    throw AgentError.refused("\(path).\(chName).parametric splits must stay ordered with gap >= \(g).")
+                }
+            }
+            out.append((ch, pts, para))
+        }
+        return out
+    }
+
+    private static func applyCurves(_ parsed: [(CurveChannel, [CGPoint]?, [String: JSONValue]?)], to curves: inout CurveSet) {
+        for (ch, pts, para) in parsed {
+            if let pts { curves[ch] = Curve(points: pts) }
+            if let para {
+                var pc = curves.parametric[ch]
+                if let v = para["highlights"]?.number { pc[.highlights] = v }
+                if let v = para["lights"]?.number { pc[.lights] = v }
+                if let v = para["darks"]?.number { pc[.darks] = v }
+                if let v = para["shadows"]?.number { pc[.shadows] = v }
+                if let v = para["shadow_split"]?.number { pc.shadowSplit = v }
+                if let v = para["midtone_split"]?.number { pc.midtoneSplit = v }
+                if let v = para["highlight_split"]?.number { pc.highlightSplit = v }
+                curves.parametric[ch] = pc
+            }
+        }
+    }
+
+    private static func adjustmentsJSON(_ adj: Adjustments) -> JSONValue {
+        func zoneJSON(_ z: ColorZone) -> JSONValue {
+            ["hue": .number(z.hue), "saturation": .number(z.saturation), "luminance": .number(z.luminance)]
+        }
+        func bandJSON(_ b: HSLBand) -> JSONValue {
+            ["hue": .number(b.hue), "saturation": .number(b.saturation), "luminance": .number(b.luminance)]
+        }
+        func rowJSON(_ r: MixerRow) -> JSONValue {
+            ["red": .number(r.red), "green": .number(r.green), "blue": .number(r.blue)]
+        }
+        var hslObj: [String: JSONValue] = [:]
+        for h in HSLHue.allCases { hslObj[h.rawValue] = bandJSON(adj.hsl[h]) }
+        let lutJSON: JSONValue = adj.lut.map {
+            ["id": .string($0.id), "name": .string($0.name), "on": .bool($0.on), "intensity": .number($0.intensity)]
+        } ?? .null
+        return [
+            "enabled": .bool(adj.enabled),
+            "temperature": .number(adj.temperature),
+            "tint": .number(adj.tint),
+            "exposure": .number(adj.exposure),
+            "contrast": .number(adj.contrast),
+            "brightness": .number(adj.brightness),
+            "highlights": .number(adj.highlights),
+            "shadows": .number(adj.shadows),
+            "whites": .number(adj.whites),
+            "blacks": .number(adj.blacks == 0 ? 0 : adj.blacks),
+            "saturation": .number(adj.saturation),
+            "vibrance": .number(adj.vibrance),
+            "vignette": ["amount": .number(adj.vignette.amount), "midpoint": .number(adj.vignette.midpoint)],
+            "curves": curvesJSON(adj.curves),
+            "color_balance": [
+                "master": zoneJSON(adj.colorBalance.master),
+                "shadows": zoneJSON(adj.colorBalance.shadows),
+                "midtones": zoneJSON(adj.colorBalance.midtones),
+                "highlights": zoneJSON(adj.colorBalance.highlights),
+            ],
+            "hsl": .object(hslObj),
+            "channel_mixer": [
+                "red": rowJSON(adj.channelMixer.red),
+                "green": rowJSON(adj.channelMixer.green),
+                "blue": rowJSON(adj.channelMixer.blue),
+            ],
+            "lut": lutJSON,
+        ]
+    }
+
+    private static func geometryJSON(_ g: Geometry) -> JSONValue {
+        [
+            "crop": ["x": .number(g.crop.x), "y": .number(g.crop.y), "width": .number(g.crop.width), "height": .number(g.crop.height)],
+            "aspect": .string(g.aspect.rawValue),
+            "angle": .number(g.angle),
+            "quarter_turns": .number(Double(((g.quarterTurns % 4) + 4) % 4)),
+            "flip_h": .bool(g.flipH),
+            "flip_v": .bool(g.flipV),
+            "vertical": .number(g.vertical),
+            "horizontal": .number(g.horizontal),
+        ]
+    }
+
+    private func setDecode(_ a: [String: JSONValue]) async throws -> JSONValue {
+        guard a.keys.contains(where: { $0 != "image" }) else {
+            throw AgentError.refused("set_decode needs at least one setting besides image.")
+        }
+        let wb = a["white_balance"]?.string.flatMap(DecodeSettings.WhiteBalance.init(rawValue:))
+        if let wb, wb != .custom, a["temperature"] != nil {
+            throw AgentError.refused("set_decode: pass white_balance \"\(wb.rawValue)\" or temperature, not both.")
+        }
+        if a["tint_as_shot"]?.bool == true, a["tint"] != nil {
+            throw AgentError.refused("set_decode: pass tint_as_shot true or tint, not both.")
+        }
+        let p = try await pictures([a["image"]!.string!])[0]
+        if p.kind == .pair { throw AgentError.refused("\(p.fileName) is a half-frame pair: change it on its Develop page.") }
+        let reset = a["reset"]?.bool == true
+        let baseCurve = reset ? CurveSet() : (frameID(of: p).flatMap { edit($0)?.params.sceneCurve } ?? CurveSet())
+        let parsedCurve = try Self.parseCurves(a["scene_curve"], base: baseCurve, path: "set_decode: scene_curve")
+
+        let (id, _) = try await ensuredFrame(for: p)
+        return commitEdit(for: p, frame: id) { e in
+            if reset {
+                e.decode.setAsShot()
+                e.params.sceneCurve = CurveSet()
+            }
+            if let wb {
+                e.decode.setTemperatureMode(wb)
+                if let kelvin = wb.kelvin, a["temperature"] == nil { e.decode.temperature = kelvin }
+            }
+            if let temp = a["temperature"]?.number { e.decode.setTemperature(temp) }
+            if let tint = a["tint"]?.number { e.decode.setTint(tint) }
+            if let tintAsShot = a["tint_as_shot"]?.bool { e.decode.tintAsShot = tintAsShot }
+            if let v = a["lens_correction"]?.bool { e.decode.lensCorrection = v }
+            if let v = a["lens_distortion"]?.number { e.decode.lensDistortion = v }
+            if let v = a["lens_light_falloff"]?.number { e.decode.lensLightFalloff = v }
+            if let v = a["lens_hide_distorted_areas"]?.bool { e.decode.lensHideDistortedAreas = v }
+            if let v = a["lens_chromatic_aberration"]?.bool { e.decode.lensChromaticAberration = v }
+            Self.applyCurves(parsedCurve, to: &e.params.sceneCurve)
+        }
     }
 
     private func setDevelop(_ a: [String: JSONValue]) async throws -> JSONValue {
+        guard a.keys.contains(where: { $0 != "image" }) else {
+            throw AgentError.refused("set_develop needs at least one setting besides image.")
+        }
         let film = a["film"]?.string, paper = a["paper"]?.string
         let di = a["digital_intermediate"]?.bool, ev = a["film_exposure_ev"]?.number
-        guard film != nil || paper != nil || di != nil || ev != nil else {
-            throw AgentError.refused("set_develop needs at least one of film, paper, digital_intermediate, film_exposure_ev.")
-        }
+        let filmFrameArg = a["film_frame"]?.string
+        let filmSideArg = a["film_side"]?.string.flatMap(FilmSide.init(rawValue:))
+        let sideLengthArg = a["side_length_mm"]?.number
+        let aeMethodArg = a["auto_exposure_method"]?.string
         let catalog = StockCatalog.shared
         if let film, catalog.stock(film)?.isFilm != true { throw AgentError.refused("No film \(film): list_stocks gives their ids.") }
         if let paper, catalog.stock(paper)?.isPaper != true {
@@ -562,28 +835,295 @@ struct AgentExecutor {
         if di == true, !StockPreviewRules.takesDigitalIntermediate(held, catalog) {
             throw AgentError.refused("The Digital Intermediate is for a colour negative film, and \(heldName) is not one.")
         }
-        // Everything checked: the frame (made now where the picture has none, read in place), then the change.
-        let id: LibraryFrame.ID
-        if let existing { id = existing } else {
-            guard let made = try await store.frames(for: [p.id], focus: p.id).frames[p.id] else {
-                throw AgentError.failed("\(p.fileName) could not be made a frame.")
+        let offeredFrames = FilmFrame.offered(stockID: held) + [FilmFrame.custom]
+        let chosenFrame: FilmFrame?
+        if let filmFrameArg {
+            guard let found = offeredFrames.first(where: { $0.id == filmFrameArg }) else {
+                throw AgentError.refused("No film_frame \(filmFrameArg) for \(heldName). Offered: " + offeredFrames.map(\.id).joined(separator: ", ") + ".")
             }
-            id = made
+            chosenFrame = found
+        } else {
+            chosenFrame = nil
         }
-        guard let f = model.library.frame(id), !f.isPair else { throw AgentError.refused("\(p.fileName) is a half-frame pair: change it on its Develop page.") }
-        // As Develop's strips and slider change them (`StockPreviewPanel`): a film is loaded, a paper printed
-        // on, never `filmStock` or `printStock` set alone (PAGES.md §4 rules 8–9).
+        if let chosenFrame, chosenFrame.id != FilmFrame.custom.id, sideLengthArg != nil {
+            throw AgentError.refused("set_develop: side_length_mm is only for film_frame \"Custom\" (omit film_frame or pass \"Custom\").")
+        }
+        // Everything checked: the frame (made now where the picture has none, read in place), then the change.
+        let (id, f) = try await ensuredFrame(for: p)
+        let photo = Self.pixelSize(of: f) ?? PixelSize(width: 3, height: 2)
+        // As Develop's strips and sliders change them: a film is loaded, a paper printed on,
+        // never `filmStock` or `printStock` set alone (PAGES.md §4 rules 8–9).
         // An agent's change is the person's through the agent: one step of the frame's history (PRD-F §3.3).
-        model.change(id, as: .elsewhere, .agent) { e in
+        return commitEdit(for: p, frame: id) { e in
             if let film { e.params.load(film: film) }
             if let paper { e.params.print(on: paper) }
             if di == true { e.params.scanFilm = false; e.params.digitalIntermediate = true }
             if di == false, e.params.digitalIntermediate { e.params.print(on: e.params.printStock) }
             if let ev { e.params.exposureCompensationEV = ev }
+            if let appliesFilm = a["applies_film"]?.bool { e.setAppliesFilm(appliesFilm) }
+            if let ae = a["auto_exposure"]?.bool { e.params.autoExposure = ae }
+            if let aeMethodArg { e.params.autoExposureMethod = aeMethodArg }
+            if let chosenFrame, chosenFrame.id != FilmFrame.custom.id {
+                if let filmSideArg { e.params.filmSide = filmSideArg.rawValue }
+                e.params.take(size: chosenFrame, photo: photo)
+            } else if chosenFrame != nil || filmSideArg != nil || sideLengthArg != nil {
+                let side = filmSideArg ?? FilmSide(rawValue: e.params.filmSide) ?? .short
+                e.params.take(customSide: side, lengthMM: sideLengthArg ?? e.params.sideLengthMM, photo: photo)
+            }
+            if let v = a["grain_active"]?.bool { e.params.grainActive = v }
+            if let v = a["grain_amount"]?.number { e.params.effects.grain = v }
+            if let v = a["grain_softness_um"]?.number { e.params.effects.grainSoftnessUM = v }
+            if let v = a["grain_layered"]?.bool { e.params.effects.grainLayered = v }
+            if let v = a["halation_active"]?.bool { e.params.halationActive = v }
+            if let v = a["halation_amount"]?.number { e.params.effects.halation = v }
+            if let v = a["scatter_amount"]?.number { e.params.effects.scatter = v }
+            if let v = a["antihalation_removed"]?.bool { e.params.antihalationRemoved = v }
+            if let v = a["couplers_active"]?.bool { e.params.effects.couplersActive = v }
+            if let v = a["couplers_amount"]?.number { e.params.effects.couplers = v }
+            if let v = a["glare_active"]?.bool { e.params.glareActive = v }
+            if let v = a["glare_amount"]?.number { e.params.effects.glare = v }
+            if let v = a["print_brightness_stops"]?.number { e.params.printBrightnessStops = v }
+            if let v = a["y_filter_shift"]?.number { e.params.yFilterShift = v }
+            if let v = a["m_filter_shift"]?.number { e.params.mFilterShift = v }
+            if let v = a["preflash_exposure"]?.number { e.params.preflashExposure = v }
+            if let v = a["print_effects"]?.bool { e.params.printEffects = v }
+            if let v = a["edr"]?.bool { e.params.edrChoice = v }
+            if let v = a["hdr"]?.bool { e.hdr = v }
+            if let v = a["hdr_peak_stops"]?.number { e.hdrPeak = v }
         }
-        store.refreshDevelopInfo()
-        let row = store.images.first { $0.id == p.id } ?? p
-        return developJSON(row, frame: id)
+    }
+
+    private func setEdit(_ a: [String: JSONValue]) async throws -> JSONValue {
+        guard a.keys.contains(where: { $0 != "image" }) else {
+            throw AgentError.refused("set_edit needs at least one adjustment besides image.")
+        }
+        let p = try await pictures([a["image"]!.string!])[0]
+        if p.kind == .pair { throw AgentError.refused("\(p.fileName) is a half-frame pair: change it on its Develop page.") }
+        let reset = a["reset"]?.bool == true
+        let baseAdj = reset ? Adjustments() : (frameID(of: p).flatMap { edit($0)?.adjustments } ?? Adjustments())
+
+        // Validate curve points and parametric split ordering before mutating or creating a frame.
+        let parsedCurves = try Self.parseCurves(a["curves"], base: baseAdj.curves, path: "set_edit: curves")
+
+        // Validate LUT reference before mutating or creating a frame.
+        var lutUpdate: (set: Bool, ref: LUTReference?) = (false, nil)
+        if let lutVal = a["lut"] {
+            if lutVal == .null {
+                lutUpdate = (true, nil)
+            } else if let obj = lutVal.object, let lutID = obj["id"]?.string {
+                let library = LUTLibrary.shared
+                if !library.loaded { await library.load() }
+                guard let asset = library.assets.first(where: { $0.id == lutID }) else {
+                    throw AgentError.refused("No LUT \(lutID): list_luts gives their ids.")
+                }
+                let prev = baseAdj.lut?.id == lutID ? baseAdj.lut : nil
+                let on = obj["on"]?.bool ?? prev?.on ?? true
+                let intensity = obj["intensity"]?.number ?? prev?.intensity ?? 100
+                lutUpdate = (true, LUTReference(id: asset.id, name: asset.name, on: on, intensity: intensity))
+            }
+        }
+
+        let (id, _) = try await ensuredFrame(for: p)
+        return commitEdit(for: p, frame: id) { e in
+            var adj = reset ? Adjustments() : e.adjustments
+            if let v = a["enabled"]?.bool { adj.enabled = v }
+            for control in Layer2Control.allCases where control != .vignette && control != .vignetteMidpoint {
+                if let v = a[control.rawValue]?.number { adj[control] = v }
+            }
+            if case .object(let vig)? = a["vignette"] {
+                if let v = vig["amount"]?.number { adj[.vignette] = v }
+                if let v = vig["midpoint"]?.number { adj[.vignetteMidpoint] = v }
+            }
+            Self.applyCurves(parsedCurves, to: &adj.curves)
+            if case .object(let cb)? = a["color_balance"] {
+                for zone in ColorBalance.Zone.allCases {
+                    guard case .object(let z)? = cb[zone.rawValue] else { continue }
+                    var current = adj.colorBalance[zone]
+                    if let v = z["hue"]?.number { current.hue = v }
+                    if let v = z["saturation"]?.number { current.saturation = v }
+                    if let v = z["luminance"]?.number { current.luminance = v }
+                    adj.colorBalance[zone] = current
+                }
+            }
+            if case .object(let hsl)? = a["hsl"] {
+                for hue in HSLHue.allCases {
+                    guard case .object(let b)? = hsl[hue.rawValue] else { continue }
+                    var band = adj.hsl[hue]
+                    if let v = b["hue"]?.number { band[.hue] = v }
+                    if let v = b["saturation"]?.number { band[.saturation] = v }
+                    if let v = b["luminance"]?.number { band[.luminance] = v }
+                    adj.hsl[hue] = band
+                }
+            }
+            if case .object(let mixer)? = a["channel_mixer"] {
+                for outCh in ChannelMixer.Channel.allCases {
+                    guard case .object(let row)? = mixer[outCh.rawValue] else { continue }
+                    var current = adj.channelMixer[outCh]
+                    if let v = row["red"]?.number { current[.red] = v }
+                    if let v = row["green"]?.number { current[.green] = v }
+                    if let v = row["blue"]?.number { current[.blue] = v }
+                    adj.channelMixer[outCh] = current
+                }
+            }
+            if lutUpdate.set { adj.lut = lutUpdate.ref }
+            e.adjustments = adj
+        }
+    }
+
+    private func setGeometry(_ a: [String: JSONValue]) async throws -> JSONValue {
+        guard a.keys.contains(where: { $0 != "image" && $0 != "target" }) else {
+            throw AgentError.refused("set_geometry needs at least one setting besides image and target.")
+        }
+        let target = a["target"]?.string ?? "print"
+        if target == "print", a["vertical"] != nil || a["horizontal"] != nil {
+            throw AgentError.refused("Perspective (vertical/horizontal) is only supported on target \"develop\".")
+        }
+        var cropRect: CropRect? = nil
+        if case .object(let c)? = a["crop"],
+           let x = c["x"]?.number, let y = c["y"]?.number, let w = c["width"]?.number, let h = c["height"]?.number {
+            guard x + w <= 1.000_001, y + h <= 1.000_001 else {
+                throw AgentError.refused("set_geometry: crop must lie inside [0, 1] x [0, 1] (x + width <= 1, y + height <= 1).")
+            }
+            cropRect = CropRect(x: x, y: y, width: w, height: h)
+        }
+        let aspectArg = a["aspect"]?.string.flatMap(CropAspect.init(rawValue:))
+        let p = try await pictures([a["image"]!.string!])[0]
+        let (id, f) = try await ensuredFrame(for: p)
+        let sourceSize = Self.pixelSize(of: f).map { CGSize(width: CGFloat($0.width), height: CGFloat($0.height)) } ?? .zero
+        let hasSize = sourceSize.width > 0 && sourceSize.height > 0
+        let reset = a["reset"]?.bool == true
+        return commitEdit(for: p, frame: id) { e in
+            var g = reset ? Geometry.default : (target == "develop" ? e.geometry : e.printCrop)
+            let refSize = target == "develop" ? sourceSize : (hasSize ? e.geometry.outputSize(for: sourceSize) : .zero)
+            let canFit = refSize.width > 0 && refSize.height > 0
+            if let turns = a["quarter_turns"]?.number { g.quarterTurns = ((Int(turns) % 4) + 4) % 4 }
+            if let v = a["flip_h"]?.bool { g.flipH = v }
+            if let v = a["flip_v"]?.bool { g.flipV = v }
+            if target == "develop" {
+                if let v = a["vertical"]?.number { g.vertical = v }
+                if let v = a["horizontal"]?.number { g.horizontal = v }
+            }
+            if let aspectArg { g.aspect = aspectArg }
+            if let cropRect {
+                g.crop = cropRect
+                g.intendedSize = CGSize(width: cropRect.width, height: cropRect.height)
+            } else if aspectArg != nil, canFit {
+                g = g.constrained(in: refSize)
+            }
+            if let angle = a["angle"]?.number {
+                if canFit { g = g.straightened(to: angle, in: refSize) } else { g.angle = angle }
+            }
+            if (cropRect != nil || a["angle"] != nil), canFit {
+                g = g.fitted(in: refSize)
+            }
+            if target == "develop" { e.geometry = g } else { e.printCrop = g }
+        }
+    }
+
+    private func renderPreview(_ a: [String: JSONValue]) async throws -> JSONValue {
+        let maxEdge = Int(a["max_edge"]?.number ?? 1024)
+        let quality = Int(a["quality"]?.number ?? 82)
+        let includeBase64 = a["include_base64"]?.bool ?? true
+        let fm = FileManager.default
+        let destURL: URL?
+        if let rawPath = a["path"]?.string {
+            let url = try Self.absolute(rawPath, "path")
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+                throw AgentError.refused("\(url.path) is a folder, not a file path.")
+            }
+            let parent = url.deletingLastPathComponent()
+            if !fm.fileExists(atPath: parent.path) {
+                do { try fm.createDirectory(at: parent, withIntermediateDirectories: true) } catch {
+                    throw AgentError.failed("The folder could not be made: \(error.localizedDescription)")
+                }
+            }
+            destURL = url
+        } else {
+            destURL = nil
+        }
+
+        let p = try await pictures([a["image"]!.string!])[0]
+        let (id, _) = try await ensuredFrame(for: p, allowPair: true)
+
+        var recipe = ExportRecipe()
+        recipe.format = .jpeg
+        recipe.size = .longEdge(maxEdge)
+        recipe.colour = .sRGB
+        recipe.quality = quality
+        recipe.destination = .files
+
+        let workFolder = fm.temporaryDirectory
+            .appendingPathComponent("SpektraLab-AgentPreviews/\(UUID().uuidString)", isDirectory: true)
+        do { try fm.createDirectory(at: workFolder, withIntermediateDirectories: true) } catch {
+            throw AgentError.failed("The preview folder could not be made: \(error.localizedDescription)")
+        }
+        let shouldCleanWork = destURL != nil || includeBase64
+        defer { if shouldCleanWork { try? fm.removeItem(at: workFolder) } }
+
+        let run = MacExportRun.shared
+        guard run.start([id], recipe: recipe, folder: workFolder, exporter: model.exporter) else {
+            throw AgentError.failed("The preview render could not begin.")
+        }
+        while run.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
+        let state = run.lines.first?.state
+        run.reset()
+        guard case .saved(let savedURL)? = state else {
+            let why: String
+            switch state {
+            case .failed(let w)?: why = w
+            case .leftOut(let w)?: why = w
+            case .stopped?: why = "stopped"
+            default: why = "unfinished"
+            }
+            throw AgentError.failed("Preview render failed: \(why).")
+        }
+
+        let finalURL: URL
+        if let destURL {
+            do {
+                if fm.fileExists(atPath: destURL.path) { try fm.removeItem(at: destURL) }
+                try fm.copyItem(at: savedURL, to: destURL)
+                finalURL = destURL
+            } catch {
+                throw AgentError.failed("The preview could not be saved to \(destURL.path): \(error.localizedDescription)")
+            }
+        } else {
+            finalURL = savedURL
+        }
+
+        let bytes: Int
+        let base64: String?
+        if includeBase64 {
+            do {
+                let data = try Data(contentsOf: finalURL)
+                bytes = data.count
+                base64 = data.base64EncodedString()
+            } catch {
+                throw AgentError.failed("The preview could not be read: \(error.localizedDescription)")
+            }
+        } else {
+            bytes = (try? finalURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            base64 = nil
+        }
+        var width: Int? = nil, height: Int? = nil
+        if let src = CGImageSourceCreateWithURL(finalURL as CFURL, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] {
+            width = props[kCGImagePropertyPixelWidth] as? Int
+            height = props[kCGImagePropertyPixelHeight] as? Int
+        }
+        var out: [String: JSONValue] = [
+            "image": .string(Self.idText(p.id)),
+            "mime_type": "image/jpeg",
+            "bytes": .number(Double(bytes)),
+            "width": width.map { .number(Double($0)) } ?? .null,
+            "height": height.map { .number(Double($0)) } ?? .null,
+        ]
+        if !shouldCleanWork || destURL != nil {
+            out["file"] = .string(finalURL.path)
+        }
+        if let base64 { out["image_base64"] = .string(base64) }
+        return .object(out)
     }
 
     // MARK: - small things

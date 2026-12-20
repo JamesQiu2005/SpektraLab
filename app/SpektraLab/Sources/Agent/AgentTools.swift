@@ -60,6 +60,85 @@ enum AgentTools {
                                             "description": "Picture ids from list_images (1 to 500)."]
     private static let sourceID: JSONValue = ["type": "string", "description": "A source id from list_sources; the selected source when left out."]
     static let colourNames = ["none", "red", "orange", "yellow", "green", "blue", "pink", "purple"]
+    static let autoExposureMethods = ["balanced", "center", "protect_highlights", "protect_shadows"]
+    static let filmSides = ["short", "long"]
+    static let cropAspects = ["free", "original", "originalPortrait", "square",
+                              "r3x2", "r2x3", "r4x3", "r3x4", "r16x9", "r9x16",
+                              "r5x4", "r4x5", "r7x5", "r5x7"]
+    static let curveChannels = ["rgb", "luma", "red", "green", "blue"]
+    static let whiteBalanceModes = ["As Shot", "Daylight", "Cloudy", "Shade", "Tungsten", "Fluorescent", "Custom"]
+    static let colorBalanceZones = ["master", "shadows", "midtones", "highlights"]
+    static let hslHues = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"]
+    static let mixerChannels = ["red", "green", "blue"]
+
+    private static func objectSchema(_ props: [String: JSONValue], required: [String] = []) -> JSONValue {
+        var s: [String: JSONValue] = [
+            "type": "object",
+            "properties": .object(props),
+            "additionalProperties": false,
+        ]
+        if !required.isEmpty { s["required"] = .array(required.map(JSONValue.string)) }
+        return .object(s)
+    }
+
+    private static let curvePointSchema: JSONValue = objectSchema([
+        "x": ["type": "number", "minimum": 0, "maximum": 1],
+        "y": ["type": "number", "minimum": 0, "maximum": 1],
+    ], required: ["x", "y"])
+
+    private static let parametricCurveSchema: JSONValue = objectSchema([
+        "highlights": ["type": "number", "minimum": -100, "maximum": 100],
+        "lights": ["type": "number", "minimum": -100, "maximum": 100],
+        "darks": ["type": "number", "minimum": -100, "maximum": 100],
+        "shadows": ["type": "number", "minimum": -100, "maximum": 100],
+        "shadow_split": ["type": "number", "minimum": 0.05, "maximum": 0.95],
+        "midtone_split": ["type": "number", "minimum": 0.05, "maximum": 0.95],
+        "highlight_split": ["type": "number", "minimum": 0.05, "maximum": 0.95],
+    ])
+
+    private static let curveChannelSchema: JSONValue = objectSchema([
+        "points": ["type": "array", "items": curvePointSchema, "minItems": 2, "maxItems": 32,
+                   "description": "Control points in [0, 1] x [0, 1], distinct x values."],
+        "parametric": parametricCurveSchema,
+    ])
+    private static let curvesSchema: JSONValue = objectSchema(Dictionary(uniqueKeysWithValues: curveChannels.map { ($0, curveChannelSchema) }))
+
+    private static let colorZoneSchema: JSONValue = objectSchema([
+        "hue": ["type": "number", "minimum": -360, "maximum": 360, "description": "Hue angle in degrees (0=red, 120=green, 240=blue)."],
+        "saturation": ["type": "number", "minimum": 0, "maximum": 1, "description": "Wheel radius (0 to 1)."],
+        "luminance": ["type": "number", "minimum": -1, "maximum": 1, "description": "Zone luminance (-1 to 1)."],
+    ])
+
+    private static let hslBandSchema: JSONValue = objectSchema([
+        "hue": ["type": "number", "minimum": -100, "maximum": 100],
+        "saturation": ["type": "number", "minimum": -100, "maximum": 100],
+        "luminance": ["type": "number", "minimum": -100, "maximum": 100],
+    ])
+
+    private static let mixerRowSchema: JSONValue = objectSchema([
+        "red": ["type": "number", "minimum": -100, "maximum": 100],
+        "green": ["type": "number", "minimum": -100, "maximum": 100],
+        "blue": ["type": "number", "minimum": -100, "maximum": 100],
+    ])
+
+    private static let lutArgSchema: JSONValue = [
+        "type": ["object", "null"],
+        "properties": .object([
+            "id": ["type": "string", "minLength": 1, "description": "A LUT id from list_luts."],
+            "on": ["type": "boolean"],
+            "intensity": ["type": "number", "minimum": 0, "maximum": 100],
+        ]),
+        "additionalProperties": false,
+        "required": ["id"],
+        "description": "A managed 3D LUT from list_luts, or null to clear.",
+    ]
+
+    private static let cropRectSchema: JSONValue = objectSchema([
+        "x": ["type": "number", "minimum": 0, "maximum": 1],
+        "y": ["type": "number", "minimum": 0, "maximum": 1],
+        "width": ["type": "number", "minimum": 0.01, "maximum": 1],
+        "height": ["type": "number", "minimum": 0.01, "maximum": 1],
+    ], required: ["x", "y", "width", "height"])
 
     static let all: [AgentTool] = [
         .init(name: "list_sources",
@@ -130,16 +209,112 @@ enum AgentTools {
         .init(name: "list_stocks",
               summary: "The films and papers by id (kind, positive, monochrome), and the Digital Intermediate. A slide (positive) film is scanned, never printed; a black-and-white film prints only on a black-and-white paper, a colour film only on a colour one.",
               properties: [:], required: []),
+        .init(name: "list_luts",
+              summary: "The managed 3D LUTs imported into SpektraLab: id, name, size, encoding, and whether the table file is present.",
+              properties: [:], required: []),
         .init(name: "get_develop",
-              summary: "A picture's develop settings in SpektraLab: film, paper (none when scanned), Digital Intermediate, Film Exposure, develop state. A picture never opened in SpektraLab says what a new frame would start with.",
+              summary: "A picture's full develop and edit settings in SpektraLab: film, paper, Digital Intermediate, Film Exposure, decode settings (WB, lens correction, scene curve), darkroom effects/enlarger/HDR/EDR, Layer 2 adjustments (light, vignette, curves, WB, saturation, vibrance, color balance, HSL, channel mixer, LUT), develop geometry, print crop, and develop state. A picture never opened in SpektraLab says what a new frame would start with.",
               properties: ["image": imageID], required: ["image"]),
+        .init(name: "set_decode",
+              summary: "Change a picture's pre-film decode settings (re-decodes/re-develops): RAW white balance (preset, Kelvin temperature, tint, tint_as_shot), lens correction toggles/amounts, and linear scene_curve (5-channel point and parametric curves). Makes the picture's SpektraLab frame if it has none.",
+              properties: ["image": imageID,
+                           "reset": ["type": "boolean", "description": "true: reset white balance to As Shot and clear scene_curve before applying other fields (leaves lens correction intact)."],
+                           "white_balance": ["type": "string", "enum": .array(whiteBalanceModes.map(JSONValue.string)),
+                                             "description": "White balance mode (As Shot, Daylight, Cloudy, Shade, Tungsten, Fluorescent, Custom)."],
+                           "temperature": ["type": "number", "minimum": 2000, "maximum": 50000,
+                                           "description": "Custom decode temperature in Kelvin (2000 to 50000); switches temperature mode to Custom."],
+                           "tint": ["type": "number", "minimum": -150, "maximum": 150,
+                                    "description": "Custom decode tint (-150 to 150); switches tint mode off As Shot."],
+                           "tint_as_shot": ["type": "boolean", "description": "true: use camera's As Shot tint; false: use custom tint."],
+                           "lens_correction": ["type": "boolean", "description": "Enable lens correction at decode."],
+                           "lens_distortion": ["type": "number", "minimum": 0, "maximum": 100],
+                           "lens_light_falloff": ["type": "number", "minimum": 0, "maximum": 100],
+                           "lens_hide_distorted_areas": ["type": "boolean"],
+                           "lens_chromatic_aberration": ["type": "boolean"],
+                           "scene_curve": curvesSchema],
+              required: ["image"], touchesFrames: true),
         .init(name: "set_develop",
-              summary: "Change a picture's film, paper, Digital Intermediate or Film Exposure, as Develop's strips do (a film brings its own paper; a paper that cannot print the film is refused), and develop its preview again. Makes the picture's SpektraLab frame if it has none; the original file is never written.",
+              summary: "Change a picture's Layer 1 film/darkroom settings: film, paper, Digital Intermediate, Film Exposure, applies_film, auto exposure, format size, grain/halation/scatter/couplers/glare, enlarger brightness/Y/M filter shifts/pre-flash, print_effects, EDR, HDR and HDR peak. Makes the picture's SpektraLab frame if it has none; the original file is never written.",
               properties: ["image": imageID,
                            "film": ["type": "string", "description": "A film id from list_stocks."],
                            "paper": ["type": "string", "description": "A paper id from list_stocks."],
                            "digital_intermediate": ["type": "boolean", "description": "true: scan the negative as a Digital Intermediate instead of printing it (colour negatives only); false: print it on its paper."],
-                           "film_exposure_ev": ["type": "number", "minimum": -8, "maximum": 8, "description": "Film Exposure, stops (-8 to 8)."]],
+                           "film_exposure_ev": ["type": "number", "minimum": -8, "maximum": 8, "description": "Film Exposure, stops (-8 to 8)."],
+                           "applies_film": ["type": "boolean", "description": "false: bypass film simulation and use Apple stock decode with Layer 2 edits only."],
+                           "auto_exposure": ["type": "boolean", "description": "true: enable engine auto-exposure meter; false: use source exposure plus film_exposure_ev."],
+                           "auto_exposure_method": ["type": "string", "enum": .array(autoExposureMethods.map(JSONValue.string)),
+                                                    "description": "Metering intent: balanced, center, protect_highlights or protect_shadows."],
+                           "film_frame": ["type": "string", "minLength": 1, "description": "Frame size preset (e.g. 8mm, 110, APS, 135, 120, 65mm 120, 4x5, 5x7, 8x10, Custom)."],
+                           "film_side": ["type": "string", "enum": .array(filmSides.map(JSONValue.string)), "description": "Which side side_length_mm refers to: short or long."],
+                           "side_length_mm": ["type": "number", "minimum": 3, "maximum": 300, "description": "Custom side length in mm (3 to 300)."],
+                           "grain_active": ["type": "boolean"],
+                           "grain_amount": ["type": "number", "minimum": 0, "maximum": 2, "description": "Grain multiplier (0 to 2; 1 is stock default)."],
+                           "grain_softness_um": ["type": "number", "minimum": 0, "maximum": 16, "description": "Grain softness blur in micrometres (0 to 16)."],
+                           "grain_layered": ["type": "boolean", "description": "true: three-sublayer colour grain; false: single-layer."],
+                           "halation_active": ["type": "boolean"],
+                           "halation_amount": ["type": "number", "minimum": 0, "maximum": 4, "description": "Halation area multiplier (0 to 4)."],
+                           "scatter_amount": ["type": "number", "minimum": 0, "maximum": 1, "description": "In-emulsion scatter weight (0 to 1)."],
+                           "antihalation_removed": ["type": "boolean", "description": "Remove film anti-halation backing layer."],
+                           "couplers_active": ["type": "boolean"],
+                           "couplers_amount": ["type": "number", "minimum": 0, "maximum": 1.5, "description": "DIR couplers amount (0 to 1.5)."],
+                           "glare_active": ["type": "boolean"],
+                           "glare_amount": ["type": "number", "minimum": 0, "maximum": 30, "description": "Print glare area multiplier (0 to 30)."],
+                           "print_brightness_stops": ["type": "number", "minimum": -3, "maximum": 3, "description": "Enlarger brightness in stops (-3 to 3, brighter positive)."],
+                           "y_filter_shift": ["type": "number", "minimum": -1, "maximum": 1, "description": "Yellow-blue enlarger filter shift (-1 to 1)."],
+                           "m_filter_shift": ["type": "number", "minimum": -1, "maximum": 1, "description": "Magenta-green enlarger filter shift (-1 to 1)."],
+                           "preflash_exposure": ["type": "number", "minimum": 0, "maximum": 0.2, "description": "Enlarger pre-flash exposure (0 to 0.2)."],
+                           "print_effects": ["type": "boolean", "description": "false: bypass glare and pre-flash without clearing their values."],
+                           "edr": ["type": "boolean", "description": "Extended Dynamic Range (prints only)."],
+                           "hdr": ["type": "boolean", "description": "Enable HDR gain map."],
+                           "hdr_peak_stops": ["type": "number", "minimum": 0.5, "maximum": 4, "description": "HDR peak brightness over SDR white in stops (0.5 to 4)."]],
+              required: ["image"], touchesFrames: true),
+        .init(name: "set_edit",
+              summary: "Change a picture's Layer 2 post-print adjustments (real-time GPU pass, does not re-develop film): white balance, tone, vignette, curves (point and parametric), saturation, vibrance, color balance wheels, 8-band HSL, channel mixer, and managed 3D LUT. Makes the picture's SpektraLab frame if it has none.",
+              properties: ["image": imageID,
+                           "reset": ["type": "boolean", "description": "true: reset all Layer 2 adjustments to neutral before applying other fields."],
+                           "enabled": ["type": "boolean", "description": "Master switch for Layer 2 adjustments."],
+                           "temperature": ["type": "number", "minimum": -100, "maximum": 100, "description": "Blue to amber offset (-100 to 100)."],
+                           "tint": ["type": "number", "minimum": -100, "maximum": 100, "description": "Green to magenta offset (-100 to 100)."],
+                           "exposure": ["type": "number", "minimum": -3, "maximum": 3, "description": "Exposure offset in stops (-3 to 3)."],
+                           "contrast": ["type": "number", "minimum": -50, "maximum": 50],
+                           "brightness": ["type": "number", "minimum": -50, "maximum": 50],
+                           "highlights": ["type": "number", "minimum": -100, "maximum": 100],
+                           "shadows": ["type": "number", "minimum": -100, "maximum": 100],
+                           "whites": ["type": "number", "minimum": -50, "maximum": 50],
+                           "blacks": ["type": "number", "minimum": -50, "maximum": 50, "description": "Lightroom-style Blacks (-50 crushes, +50 lifts)."],
+                           "saturation": ["type": "number", "minimum": -100, "maximum": 100],
+                           "vibrance": ["type": "number", "minimum": -100, "maximum": 100],
+                           "vignette": objectSchema([
+                               "amount": ["type": "number", "minimum": -100, "maximum": 100, "description": "Negative darkens corners."],
+                               "midpoint": ["type": "number", "minimum": 0, "maximum": 100],
+                           ]),
+                           "curves": curvesSchema,
+                           "color_balance": objectSchema(Dictionary(uniqueKeysWithValues: colorBalanceZones.map { ($0, colorZoneSchema) })),
+                           "hsl": objectSchema(Dictionary(uniqueKeysWithValues: hslHues.map { ($0, hslBandSchema) })),
+                           "channel_mixer": objectSchema(Dictionary(uniqueKeysWithValues: mixerChannels.map { ($0, mixerRowSchema) })),
+                           "lut": lutArgSchema],
+              required: ["image"], touchesFrames: true),
+        .init(name: "set_geometry",
+              summary: "Change a picture's crop, aspect ratio, straighten angle, 90-degree turns, flips, or perspective (vertical/horizontal, develop target only). target defaults to \"print\" (cuts finished picture without re-developing); \"develop\" cuts before the film.",
+              properties: ["image": imageID,
+                           "target": ["type": "string", "enum": ["print", "develop"], "description": "print (default, post-film) or develop (pre-film, allows perspective)."],
+                           "reset": ["type": "boolean", "description": "true: reset the target geometry to identity before applying other fields."],
+                           "crop": cropRectSchema,
+                           "aspect": ["type": "string", "enum": .array(cropAspects.map(JSONValue.string))],
+                           "angle": ["type": "number", "minimum": -45, "maximum": 45, "description": "Fine straighten in degrees, positive clockwise."],
+                           "quarter_turns": ["type": "integer", "minimum": 0, "maximum": 3, "description": "90-degree clockwise rotations (0 to 3)."],
+                           "flip_h": ["type": "boolean"],
+                           "flip_v": ["type": "boolean"],
+                           "vertical": ["type": "number", "minimum": -30, "maximum": 30, "description": "Vertical perspective in degrees (develop target only)."],
+                           "horizontal": ["type": "number", "minimum": -30, "maximum": 30, "description": "Horizontal perspective in degrees (develop target only)."]],
+              required: ["image"], touchesFrames: true),
+        .init(name: "render_preview",
+              summary: "Render a picture as currently developed and edited into a downscaled sRGB JPEG preview so the agent can visually inspect it. Returns an MCP image block when include_base64 is true (default), and optionally saves to path.",
+              properties: ["image": imageID,
+                           "max_edge": ["type": "integer", "minimum": 256, "maximum": 2048, "description": "Long edge in pixels (default 1024)."],
+                           "quality": ["type": "integer", "minimum": 40, "maximum": 100, "description": "JPEG quality (default 82)."],
+                           "path": ["type": "string", "description": "Optional absolute file path to keep the preview JPEG."],
+                           "include_base64": ["type": "boolean", "description": "Include base64 JPEG data (default true; emitted as an MCP image block)."]],
               required: ["image"], touchesFrames: true),
     ]
 
@@ -174,7 +349,8 @@ enum AgentTools {
     }
 
     /// What is wrong with `value` under `schema` (the subset the table uses: type, a list of types, enum,
-    /// minimum/maximum, minLength, items, minItems/maxItems), or nil.
+    /// minimum/maximum, minLength, items, minItems/maxItems, and nested object properties/required/
+    /// additionalProperties), or nil.
     static func check(_ value: JSONValue, against schema: JSONValue) -> String? {
         let types: [String]
         switch schema["type"] {
@@ -204,6 +380,18 @@ enum AgentTools {
                 for (i, v) in items.enumerated() {
                     if let problem = check(v, against: item) { return "[\(i)] \(problem)" }
                 }
+            }
+        }
+        if case .object(let obj) = value, case .object(let props)? = schema["properties"] {
+            if schema["additionalProperties"] == .bool(false),
+               let extra = obj.keys.sorted().first(where: { props[$0] == nil }) {
+                return "takes no field \(extra)"
+            }
+            if case .array(let req)? = schema["required"] {
+                for r in req.compactMap(\.string) where obj[r] == nil { return "needs \(r)" }
+            }
+            for key in obj.keys.sorted() {
+                if let sub = props[key], let problem = check(obj[key]!, against: sub) { return ".\(key) \(problem)" }
             }
         }
         return nil

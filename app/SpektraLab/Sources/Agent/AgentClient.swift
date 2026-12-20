@@ -160,6 +160,15 @@ final class MCPServer {
             _ = try AgentTools.validate(name, args)
             let reply = try connection.call(name, args)
             if reply["ok"]?.bool == true {
+                if var obj = reply["result"]?.object,
+                   let data = obj["image_base64"]?.string,
+                   let mime = obj["mime_type"]?.string {
+                    obj["image_base64"] = nil
+                    return ["content": [
+                        ["type": "image", "data": .string(data), "mimeType": .string(mime)],
+                        ["type": "text", "text": .string(JSONValue.object(obj).text(pretty: true))],
+                    ], "isError": false]
+                }
                 return ["content": [["type": "text", "text": .string((reply["result"] ?? .null).text(pretty: true))]], "isError": false]
             }
             let refused = reply["refused"]?.bool == true
@@ -198,9 +207,13 @@ final class MCPServer {
     ratings and labels only. Nothing here deletes a file: trash_images moves pictures to their source's \
     Trash, and restore_images brings them back.
 
-    To change a picture's look, list_stocks, then set_develop with a film and a paper (or the Digital \
-    Intermediate), and Film Exposure; get_develop reads them back. Export only when asked, with \
-    list_recipes and export_images into the folder the person names.
+    To change a picture's look, list_stocks, then set_develop with film, paper (or Digital Intermediate), \
+    exposure, format, grain/halation/couplers/glare, enlarger controls and HDR/EDR; use set_decode for \
+    pre-film RAW white balance, lens correction and linear scene_curve; use set_edit for real-time Layer 2 \
+    adjustments (white balance, tone, vignette, curves, saturation, vibrance, color wheels, HSL, channel \
+    mixer, managed LUT from list_luts), set_geometry for crop/rotate/flip/perspective, and get_develop to \
+    read all current settings back. Call render_preview to visually inspect a rendered JPEG preview of \
+    the picture. Export only when asked, with list_recipes and export_images into the folder the person names.
 
     Every tool is refused until the person turns on Settings › General › Agents in SpektraLab; say so if \
     a call is refused for that reason.
