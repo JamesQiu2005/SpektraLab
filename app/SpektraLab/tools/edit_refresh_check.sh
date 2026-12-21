@@ -2,7 +2,7 @@
 # edit_refresh_check.sh -- the develop canvas draws the edit as it stands after each change, in HDR, with nothing
 # rebuilding the view (issue #123; Sources/Mac/Render/MacEditRefreshCheck.swift).
 #
-#   tools/edit_refresh_check.sh [--out DIR] [--app PATH] [--keep] [--self-test]
+#   tools/edit_refresh_check.sh [--out DIR] [--app PATH] [--keep] [--self-test] [--stress]
 #
 # The app runs under a scratch home (CFFIXED_USER_HOME) and a defaults suite of its own (deleted on every exit), on a
 # copy of a picture of the tree's (a develop writes a sidecar), with a forced headroom of 16 (`--hdr-headroom`): the
@@ -10,15 +10,17 @@
 # the owner's SpektraLab may be running), since the screen is read only for the scene in front.
 # --self-test runs it once per 2.4.0 rule put back (`--edit-refresh-check-break address|sizes`) and passes when every
 # one is red; the plain run must be green.
+# --stress extends the drag run to 120 and checks gamut and HDR switches.
 # A run that prints nothing new for 120 s is killed and red.
 set -euo pipefail
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-out="$here/build/edit-refresh-check"; app="$here/build/DerivedData/Build/Products/Debug-maccatalyst/SpektraLab.app"; keep=0; selftest=0
+out="$here/build/edit-refresh-check"; app="$here/build/DerivedData/Build/Products/Debug-maccatalyst/SpektraLab.app"; keep=0; selftest=0; stress=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) out=$2; shift 2 ;;
     --app) app=$2; shift 2 ;;
     --keep) keep=1; shift ;;
+    --stress) stress=1; shift ;;
     --self-test) selftest=1; shift ;;
     *) echo "unknown: $1"; exit 2 ;;
   esac
@@ -60,6 +62,7 @@ run() {
   mkdir -p "$home/in" "$dir"
   cp "$here/SampleSources/overscan/plain_bund.jpg" "$home/in/a-plain_bund.jpg"
   local log="$dir/run.log"
+  if [[ $stress -eq 1 ]]; then set -- "$@" --edit-refresh-stress; fi
   CFFIXED_USER_HOME="$home" "$bin" --library real --defaults-suite "$suite" --hdr-headroom 16 --import "$home/in" \
     --edit-refresh-check "$dir" "$@" > "$log" 2>&1 &
   pid=$!

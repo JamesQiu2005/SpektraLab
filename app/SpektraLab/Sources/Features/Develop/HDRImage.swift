@@ -245,12 +245,47 @@ extension HDRLatch where Source == CGImage, Look == HDRLook, Made == HDRRenditio
 }
 
 /// What a page picture's HDR task runs again for: a new picture, compared as the picture itself (`===`) and held by the
-/// key, never by its address, which a later picture of the same size is often given (issue #123); or a new look.
+/// key, never by its address (issue #123), or a new look. For a live layer the task follows
+/// the layer and its proof instead of starting again for every frame.
 struct HDRTaskKey: Equatable {
-    let image: CGImage
+    let image: CGImage?
     var look: HDRLook?
     var tables: HDRGrainGain.Tables?
-    static func == (a: HDRTaskKey, b: HDRTaskKey) -> Bool { a.image === b.image && a.look == b.look && a.tables == b.tables }
+    var live: Layer2Live? = nil
+    var gamut: CanvasGamut? = nil
+
+    static func == (a: HDRTaskKey, b: HDRTaskKey) -> Bool {
+        a.image === b.image && a.live === b.live && a.gamut == b.gamut && a.look == b.look && a.tables == b.tables
+    }
+}
+
+/// A drag can deliver a final Layer 2 picture without SwiftUI restarting a picture task.
+/// Observe the producer for the lifetime of this view's look. Re-arm before the latch
+/// suspends, so it can take a newer picture even while the previous one is preparing.
+@MainActor
+private final class HDRLiveSource {
+    let live: Layer2Live
+    let gamut: CanvasGamut?
+    let look: HDRLook
+    weak var target: HDRShowing?
+
+    init(_ live: Layer2Live, gamut: CanvasGamut?, look: HDRLook, target: HDRShowing) {
+        self.live = live
+        self.gamut = gamut
+        self.look = look
+        self.target = target
+    }
+
+    func refresh() async {
+        guard let target else { return }
+        // Track proof readiness as well. A pending gamut initially returns the unproofed image.
+        let picture = withObservationTracking {
+            live.shown.map { GamutProof.shared.proofed($0, gamut) }
+        } onChange: { [weak self] in
+            Task { @MainActor in await self?.refresh() }
+        }
+        if let picture { await target.request(picture, look: look) }
+    }
 }
 
 /// A picture, in HDR where the page gives it a look and the screen has headroom (see the header).
@@ -259,6 +294,9 @@ struct HDRImage: View {
     /// Nil stretches the picture to the frame it is given.
     var contentMode: ContentMode? = .fit
 
+    var live: Layer2Live? = nil
+    var liveGamut: CanvasGamut? = nil
+    @State private var source: HDRLiveSource?
     @Environment(\.hdrLook) private var look
     @State private var screen = HDRScreen.shared
     @State private var showing = HDRShowing()
@@ -288,7 +326,11 @@ struct HDRImage: View {
             }
         }
         // The heavy part, once a picture and a look: never for a screen or a headroom.
-        .task(id: HDRTaskKey(image: image, look: look, tables: look?.tables)) {
+        .task(id: HDRTaskKey(image: live == nil ? image : nil, look: look, tables: look?.tables,
+                             live: live, gamut: liveGamut)) {
+            guard !Task.isCancelled else { return }
+            source?.target = nil
+            source = nil
             guard let look else { showing.clear(); return }
             guard FeatureFlags.screenShowsHDR else { showing.clear(); return }
             #if DEBUG
@@ -296,7 +338,13 @@ struct HDRImage: View {
                 Log.note(.develop, "hdr picture gap", ["curve": look.curve.name, "px": [image.width, image.height]])
             }
             #endif
-            await showing.request(image, look: look)
+            if let live {
+                let next = HDRLiveSource(live, gamut: liveGamut, look: look, target: showing)
+                source = next
+                await next.refresh()
+            } else {
+                await showing.request(image, look: look)
+            }
         }
         // The light part: the screen's share, eased (`HDRScreen.shown`).
         .onChange(of: (weight * 1000).rounded()) { _, _ in
@@ -306,6 +354,8 @@ struct HDRImage: View {
         .onChange(of: look != nil, initial: true) { _, on in watch(on) }
         .onAppear { watch(look != nil) }
         .onDisappear {
+            source?.target = nil
+            source = nil
             watch(false)
             #if DEBUG
             HDRImageProbe.gone(showing)
