@@ -750,6 +750,7 @@
     "$src/Engine/HostCut.swift",
     "$src/Engine/PiecePlacer.swift",
     "$src/Engine/PrintLayers.swift",
+    "$src/Model/DoubleExposure.swift",
     "$src/Engine/PieceAdder.swift",
     "$here/tools/piece_selftest.swift"
    ],

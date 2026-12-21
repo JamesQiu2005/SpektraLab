@@ -138,7 +138,7 @@ extension DoubleExposure {
                 lay: .add, flipped: e.placement.flipped, turnedAfter: (4 - frame.turnsAfter) % 4,
                 decoder: RawDecoderChoice.forFile(url)))
         }
-        return PieceAsk(size: handed, pictures: pictures)
+        return PieceAsk(size: handed, pictures: pictures, silhouette: pictures.count == 2 ? silhouette : nil)
     }
 
     /// **What a page's develop of this double under `look` tells the strip its

@@ -242,7 +242,8 @@ final class FrameDecoder {
         for p in piece.pictures {
             if cancelled() { throw EngineError.cancelled }
             if p.lay == .add {
-                try add(p, into: buffer.contents(), width: w, height: h, with: context, report: &report, meter: meter, cancelled: cancelled)
+                try add(p, into: buffer.contents(), width: w, height: h, with: context, silhouette: piece.silhouette,
+                        report: &report, meter: meter, cancelled: cancelled)
                 continue
             }
             let hole = p.hole.integral.intersection(CGRect(x: 0, y: 0, width: w, height: h))
@@ -306,6 +307,7 @@ final class FrameDecoder {
     /// peak is the piece, one picture's decode, and the larger of the two
     /// (RFC-048 §5, priced by `CostModel` as the scratch).
     private func add(_ p: PieceAsk.Picture, into piece: UnsafeMutableRawPointer, width w: Int, height h: Int, with context: CIContext,
+                     silhouette: DoubleExposure.Silhouette?,
                      report: inout PieceReport, meter: (DecodedFrame, PieceAsk.Picture) throws -> Double,
                      cancelled: () -> Bool) throws {
         var read = DecodeReport(asShot: nil, how: "")
@@ -336,7 +338,11 @@ final class FrameDecoder {
         let scratch = UnsafeMutableRawPointer.allocate(byteCount: PieceAdder.scratchBytes(width: w, height: h), alignment: 64)
         defer { scratch.deallocate() }
         let space = linearProPhoto
-        try PieceAdder.lay(width: w, height: h, gain: Float(pow(2.0, stops)), into: piece, scratch: scratch) { band, rows in
+        // Only the second layer can be masked. A solo render never has a bottom to sample.
+        let bottom = report.stops[DoubleExposure.Position.bottom.rawValue]
+        let mask = p.index == DoubleExposure.Position.top.rawValue && bottom != nil ? silhouette : nil
+        try PieceAdder.lay(width: w, height: h, gain: Float(pow(2.0, stops)), into: piece, scratch: scratch,
+                           silhouette: mask, bottomGain: Float(pow(2.0, bottom ?? 0))) { band, rows in
             if cancelled() { throw EngineError.cancelled }
             // Core Image's y runs upward: rows r0..<r1 from the top are the image's h-r1..<h-r0.
             context.render(placed, toBitmap: band, rowBytes: w * 16,

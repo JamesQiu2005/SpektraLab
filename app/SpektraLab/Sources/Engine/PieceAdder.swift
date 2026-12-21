@@ -93,9 +93,25 @@ enum PieceAdder {
     /// `band`, scaled by `gain` in place (the scratch is this picture's, and
     /// spent), then summed into the same pixels of `piece` on R, G and B. The
     /// piece's alpha is not touched.
-    static func add(_ band: UnsafeMutableRawPointer, gain: Float, into piece: UnsafeMutableRawPointer, pixels count: Int) {
+    static func add(_ band: UnsafeMutableRawPointer, gain: Float, into piece: UnsafeMutableRawPointer, pixels count: Int,
+                    silhouette: DoubleExposure.Silhouette? = nil, bottomGain: Float = 1) {
         guard count > 0 else { return }
         let b = band.assumingMemoryBound(to: Float.self), p = piece.assumingMemoryBound(to: Float.self)
+        if let silhouette {
+            // The accumulated RGB is the placed bottom, already scaled. Undo its
+            // gain for the mask only. Y is FrameDecoder.linearProPhoto's D50 row.
+            let ramp = silhouette.ramp
+            let slope = Float(ramp.slope) / max(bottomGain, Float.leastNormalMagnitude)
+            let bias = Float(ramp.bias)
+            for i in stride(from: 0, to: count * 4, by: 4) {
+                let y = 0.2880402 * p[i] + 0.7118741 * p[i + 1] + 0.0000857 * p[i + 2]
+                let light = gain * min(1, max(0, y * slope + bias))
+                p[i] += light * b[i]
+                p[i + 1] += light * b[i + 1]
+                p[i + 2] += light * b[i + 2]
+            }
+            return
+        }
         if gain != 1 {
             var g = gain
             vDSP_vsmul(b, 1, &g, b, 1, vDSP_Length(count * 4))
@@ -110,6 +126,7 @@ enum PieceAdder {
     /// holds `scratchBytes(width:height:)` at least. A cancel is the render's
     /// to throw, between bands, as `FrameDecoder.render` asks it.
     static func lay(width w: Int, height h: Int, gain: Float, into piece: UnsafeMutableRawPointer, scratch: UnsafeMutableRawPointer,
+                    silhouette: DoubleExposure.Silhouette? = nil, bottomGain: Float = 1,
                     render: (UnsafeMutableRawPointer, Range<Int>) throws -> Void) throws {
         let n = bands(width: w, height: h)
         for b in 0..<n {
@@ -118,7 +135,8 @@ enum PieceAdder {
             try autoreleasepool {
                 try render(scratch, r)
             }
-            add(scratch, gain: gain, into: piece + r.lowerBound * w * 16, pixels: r.count * w)
+            add(scratch, gain: gain, into: piece + r.lowerBound * w * 16, pixels: r.count * w,
+                silhouette: silhouette, bottomGain: bottomGain)
         }
     }
 }

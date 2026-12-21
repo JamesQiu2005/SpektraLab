@@ -132,6 +132,7 @@ struct PieceAsk: Equatable, Sendable {
     /// The piece, in pixels.
     var size: PixelSize
     var pictures: [Picture]
+    var silhouette: DoubleExposure.Silhouette? = nil
 
     /// The piece with each RAW picture's lens correction taken now (`LensResolver.current`): what a develop's request
     /// carries, so its key and its decodes name the same corrector whatever settles between them.
@@ -147,6 +148,7 @@ struct PieceAsk: Equatable, Sendable {
     /// from another (`EngineHost.Request.sourceKey`) and for a develop's stamp.
     var key: String {
         var words = ["piece \(size.width)x\(size.height)"]
+        if let silhouette { words.append(silhouette.key) }
         for p in pictures {
             // Under the picture's own decoder (`decoder`, its file's: a file LibRaw refused is Apple's).
             let decode: String = p.isRAW ? "raw " + RawDecoderChoice.keyed(as: p.decoder) { p.settings.pixelsKey(source: p.url, lens: p.lens) } : ""

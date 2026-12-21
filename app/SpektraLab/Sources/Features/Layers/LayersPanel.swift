@@ -154,6 +154,10 @@ struct LayersPanel: View {
                 }
                 if LayerRules.showsBalance(piece), case .double(let double) = piece {
                     LayerBalance(frameID: frame.id, double: double)
+                        .id(frame.id)
+                    if let mask = double.silhouette {
+                        SilhouetteControls(frameID: frame.id, mask: mask)
+                    }
                 }
                 if let foot = Self.foot(piece, session: session) {
                     Text(foot).font(Theme.Font.ui(12)).foregroundStyle(Theme.dim)
@@ -435,6 +439,7 @@ struct LayerBalance: View {
     @Environment(AppServices.self) private var model
     @State private var dragging = false
 
+    @State private var lastMask = DoubleExposure.Silhouette()
     private var share: Double { double.balance ?? 0.5 }
 
     var body: some View {
@@ -468,6 +473,23 @@ struct LayerBalance: View {
                 SliderField(shown: "\(Int((share * 100).rounded())) %", width: 62,
                             parse: { SliderField.number(from: $0.replacingOccurrences(of: "%", with: "")).map { $0 / 100 } },
                             commit: { model.setDoubleBalance(frameID, $0.clamped(to: BalanceTrack.range)) })
+                Button {
+                    if let mask = double.silhouette { lastMask = mask }
+                    model.changeDouble(frameID) { piece, _ in
+                        piece.silhouette = piece.silhouette == nil ? lastMask : nil
+                    }
+                } label: {
+                    Image(systemName: "circle.lefthalf.filled")
+                        .font(.system(size: 15))
+                        .foregroundStyle(double.silhouette == nil ? Theme.secondaryText : Theme.accent)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .help(L("Silhouette fill"))
+                .accessibilityLabel(L("Silhouette fill"))
+                .accessibilityAddTraits(double.silhouette == nil ? [] : .isSelected)
+                .accessibilityIdentifier("layers.silhouette")
             }
             .padding(.horizontal, 12)
             .frame(height: 40)
@@ -478,6 +500,57 @@ struct LayerBalance: View {
         .accessibilityLabel(L("Balance"))
         .accessibilityValue(BalanceTrack.valueText(share))
         .accessibilityIdentifier("layers.balance")
+    }
+}
+
+/// The cut is measured on the bottom picture. The settings belong to the composite.
+private struct SilhouetteControls: View {
+    let frameID: LibraryFrame.ID
+    let mask: DoubleExposure.Silhouette
+    @Environment(AppServices.self) private var model
+    @State private var dragging = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(L("Silhouette fill")).font(Theme.Font.ui(12, .semibold))
+                Spacer()
+                Toggle(L("Invert"), isOn: setting(\.inverted))
+                    .toggleStyle(.switch).controlSize(.small).fixedSize()
+                    .accessibilityIdentifier("layers.silhouette.invert")
+            }
+            .padding(.horizontal, 16).frame(height: 28)
+            slider(L("Threshold"), \.threshold, 0...100, 18)
+                .accessibilityIdentifier("layers.silhouette.threshold")
+            slider(L("Softness"), \.softness, 1...100, 20)
+                .accessibilityIdentifier("layers.silhouette.softness")
+        }
+        .onDisappear { editing(false) }
+    }
+
+    private func setting<T>(_ path: WritableKeyPath<DoubleExposure.Silhouette, T>) -> Binding<T> {
+        Binding(get: { mask[keyPath: path] }, set: { value in
+            model.changeDouble(frameID) { piece, _ in piece.silhouette?[keyPath: path] = value }
+        })
+    }
+
+    private func slider(_ name: String, _ path: WritableKeyPath<DoubleExposure.Silhouette, Double>,
+                        _ range: ClosedRange<Double>, _ rest: Double) -> some View {
+        let value = setting(path)
+        return ValueSlider(title: name, value: Binding(get: { value.wrappedValue * 100 },
+                                                       set: { value.wrappedValue = $0 / 100 }),
+                           range: range, rest: rest, step: 1, text: { "\(Int($0.rounded()))" },
+                           fieldWidth: 62, onEditingChanged: editing)
+    }
+
+    private func editing(_ down: Bool) {
+        guard down != dragging else { return }
+        dragging = down
+        if down { model.openSession(frameID)?.began(.shoot) }
+        else {
+            model.openSession(frameID)?.ended()
+            model.drawOwedDoubleGuide(frameID)
+        }
     }
 }
 

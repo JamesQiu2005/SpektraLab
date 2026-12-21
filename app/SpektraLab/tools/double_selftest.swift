@@ -849,6 +849,27 @@ func guideChecks(_ c: inout Checker, _ rules: Rules) {
              && rules.developed(meterOff) != rules.developed(base) && rules.developed(other) != rules.developed(base),
              "a flip, Balance, a decode, a placement, the meter's switch or another photograph each owe a develop")
 
+    let extreme = Data(#"{"silhouette":{"threshold":1e30,"softness":-2,"inverted":true}}"#.utf8)
+    c.expect(Double2.decoded(extreme)?.silhouette == .init(threshold: 1, softness: 0.01, inverted: true),
+             "a stored mask stays within the controls' ranges")
+    var fill = made()
+    let plainKey = fill.guideKey
+    fill.silhouette = .init(threshold: 0.4, softness: 0.2)
+    c.expect(fill.guideKey != plainKey && fill.developed != made().developed, "the mask invalidates the guide and develop")
+    if let data = try? fill.encoded() {
+        c.expect(Double2.decoded(data) == fill, "silhouette survives a file round trip")
+    } else { c.expect(false, "could not encode the silhouette") }
+    let steps: [Position: CIImage] = [.bottom: flat(0, rightHalf: 1), .top: flat(1)]
+    for invert in [false, true] {
+        fill.silhouette?.inverted = invert
+        guard let image = rules.added(fill, framed, steps, size) else { c.expect(false, "missing silhouette guide"); continue }
+        let dark = byte(image, x: 1, y: 2), bright = byte(image, x: 6, y: 2)
+        c.expect(abs(dark - (invert ? 0 : 188)) <= 2 && abs(bright - (invert ? 255 : 188)) <= 2,
+                 "guide masks the top alone (inverted: \(invert), got \(dark), \(bright))")
+    }
+    fill.silhouette = nil
+    c.expect(fill.guideKey == plainKey && fill == made(), "off restores the unmasked double")
+
     // The pixels, through Core Image on this Mac: sRGB 0.5 and 0.8, half their light each, added in linear light.
     let pictures: [Position: CIImage] = [.bottom: flat(0.5), .top: flat(0.8)]
     let want = encoded(0.5 * linear(0.5) + 0.5 * linear(0.8)) * 255

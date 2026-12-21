@@ -414,7 +414,9 @@ enum LayerRules {
     static func height(_ piece: LayerPiece, masks n: Int = 0, folded: Bool) -> CGFloat {
         guard !folded, !isOneLine(piece) else { return Metric.head }
         guard takesMasks(piece) else {
-            return Metric.head + Metric.row * 3 + Metric.underRows + (showsBalance(piece) ? Metric.balance : 0)
+            let base = Metric.head + Metric.row * 3 + Metric.underRows
+            guard showsBalance(piece), case .double(let double) = piece else { return base }
+            return base + Metric.balance + (double.silhouette == nil ? 0 : 108)
         }
         let tools = Metric.selectionRow + Metric.toolRow
         let list = listHeight(masks: n) + Metric.underRows
