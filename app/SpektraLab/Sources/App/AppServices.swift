@@ -57,6 +57,7 @@ final class AppServices {
     let filmGeometry: any FilmGeometrySource = PortedFilmGeometry()
     /// True inside the snapshot harness.
     let isSnapshot: Bool
+    var leakSamples: LeakSamples
     /// Where the model's own settings are kept: the app's domain, or a check's suite (`init`).
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored private var filmEdges: [FilmEdgeKey: ResolvedFilmEdge?] = [:]
@@ -102,6 +103,7 @@ final class AppServices {
         #endif
         self.isSnapshot = isSnapshot
         self.defaults = defaults
+        leakSamples = LeakSamples(defaults: persists ? defaults : nil)
         scheduler = RenderQueue(engine: darkroom.engine, defaults: persists ? defaults : nil)
         // The window's profile of the budget where the app runs on one (`BudgetTuning.window`).
         scheduler.tuning = .forThisDevice

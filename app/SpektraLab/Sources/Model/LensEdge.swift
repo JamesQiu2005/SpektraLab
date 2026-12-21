@@ -502,3 +502,47 @@ struct PerforationLine: Equatable, Sendable {
         return s.split(separator: "|").joined(separator: " ")
     }
 }
+
+/// Three local samples, independent of the edit, its undo stack and the film edge's own seeds.
+struct LeakSamples {
+    enum Slot: String, CaseIterable { case a = "A", b = "B", c = "C" }
+
+    static var available: Bool { EngineFeatures.knows(.leaks) && EngineFeatures.knows(.leakSeed) }
+    private let defaults: UserDefaults?
+    private var values: [Slot: LeakSettings] = [:]
+
+    init(defaults: UserDefaults?) {
+        self.defaults = defaults
+        for slot in Slot.allCases {
+            if let data = defaults?.data(forKey: Self.key(slot)),
+               let leak = try? JSONDecoder().decode(LeakSettings.self, from: data), leak.isOn {
+                values[slot] = leak
+            }
+        }
+    }
+
+    private static func key(_ slot: Slot) -> String { "develop.leak.sample." + slot.rawValue }
+
+    subscript(slot: Slot) -> LeakSettings? {
+        get { values[slot] }
+        set {
+            if let leak = newValue {
+                guard Self.available, leak.isOn, !leak.edgeOn || EngineFeatures.knows(.leakEdge),
+                      let data = try? JSONEncoder().encode(leak) else { return }
+                defaults?.set(data, forKey: Self.key(slot))
+            } else {
+                defaults?.removeObject(forKey: Self.key(slot))
+            }
+            values[slot] = newValue
+        }
+    }
+
+    func canRecall(_ slot: Slot) -> Bool {
+        guard Self.available, let leak = values[slot] else { return false }
+        return !leak.edgeOn || EngineFeatures.knows(.leakEdge)
+    }
+
+    func recall(_ slot: Slot, into edit: inout FrameEdit) {
+        if canRecall(slot), let leak = values[slot] { edit.leak = leak }
+    }
+}

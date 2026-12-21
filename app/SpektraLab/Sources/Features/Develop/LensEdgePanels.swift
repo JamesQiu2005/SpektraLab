@@ -84,6 +84,7 @@ private struct PartHeading: View {
 // MARK: - 漏光
 
 struct LeakSection: View {
+    @Environment(AppServices.self) private var model
     let session: OpenFrameSession
 
     private var edit: FrameEdit { session.edit }
@@ -177,10 +178,50 @@ struct LeakSection: View {
                     .accessibilityIdentifier("v5.develop.leak.cameraOwn")
             }
             .accessibilityIdentifier("v5.develop.leak.shuffle")
+            .rowEnabled(on)
+            .disabled(!on)
             Spacer(minLength: 0)
+            if LeakSamples.available {
+                ForEach(LeakSamples.Slot.allCases, id: \.self) { slot in sample(slot) }
+            }
         }
-        .rowEnabled(on)
-        .disabled(!on)
+    }
+
+    /// Save to an empty slot, recall a filled one. Replacement is deliberate and never edits the photo.
+    private func sample(_ slot: LeakSamples.Slot) -> some View {
+        let saved = model.leakSamples[slot]
+        let active = saved == edit.leak
+        let canSave = edit.leak.isOn && (!edit.leak.edgeOn || EngineFeatures.knows(.leakEdge))
+        let enabled = saved == nil ? canSave : model.leakSamples.canRecall(slot)
+        let label = (saved == nil ? L("Save light leak") : L("Recall light leak")) + " " + slot.rawValue
+        return Button {
+            if saved == nil {
+                model.leakSamples[slot] = edit.leak
+            } else if !active {
+                session.change { model.leakSamples.recall(slot, into: &$0) }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                if saved == nil { Image(systemName: "plus").font(.system(size: 9)) }
+                Text(slot.rawValue).font(Theme.Font.ui(12.5, .semibold))
+            }
+            .frame(width: 36, height: 28)
+            .foregroundStyle(active ? Theme.accent : (saved == nil ? Theme.secondaryText : Theme.text))
+            .background(active ? Theme.selection : Theme.card, in: Capsule())
+        }
+        .buttonStyle(PressStyle())
+        .contextMenu {
+            if saved != nil {
+                Button(L("Overwrite sample")) { model.leakSamples[slot] = edit.leak }.disabled(!canSave || active)
+                Button(L("Clear sample"), role: .destructive) { model.leakSamples[slot] = nil }
+            }
+        }
+        .disabled(!enabled)
+        .accessibilityLabel(label)
+        .accessibilityValue(saved?.summary ?? "")
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier("v5.develop.leak.sample." + slot.rawValue)
+        .help([label, saved?.summary].compactMap { $0 }.joined(separator: " · "))
     }
 }
 
