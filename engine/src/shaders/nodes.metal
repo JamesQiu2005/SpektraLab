@@ -315,10 +315,12 @@ kernel void spk_print_exposure(device const float* x [[buffer(0)]],
                                device const float* k [[buffer(1)]],
                                device const uint* n [[buffer(2)]],
                                device float* out [[buffer(3)]],
+                               device const float* paper_gain [[buffer(4)]],
                                uint3 thread_position_in_grid [[thread_position_in_grid]]) {
     uint i = thread_position_in_grid.x;
     if (i >= n[0]) return;
-    float raw = exp2(x[i] * 3.321928094887362f) * k[i % 3u];
+    const float gain = n[1] ? paper_gain[i / 3u] : 1.0f;
+    float raw = exp2(x[i] * 3.321928094887362f) * (k[i % 3u] * gain);
     out[i] = log10(max(raw, 0.0f) + 1e-10f);
 }
 

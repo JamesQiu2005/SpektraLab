@@ -286,7 +286,10 @@ const SchemaField kFields[] = {
     // the few print-layer fields that still invalidates a cached negative: the
     // live tier's was made at the old size, and `spk_set_params` drops that
     // tier's state when this changes.
-    {"preview_long_edge",        "io.preview_long_edge",                  I, PRINT, true, 800.0, 8192.0, false},};
+    {"preview_long_edge",        "io.preview_long_edge",                  I, PRINT, true, 800.0, 8192.0, false},
+    // Independently stamped paper exposure planes, see API-SPEC §23.
+    {"enlarger_layers",          "enlarger.enlarger_layers",                     S, PRINT, false, 0, 0, false},
+};
 
 const SchemaField* find_field(const std::string& name) {
     for (const SchemaField& f : kFields) if (name == f.name) return &f;
@@ -421,6 +424,7 @@ std::string* str_slot(Params& p, const std::string& path) {
     if (path == "camera.auto_exposure_method") return &p.camera.auto_exposure_method;
     if (path == "camera.filter") return &p.camera.filter;
     if (path == "camera.scene_curve") return &p.camera.scene_curve;
+    if (path == "enlarger.enlarger_layers") return &p.enlarger.enlarger_layers;
     if (path == "camera.scene_layers") return &p.camera.scene_layers;
     if (path == "camera.scene_latitude.norm") return &p.camera.scene_latitude.norm;
     if (path == "print_render.contrast_mask.scheme") return &p.print_render.contrast_mask.scheme;

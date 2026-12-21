@@ -171,7 +171,7 @@ enum ChangeDescriber {
         }
         if old.frameSeed != new.frameSeed { return L("Another frame") }
         // A 场景 mask layer: named by the layer that moved (PRD-E), or the set's word where one came or went.
-        if sceneLayers(old) != sceneLayers(new) {
+        if sceneLayers(old) != sceneLayers(new) || paperLayers(old) != paperLayers(new) {
             let before = Dictionary((old.layers?.items ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             let moved = (new.layers?.items ?? []).first { l in before[l.id].map { $0 != l } ?? false }
             return moved.map { $0.name.isEmpty ? L("Layers") : $0.name } ?? L("Layers")
@@ -200,6 +200,20 @@ enum ChangeDescriber {
     /// shifts. A name, a find's count, a layer with nothing in it: none of it.
     static func repairWord(_ e: FrameEdit) -> String { RepairRules.word(e, isComposite: false) }
 
+    struct PaperLayerKey: Equatable {
+        var parts: [MaskPart]
+        var feather: Double
+        var invert: Bool
+        var stops: Double
+        var coverage: Double
+    }
+
+    static func paperLayers(_ e: FrameEdit) -> [PaperLayerKey] {
+        (e.layers?.active(.enlarger) ?? []).prefix(LocalLayers.perStage).map {
+            PaperLayerKey(parts: $0.foldOrder, feather: $0.feather, invert: $0.invert, stops: $0.paperStops, coverage: $0.coverage)
+        }
+    }
+
     static func sceneLayers(_ e: FrameEdit) -> [SceneLayerKey] {
         (e.layers?.active(.scene) ?? []).prefix(LocalLayers.perStage).map {
             SceneLayerKey(parts: $0.foldOrder, feather: $0.feather, invert: $0.invert, deltas: $0.scene, coverage: $0.coverage)
@@ -225,6 +239,7 @@ enum ChangeDescriber {
         // A 场景 mask layer is light before the film (PRD-E, RFC-052 §6): it develops again, as Film Exposure does.
         // A 成片 layer is Edit's pass, no develop (its fields are not here).
         if sceneLayers(old) != sceneLayers(new) { layers.insert(.shoot) }
+        if paperLayers(old) != paperLayers(new) { layers.insert(.print) }
         // 水印's 底片 marks are in the source the film is exposed from (RFC-067 §4.2): a develop, as a 场景 layer's. A
         // 成片 mark is laid over the finished picture and develops nothing.
         if baseMarks(old) != baseMarks(new) { layers.insert(.shoot) }

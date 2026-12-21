@@ -502,6 +502,10 @@ NATIVE_ONLY = {
     # RFC-052 §6.4 (API-SPEC §23): the stamp of the session's 场景 layers, whose
     # planes `spk_set_scene_layers` hands over. The reference has no layers;
     # "" is none, and the node is not dispatched.
+    "enlarger_layers": {
+        "path": "enlarger.enlarger_layers", "type": "str", "layer": "print",
+        "default": '', "live": False, "range": None,
+    },
     "scene_layers": {
         "path": "camera.scene_layers", "type": "str", "layer": "shoot",
         "default": '', "live": False, "range": None,

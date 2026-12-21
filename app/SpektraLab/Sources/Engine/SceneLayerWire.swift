@@ -162,6 +162,7 @@ enum SceneLayerWire {
     /// planes' bytes — 2 a texel of the canonical plane (`MaskBaker.planeSize`: 22 MB at most).
     static func priced(_ layers: LocalLayers?, source: PixelSize) -> (planes: Int, bytes: UInt64) {
         let n = min(layers?.active(.scene).count ?? 0, LocalLayers.perStage)
+            + min(layers?.active(.enlarger).count ?? 0, LocalLayers.perStage)
         guard n > 0 else { return (0, 0) }
         let plane = MaskBaker.planeSize(source: source)
         return (n, UInt64(n) * UInt64(plane.width * plane.height * 2))
@@ -188,12 +189,14 @@ enum SceneLayerWire {
     /// An edit's ask, or nil where no 场景 layer can act (no field on the wire then). `hostCut` is the host's cut of
     /// the decode (`FrameEdit.hostCut(source:)`), `decode` the decode's size before it.
     static func ask(_ layers: LocalLayers?, source: PixelSize, hostCut: Geometry?, decode: PixelSize,
-                    family: JoinFamily = .products, found: [String: FoundPicture] = [:]) -> Ask? {
-        let acting = Array((layers?.active(.scene) ?? []).prefix(LocalLayers.perStage))
+                    stage: LayerStage = .scene, family: JoinFamily = .products, found: [String: FoundPicture] = [:]) -> Ask? {
+        guard stage != .finished else { return nil }
+        let acting = Array((layers?.active(stage) ?? []).prefix(LocalLayers.perStage))
         guard !acting.isEmpty else { return nil }
         let f2s = MaskFrame.engineNode(hostCut: hostCut, decode: CGSize(width: decode.width, height: decode.height))
         let made = acting.map { l -> Layer in
-            let g = logGain(l.scene ?? SceneDeltas())
+            let g = stage == .enlarger ? SIMD3<Double>(repeating: -l.paperStops * log(2.0))
+                                       : logGain(l.scene ?? SceneDeltas())
             return Layer(layer: l, planeKey: MaskBaker.planeKey(l, source: source, family: family),
                          logGain: SIMD3(Float(g.x), Float(g.y), Float(g.z)), coverage: Float(l.coverage))
         }

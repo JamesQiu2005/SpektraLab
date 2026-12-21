@@ -282,7 +282,7 @@ struct spk_session {
     // planes (the host's buffers, retained), the gains, the matrix to S and the
     // stamp the wire must name. Replaced whole by the next call, never edited;
     // null before the first. Handed to the pipeline before every film run.
-    std::shared_ptr<const SceneLayerSet> scene_layers;
+    std::shared_ptr<const SceneLayerSet> scene_layers, enlarger_layers;
 
     std::mutex lock;
     Progress progress;
@@ -1445,6 +1445,11 @@ spk_status render_tier(spk_session* session, const char* tier_name, bool use_rep
     std::lock_guard<std::mutex> guard(session->lock);
     g_error.clear();
     std::memset(out, 0, sizeof *out);
+    const auto& paper = session->params.enlarger.enlarger_layers;
+    if (!paper.empty() && (!session->enlarger_layers || paper != session->enlarger_layers->stamp)) {
+        g_error = session->enlarger_layers ? "enlarger_layers: stamp mismatch" : "enlarger_layers: session holds no set";
+        return SPK_ERR_USER;
+    }
     // RFC-052 §6.4: refused before anything runs, reprint included, and as the
     // caller's mistake rather than the GPU's.
     if (std::string mismatch = scene_layers_mismatch(session->params.camera.scene_layers,
@@ -1498,6 +1503,7 @@ spk_status render_tier(spk_session* session, const char* tier_name, bool use_rep
     // This frame goes nowhere but the canvas buffer, so its encode waits for that pass.
     session->pipeline->set_defer_encode(!session->params.settings.striped);
 #endif
+    if (ok) session->pipeline->set_enlarger_layers(session->enlarger_layers, tier_source);
     if (ok) ok = run_print_for(session, negative, rgb, &session->progress, error);
     session->pipeline->set_defer_encode(false);
     const auto materialise_started = std::chrono::steady_clock::now();
@@ -1945,6 +1951,7 @@ spk_status spk_render_digital_intermediate(spk_session* session, spk_result* out
              pipeline.build(params, error);
         if (ok) {
             pipeline.set_source_long_edge(edge, frame);
+            pipeline.set_enlarger_layers(session->enlarger_layers, tier_source);
             const spk_session::TierState& state = session->tiers[kTiers[2].name];
             ok = pipeline.set_overscan_frame(state.overscan_frame_w, state.overscan_frame_h, error);
         }
@@ -1985,16 +1992,38 @@ spk_status spk_render_digital_intermediate(spk_session* session, spk_result* out
 // stroke costs a film run, never a decode or a lens pass. The pre-grain disk
 // checkpoint goes too: its key is the wire, and a host that handed a new plane
 // under a stamp it had used before would otherwise restore the old picture.
+static spk_status set_mask_layers(spk_session* session, const spk_scene_layer* layers, uint32_t count,
+                                  const float frame_to_source[9], const char* stamp, char** out_json,
+                                  bool paper);
+
 spk_status spk_set_scene_layers(spk_session* session, const spk_scene_layer* layers, uint32_t count,
                                 const float frame_to_source[9], const char* stamp, char** out_json) {
+    return set_mask_layers(session, layers, count, frame_to_source, stamp, out_json, false);
+}
+
+spk_status spk_set_enlarger_layers(spk_session* session, const spk_scene_layer* layers, uint32_t count,
+                                const float frame_to_source[9], const char* stamp, char** out_json) {
+#ifdef __APPLE__
+    return set_mask_layers(session, layers, count, frame_to_source, stamp, out_json, true);
+#else
+    if (out_json) *out_json = nullptr;
+    g_error = "enlarger_layers requires Metal";
+    return SPK_ERR_UNSUPPORTED;
+#endif
+}
+
+static spk_status set_mask_layers(spk_session* session, const spk_scene_layer* layers, uint32_t count,
+                                  const float frame_to_source[9], const char* stamp, char** out_json,
+                                  bool paper) {
+    const std::string prefix = paper ? "spk_set_enlarger_layers: " : "spk_set_scene_layers: ";
     if (out_json) *out_json = nullptr;
     if (!session) { g_error = "session is null"; return SPK_ERR_INVALID_ARG; }
     if (count > SceneLayerSet::kMaxLayers) {
-        g_error = "spk_set_scene_layers: " + std::to_string(count) + " layers; at most " +
+        g_error = prefix + std::to_string(count) + " layers; at most " +
                   std::to_string(SceneLayerSet::kMaxLayers);
         return SPK_ERR_INVALID_ARG;
     }
-    if (count > 0 && !layers) { g_error = "spk_set_scene_layers: layers is null"; return SPK_ERR_INVALID_ARG; }
+    if (count > 0 && !layers) { g_error = prefix + "layers is null"; return SPK_ERR_INVALID_ARG; }
     std::lock_guard<std::mutex> guard(session->lock);
     g_error.clear();
     spk_engine* engine = session->engine;
@@ -2003,7 +2032,7 @@ spk_status spk_set_scene_layers(spk_session* session, const spk_scene_layer* lay
     if (frame_to_source) {
         for (int k = 0; k < 9; ++k) {
             if (!std::isfinite(frame_to_source[k])) {
-                g_error = "spk_set_scene_layers: frame_to_source[" + std::to_string(k) + "] is not finite";
+                g_error = prefix + "frame_to_source[" + std::to_string(k) + "] is not finite";
                 return SPK_ERR_INVALID_ARG;
             }
             set->frame_to_source[k] = double(frame_to_source[k]);
@@ -2011,7 +2040,7 @@ spk_status spk_set_scene_layers(spk_session* session, const spk_scene_layer* lay
     }
     for (uint32_t i = 0; i < count; ++i) {
         const spk_scene_layer& in = layers[i];
-        const std::string name = "spk_set_scene_layers: layer " + std::to_string(i) + ": ";
+        const std::string name = prefix + "layer " + std::to_string(i) + ": ";
         if (!in.plane) { g_error = name + "plane is null"; return SPK_ERR_INVALID_ARG; }
         // 16384: past any plane §4.4's L_c (4096) or a raised one would make.
         if (in.width == 0 || in.height == 0 || in.width > 16384 || in.height > 16384) {
@@ -2021,6 +2050,11 @@ spk_status spk_set_scene_layers(spk_session* session, const spk_scene_layer* lay
         }
         if (!(std::isfinite(in.coverage) && in.coverage >= 0.0f && in.coverage <= 1.0f)) {
             g_error = name + "coverage " + std::to_string(in.coverage) + " is outside [0, 1]";
+            return SPK_ERR_INVALID_ARG;
+        }
+        if (paper && (in.log_gain[0] != in.log_gain[1] || in.log_gain[1] != in.log_gain[2] ||
+                      std::abs(in.log_gain[0]) > float(3 * std::log(2.0)))) {
+            g_error = name + "paper gain must be neutral and within three stops";
             return SPK_ERR_INVALID_ARG;
         }
         SceneLayerSet::Layer layer;
@@ -2059,15 +2093,21 @@ spk_status spk_set_scene_layers(spk_session* session, const spk_scene_layer* lay
 
     // The old set's planes are given back here, by the session and by the
     // pipeline both: "retained until the next call".
-    session->scene_layers = set;
-    session->pipeline->set_scene_layers(set);
-    for (auto& kv : session->tiers)
-        if (kv.second.has_negative) retire_negative(kv.second);
+    if (paper) {
+        session->enlarger_layers = set;
+        // Release any prior borrowed planes now, even before another render.
+        session->pipeline->set_enlarger_layers(set, session->source);
+    } else {
+        session->scene_layers = set;
+        session->pipeline->set_scene_layers(set);
+        for (auto& kv : session->tiers)
+            if (kv.second.has_negative) retire_negative(kv.second);
 #ifdef __APPLE__
-    session->checkpoint_after_grain_edit = false;
-    session->observed_prefix_key.clear();
-    DiskCheckpoint::shared().release(session->session_id);
+        session->checkpoint_after_grain_edit = false;
+        session->observed_prefix_key.clear();
+        DiskCheckpoint::shared().release(session->session_id);
 #endif
+    }
 
     Json out = Json::object();
     out.set("stamp", Json(set->stamp));

@@ -174,6 +174,7 @@ protocol FrameSource: AnyObject {
     /// PRD-E's 场景 layers for this job (`SceneLayerWire.Ask`, captured at submit): handed to the session by
     /// `spk_set_scene_layers` before it renders, under the stamp its wire names. Nil: none, and the wire names none.
     func sceneLayers(_ job: RenderJob) -> SceneLayerWire.Ask?
+    func enlargerLayers(_ job: RenderJob) -> SceneLayerWire.Ask?
 }
 
 extension FrameSource {
@@ -191,6 +192,7 @@ extension FrameSource {
     func hdrRenditionFailed(_ job: RenderJob, _ message: String) {}
     func leavesEditingAlone(_ job: RenderJob) -> Bool { false }
     func sceneLayers(_ job: RenderJob) -> SceneLayerWire.Ask? { nil }
+    func enlargerLayers(_ job: RenderJob) -> SceneLayerWire.Ask? { nil }
 }
 
 final class SpkEngine: DevelopEngine, @unchecked Sendable {
@@ -226,6 +228,7 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
         var applied: [String: ParamValue]
         /// The stamp of the 场景 layers the session holds (`spk_set_scene_layers`); "" none.
         var sceneStamp = ""
+        var enlargerStamp = ""
     }
     private var editing: Editing?
     /// The Digital Intermediate's view (`CineonView`), made the first time a DI is rendered. Touched on `work`.
@@ -655,6 +658,12 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
             try handSceneLayers(ask, to: session)
             if !oneShot, var e = editing, e.session == session { e.sceneStamp = ask?.stamp ?? ""; editing = e }
         }
+        let paper = source.enlargerLayers(job)
+        let heldPaper = (!oneShot && editing?.session == session) ? (editing?.enlargerStamp ?? "") : ""
+        if (paper?.stamp ?? "") != heldPaper {
+            try handSceneLayers(paper, to: session, paper: true)
+            if !oneShot, var e = editing, e.session == session { e.enlargerStamp = paper?.stamp ?? ""; editing = e }
+        }
         try throwIfCancelled(job.id)
         setInFlight(job.id, session)
         progress(RenderProgress(stage: job.isReprint ? .print : .film, fraction: fresh ? 0.15 : 0.05,
@@ -1009,11 +1018,12 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
     /// matrix, its stamp. The reply's C is held to the host's copy (`SceneLayerWire.agrees`): w was made with that
     /// copy, so a session in another space would be handed gains for the wrong cones — refused, not rendered.
     /// On the engine's queue (`work`); blocks it while a plane not yet baked is baked.
-    func handSceneLayers(_ ask: SceneLayerWire.Ask?, to session: OpaquePointer) throws {
+    func handSceneLayers(_ ask: SceneLayerWire.Ask?, to session: OpaquePointer, paper: Bool = false) throws {
+        let install = paper ? spk_set_enlarger_layers : spk_set_scene_layers
         var reply: UnsafeMutablePointer<CChar>?
         defer { if let reply { spk_string_free(reply) } }
         guard let ask, !ask.layers.isEmpty else {
-            let rc = spk_set_scene_layers(session, nil, 0, nil, "", nil)
+            let rc = install(session, nil, 0, nil, "", nil)
             if Int(rc) != Int(SPK_OK) { throw EngineError.failed(String(cString: spk_last_error(engine))) }
             return
         }
@@ -1027,7 +1037,7 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
         let rc = withExtendedLifetime(planes) {
             layers.withUnsafeMutableBufferPointer { ls in
                 f2s.withUnsafeBufferPointer { m in
-                    spk_set_scene_layers(session, ls.baseAddress, UInt32(ls.count), m.baseAddress, ask.stamp, &reply)
+                    install(session, ls.baseAddress, UInt32(ls.count), m.baseAddress, ask.stamp, &reply)
                 }
             }
         }

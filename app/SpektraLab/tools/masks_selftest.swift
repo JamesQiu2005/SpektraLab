@@ -227,6 +227,12 @@ extension Color {
         // The stage switch's line.
         func restarts(_ l: LocalLayer) -> Bool { on("a switch from zero says its line") ? true : MaskRules.restarts(l) }
         expect(restarts(brush) && !restarts(gradient), "the line says the adjustments start again only when they were not zero")
+        var paper = brush.moved(to: .enlarger)
+        expect(!MaskRules.restarts(paper) && paper.scene == nil && paper.parts == brush.parts &&
+               MaskRules.stages == [.scene, .enlarger, .finished], "the paper stage starts at zero and keeps the mask")
+        paper.printBrightnessStops = 0.75
+        expect(MaskRules.restarts(paper) && rows(.single, LocalLayers(items: [paper])).last?.content == .mask(stage: .enlarger),
+               "an adjusted paper layer stays visible and announces a reset on switching")
         let switched = brush.moved(to: .finished)
         expect(switched.scene == nil && switched.finished == FinishedDeltas() && switched.name == brush.name && switched.opacity == brush.opacity
                && switched.parts == brush.parts && switched.on == brush.on, "a switch keeps the mask, the name, the opacity and the eye; the other stage from zero")
@@ -301,6 +307,9 @@ extension Color {
         let half: CGFloat = (cardInner - 8) / 2 - 20 // one of the two buttons, less its insets
         var measured: [(String, CGFloat, NSFont.Weight, CGFloat)] = [
             ("Subject", 12.5, .medium, selection), ("Background", 12.5, .medium, selection),
+            ("Enlarger", 12.5, .semibold, 76 - 8),
+            ("Changes the light on the paper. The negative stays the same.", 11.5, .regular, column),
+            ("A photograph holds at most 8 Enlarger layers.", 12, .regular, cardInner),
             ("Scene", 12.5, .semibold, 76 - 8), ("Finished", 12.5, .semibold, 76 - 8),
             ("Changes the light reaching the film. The film develops again.", 11.5, .regular, column),
             ("Changes the finished picture. The film and print stay as made.", 11.5, .regular, column),

@@ -511,6 +511,12 @@ public:
     // as the EV above is (a rebuild makes a pipeline that has never seen
     // them). Null, or a set whose stamp is not the wire's, refuses a render
     // whose `camera.scene_layers` is not "".
+    // A reprint may reuse a negative made by another tier or pipeline.
+    void set_enlarger_layers(std::shared_ptr<const SceneLayerSet> set, const Image& source) {
+        enlarger_layers_ = std::move(set);
+        geometry_in_h_ = source.h;
+        geometry_in_w_ = source.w;
+    }
     void set_scene_layers(std::shared_ptr<const SceneLayerSet> set) { scene_layers_ = std::move(set); }
     // What the node applied in the last `run_film`; empty with the meter off.
     std::optional<double> last_auto_exposure_ev() const { return last_ae_ev_; }
@@ -885,7 +891,7 @@ private:
     /// The grain model itself; `node_grain` is this plus RFC-025's strength.
     bool grain_realise(const Image& in, Image& out, std::string& error);
     bool node_enlarger_spectral(const Image& in, Image& out, std::string& error);
-    bool node_print_exposure(const Image& in, Image& out, std::string& error);
+    bool node_print_exposure(const Image& in, const Image& gain, Image& out, std::string& error);
     bool node_print_curves(const Image& in, Image& out, std::string& error);
 
     // RFC-023's Scene Latitude Mapping (`scene_latitude.cpp`): pointwise,
@@ -925,7 +931,7 @@ private:
     bool node_bw_correction(const Image& in, Image& out, std::string& error);
     bool node_glare(const Image& in, Image& out, std::string& error);
     bool node_xyz_gamut(const Image& in, Image& out, std::string& error);
-    bool node_minilab(const Image& in, Image& out, std::string& error);
+    bool node_minilab(const Image& in, const Image& gain, Image& out, std::string& error);
     // The print's hue, from the negative (core/negative_hue.hpp): every pair no table covers.
     bool node_negative_hue(const Image& negative, const Image& in, Image& out, std::string& error);
     bool node_xyz_to_rgb(const Image& in, Image& out, std::string& error);
@@ -979,7 +985,7 @@ private:
     bool negative_hue_params(float p[60], std::string& error);
     // The optical print as one pass, where nothing needs the planes between its nodes.
     bool print_fused_wanted() const;
-    bool node_print_fused(const Image& in, Image& out, std::string& error);
+    bool node_print_fused(const Image& in, const Image& gain, Image& out, std::string& error);
     gpu::Gpu* gpu_;
     const Colour* colour_;
     const Blob* blob_;
@@ -993,7 +999,8 @@ private:
     Progress* progress_ = nullptr;
     std::optional<double> injected_ev_;
     std::optional<double> last_ae_ev_;
-    std::shared_ptr<const SceneLayerSet> scene_layers_;
+    std::shared_ptr<const SceneLayerSet> scene_layers_, enlarger_layers_;
+    bool map_layers(const SceneLayerSet& set, bool paper, const Image& in, Image& out, std::string& error);
     // The frame `node_geometry` was last handed (the tier's source, before the
     // cut): the scene layers' node maps its pixels back through the cut into it.
     uint32_t geometry_in_h_ = 0, geometry_in_w_ = 0;

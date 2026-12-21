@@ -16,9 +16,11 @@ kernel void spk_minilab(device const float* cmy [[buffer(0)]],
  device const float* pixs [[buffer(15)]], device const float* pe [[buffer(16)]],
  device const float* pxa [[buffer(17)]], device const float* pinv [[buffer(18)]],
  device const float* py [[buffer(19)]],
+ device const float* paper_gain [[buffer(20)]],
  uint3 pos [[thread_position_in_grid]]) {
  uint i=pos.x, gid=i, n=meta[0], nl=meta[1], mode=0u, K=meta[2], S=meta[3];
  if (i>=n) return;
+    const float gain = meta[6] ? paper_gain[i] : 1.0f;
     float c0 = cmy[3u * i], c1 = cmy[3u * i + 1u], c2 = cmy[3u * i + 2u];
     float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f;
     for (uint l = 0u; l < nl; ++l) {
@@ -27,9 +29,9 @@ kernel void spk_minilab(device const float* cmy [[buffer(0)]],
         a0 += t * ixs[3u * l]; a1 += t * ixs[3u * l + 1u]; a2 += t * ixs[3u * l + 2u];
     }
     // epilogue: v = a * gain + offset; mode 0 -> log10(max(v,0)+1e-10); mode 1 -> max(v,0)+1e-10
-    float v0 = max(a0 * ep[0] + ep[3], 0.0f) + 1e-10f;
-    float v1 = max(a1 * ep[1] + ep[4], 0.0f) + 1e-10f;
-    float v2 = max(a2 * ep[2] + ep[5], 0.0f) + 1e-10f;
+    float v0 = max(a0 * (ep[0] * gain) + (ep[3] * gain), 0.0f) + 1e-10f;
+    float v1 = max(a1 * (ep[1] * gain) + (ep[4] * gain), 0.0f) + 1e-10f;
+    float v2 = max(a2 * (ep[2] * gain) + (ep[5] * gain), 0.0f) + 1e-10f;
     if (mode == 0u) { v0 = log10(v0); v1 = log10(v1); v2 = log10(v2); }
 
  float positive[3];
@@ -57,9 +59,9 @@ kernel void spk_minilab(device const float* cmy [[buffer(0)]],
         float w0 = log10(max(b0 * pe[0] + pe[3], 0.0f) + 1e-10f);
         float w1 = log10(max(b1 * pe[1] + pe[4], 0.0f) + 1e-10f);
         float w2 = log10(max(b2 * pe[2] + pe[5], 0.0f) + 1e-10f);
-        w0 = log10(max(exp2(w0 * 3.321928094887362f) * pe[6], 0.0f) + 1e-10f);
-        w1 = log10(max(exp2(w1 * 3.321928094887362f) * pe[7], 0.0f) + 1e-10f);
-        w2 = log10(max(exp2(w2 * 3.321928094887362f) * pe[8], 0.0f) + 1e-10f);
+        w0 = log10(max(exp2(w0 * 3.321928094887362f) * (pe[6] * gain), 0.0f) + 1e-10f);
+        w1 = log10(max(exp2(w1 * 3.321928094887362f) * (pe[7] * gain), 0.0f) + 1e-10f);
+        w2 = log10(max(exp2(w2 * 3.321928094887362f) * (pe[8] * gain), 0.0f) + 1e-10f);
         optical[0] = interp_channel(pxa, pinv, py, PK, 0u, w0);
         optical[1] = interp_channel(pxa, pinv, py, PK, 1u, w1);
         optical[2] = interp_channel(pxa, pinv, py, PK, 2u, w2);

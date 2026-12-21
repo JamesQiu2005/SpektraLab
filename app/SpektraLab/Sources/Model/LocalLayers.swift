@@ -34,7 +34,7 @@ struct LocalLayers: Codable, Equatable, Sendable {
     /// The model's version, written with it. A record of a later version is read where it decodes, and kept as it
     /// was where it does not (`LayerShelf`).
     static let currentVersion = 1
-    /// PRD-E §9 decision 8: 8 a stage on a photograph, 16 in all. The engine's node takes 8 (`spk_set_scene_layers`).
+    /// PRD-E §9 decision 8: 8 per stage on a photograph. The engine's node takes 8 (`spk_set_scene_layers`).
     static let perStage = 8
 
     var version = LocalLayers.currentVersion
@@ -71,12 +71,10 @@ struct LocalLayers: Codable, Equatable, Sendable {
     }
 }
 
-/// When a layer acts (RFC-052 §2, PRD-E §2): before the film, or on the finished picture. 放大机, the enlarger, is
-/// the third (RFC-052 §12, M3): its case is here so a record that names it reads, but nothing applies it yet.
+/// Light reaching the film, light reaching the paper, or the finished picture.
 enum LayerStage: String, Codable, CaseIterable, Sendable {
     case scene = "scene"
     case finished = "finished"
-    /// Reserved (RFC-052 §12): read and kept, applied by nothing in M1.
     case enlarger = "enlarger"
 }
 
@@ -106,6 +104,7 @@ struct LocalLayer: Codable, Equatable, Sendable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id = "id", name = "name", stage = "stage", on = "on", opacity = "opacity", feather = "feather",
             invert = "invert", madeOn = "madeOn", parts = "parts", scene = "scene", finished = "finished"
+        case printBrightnessStops = "printBrightnessStops"
     }
     var id = UUID()
     /// As a person named it, or as it was made (主体 1, 渐变 1, 画笔 1: PRD-E §9's smaller defaults).
@@ -125,6 +124,10 @@ struct LocalLayer: Codable, Equatable, Sendable, Identifiable {
     /// The 场景 stage's deltas; nil on a layer of another stage. Switching the stage starts the other stage's at
     /// zero (PRD-E §4 flow 7): a stop of light on the film and a stop on the print are never converted silently.
     var scene: SceneDeltas? = nil
+    /// Like the global enlarger, positive stops brighten the print by reducing light on paper.
+    /// Absent on old records and other stages.
+    var printBrightnessStops: Double? = nil
+    var paperStops: Double { min(3, max(-3, printBrightnessStops ?? 0)) }
     /// The 成片 stage's deltas (RFC-052 §7); nil on a layer of another stage.
     var finished: FinishedDeltas? = nil
 
@@ -148,6 +151,7 @@ struct LocalLayer: Codable, Equatable, Sendable, Identifiable {
         invert = try c.decodeIfPresent(Bool.self, forKey: .invert) ?? false
         madeOn = try c.decodeIfPresent(MaskMadeOn.self, forKey: .madeOn) ?? MaskMadeOn()
         parts = try c.decodeIfPresent([MaskPart].self, forKey: .parts) ?? []
+        printBrightnessStops = try c.decodeIfPresent(Double.self, forKey: .printBrightnessStops)
         scene = try c.decodeIfPresent(SceneDeltas.self, forKey: .scene)
         finished = try c.decodeIfPresent(FinishedDeltas.self, forKey: .finished)
     }
@@ -164,7 +168,7 @@ struct LocalLayer: Codable, Equatable, Sendable, Identifiable {
         switch stage {
         case .scene: return scene.map { !$0.isZero } ?? false
         case .finished: return finished.map { !$0.isZero } ?? false
-        case .enlarger: return false
+        case .enlarger: return paperStops != 0
         }
     }
 
@@ -174,6 +178,7 @@ struct LocalLayer: Codable, Equatable, Sendable, Identifiable {
         var l = self
         guard stage != self.stage else { return l }
         l.stage = stage
+        l.printBrightnessStops = nil
         l.scene = stage == .scene ? SceneDeltas() : nil
         l.finished = stage == .finished ? FinishedDeltas() : nil
         return l

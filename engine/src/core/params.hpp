@@ -428,6 +428,7 @@ struct CameraParams {
 
 struct EnlargerParams {
     std::string illuminant = "TH-KG3";
+    std::string enlarger_layers;
     double print_exposure = 1.0;
     bool print_exposure_compensation = true;
     bool normalize_print_exposure = true;

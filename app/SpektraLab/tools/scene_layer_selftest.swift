@@ -72,6 +72,23 @@ import simd
         func ask(_ l: [LocalLayer], cut: Geometry? = nil) -> SceneLayerWire.Ask? {
             SceneLayerWire.ask(LocalLayers(items: l), source: source, hostCut: cut, decode: source)
         }
+        var paper = layer.moved(to: .enlarger)
+        func paperAsk(_ l: LocalLayer) -> SceneLayerWire.Ask? {
+            SceneLayerWire.ask(LocalLayers(items: [l]), source: source, hostCut: nil, decode: source, stage: .enlarger)
+        }
+        expect(!paper.acts && paperAsk(paper) == nil, "a new enlarger mask is neutral")
+        paper.printBrightnessStops = 1
+        let plus = paperAsk(paper)
+        expect(ask([paper]) == nil && plus?.layers.first?.logGain == SIMD3<Float>(repeating: -Float(log(2.0))),
+               "one brighter stop halves paper light without changing film exposure")
+        let data = try JSONEncoder().encode(paper)
+        let saved = try JSONDecoder().decode(LocalLayer.self, from: data)
+        expect(saved == paper && paperAsk(saved) == plus && saved.moved(to: .scene).printBrightnessStops == nil,
+               "reopen restores paper exposure and moving away clears it")
+        paper.printBrightnessStops = -1
+        expect(paperAsk(paper)?.stamp != plus?.stamp, "opposite adjustments cannot share a paper stamp")
+        paper.opacity = 0
+        expect(paperAsk(paper) == nil, "zero opacity removes the paper stamp")
         var off = layer; off.on = false
         var clear = layer; clear.opacity = 0
         var zero = layer; zero.scene = SceneDeltas()

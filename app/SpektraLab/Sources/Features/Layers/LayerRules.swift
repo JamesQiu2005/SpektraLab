@@ -252,7 +252,7 @@ enum LayerRules {
     /// A photograph's mask layers as rows: **the newest directly under 胶片** (the model keeps them newest last), each
     /// with its stage, its eye, its opacity where it is not 100 and the geometry mark (MASKS-SPEC §4.1, §4.2).
     static func maskRows(_ layers: LocalLayers?, lensCorrection: Bool? = nil, lensWord: String = "") -> [LayerRow] {
-        let items = (layers?.items ?? []).filter { $0.stage != .enlarger }
+        let items = layers?.items ?? []
         return items.reversed().enumerated().map { i, l in
             LayerRow(pick: .mask(l.id), name: l.name, content: .mask(stage: l.stage), eye: l.on ? .on : .off,
                      opacity: MaskRules.opacityText(l.opacity) == nil ? nil : l.opacity,

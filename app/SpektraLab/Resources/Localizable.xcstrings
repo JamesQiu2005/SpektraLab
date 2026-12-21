@@ -4731,6 +4731,28 @@
         }
       }
     },
+    "A photograph holds at most 8 Enlarger layers." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 枚の写真に引伸機レイヤーは 8 つまでです。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一张照片最多 8 个放大机图层。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一張照片最多 8 個放大機圖層。"
+          }
+        }
+      }
+    },
     "A photograph holds at most 8 Finished layers." : {
       "localizations" : {
         "ja" : {
@@ -8115,6 +8137,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "改變成片，底片與相紙不重做。"
+          }
+        }
+      }
+    },
+    "Changes the light on the paper. The negative stays the same." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "印画紙に当たる光を調整します。ネガは変わりません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调整照到相纸上的光量，底片保持不变。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "調整照到相紙上的光量，底片保持不變。"
           }
         }
       }
@@ -41599,6 +41643,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "分享開啟時，日誌會在開啟 App 和離開 App 時透過加密連線傳送到 %@，以專為這次安裝產生的一個隨機編號歸檔。伺服器記下日誌來自哪個國家或地區，不保存位址，並在日誌最後一次到達滿 90 天後將其刪除。"
+          }
+        }
+      }
+    },
+    "Work on Enlarger" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "引伸機に適用"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "改为作用于放大机"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "改為作用於放大機"
           }
         }
       }
