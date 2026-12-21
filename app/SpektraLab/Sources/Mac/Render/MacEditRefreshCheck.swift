@@ -140,6 +140,38 @@ enum MacEditRefreshCheck {
         r.check(live, "the HDR path is drawn: the canvas shows Edit's picture's rendition (headroom \(HDRScreen.shared.shown); \(state(page)))")
         guard live else { return }
 
+        // Holding one eye must leave the other adjustment in the actual HDR canvas.
+        page.changeEdit { $0.curves.blue.insert(CGPoint(x: 0.5, y: 0.28)) }
+        r.check(await settled(page) != nil, "eye: curve and brightness drawn together")
+        let saved = page.historySnapshot(), history = page.historyShape
+        let stored = model.library.frame(a)?.edit
+        var expected = page.edit.drawnAdjustments
+        expected.curves = CurveSet()
+        page.layer2.hold(.curve, down: true)
+        let withoutCurve = await MacHistoryCheck.until(3, every: 50) {
+            guard let entry = canvasEntry(page.layer2) else { return false }
+            return page.layer2.shownAdjustments == expected && entry.hdr && entry.renditionOf === entry.given
+        }
+        r.check(withoutCurve && expected.brightness != 0, "eye: the canvas keeps brightness while omitting the curve")
+        r.check(page.historySnapshot() == saved && model.library.frame(a)?.edit == stored,
+                "eye: the session and the stored export recipe are unchanged while held")
+        let heldReference = MacReference()
+        heldReference.pin(page)
+        r.check(heldReference.still == nil && heldReference.unavailable && page.layer2.finishedImage == nil,
+                "eye: a temporary preview cannot become the finished reference")
+        page.layer2.hold(.curve, down: false)
+        // A neutral tool's press must not discard the restoration already in flight.
+        page.layer2.hold(.contrast, down: true)
+        page.layer2.hold(.contrast, down: false)
+        r.check(await settled(page) != nil, "eye: releasing restores both adjustments even across a neutral hold")
+        for _ in 0..<10 {
+            page.layer2.hold(.curve, down: true)
+            page.layer2.hold(.curve, down: false)
+        }
+        try? await Task.sleep(for: .milliseconds(250))
+        r.check(await settled(page) != nil && page.historyShape == history && page.historySnapshot() == saved,
+                "eye: rapid holds leave the canvas current and create no history entries")
+
         // D. drags, then taps.
         var times: [Int] = [], behind: [String] = []
         for k in 0..<12 {

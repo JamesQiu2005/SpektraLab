@@ -17953,6 +17953,28 @@
         }
       }
     },
+    "Hold to preview without this adjustment" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "押している間、この調整を除いてプレビュー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住预览关闭此项后的效果"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住預覽關閉此項後的效果"
+          }
+        }
+      }
+    },
     "Hold to show the original" : {
       "localizations" : {
         "ja" : {

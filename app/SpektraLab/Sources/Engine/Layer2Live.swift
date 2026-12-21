@@ -56,7 +56,7 @@ final class Layer2Live {
     // A drag can still show its previous pass. A pinned reference must never keep
     // that pass (or a failed refresh) as the finished edit.
     @ObservationIgnored private var finished = false
-    var finishedImage: CGImage? { finished ? shown : nil }
+    var finishedImage: CGImage? { finished && preview.held == nil ? shown : nil }
     /// The edit `shown` was made with (what `--edit-refresh-check` holds the canvas to).
     @ObservationIgnored private(set) var shownAdjustments: Adjustments?
     /// The histogram of the picture as shown (`wantsHistogram`).
@@ -158,7 +158,22 @@ final class Layer2Live {
         schedule()
     }
 
-    func show(adjustments next: Adjustments) {
+    @ObservationIgnored private var current = Adjustments()
+    @ObservationIgnored private var preview = AdjustmentPreview()
+    @ObservationIgnored private var previewGeneration = 0
+
+    func hold(_ tool: AdjustTool, down: Bool) {
+        let previous = preview.held
+        if down { preview.begin(tool) } else { preview.end(tool) }
+        // An unchanged pass has no replacement scheduled. Keep its in-flight result.
+        guard previous != preview.held, preview.draw(current) != adjustments else { return }
+        previewGeneration &+= 1
+        show(adjustments: current)
+    }
+
+    func show(adjustments value: Adjustments) {
+        current = value
+        let next = preview.draw(value)
         guard next != adjustments else { return }
         let was = isActive
         adjustments = next
@@ -219,6 +234,9 @@ final class Layer2Live {
 
     /// The page has closed: everything the pass held goes.
     func close() {
+        previewGeneration &+= 1
+        preview = AdjustmentPreview()
+        adjustments = current
         shown = nil; shownAdjustments = nil
         histogram = nil
         picture = nil
@@ -241,19 +259,20 @@ final class Layer2Live {
         inFlight = true
         let ask = Layer2Work.Ask(picture: picture!, displayPixel: displayPixel, adjustments: adjustments, layers: layers,
                                  wantsImage: wantsImage, wantsHistogram: wantsHistogram, marks: marks)
+        let generation = previewGeneration
         work.run(ask) { [weak self] answer in
-            Task { @MainActor in self?.landed(ask, answer) }
+            Task { @MainActor in self?.landed(ask, answer, generation: generation) }
         }
     }
 
-    private func landed(_ ask: Layer2Work.Ask, _ answer: Layer2Work.Answer) {
+    private func landed(_ ask: Layer2Work.Ask, _ answer: Layer2Work.Answer, generation: Int) {
         #if DEBUG && SPK_ENGINE
         TransitionMarks.mark("layer2.landed")
         #endif
         inFlight = false
         // Only what is still of the page's picture and its layer: a pass for an
         // edit since put back to zero is not drawn.
-        if ask.picture == picture {
+        if ask.picture == picture, generation == previewGeneration {
             if let image = answer.image, isActive {
                 shown = image
                 shownAdjustments = ask.adjustments

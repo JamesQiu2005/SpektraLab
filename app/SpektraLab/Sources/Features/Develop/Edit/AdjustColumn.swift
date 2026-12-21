@@ -214,6 +214,11 @@ struct AdjustSectionHeader: View {
         } accessory: {
             if open, tool == .temperature { NeutralPickButton(session: session, target: .print, diameter: 22) }
             if !atRest {
+                let drawn = session.edit.drawnAdjustments
+                if drawn.enabled && !tool.isNeutral(in: drawn) {
+                    AdjustmentEye(live: session.layer2, tool: tool)
+                        .id(session.frameID)
+                }
                 small("arrow.counterclockwise", label: L("Reset") + " " + tool.title) {
                     session.resetAdjust(tool)
                 }
@@ -282,6 +287,45 @@ struct AdjustSectionHeader: View {
         .buttonStyle(PressStyle())
         .help(label)
         .accessibilityLabel(label)
+    }
+}
+
+/// Hold only affects the finished pass. Lens correction lives in the decoder.
+private struct AdjustmentEye: View {
+    let live: Layer2Live
+    let tool: AdjustTool
+    @State private var down = false
+
+    private func press(_ value: Bool) {
+        guard down != value else { return }
+        down = value
+        live.hold(tool, down: value)
+    }
+
+    var body: some View {
+        let name = tool == .lens ? L("Vignette") : tool.title
+        let label = name + " — " + L("Hold to preview without this adjustment")
+        Image(systemName: down ? "eye.slash" : "eye")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(down ? Theme.accent : Theme.text)
+            .frame(width: 22, height: 22)
+            .background(Theme.card, in: Circle())
+            .contentShape(Rectangle())
+            .onLongPressGesture(minimumDuration: .infinity, maximumDistance: .infinity,
+                                perform: {}, onPressingChanged: press)
+            // Consume the release here so the enclosing header doesn't fold.
+            .onTapGesture { press(false) }
+            .onDisappear { press(false) }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in press(false) }
+            .onReceive(NotificationCenter.default.publisher(for: UIWindow.didResignKeyNotification)) { _ in press(false) }
+            #if targetEnvironment(macCatalyst)
+            // Catalyst can keep UIApplication active while another Mac app takes focus.
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("NSApplicationWillResignActiveNotification"))) { _ in press(false) }
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("NSWindowDidResignKeyNotification"))) { _ in press(false) }
+            #endif
+            .help(label)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier("adjust.section.preview.\(tool.rawValue)")
     }
 }
 
