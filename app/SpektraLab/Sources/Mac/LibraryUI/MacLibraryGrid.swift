@@ -190,6 +190,13 @@ struct MacLibraryGrid: View {
     private var countText: String {
         let total = store.total
         let all = store.tree.find(store.selectedCollectionID)?.imageCount ?? total
+        // A folder sync can already count a transfer the grid cannot show.
+        // Count images, not variant cells, just as the catalog does.
+        if !browser.incompleteCaptures.isEmpty && rows.count < store.images.count {
+            let hidden = Set(store.images.map(\.id.image)).subtracting(rows.map(\.id.image)).count
+            let visible = max(0, total - hidden)
+            return L("\(visible.formatted()) of \(all.formatted()) images")
+        }
         return store.query.isFiltered && all != total ? L("\(total.formatted()) of \(all.formatted()) images")
                                                       : L("\(total.formatted()) images")
     }

@@ -161,6 +161,18 @@ struct MacLibrarySidebar: View {
             }
                 .padding(.horizontal, MacMetric.pt(8))
                 .padding(.vertical, MacMetric.pt(6))
+            if let folder = store.captureFolder {
+                Toggle(isOn: Binding(get: { browser.followID != nil }, set: { on in
+                    browser.followID = on ? UUID() : nil
+                })) {
+                    Label(L("Follow New Photos"), systemImage: "camera")
+                        .font(MacMetric.font(12))
+                }
+                .toggleStyle(.switch).controlSize(.small)
+                .padding(.horizontal, MacMetric.pt(10)).padding(.bottom, MacMetric.pt(6))
+                .help(folder.path)
+                .accessibilityIdentifier("mac.library.follow")
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     // The Light Table is entered from the grid's header (its loupe, beside the viewer), with the

@@ -16127,6 +16127,28 @@
         }
       }
     },
+    "Follow New Photos" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しい写真を追跡"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟随新照片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟隨新照片"
+          }
+        }
+      }
+    },
     "Folds the layers away" : {
       "localizations" : {
         "ja" : {

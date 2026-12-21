@@ -401,7 +401,38 @@ final class MacLibraryBrowser {
         let byID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return order.ordered(rows.map(\.id)).compactMap { byID[$0] }
     }
-    var focus: MacImage.ID?
+    var followID: UUID? {
+        didSet {
+            followedSelection = followID == nil ? [] : selection
+            incompleteCaptures = []
+        }
+    }
+    // Folder sync sees all names, including transfers whose embedded JPEG
+    // is readable while the rest is still being written. Keep those out of
+    // both the viewer and the browser without changing catalog pagination.
+    var incompleteCaptures: Set<String> = []
+
+    func visibleCaptures(_ rows: [MacImage]) -> [MacImage] {
+        guard !incompleteCaptures.isEmpty else { return rows }
+        return rows.filter { !incompleteCaptures.contains(CatalogSourcesStore.key($0.url.path)) }
+    }
+
+    private(set) var followedSelection: Set<MacImage.ID> = []
+    @ObservationIgnored private var landingCapture = false
+
+    func follow(_ image: MacImage) {
+        landingCapture = true
+        defer { landingCapture = false }
+        followedSelection = [image.id]
+        selection = followedSelection
+        focus = image.id
+        anchor = image.id
+        scrollTarget = image.id
+    }
+
+    var focus: MacImage.ID? {
+        didSet { if !landingCapture && focus != oldValue { followID = nil } }
+    }
     var anchor: MacImage.ID?
     /// Columns in the grid as last laid out: what ↑ and ↓ move by.
     @ObservationIgnored var columns = 1
@@ -410,6 +441,7 @@ final class MacLibraryBrowser {
 
     /// A collection or library changed: what was chosen there is let go.
     func collectionChanged() {
+        followID = nil
         selection = []
         focus = nil
         anchor = nil
