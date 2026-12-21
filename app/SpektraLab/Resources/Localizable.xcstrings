@@ -33925,6 +33925,28 @@
         }
       }
     },
+    "Swap shadow and highlight colors" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "シャドウとハイライトの色を入れ替える"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交换阴影和高光颜色"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交換陰影與高光顏色"
+          }
+        }
+      }
+    },
     "Swap the Two Frames" : {
       "localizations" : {
         "ja" : {

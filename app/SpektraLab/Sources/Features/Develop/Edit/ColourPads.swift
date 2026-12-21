@@ -46,12 +46,28 @@ struct ColourWheelsTool: View {
                     large.frame(width: side, height: side)
                 }
                 .frame(maxWidth: .infinity)
-                EditSlider(title: L("Luminance"), value: Binding(
-                    get: { session.shownAdjustments.colorBalance[zone].luminance * 100 },
-                    set: { v in session.moveEdit { $0.colorBalance[zone].luminance = v / 100 } }),
-                    range: -100...100, track: [Color(hex: 0x2A2A29), Color(hex: 0xBDBBB7)], detentAtRest: true,
-                    editing: { $0 ? session.beganEdit() : session.endedEdit() })
-                    .accessibilityIdentifier("adjust.wheels.luminance")
+                HStack(spacing: 8) {
+                    EditSlider(title: L("Luminance"), value: Binding(
+                        get: { session.shownAdjustments.colorBalance[zone].luminance * 100 },
+                        set: { v in session.moveEdit { $0.colorBalance[zone].luminance = v / 100 } }),
+                        range: -100...100, track: [Color(hex: 0x2A2A29), Color(hex: 0xBDBBB7)], detentAtRest: true,
+                        editing: { $0 ? session.beganEdit() : session.endedEdit() })
+                        .accessibilityIdentifier("adjust.wheels.luminance")
+                    Button {
+                        session.changeEdit { $0.colorBalance.swapTints() }
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 12, weight: .semibold))
+                            .frame(width: 24, height: 24)
+                            .background(Theme.card, in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(PressStyle())
+                    .disabled(!balance.canSwapTints)
+                    .help(L("Swap shadow and highlight colors"))
+                    .accessibilityLabel(L("Swap shadow and highlight colors"))
+                    .accessibilityIdentifier("adjust.wheels.swap")
+                }
                 if !balance.master.isNeutral { masterLine(balance.master) }
             }
         }

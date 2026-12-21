@@ -66,6 +66,17 @@ struct ColorBalance: Codable, Equatable, Sendable {
     var highlights = ColorZone()
     var isNeutral: Bool { master.isNeutral && shadows.isNeutral && midtones.isNeutral && highlights.isNeutral }
 
+    var canSwapTints: Bool {
+        shadows.saturation != highlights.saturation
+            || (shadows.saturation != 0 && shadows.hue != highlights.hue)
+    }
+
+    /// Exchange the colours, leaving the luminance of each tonal range in place.
+    mutating func swapTints() {
+        swap(&shadows.hue, &highlights.hue)
+        swap(&shadows.saturation, &highlights.saturation)
+    }
+
     /// The wheels: master, and Capture One's three zones.
     enum Zone: String, CaseIterable, Codable, Sendable, Identifiable {
         case master = "master", shadows = "shadows", midtones = "midtones", highlights = "highlights"
