@@ -33,6 +33,7 @@ struct MacLibrarySidebar: View {
     @Environment(AppServices.self) private var model
     @FocusState private var filtering: Bool
     @State private var picking = false
+    @State private var clockSource: MacSource?
     @State private var refusal: String?
 
     var body: some View {
@@ -61,6 +62,10 @@ struct MacLibrarySidebar: View {
             bottomBar
         }
         .background(Theme.panel.ignoresSafeArea())
+        .sheet(item: $clockSource) { source in
+            MacClockSheet(store: model.macLibrary, source: source.id, rows: browser.picked(in: rows)) { clockSource = nil }
+                .interfaceScaled(.macPoints)
+        }
         .onChange(of: filtering) { _, on in browser.typing = on }
         #if DEBUG
         // `--settings-check` presses the "+" menu's Settings and Sources as the items do.
@@ -156,6 +161,12 @@ struct MacLibrarySidebar: View {
         VStack(spacing: 0) {
             HStack(spacing: MacMetric.pt(4)) {
                 sourcePicker
+                if let source = store.selectedSource, !source.isReadOnly && source.isHelperBacked {
+                    barButton(L("Sync Camera Clocks…"), "clock.arrow.2.circlepath", id: "mac.library.clock") {
+                        clockSource = source
+                    }
+                    .disabled(picking || store.activity.working != nil)
+                }
                 barButton(L("Open Catalog or Folder…"), "plus", id: "mac.library.add-source", action: openSource)
                     .disabled(picking || store.activity.working != nil)
             }

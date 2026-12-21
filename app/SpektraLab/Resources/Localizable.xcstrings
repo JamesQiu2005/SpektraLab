@@ -5787,6 +5787,28 @@
         }
       }
     },
+    "All selected photos except the reference" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "基準以外の選択した写真すべて"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "除参考照片外的所有选中照片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "除參考照片外的所有選取照片"
+          }
+        }
+      }
+    },
     "All {formats}" : {
       "localizations" : {
         "ja" : {
@@ -8603,6 +8625,28 @@
         }
       }
     },
+    "Choose at least two dated photos with different clock readings." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撮影時刻が異なる写真を2枚以上選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请至少选择两张有拍摄时间且时刻不同的照片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請至少選取兩張有拍攝時間且時刻不同的照片。"
+          }
+        }
+      }
+    },
     "Choose one or two photographs" : {
       "localizations" : {
         "ja" : {
@@ -9237,6 +9281,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "剪貼板："
+          }
+        }
+      }
+    },
+    "Clock reference" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "基準の写真"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "参考照片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "參考照片"
           }
         }
       }
@@ -10491,6 +10557,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法沖洗"
+          }
+        }
+      }
+    },
+    "Could not verify the library times. Check the selection and the last adjustment before retrying." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ライブラリ内の時刻を確認できません。選択範囲と前回の調整を確認してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法核对图库时间。请检查选中的照片和上次调整后再试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法核對圖庫時間。請檢查選取的照片和上次調整後再試。"
           }
         }
       }
@@ -22177,6 +22265,28 @@
         }
       }
     },
+    "Matching photo" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同じ瞬間の写真"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同时拍摄的照片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同時拍攝的照片"
+          }
+        }
+      }
+    },
     "Measured every 30 seconds. A library removed from Sources keeps its previews inside it; for a folder or a Capture One library they stay on this Mac, counted above." : {
       "localizations" : {
         "ja" : {
@@ -25693,6 +25803,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "只支援帶透明背景的 PNG：簽名、標誌、手寫的名字。在「圖層」面板的 ＋ › 浮水印 放到照片上。"
+          }
+        }
+      }
+    },
+    "Only library times change. Original files and EXIF stay untouched." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ライブラリ内の時刻だけが変わります。元のファイルやEXIFは変更されません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅修改图库内的拍摄时间，保留原片和 EXIF。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅修改圖庫內的拍攝時間，保留原檔和 EXIF。"
           }
         }
       }
@@ -30339,6 +30471,28 @@
         }
       }
     },
+    "Restore Previous Capture Times" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "時刻の調整を取り消す"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撤销校时"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "復原校時"
+          }
+        }
+      }
+    },
     "Retry" : {
       "localizations" : {
         "ja" : {
@@ -31259,6 +31413,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "取消全選"
+          }
+        }
+      }
+    },
+    "Select one reference photo and the photos to shift. Match two shots of the same instant." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "基準の写真と調整する写真を選択し、同じ瞬間に撮った2枚を指定してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选中一张参考照片和所有要校时的照片，再指定其中同时拍摄的两张。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選取一張參考照片和所有要校時的照片，再指定其中同時拍攝的兩張。"
           }
         }
       }
@@ -34009,6 +34185,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "旋焦"
+          }
+        }
+      }
+    },
+    "Sync Camera Clocks…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カメラの時刻を合わせる…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "双机位校时…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "雙機位校時…"
           }
         }
       }

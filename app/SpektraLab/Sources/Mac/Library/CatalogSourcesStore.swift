@@ -1185,6 +1185,63 @@ final class CatalogSourcesStore: MacLibraryData {
             })
     }
 
+    // The helper sorts, filters and pages by captured_local. A display-only
+    // correction would leave the other pages and date facets in the old order.
+    private var clockBusy = false
+
+    private func clockContext(_ id: UUID) async throws -> (String, URL) {
+        guard let source = selectedSource, source.id == id, !source.isReadOnly, source.isHelperBacked
+        else { throw CameraClock.Failure.stale }
+        let h = try await handle(source)
+        let info = try await client.info(h)
+        guard let uuid = UUID(uuidString: info.uuid), selectedSourceID == id else { throw CameraClock.Failure.stale }
+        let file = Self.root.appendingPathComponent("MacLibrary/Clock/\(uuid.uuidString).json")
+        return (h, file)
+    }
+
+    func lastClockChange(_ id: UUID) async throws -> CameraClock.Plan? {
+        let (_, file) = try await clockContext(id)
+        return try CameraClock.History.load(file).entries.last
+    }
+
+    func adjustClock(_ plan: CameraClock.Plan, in source: UUID, undo: Bool) async throws {
+        guard !clockBusy else { throw CameraClock.Failure.stale }
+        clockBusy = true
+        defer { clockBusy = false }
+        let (h, file) = try await clockContext(source)
+        do {
+            try await CameraClock.apply(plan, undo: undo, file: file) { ids in
+                var times: [String: String] = [:]
+                for start in stride(from: 0, to: ids.count, by: 400) {
+                    var q = LibraryQuery()
+                    q.images = Array(ids[start..<min(start + 400, ids.count)])
+                    q.checkFiles = false
+                    q.full = true
+                    let page = try await self.client.images(h, q, offset: 0, limit: 400)
+                    for row in page.images where row.described == true && !row.trashed &&
+                        (row.kind == "raw" || row.kind == "raster") {
+                        times[row.uuid] = row.capturedLocal
+                    }
+                }
+                return times
+            } write: { items in
+                guard self.selectedSourceID == source else { throw CameraClock.Failure.stale }
+                for start in stride(from: 0, to: items.count, by: 400) {
+                    let batch = items[start..<min(start + 400, items.count)].map {
+                        LibraryDescription(image: $0.id, capturedLocal: $0.time)
+                    }
+                    guard try await self.client.describe(h, batch) == batch.count else { throw CameraClock.Failure.incomplete }
+                }
+            }
+        } catch {
+            metadataRevision += 1
+            if selectedSourceID == source { await reload(keepingRows: true) }
+            throw error
+        }
+        metadataRevision += 1
+        if selectedSourceID == source { await reload(keepingRows: true) }
+    }
+
     func setRating(_ rating: Int?, for ids: [MacImage.ID]) async throws {
         try await setMeta(ids, patch: rating.map { r in { $0.rating = r } }) { c, h, variants in
             try await c.setMeta(h, variants: variants, rating: .some(rating))
