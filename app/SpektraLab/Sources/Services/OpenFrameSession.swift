@@ -202,6 +202,9 @@ final class OpenFrameSession {
     /// `pickNeutral(at:)`, 2026-11-11). Nil when no eyedropper is out.
     var neutralPick: NeutralPick.Target?
     var colourSampler = ColourSampler()
+    var waveformVisible = false
+    /// Position on the visible print, independent of the canvas's pan and zoom.
+    var waveformColumn: CGFloat?
     /// What the last pick came to, for the canvas's line: "Neutral at 5,240 K, tint +6", or why none was set.
     var neutralNote: String?
     /// The page's own develop as a picture, for the print's eyedropper: what Layer 2 is applied to.

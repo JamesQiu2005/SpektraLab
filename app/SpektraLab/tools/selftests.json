@@ -927,6 +927,7 @@
     "$src/Model/CubeLUT.swift",
     "$src/Engine/Layer2LUT.swift",
     "$src/Engine/PictureMemory.swift",
+    "$src/Engine/SDRWaveform.swift",
     "$src/Engine/NeutralPick.swift",
     "$src/Engine/ColourSample.swift",
     "$src/Engine/RawExposure.swift",

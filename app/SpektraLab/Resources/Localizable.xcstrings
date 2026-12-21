@@ -21671,6 +21671,28 @@
         }
       }
     },
+    "Luminance waveform" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輝度波形"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "亮度波形"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "亮度波形"
+          }
+        }
+      }
+    },
     "MCP server" : {
       "localizations" : {
         "ja" : {
@@ -28755,6 +28777,28 @@
         }
       }
     },
+    "RGB parade" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RGB パレード"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RGB 分列"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RGB 分列"
+          }
+        }
+      }
+    },
     "Radial Gradient" : {
       "localizations" : {
         "ja" : {
@@ -30753,6 +30797,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SDR"
+          }
+        }
+      }
+    },
+    "SDR · linear sRGB (%)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SDR · リニア sRGB (%)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SDR · 线性 sRGB (%)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SDR · 線性 sRGB (%)"
           }
         }
       }
@@ -41115,6 +41181,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "浮水印目前只用於單張照片"
+          }
+        }
+      }
+    },
+    "Waveform" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "波形"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "波形图"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "波形圖"
+          }
+        }
+      }
+    },
+    "Waveform unavailable" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "波形を表示できません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前无法显示波形"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前無法顯示波形"
           }
         }
       }

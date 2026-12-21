@@ -53,11 +53,19 @@ struct HistogramPanel: View {
     private var supportsSamples: Bool { !session.edit.hdr && session.frame?.isComposite == false }
     private var sampling: Bool { supportsSamples && session.colourSampler.visible }
 
+    private var waveform: Bool { supportsSamples && session.waveformVisible }
+    private var title: String {
+        if waveform { return L("Waveform") }
+        return sampling ? L("Colour samples") : L("Histogram")
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             head
             if !collapsed {
-                if sampling {
+                if waveform {
+                    WaveformPanel(session: session).id(ObjectIdentifier(session))
+                } else if sampling {
                     ColourSamplerPanel(session: session).id(ObjectIdentifier(session))
                 } else {
                     plot.frame(height: Self.plot)
@@ -70,10 +78,16 @@ struct HistogramPanel: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .padding(.horizontal, 12).padding(.vertical, Self.margin)
         .onChange(of: supportsSamples) { _, supported in
-            if !supported { session.colourSampler.dismiss() }
+            if !supported {
+                session.waveformVisible = false
+                session.colourSampler.dismiss()
+            }
         }
         .onChange(of: collapsed) { _, folded in
-            if folded { session.colourSampler.dismiss() }
+            if folded {
+                session.waveformVisible = false
+                session.colourSampler.dismiss()
+            }
             if folded { session.layer2.releaseHistogram(holder) } else { session.layer2.holdHistogram(holder) }
         }
         // Asked once the page's first frame is on the screen (made for each frame, 2.4.0 A2b): its pass and its plot
@@ -99,17 +113,31 @@ struct HistogramPanel: View {
                 HStack(spacing: 7) {
                     Icon(.chevronDown, size: 13, color: Theme.secondaryText)
                         .rotationEffect(.degrees(collapsed ? -90 : 0))
-                    Text(sampling ? L("Colour samples") : L("Histogram")).font(Theme.Font.ui(13, .semibold)).foregroundStyle(Theme.text)
+                    Text(title).font(Theme.Font.ui(13, .semibold)).foregroundStyle(Theme.text)
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, minHeight: Self.head, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(sampling ? L("Colour samples") : L("Histogram"))
+            .accessibilityLabel(title)
             .accessibilityHint(collapsed ? L("Shows the plot") : L("Folds the plot away"))
             if supportsSamples {
                 Button {
+                    session.colourSampler.dismiss()
+                    session.waveformVisible.toggle()
+                    prefs.histogramCollapsed = false
+                } label: {
+                    Image(systemName: waveform ? "chart.bar" : "waveform")
+                        .font(Theme.Font.ui(15)).frame(width: 32, height: Self.head)
+                        .foregroundStyle(waveform ? Theme.accent : Theme.secondaryText)
+                }
+                .buttonStyle(.plain)
+                .help(waveform ? L("Histogram") : L("Waveform"))
+                .accessibilityLabel(waveform ? L("Histogram") : L("Waveform"))
+                .accessibilityIdentifier("waveform.toggle")
+                Button {
+                    session.waveformVisible = false
                     if sampling { session.colourSampler.dismiss() }
                     else {
                         prefs.histogramCollapsed = false
@@ -124,6 +152,7 @@ struct HistogramPanel: View {
                         .foregroundStyle(sampling ? Theme.accent : Theme.secondaryText)
                 }
                 .buttonStyle(.plain)
+                .help(sampling ? L("Histogram") : L("Colour samples"))
                 .accessibilityLabel(sampling ? L("Histogram") : L("Colour samples"))
                 .accessibilityIdentifier("sampler.toggle")
             }

@@ -246,6 +246,16 @@ struct DevelopCanvas: View {
                         .position(x: r.midX, y: r.midY)
                 }
             }
+            // A vertical guide across the print, only while inspecting the waveform.
+            .overlay {
+                if allowsOriginalHold, !showsSplit, !displaysOriginal, !edit.hdr,
+                   let column = model.openSession(frame.id)?.waveformColumn {
+                    Rectangle().fill(Theme.accent).frame(width: 1.5, height: shown.height)
+                        .shadow(color: .black, radius: 1)
+                        .position(x: shown.minX + column * shown.width, y: shown.midY)
+                        .clipped().allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
             // The neutral-grey eyedropper (`NeutralPick`): while one is out a click on the picture is its, and the
             // line under the picture says what to do, then what it found.
             .overlay {

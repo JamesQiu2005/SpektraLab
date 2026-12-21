@@ -1175,6 +1175,74 @@ func gpu(_ c: Checks) {
         }
     }
 
+    // Swapping left and right preserves every histogram count.
+    func stripes(_ reverse: Bool) throws -> Layer2Histogram {
+        var pixels = [UInt16]()
+        for _ in 0..<32 {
+            for x in 0..<64 {
+                let v: UInt16 = (x < 32) == reverse ? 65535 : 0
+                pixels += [v, v, v, 65535]
+            }
+        }
+        let input = try renderer.source(rgba16: pixels, width: 64, height: 32)
+        return try renderer.histogram(input, Adjustments()).0
+    }
+    do {
+        let left = try stripes(false), right = try stripes(true)
+        c.expect(left.samples == 2048 && left == right, "mirrored halves have identical histograms")
+        func chart(width: Int = 64, height: Int = 32, _ colour: (Int, Int) -> [UInt8], space: CFString = CGColorSpace.sRGB) -> CGImage {
+            var bytes = [UInt8]()
+            for y in 0..<height {
+                for x in 0..<width { bytes += colour(x, y) + [255] }
+            }
+            return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                           space: CGColorSpace(name: space)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                           provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil, shouldInterpolate: false,
+                           intent: .defaultIntent)!
+        }
+        let forward = chart { x, _ in [UInt8](repeating: x < 32 ? 0 : 255, count: 3) }
+        let reverse = chart { x, _ in [UInt8](repeating: x < 32 ? 255 : 0, count: 3) }
+        guard let a = SDRWaveform.measure(forward), let b = SDRWaveform.measure(reverse) else {
+            c.expect(false, "read SDR charts"); return
+        }
+        c.expect(a[.y, 0, 0] == 32 && b[.y, 0, 100] == 32, "the plot distinguishes a white left half from a white right half")
+        c.expect((0..<256).allSatisfy { x in
+            (0...100).allSatisfy { a[.y, x, $0] == b[.y, 255 - x, $0] }
+        }, "mirrored halves have mirrored waveforms")
+        let hairline = chart(width: 1024, height: 640) { x, y in
+            x == 100 ? [255, 0, 0] : y == 2 ? [0, 255, 0] : [0, 0, 0]
+        }
+        let thin = SDRWaveform.measure(hairline)
+        c.expect((thin?[.red, 25, 100] ?? 0) > 0 && thin?[.red, 24, 100] == 0, "one-pixel red vertical survives binning")
+        c.expect((thin?[.green, 0, 100] ?? 0) > 0, "one-pixel green horizontal survives binning")
+        let parade = thin?.raster(parade: true)
+        if let data = parade?.dataProvider?.data, let bytes = CFDataGetBytePtr(data), parade?.width == 768, parade?.height == 101 {
+            c.expect(bytes[25 * 4 + 3] > 0 && bytes[256 * 4 + 3] > 0 && bytes[512 * 4 + 3] == 0, "parade preserves thin red and green at the top, blue stays dark")
+        } else { c.expect(false, "three-channel parade raster") }
+        let grey = SDRWaveform.measure(chart { _, _ in [128, 128, 128] })
+        c.expect(grey?[.y, 100, 22] == 32, "128 sRGB is 21.59 percent linear light")
+        let red = SDRWaveform.measure(chart { x, _ in x < 32 ? [255, 0, 0] : [0, 0, 0] })
+        c.expect(red?[.red, 0, 100] == 32 && red?[.red, 255, 0] == 32 && red?[.green, 0, 0] == 32
+            && red?[.blue, 0, 0] == 32 && red?[.y, 0, 21] == 32, "only the red trace rises in the parade")
+        let wide = SDRWaveform.measure(chart({ _, _ in [255, 0, 0] }, space: CGColorSpace.displayP3))
+        c.expect(wide?[.y, 0, 23] == 32, "P3 red has Y 0.229, measured before clipping")
+        var crop = Geometry.default
+        crop.crop = CropRect(x: 0.5, y: 0, width: 0.5, height: 1)
+        let map = MaskFrame.view(finished: .identity, printCrop: crop, finishedSize: CGSize(width: 64, height: 32))
+        let cut = SDRWaveform.measure(forward, viewToImage: map)
+        c.expect((0..<256).allSatisfy { cut?[.y, $0, 100] == 32 }, "only the right white half in the print crop")
+        let vertical = chart(width: 1024, height: 640) { _, y in [UInt8](repeating: y < 320 ? 255 : 0, count: 3) }
+        crop.crop = CropRect(x: 0, y: 0, width: 1, height: 0.5)
+        let top = MaskFrame.view(finished: .identity, printCrop: crop, finishedSize: CGSize(width: 2048, height: 1280))
+        let upper = SDRWaveform.measure(vertical, viewToImage: top)
+        c.expect((0..<256).allSatisfy { upper?[.y, $0, 100] == 1280 && upper?[.y, $0, 0] == 0 }, "top crop excludes the black lower half")
+        crop.crop = .full
+        crop.quarterTurns = 1
+        let rotated = MaskFrame.view(finished: .identity, printCrop: crop, finishedSize: CGSize(width: 2048, height: 1280))
+        let turned = SDRWaveform.measure(vertical, viewToImage: rotated)
+        c.expect((turned?[.y, 0, 0] ?? 0) > 0 && (turned?[.y, 255, 100] ?? 0) > 0, "white top turns clockwise to the right")
+    } catch { c.expect(false, "mirror fixtures: \(error)") }
+
     // The histogram: of the picture as shown, after the pass.
     if let hs = try? renderer.source(rgba16: smooth(width: 640, height: 480), width: 640, height: 480) {
         let plain = try? renderer.histogram(hs, Adjustments())
