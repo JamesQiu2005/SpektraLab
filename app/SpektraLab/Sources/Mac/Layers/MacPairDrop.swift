@@ -28,7 +28,7 @@ enum MacPictureDragging {
     static func payload(_ image: MacImage, rows: [MacImage], selection: Set<MacImage.ID>, library: FrameCatalog) -> MacPictureDrag {
         let chosen = selection.contains(image.id) && selection.count > 1 ? rows.filter { selection.contains($0.id) } : [image]
         return MacPictureDrag(source: image.id.source, pictures: chosen.map { cell in
-            let composite = cell.kind == .pair || ["spektradouble", "spektrapair"].contains(cell.url.pathExtension.lowercased())
+            let composite = cell.kind == .pair || ["spektradouble", "spektrapair", "spektratrichrome"].contains(cell.url.pathExtension.lowercased())
                 || cell.develop.flatMap { library.frame($0.frameID) }?.isComposite == true
             return .init(image: cell.id.image, variant: cell.id.variant, fileName: cell.fileName, composite: composite, offline: cell.isOffline)
         })

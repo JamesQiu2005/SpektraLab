@@ -155,6 +155,7 @@ final class CatalogSourcesStore: MacLibraryData {
         await placePairs()
         // Double exposures: each a row too, pointing at its recipe (`MacDoubleRows.swift`).
         await placeDoubles()
+        await placeTrichromes()
     }
 
     // MARK: - the kept list
@@ -700,6 +701,7 @@ final class CatalogSourcesStore: MacLibraryData {
             // A pair's row is its file in the app's storage (`MacPairRows.swift`); its picture is its guide.
             if f.isPair { let k = keyed(Self.pairFile(f).path); index[k] = f.id; paths.insert(k); continue }
             // A double exposure's row is its recipe the same way (`MacDoubleRows.swift`).
+            if f.trichrome != nil { let k = keyed(Self.trichromeFile(f).path); index[k] = f.id; paths.insert(k); continue }
             if f.isDouble { let k = keyed(Self.doubleFile(f).path); index[k] = f.id; paths.insert(k); continue }
             guard let url = f.picture.fileURL else { continue }
             let k = keyed(url.path)

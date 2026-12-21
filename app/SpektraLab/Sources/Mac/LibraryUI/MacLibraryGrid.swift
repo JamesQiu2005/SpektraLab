@@ -32,6 +32,7 @@ struct MacLibraryGrid: View {
     var makePair: (([MacImage]) -> Void)? = nil
     /// 合成 › 多重曝光, beside the pair (`MacCombineMenu`); nil where the page does not own its flow.
     var makeDouble: (([MacImage]) -> Void)? = nil
+    var makeTrichrome: (([MacImage]) -> Void)? = nil
     /// Remove's confirmation, which the library page's own alert asks. Nil: the item is not offered.
     var confirmRemoval: ((Set<LibraryFrame.ID>) -> Void)? = nil
     /// The bar this grid draws itself (`MacBrowserHeader`).
@@ -380,7 +381,7 @@ struct MacLibraryGrid: View {
             // they were picked (`MacLibraryBrowser.picked`).
             let picked = many ? browser.picked(in: rows) : [image]
             Menu {
-                MacCombineItems(chosen: picked, makeDouble: makeDouble, makePair: makePair)
+                MacCombineItems(chosen: picked, makeDouble: makeDouble, makePair: makePair, makeTrichrome: makeTrichrome)
             } label: { Label(L("Combine"), systemImage: "square.2.layers.3d") }
         }
         if let id = image.develop?.frameID, library.frame(id) != nil {

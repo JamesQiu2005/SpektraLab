@@ -219,6 +219,11 @@ struct MainWindowLayout: View {
         }
         .background { MacKeyAnchorView() }
         .macLibraryDialogs()
+        .spkSheet(item: Binding(get: { actions.trichrome }, set: { actions.trichrome = $0 }), detents: [.large]) { selection in
+            TrichromeSheet(selection: selection, cancel: { actions.trichrome = nil }) {
+                actions.keepTrichrome($0, model: model)
+            }
+        }
         // A double exposure's second exposure, asked for over the library (合成 with one picture chosen).
         .spkSheet(item: Binding(get: { actions.secondExposure }, set: { actions.secondExposure = $0 }), detents: [.large]) { asking in
             MacPhotoPicker(title: L("Double Exposure"), subtitle: L("Choose the second exposure, on the same frame of film"),
@@ -426,7 +431,8 @@ struct MainWindowLayout: View {
             else if !inDevelop {
                 MacCombineMenu(chosen: browser.picked(in: rows),
                                makeDouble: { images in actions.makeDouble(images, store: store, model: model) },
-                               makePair: { images in actions.makePair(images, store: store, model: model) })
+                               makePair: { images in actions.makePair(images, store: store, model: model) },
+                               makeTrichrome: { actions.startTrichrome($0, store: store, model: model) })
             }
         }
     }
@@ -498,6 +504,7 @@ struct MainWindowLayout: View {
                            lightTable: { MacLibraryGo.putOnLightTable($0, model: model) },
                            makePair: { images in actions.makePair(images, store: store, model: model) },
                            makeDouble: { images in actions.makeDouble(images, store: store, model: model) },
+                           makeTrichrome: { actions.startTrichrome($0, store: store, model: model) },
                            confirmRemoval: { ids in actions.ask(ids) },
                            // The thumbnails' size in 冲洗/编辑 too (the owner, 2026-10-26: the cells are
                            // squares sized by this slider, so the canvas's browser needs it as the

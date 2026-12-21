@@ -399,7 +399,8 @@ final class ExportService {
                     // A pair with an empty hole, or one whose frame has left the library, is
                     // not exported (the desktop's answer B9), and says which it is.
                     // A double exposure with a layer empty, or its photographs gone, the same (R10, gap G2).
-                    let why = frame.pair.flatMap { PairWords.exportRefusal($0) { [library] in library.frame($0.frame) != nil } }
+                    let missing = frame.trichrome.flatMap { darkroom?.missingCapture($0) }
+                    let why = missing?.exportMessage ?? frame.pair.flatMap { PairWords.exportRefusal($0) { [library] in library.frame($0.frame) != nil } }
                         ?? frame.double.flatMap { DoubleWords.exportRefusal($0) { [library] in library.frame($0) != nil } }
                     set(i, .notSaved(why ?? "Nothing to develop it from"))
                     noted("not saved", why ?? "Nothing to develop it from")

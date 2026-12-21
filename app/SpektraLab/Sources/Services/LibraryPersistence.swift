@@ -33,7 +33,7 @@ struct StoredFrame: Codable {
             originalSize = "originalSize", previewSize = "previewSize", isRAW = "isRAW", source = "source",
             original = "original", assetIdentifier = "assetIdentifier", picture = "picture",
             originalPicture = "originalPicture", developed = "developed", isFavourite = "isFavourite", edit = "edit",
-            importedAt = "importedAt", pair = "pair", double = "double", shotHere = "shotHere", cameraCropRead = "cameraCropRead",
+            importedAt = "importedAt", pair = "pair", double = "double", trichrome = "trichrome", shotHere = "shotHere", cameraCropRead = "cameraCropRead",
             cameraCropReadVersion = "cameraCropReadVersion", variant = "variant"
     }
     enum Picture: Codable {
@@ -77,6 +77,7 @@ struct StoredFrame: Codable {
     /// 2.3.x reads `library.json` with no `double` key and would show the item as a photograph whose picture
     /// is the guide. It is read from either, so a library a development build put one in still opens.
     var double: DoubleExposure? = nil
+    var trichrome: Trichrome? = nil
     /// Shot by this app's camera. Absent for anything brought in, and in a library written
     /// before 2026-10-20.
     var shotHere: Bool? = nil
@@ -127,7 +128,7 @@ struct StoredFrame: Codable {
         picture = Self.picture(f.picture); originalPicture = f.originalPicture.map(Self.picture)
         developed = f.developed.map { Developed(picture: Self.picture($0.picture), size: $0.size, stamp: $0.stamp) }
         isFavourite = f.isFavourite; edit = f.edit; importedAt = f.importedAt
-        pair = f.pair; double = f.double; shotHere = f.shotHere; cameraCropRead = f.cameraCropRead
+        pair = f.pair; double = f.double; trichrome = f.trichrome; shotHere = f.shotHere; cameraCropRead = f.cameraCropRead
         cameraCropReadVersion = f.cameraCropReadVersion
         variant = f.variant
     }
@@ -139,7 +140,7 @@ struct StoredFrame: Codable {
                      originalPicture: originalPicture.map(Self.ref),
                      developed: developed.map { DevelopedPicture(picture: Self.ref($0.picture), size: $0.size, stamp: $0.stamp) },
                      develop: .developed, isFavourite: isFavourite,
-                     edit: edit, importedAt: importedAt, pair: pair, double: double, shotHere: shotHere, cameraCropRead: cameraCropRead)
+                     edit: edit, importedAt: importedAt, pair: pair, double: double, trichrome: trichrome, shotHere: shotHere, cameraCropRead: cameraCropRead)
         f.cameraCropReadVersion = cameraCropReadVersion
         f.variant = variant
         return f
@@ -219,6 +220,8 @@ final class LibraryPersistence {
     /// written over (`LibraryShelf.writes`). Both as `load` found them, for the rest of the launch.
     private var unreadDoubles: [ShelfJSON] = []
     private var doublesUnreadable = false
+    private var unreadTrichromes: [ShelfJSON] = []
+    private var trichromesUnreadable = false
     /// `layers.json`'s entries this build did not read, and whether the file did not read at all (`LayerShelf`).
     private var unreadLayers: [UUID: ShelfJSON] = [:]
     private var layersUnreadable = false
@@ -273,6 +276,17 @@ final class LibraryPersistence {
         stored.frames = LibraryShelf.joined(stored.frames, shelf.frames.filter { $0.double != nil }, id: \.id)
         // The variants' frames, the same way. A library that kept them inside `library.json` (this branch's, before the
         // shelf) is read from there, once: `library.json` comes first in the join, and the next write moves them.
+        // Older builds must never see a composite guide as a photograph.
+        let file = LibraryShelf.trichromesURL(beside: url)
+        let triples = LibraryShelf.read(try? Data(contentsOf: file), as: StoredFrame.self, with: decoder)
+        unreadTrichromes = triples.unread
+        trichromesUnreadable = triples.unreadable
+        if triples.unreadable {
+            let aside = LibraryShelf.setAside(file)
+            Log.warn(.library, "trichromes.json does not read: kept as it is", ["aside": aside?.lastPathComponent ?? "nowhere"])
+        }
+        stored.frames = LibraryShelf.joined(stored.frames, triples.frames.filter { $0.trichrome != nil }, id: \.id)
+
         let variants = LibraryShelf.read(try? Data(contentsOf: variantsURL), as: StoredFrame.self, with: decoder)
         unreadVariants = variants.unread
         variantsUnreadable = variants.unreadable
@@ -380,12 +394,15 @@ final class LibraryPersistence {
         let (markless, marks, madeMarks) = WatermarkShelf.split(layerless, unread: unreadWatermarks, id: \.id, edit: \.edit)
         // And the repair layers (`RepairShelf`).
         let (bare, repairs, madeRepairs) = RepairShelf.split(markless, unread: unreadRepairs, id: \.id, edit: \.edit)
-        let (rest, doubles) = LibraryShelf.split(bare, isDouble: { $0.double != nil })
+        let (others, trichromes) = LibraryShelf.split(bare, isDouble: { $0.trichrome != nil })
+        let (rest, doubles) = LibraryShelf.split(others, isDouble: { $0.double != nil })
         let (kept, variants) = LibraryShelf.split(rest, isDouble: { $0.variant != nil })
         return StoredFiles(library: StoredLibrary(frames: kept, selectedID: selectedID,
                                                   folders: folders.filter { $0.bookmark != nil }.map(StoredFolder.init)),
                            doubles: .init(items: doubles.map { ShelfItem.read($0) } + unreadDoubles.map { .unread($0) },
                                           made: doubles.count, unreadable: doublesUnreadable),
+                           trichromes: .init(items: trichromes.map { ShelfItem.read($0) } + unreadTrichromes.map { .unread($0) },
+                                             made: trichromes.count, unreadable: trichromesUnreadable),
                            variants: .init(items: variants.map { ShelfItem.read($0) } + unreadVariants.map { .unread($0) },
                                            made: variants.count, unreadable: variantsUnreadable),
                            layers: record, madeLayers: madeLayers, layersUnreadable: layersUnreadable,
@@ -405,6 +422,7 @@ final class LibraryPersistence {
     private struct StoredFiles {
         var library: StoredLibrary
         var doubles: Shelf
+        var trichromes: Shelf
         var variants: Shelf
         var layers: LayerShelf.Record
         var madeLayers: Int
@@ -450,7 +468,8 @@ final class LibraryPersistence {
         }
         // The shelves next, then `library.json`: an app ended between them leaves a shelf one change newer, never a
         // variant's frame on no file at all (it would be read from neither).
-        for (shelf, file) in [(stored.doubles, doublesURL), (stored.variants, variantsURL)] {
+        for (shelf, file) in [(stored.doubles, doublesURL), (stored.variants, variantsURL),
+                              (stored.trichromes, LibraryShelf.trichromesURL(beside: url))] {
             if LibraryShelf.writes(doubles: shelf.made, unread: shelf.items.count - shelf.made,
                                    fileExists: FileManager.default.fileExists(atPath: file.path), unreadable: shelf.unreadable),
                let data = try? encoder.encode(StoredDoubles(frames: shelf.items)) {

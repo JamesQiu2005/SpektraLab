@@ -228,6 +228,7 @@ final class FrameDecoder {
         let context = try readied()
         defer { context.clearCaches() }
 
+        guard piece.validChannels else { throw EngineError.failed("A trichrome needs one capture per channel.") }
         let w = piece.size.width, h = piece.size.height
         guard w > 0, h > 0 else { throw EngineError.failed("the piece of film is empty") }
         let bytes = w * h * 16
@@ -238,11 +239,11 @@ final class FrameDecoder {
         var report = PieceReport()
         // A double exposure's piece is unexposed film with alpha 1 (`PieceAdder.expose`); a pair's is
         // left as it always was, zeros.
-        if piece.adds { PieceAdder.expose(buffer.contents(), pixels: w * h) }
+        if piece.wholeFrame { PieceAdder.expose(buffer.contents(), pixels: w * h) }
         for p in piece.pictures {
             if cancelled() { throw EngineError.cancelled }
-            if p.lay == .add {
-                try add(p, into: buffer.contents(), width: w, height: h, with: context, report: &report, meter: meter, cancelled: cancelled)
+            if p.lay != .place {
+                try layWhole(p, into: buffer.contents(), width: w, height: h, with: context, report: &report, meter: meter, cancelled: cancelled)
                 continue
             }
             let hole = p.hole.integral.intersection(CGRect(x: 0, y: 0, width: w, height: h))
@@ -305,12 +306,13 @@ final class FrameDecoder {
     /// a row at most) is made: the two are never held together, and the open's
     /// peak is the piece, one picture's decode, and the larger of the two
     /// (RFC-048 §5, priced by `CostModel` as the scratch).
-    private func add(_ p: PieceAsk.Picture, into piece: UnsafeMutableRawPointer, width w: Int, height h: Int, with context: CIContext,
+    private func layWhole(_ p: PieceAsk.Picture, into piece: UnsafeMutableRawPointer, width w: Int, height h: Int, with context: CIContext,
                      report: inout PieceReport, meter: (DecodedFrame, PieceAsk.Picture) throws -> Double,
                      cancelled: () -> Bool) throws {
         var read = DecodeReport(asShot: nil, how: "")
         guard let image = try picture(p.url, isRAW: p.isRAW, settings: p.settings, longEdge: p.longEdge, lens: p.lens,
                                       decoder: p.decoder, report: &read) else {
+            if let c = p.lay.component { throw EngineError.failed("Cannot decode the \(c) capture.") }
             throw EngineError.failed("the \(p.index == 0 ? "bottom" : "top") exposure's picture could not be decoded")
         }
         report.how.append(read.how)
@@ -336,7 +338,10 @@ final class FrameDecoder {
         let scratch = UnsafeMutableRawPointer.allocate(byteCount: PieceAdder.scratchBytes(width: w, height: h), alignment: 64)
         defer { scratch.deallocate() }
         let space = linearProPhoto
-        try PieceAdder.lay(width: w, height: h, gain: Float(pow(2.0, stops)), into: piece, scratch: scratch) { band, rows in
+        // Match the single RAW decode's tile boundaries when downsampling.
+        let bands = p.lay.component == nil ? 1 : Self.bands(width: w, height: h, sourcePixels: read.sourcePixels)
+        try PieceAdder.lay(width: w, height: h, gain: Float(pow(2.0, stops)), into: piece, scratch: scratch,
+                           channel: p.lay.component, minimumBands: bands) { band, rows in
             if cancelled() { throw EngineError.cancelled }
             // Core Image's y runs upward: rows r0..<r1 from the top are the image's h-r1..<h-r0.
             context.render(placed, toBitmap: band, rowBytes: w * 16,

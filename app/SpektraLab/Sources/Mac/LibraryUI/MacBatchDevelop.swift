@@ -141,7 +141,7 @@ final class MacBatchDevelop {
         }
         return zip(rows, frames).map { r, id in
             var f = DevelopDefaultsRule.Facts()
-            f.isComposite = r.kind == .pair || ["spektradouble", "spektrapair"].contains(r.url.pathExtension.lowercased())
+            f.isComposite = r.kind == .pair || ["spektradouble", "spektrapair", "spektratrichrome"].contains(r.url.pathExtension.lowercased())
             f.isConnected = !r.isOffline
             f.isUnreadable = unreadable.contains(r.id)
             if let id, let frame = model.library.frame(id) {

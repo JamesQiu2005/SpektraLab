@@ -29,6 +29,33 @@ final class MacLibraryActions {
         var id: LibraryFrame.ID { first }
     }
     var secondExposure: SecondExposure?
+    var trichrome: TrichromeSelection?
+
+    func startTrichrome(_ images: [MacImage], store: any MacLibraryData, model: AppServices) {
+        guard images.count == 3 else { return }
+        Task {
+            do {
+                let (ids, _) = try await store.frames(for: images.map(\.id), focus: images[0].id)
+                let photos = images.compactMap { ids[$0.id] }.compactMap { model.library.frame($0) }
+                guard photos.count == 3, let first = photos.first,
+                      photos.allSatisfy({ !$0.isComposite && $0.developSize == first.developSize &&
+                                          $0.developSource != nil && model.darkroom.isHere($0) }) else {
+                    refusal = L("Choose three available photographs of the same dimensions.")
+                    return
+                }
+                trichrome = TrichromeSelection(photos: photos)
+            } catch { refusal = error.localizedDescription }
+        }
+    }
+
+    func keepTrichrome(_ project: Trichrome, model: AppServices) {
+        guard let id = model.makeTrichrome(project) else {
+            refusal = L("This trichrome could not be made.")
+            return
+        }
+        trichrome = nil
+        Task { await land(id, store: MacLibraryUI.store(model)) }
+    }
 
     /// Keep fast, distinct keystrokes in order while the helper writes. Only the
     /// successful write of the current cell can give the next key a target.

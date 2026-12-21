@@ -130,6 +130,200 @@ enum MacLayersCheck {
         Task { await walk(model, out: out) }
     }
 
+    /// Exercise the actual library writer and reader with a private shelf. No
+    /// picture is opened. The synthetic guide must never become a decode source.
+    private static func checkTrichromeShelf(in directory: URL, step: (String, Bool, String) -> Void) throws {
+        let root = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("library.json")
+        let triples = LibraryShelf.trichromesURL(beside: file)
+        let doubles = LibraryShelf.doublesURL(beside: file)
+        let size = PixelSize(width: 800, height: 600)
+        func frame(_ name: String) -> LibraryFrame {
+            LibraryFrame(id: UUID(), fileName: name, captureDate: Date(), camera: nil, exposure: nil,
+                         originalSize: size, previewSize: size, isRAW: false, source: .copiedIn,
+                         picture: .file(root.appendingPathComponent(name)), importedAt: Date())
+        }
+        let a = frame("a.jpg"), b = frame("b.jpg"), c = frame("c.jpg")
+        var double = frame("double.jpg")
+        double.double = DoubleExposure(bottom: .init(frame: a.id), top: .init(frame: b.id))
+        let existing = [a, b, c, double]
+        let writer = LibraryPersistence(url: file)
+        writer.saveNow(existing, selectedID: a.id)
+        let original = try Data(contentsOf: file), oldDouble = try Data(contentsOf: doubles)
+        step("trichrome: no shelf before first use", !FileManager.default.fileExists(atPath: triples.path), "")
+
+        var project = Trichrome(red: a.id, green: b.id, blue: c.id)
+        project[.red].x = -7
+        project[.red].y = 3
+        project.exchange(.red, .blue)
+        var item = frame("trichrome.jpg")
+        item.trichrome = project
+        writer.saveNow(existing + [item], selectedID: a.id)
+        let libraryAfter = try Data(contentsOf: file), doublesAfter = try Data(contentsOf: doubles)
+        step("trichrome: legacy shelves stay byte identical", libraryAfter == original && doublesAfter == oldDouble, "")
+        let reader = LibraryPersistence(url: file)
+        let opened = reader.load()?.frames.map(\.frame) ?? []
+        let restored = opened.first { $0.id == item.id }
+        step("trichrome: exchange keeps each shift on its capture",
+             restored?.trichrome?.captures == [.init(frame: c.id), .init(frame: b.id), .init(frame: a.id, x: -7, y: 3)], "")
+        step("trichrome: its guide is never the original",
+             restored?.isComposite == true && restored?.developSource == nil && restored?.double == nil, "")
+        step("trichrome: reopen leaves the double intact", opened.count == 5 &&
+             opened.first { $0.id == double.id }?.double == double.double, "")
+        reader.saveNow(opened.filter { $0.id != item.id }, selectedID: a.id)
+        let remaining = LibraryPersistence(url: file).load()?.frames.map(\.id)
+        step("trichrome: removing the project leaves all sources", remaining == existing.map(\.id), "")
+    }
+
+    private static func catalogTrichrome(_ model: AppServices, out: URL, folder: URL, reopen: Bool,
+                                         step: (String, Bool, String) -> Void) async -> Bool {
+        guard ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] != nil, model.defaults !== UserDefaults.standard else {
+            step("isolated home", false, "")
+            return false
+        }
+        let store = model.macLibrary
+        await store.start()
+        if !reopen {
+            do {
+                let catalog = try await store.newCatalog(named: "RGB", in: out)
+                let copies = out.appendingPathComponent("captures", isDirectory: true)
+                try FileManager.default.createDirectory(at: copies, withIntermediateDirectories: false)
+                let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                for file in files where file.pathExtension.lowercased() == "jpg" {
+                    try FileManager.default.copyItem(at: file, to: copies.appendingPathComponent(file.lastPathComponent))
+                }
+                try await store.addFolder(copies, to: catalog.id)
+            } catch { step("scratch catalog", false, error.localizedDescription); return false }
+            guard await MacPairEntryCheck.until(20, { store.images.count == 3 }) else {
+                step("catalog photos", false, "\(store.images.count)")
+                return false
+            }
+            let rows = store.images.sorted { $0.fileName < $1.fileName }
+            let browser = MacLibraryBrowser.shared
+            browser.selectNone()
+            for (index, row) in rows.enumerated() { browser.click(row.id, command: index != 0, shift: false, in: rows) }
+            let picked = browser.picked(in: store.images)
+            step("three selected in order", picked.map(\.id) == rows.map(\.id), picked.map(\.fileName).joined(separator: ", "))
+            let actions = MacLibraryActions.shared
+            if CommandLine.arguments.contains("--trichrome-controls") {
+                guard await MacPairEntryCheck.until(180, { model.library.frames.contains { $0.trichrome != nil } }) else {
+                    step("trichrome: create from the menu", false, actions.refusal ?? "no project")
+                    return false
+                }
+            } else {
+                actions.startTrichrome(picked, store: store, model: model)
+                _ = await MacPairEntryCheck.until(20) { actions.trichrome != nil || actions.refusal != nil }
+                guard let selection = actions.trichrome else {
+                    step("trichrome sheet", false, actions.refusal ?? "not opened")
+                    return false
+                }
+                let ids = selection.photos.map(\.id)
+                guard ids.count == 3 else { return false }
+                try? await Task.sleep(for: .seconds(1))
+                MacWindowCapture.capture(named: "catalog-rgb")
+                var project = Trichrome(red: ids[0], green: ids[1], blue: ids[2])
+                project[.red].x = 4
+                project[.green].y = -2
+                project.exchange(.red, .blue)
+                actions.keepTrichrome(project, model: model)
+            }
+            model.library.flush()
+        }
+        guard let item = model.library.frames.first(where: { $0.trichrome != nil }) else {
+            step("saved project", false, MacLibraryActions.shared.refusal ?? "missing")
+            return false
+        }
+        if store.selectedCollectionID != store.tree.defaultSelection { await store.select(collection: store.tree.defaultSelection) }
+        let joined = await MacPairEntryCheck.until(15) { store.images.contains { $0.develop?.frameID == item.id } }
+        let rows = store.images.filter { $0.develop?.frameID == item.id }
+        step("catalog recipe row", joined && rows.count == 1 && rows.first?.url == CatalogSourcesStore.trichromeFile(item),
+             "\(store.total) records, \(rows.count) joined to the project")
+        return true
+    }
+
+    private static func checkTrichrome(_ model: AppServices, out: URL, step: (String, Bool, String) -> Void) async {
+        let folder = ProcessInfo.processInfo.environment["SPK_TRICHROME_CATALOG"]
+        let reopen = CommandLine.arguments.contains("--trichrome-reopen")
+        if let folder {
+            guard await catalogTrichrome(model, out: out, folder: URL(fileURLWithPath: folder, isDirectory: true),
+                                         reopen: reopen, step: step) else { return }
+        }
+        let photos = await settled(model).sorted { $0.fileName < $1.fileName }
+        guard photos.count == 3, let first = photos.first else { return step("three sources", false, "\(photos.count)") }
+        let ids = photos.map(\.id)
+        let id: UUID
+        let saved = model.library.frames.filter { $0.trichrome != nil }
+        if reopen || folder != nil {
+            guard saved.count == 1, let existing = saved.first else {
+                return step("reopen trichrome", false, "expected exactly one saved project")
+            }
+            id = existing.id
+        } else {
+            guard saved.isEmpty else { return step("new trichrome", false, "expected a clean test library") }
+            if CommandLine.arguments.contains("--capture-window") {
+                model.macLibrary.move.notNow()
+                try? await Task.sleep(for: .seconds(1))
+                MacLibraryActions.shared.trichrome = TrichromeSelection(photos: photos)
+                try? await Task.sleep(for: .seconds(3))
+                MacWindowCapture.capture(named: "trichrome")
+                MacLibraryActions.shared.trichrome = nil
+                try? await Task.sleep(for: .seconds(1))
+            }
+            var project = Trichrome(red: ids[0], green: ids[1], blue: ids[2])
+            project[.red].x = 4
+            project[.green].y = -2
+            project.exchange(.red, .blue)
+            guard let made = model.makeTrichrome(project) else {
+                return step("make trichrome", false, photos.map { $0.developSize.text }.joined(separator: ", "))
+            }
+            id = made
+            model.library.flush()
+        }
+        guard let frame = model.library.frame(id), let recipe = frame.trichrome else { return step("recipe", false, "") }
+        step("project ID", true, id.uuidString)
+        step("RGB sources and alignment", frame.composedOf == [ids[2], ids[1], ids[0]] &&
+             recipe[.blue].x == 4 && recipe[.green].y == -2, frame.originalSize.text)
+        step("stock preview", model.darkroom.cardPlan(frame, edit: frame.edit) != nil, "")
+        let session = model.session(for: id)
+        session.enter()
+        session.open()
+        guard await developedOnPage(session), let canvas = session.developedCGImage else { return step("canvas", false, "no develop") }
+        write(canvas, to: out.appendingPathComponent("canvas.png"))
+        guard let file = await exported(model, id, longEdge: frame.originalSize.longEdge, as: out.appendingPathComponent("export.png"))
+        else { return step("export", false, "no image") }
+        let diff = difference(canvas, file)
+        step("aligned output size", file.width == first.developSize.width - 4 && file.height == first.developSize.height - 2,
+             "\(file.width)x\(file.height)")
+        step("canvas against PNG", diff.mean <= 3 && diff.worst <= 10, "mean \(diff.mean), worst \(diff.worst)")
+        if let folder, !reopen {
+            // A fresh test copy inside the scratch catalog's test directory.
+            // Never rename a file supplied to the check.
+            guard let url = photos[1].developSource,
+                  url.deletingLastPathComponent().standardizedFileURL == out.appendingPathComponent("captures", isDirectory: true).standardizedFileURL,
+                  !folder.isEmpty else { return step("private fixture", false, "unexpected source") }
+            let edge = frame.previewDevelopLongEdge(frame.edit)
+            let online = model.darkroom.stamp(frame, edit: frame.edit, longEdge: edge)
+            model.library.update(photos[1].id) { $0.original = .offline(disk: "Test") }
+            let cached = model.darkroom.stamp(frame, edit: frame.edit, longEdge: edge, evenAway: true)
+            let fresh = model.darkroom.stamp(frame, edit: frame.edit, longEdge: edge)
+            model.library.update(photos[1].id) { $0.original = photos[1].original }
+            step("offline green preserves only the cache stamp", online != nil && cached == online && fresh == nil, "")
+            let moved = out.appendingPathComponent("held.jpg")
+            do {
+                try FileManager.default.moveItem(at: url, to: moved)
+                defer { try? FileManager.default.moveItem(at: moved, to: url) }
+                step("missing green refuses source", model.darkroom.exportSource(frame) == nil, "")
+                let result = await exported(model, id, longEdge: frame.originalSize.longEdge, as: out.appendingPathComponent("invalid.png"))
+                let state = model.exporter.batch?.items.first?.state
+                if case .notSaved(let why) = state {
+                    step("missing green refuses export", result == nil && why == Trichrome.Channel.green.exportMessage, why)
+                } else { step("missing green refuses export", false, String(describing: state)) }
+            } catch { step("missing source check", false, error.localizedDescription) }
+        }
+    }
+
     private static func walk(_ model: AppServices, out: URL) async {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         var steps: [Step] = []
@@ -146,6 +340,14 @@ enum MacLayersCheck {
             print("layers-check: done, \(steps.filter(\.ok).count) of \(steps.count) as they should be")
             exit(steps.allSatisfy(\.ok) && !steps.isEmpty ? 0 : 1)
         }
+        do { try checkTrichromeShelf(in: out, step: step) }
+        catch { step("trichrome: library round trip", false, String(describing: error)) }
+        if CommandLine.arguments.contains("--trichrome-only") { return }
+        if CommandLine.arguments.contains("--trichrome-flow") {
+            await checkTrichrome(model, out: out, step: step)
+            return
+        }
+
         let has: (UUID) -> Bool = { model.library.frame($0) != nil }
 
         let photos = await settled(model)

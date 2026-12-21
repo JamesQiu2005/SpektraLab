@@ -1140,7 +1140,7 @@ final class AppServices {
             guard let frame = library.frame(id) else { continue }
             if frame.isPair { ids.formUnion(darkroom.sources(of: frame).map(\.id)) }
             // A double exposure's photographs, as its piece names them (`composedOf`).
-            else if frame.isDouble { ids.formUnion(frame.composedOf) }
+            else if frame.isComposite { ids.formUnion(frame.composedOf) }
         }
         return ids
     }
@@ -1177,6 +1177,7 @@ final class AppServices {
         macLibrary.pairsRemoved(frames)
         // A double exposure's recipe and its row, the same way (`MacDoubleRows.swift`).
         macLibrary.doublesRemoved(frames)
+        macLibrary.trichromesRemoved(frames)
     }
 
     /// Whether a develop that reads an original in Photos is waiting its turn
