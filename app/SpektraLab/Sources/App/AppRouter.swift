@@ -34,6 +34,7 @@ enum SheetRoute: Equatable, Identifiable, Sendable {
     case pairWith(LibraryFrame.ID, keepFilmEdge: Bool)
     /// 编辑历史 (PRD-F §4): a frame's edit history, presented as Info is (`MacHistoryPage`).
     case history(LibraryFrame.ID)
+    case stockCurve(Stock)
 
     /// The sheet's slot, not its content: Export becoming Exporting is one
     /// sheet changing height, not one closing and another opening.
@@ -46,6 +47,7 @@ enum SheetRoute: Equatable, Identifiable, Sendable {
         case .export, .exporting: "export"
         case .pairWith: "pairWith"
         case .history: "history"
+        case .stockCurve: "stockCurve"
         }
     }
 
@@ -63,6 +65,7 @@ enum SheetRoute: Equatable, Identifiable, Sendable {
         case .pairWith: 232
         // As tall as Info: up to 256 rows scroll in it.
         case .history: 112
+        case .stockCurve: 416
         }
     }
 

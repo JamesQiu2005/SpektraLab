@@ -114,6 +114,27 @@ enum Broken: String, CaseIterable {
 func run(_ broken: Broken, catalog: StockCatalog, quiet: Bool) -> Checker {
     var c = Checker(quiet: quiet)
 
+    // Read the original profile samples, including a negative toe. An alias inherits
+    // one base, never another alias, and an absent meter has no invented default.
+    do {
+        let base = #"{"info":{"channel_model":"bw"},"data":{"log_exposure":[-2,0,1],"density_curves":[[-0.1,-0.1,-0.1],[0.5,0.5,0.5],[1,1,1]]}}"#
+        let files = ["base": base, "alias": #"{"derived_from":"base","info":{"densitometer":"status_A"}}"#,
+                     "chain": #"{"derived_from":"alias"}"#, "empty": "{}",
+                     "bad_axis": base.replacingOccurrences(of: "-2,0,1", with: "-2,0,0"),
+                     "hole": base.replacingOccurrences(of: "[1,1,1]", with: "[1,null,1]"),
+                     "short": base.replacingOccurrences(of: "[1,1,1]", with: "[1,1]")]
+        func curve(_ id: String) -> StockCurve? {
+            StockCurve.read(id) { files[$0]?.data(using: .utf8) }
+        }
+        let original = curve("base"), alias = curve("alias")
+        c.expect(original != nil && original?.meter == nil && original?.base == nil, "missing measurement conditions stay unknown")
+        c.expect(original?.single == true && original?.samples.map(\.density.x) == [-0.1,0.5,1], "original density nodes, no normalization")
+        c.expect(alias?.base == "base" && alias?.meter == "status_A" && alias?.samples == original?.samples, "shared base with alias metadata")
+        for id in ["chain","empty","bad_axis","hole","short","missing"] {
+            c.expect(curve(id) == nil, "no substitute curve for " + id)
+        }
+    }
+
     // The card's edit (D4) against every stored field of the edit, by name: a field added later has a decision, kept or
     // dropped, or this fails — the key is safe only while every field that changes a card's picture is still in it.
     do {

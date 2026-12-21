@@ -624,6 +624,7 @@ struct StockCardButton<Face: View>: View {
     var preview = true
     /// The card drawn, from what it shows (nil while greyed: nothing is asked for) and whether it is starred.
     @ViewBuilder let face: (StockPreviewState?, Bool) -> Face
+    @Environment(AppRouter.self) private var router
 
     var body: some View {
         StockPerf.tally.cardBodies += 1
@@ -637,10 +638,17 @@ struct StockCardButton<Face: View>: View {
             .accessibilityValue(state?.isRendering == true ? L("Developing") : "")
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityActions {
-                if stockable { Button(favouriteWord(starred)) { toggleFavourite() } }
+                if stockable {
+                    Button(favouriteWord(starred)) { toggleFavourite() }
+                    Button(L("Characteristic curves")) { inspect() }
+                }
                 if preview && live { Button(L("Retry")) { strip.refresh() } }
             }
             .contextMenu { menu(starred: starred, stockable: stockable) }
+    }
+
+    private func inspect() {
+        if let stock = catalog.stock(card.stock) { router.present(.stockCurve(stock)) }
     }
 
     private func pick() {
@@ -663,6 +671,9 @@ struct StockCardButton<Face: View>: View {
     /// where the card is live. The Digital Intermediate's and No Paper's cards are no stock's: Retry alone, or none.
     @ViewBuilder private func menu(starred: Bool, stockable: Bool) -> some View {
         if stockable {
+            Button { inspect() } label: {
+                Label(L("Characteristic curves"), systemImage: "chart.xyaxis.line")
+            }
             Button { toggleFavourite() } label: {
                 Label(favouriteWord(starred), systemImage: starred ? "star.slash" : "star")
             }
@@ -796,4 +807,163 @@ struct StripCardCaption<Leading: View>: View {
 
 extension StripCardCaption where Leading == EmptyView {
     init(title: String, size: CGFloat) { self.init(title: title, size: size) { EmptyView() } }
+}
+
+/// Profile data only. Inspecting another card never asks for a render or changes the open photo.
+struct StockCurveCard: View {
+    let stock: Stock
+    let close: () -> Void
+    @State private var curve: StockCurve?
+    @State private var loaded = false
+    @State private var index = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(stock.name).font(Theme.Font.ui(17, .semibold))
+                Spacer()
+                Button(action: close) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.body)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L("Close"))
+            }
+            if let curve {
+                if let base = curve.base {
+                    Text(L("Shared profile") + " · " + (StockCatalog.shared.stock(base)?.name ?? L("Unknown")))
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                StockCurvePlot(curve: curve, index: $index)
+                Divider()
+                HStack(alignment: .top, spacing: 16) {
+                    detail(L("Densitometer"), curve.meter)
+                    detail(L("Reference illuminant"), curve.reference)
+                    detail(L("Viewing illuminant"), curve.viewing)
+                }
+            } else if loaded {
+                Text(L("No density curve available")).foregroundStyle(Theme.secondaryText)
+            } else {
+                ProgressView()
+            }
+        }
+        .font(Theme.Font.ui(12, .medium))
+        .foregroundStyle(Theme.text)
+        .padding(18)
+        .frame(idealWidth: 466)
+        .background(Theme.panel)
+        .accessibilityIdentifier("stock.curve.detail")
+        .task(id: stock.id) {
+            loaded = false
+            curve = nil
+            let id = stock.id
+            let value = await Task.detached(priority: .userInitiated) {
+                StockCurve.read(id) { key in
+                    guard let root = Bundle.main.resourceURL else { return nil }
+                    return try? Data(contentsOf: root.appendingPathComponent("EngineResources/profiles/\(key).json"))
+                }
+            }.value
+            guard !Task.isCancelled else { return }
+            index = (value?.samples.count ?? 0) / 2
+            curve = value
+            loaded = true
+        }
+    }
+
+    private func detail(_ title: String, _ value: String?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).foregroundStyle(Theme.secondaryText)
+            Text(value == "diffuse_visual" ? L("Diffuse visual") : (value?.replacingOccurrences(of: "status_", with: "Status ") ?? L("Unknown")))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct StockCurvePlot: View {
+    let curve: StockCurve
+    @Binding var index: Int
+
+    private func number(_ value: Double) -> String { String(format: "%.3f", value) }
+
+    var body: some View {
+        let samples = curve.samples
+        let current = samples[index]
+        let labels = curve.single ? [L("Silver density")] : curve.silver
+            ? [L("Emulsion 1"), L("Emulsion 2"), L("Emulsion 3")]
+            : [L("Red"), L("Green"), L("Blue")]
+        let colors: [Color] = curve.single ? [Theme.text] : curve.silver
+            ? [Theme.accent, .teal, .purple] : [.red, .green, .blue]
+        let low = floor(samples.map { $0.density.min() }.min()! * 5) / 5
+        let high = max(low + 1, ceil(samples.map { $0.density.max() }.max()!))
+        let start = samples[0].exposure, end = samples[samples.count - 1].exposure
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(L("Profile density"))
+                Spacer()
+                Text(L("Log exposure") + "  " + number(current.exposure)).monospacedDigit()
+            }
+            GeometryReader { bounds in
+                let left: CGFloat = 42
+                let width = max(1, bounds.size.width - left - 14)
+                let height = max(1, bounds.size.height - 24)
+                Canvas { context, _ in
+                    func x(_ sample: StockCurve.Sample) -> CGFloat {
+                        left + width * (sample.exposure - start) / (end - start)
+                    }
+                    func y(_ d: Double) -> CGFloat { 5 + height * (high - d) / (high - low) }
+                    func line(_ a: CGPoint, _ b: CGPoint, _ opacity: Double) {
+                        var path = Path()
+                        path.move(to: a)
+                        path.addLine(to: b)
+                        context.stroke(path, with: .color(Theme.text.opacity(opacity)), lineWidth: 1)
+                    }
+                    for n in 0...4 {
+                        let d = low + (high - low) * Double(n) / 4
+                        let v = y(d)
+                        line(CGPoint(x: left, y: v), CGPoint(x: left + width, y: v), 0.13)
+                        context.draw(Text(String(format: "%g", d)).font(.caption2), at: CGPoint(x: left - 6, y: v), anchor: .trailing)
+                        let h = left + width * CGFloat(n) / 4
+                        line(CGPoint(x: h, y: 5), CGPoint(x: h, y: height + 5), 0.09)
+                        context.draw(Text(String(format: "%g", start + (end - start) * Double(n) / 4)).font(.caption2),
+                                     at: CGPoint(x: h, y: height + 17))
+                    }
+                    line(CGPoint(x: x(current), y: 5), CGPoint(x: x(current), y: height + 5), 0.55)
+                    for channel in labels.indices {
+                        var path = Path()
+                        for (i, sample) in samples.enumerated() {
+                            let p = CGPoint(x: x(sample), y: y(sample.density[channel]))
+                            if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+                        }
+                        context.stroke(path, with: .color(colors[channel]), lineWidth: 1.8)
+                        let dot = CGRect(x: x(current) - 3, y: y(current.density[channel]) - 3, width: 6, height: 6)
+                        context.fill(Path(ellipseIn: dot), with: .color(colors[channel]))
+                    }
+                }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { event in
+                    let target = start + (event.location.x - left) / width * (end - start)
+                    index = samples.indices.min { abs(samples[$0].exposure - target) < abs(samples[$1].exposure - target) } ?? index
+                })
+                .accessibilityElement()
+                .accessibilityLabel(L("Log exposure"))
+                .accessibilityValue(number(current.exposure))
+                .accessibilityAdjustableAction { direction in
+                    index = min(samples.count - 1, max(0, index + (direction == .increment ? 1 : -1)))
+                }
+            }
+            .frame(height: 184)
+            HStack {
+                ForEach(labels.indices, id: \.self) { channel in
+                    HStack(spacing: 5) {
+                        Circle().fill(colors[channel]).frame(width: 7, height: 7)
+                        Text(labels[channel])
+                        Text(number(current.density[channel])).monospacedDigit()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
 }
