@@ -32,6 +32,7 @@ struct MacLibrarySidebar: View {
     @Environment(FrameCatalog.self) private var library
     @Environment(AppServices.self) private var model
     @FocusState private var filtering: Bool
+    @Binding var proofSource: MacSource?
     @State private var picking = false
     @State private var refusal: String?
 
@@ -559,6 +560,11 @@ struct MacLibrarySidebar: View {
             }
             .menuIndicator(.hidden)
             .accessibilityLabel(L("Add"))
+            Button { proofSource = store.selectedSource } label: {
+                Image(systemName: "rectangle.grid.3x3").font(MacMetric.font(12)).frame(width: MacMetric.pt(22), height: MacMetric.pt(20))
+            }
+            .buttonStyle(.plain).help(L("Client Proofs")).accessibilityLabel(L("Client Proofs"))
+            .accessibilityIdentifier("library.proofs").disabled(store.selectedSourceID == nil)
             HStack(spacing: MacMetric.pt(4)) {
                 Image(systemName: "line.3.horizontal.decrease").font(MacMetric.font(9)).foregroundStyle(Theme.dim)
                 TextField(L("Filter"), text: $browser.rowFilter)

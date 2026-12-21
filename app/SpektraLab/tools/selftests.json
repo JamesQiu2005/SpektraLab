@@ -166,6 +166,19 @@
    "component": "export"
   },
   {
+   "id": "client_proof_selftest",
+   "build": [
+    "-O",
+    "-parse-as-library",
+    "$src/Mac/Library/ClientProof.swift",
+    "$here/tools/client_proof_selftest.swift",
+    "-o",
+    "$out/client_proof_selftest"
+   ],
+   "run": "\"$out/client_proof_selftest\"",
+   "component": "library"
+  },
+  {
    "id": "export_selftest",
    "build": [
     "-O",
