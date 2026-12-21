@@ -155,6 +155,47 @@ extension Color { init(hexString: String) { self = .gray } }
             var customSource = source
             customSource.decode = custom; customSource.decode.temperature = 7000; customSource.decode.tint = 30
             customSource.params.sceneCurve.rgb.insert(CGPoint(x: 0.4, y: 0.55))
+            // Decode's tonal sliders compose with existing points on the shoot layer.
+            var tones = FilmParams()
+            expect(tones.sceneCurveWire.isEmpty, "neutral Decode has no curve on the wire")
+            tones.sceneCurve = customSource.params.sceneCurve
+            let pointsOnly = tones.sceneCurveWire
+            tones.sceneCurve.decodeHighlights = -50
+            tones.sceneCurve.decodeShadows = 50
+            let n = FilmParams.sceneCurveSamples
+            let row = tones.sceneCurve.table(.luma, size: n)
+            expect(row[n / 8] > 0.125 && row[n / 2] == 0.5 && row[7 * n / 8] < 0.875,
+                   "Decode lifts shadows and lowers highlights without moving middle grey")
+            expect(tones.sceneCurve.rgb == customSource.params.sceneCurve.rgb && tones.sceneCurveWire != pointsOnly,
+                   "moving Decode's luma controls keeps RGB points and changes the engine table")
+            let restored = try JSONDecoder().decode(FilmParams.self, from: JSONEncoder().encode(tones))
+            expect(restored.sceneCurveWire == tones.sceneCurveWire, "Decode luma and points reopen together")
+            customSource.params.sceneCurve = tones.sceneCurve
+            tones.sceneCurve.reset(.luma)
+            expect(tones.sceneCurveWire == pointsOnly, "neutral amounts restore the original Decode table")
+            let neutralJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(tones.sceneCurve)) as! [String: Any]
+            expect(neutralJSON["decodeHighlights"] == nil && neutralJSON["decodeShadows"] == nil,
+                   "neutral Decode adds no saved keys")
+            for high in [-100.0, 0, 100] {
+                for low in [-100.0, 0, 100] {
+                    var set = CurveSet()
+                    set.decodeHighlights = high
+                    set.decodeShadows = low
+                    let samples = set.table(.luma, size: n)
+                    var valid = true
+                    for i in 0..<n {
+                        let x = Double(i) / Double(n - 1)
+                        let y = Double(samples[i])
+                        let amount = x < 0.5 ? low : high
+                        if i > 0 && samples[i] <= samples[i - 1] { valid = false }
+                        if amount == 0 || i == 0 || i == n / 2 || i == n - 1 {
+                            if y != x { valid = false }
+                        } else if (y - x) * amount <= 0 { valid = false }
+                        if abs(Double(set.evaluate(.luma, x)) - y) > 1e-6 { valid = false }
+                    }
+                    expect(valid, "Decode is monotone and moves only the requested side in the indicated direction")
+                }
+            }
             var asShotSource = customSource; asShotSource.decode = DecodeSettings(); asShotSource.decode.temperature = 9999; asShotSource.decode.tint = 99
             var mixedSource = customSource; mixedSource.decode = DecodeSettings(); mixedSource.decode.setTemperature(6200)
             var customTarget = target; customTarget.decode = custom

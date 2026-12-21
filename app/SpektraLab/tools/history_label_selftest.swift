@@ -72,6 +72,11 @@ import Foundation
         e.lens.filter = .allCases.first
         e.lens.character = .allCases.first
         e.adjustments.vibrance = 5
+        // The field walk covers both places a CurveSet is encoded. Only Decode
+        // exposes these controls in the app.
+        e.params.sceneCurve.decodeHighlights = -30
+        e.params.sceneCurve.decodeShadows = 20
+        e.adjustments.curves = e.params.sceneCurve
         // 镜头校正's fields, written only once moved (2.4.0), on every decode of the revision.
         func lensMoved(_ d: inout DecodeSettings) {
             d.lensProfile = .init(key: "Canon/Canon RF 45mm F1.2 STM", name: "Canon RF 45mm F1.2 STM")
@@ -146,6 +151,7 @@ import Foundation
 
     /// A stored property's key where its JSON key is not its name.
     static let renamed = ["hdrChoice": "hdr", "hdrPeakStops": "hdrPeak", "lensBox": "lens", "tintAsShotOverride": "tintAsShot",
+                          "highlightAmount": "decodeHighlights", "shadowAmount": "decodeShadows",
                           "edrValue": "extendedDynamicRange", "edrChosenOff": "edrOff"]
 
     /// A stored property never written: a copy of another field's state, which the walk sees there.

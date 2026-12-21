@@ -436,6 +436,7 @@ struct ParametricSet: Codable, Equatable, Sendable {
 struct CurveSet: Codable, Equatable, Sendable {
     /// The keys as they are written: renaming a property must not move its key.
     enum CodingKeys: String, CodingKey {
+        case highlightAmount = "decodeHighlights", shadowAmount = "decodeShadows"
         case rgb = "rgb", luma = "luma", red = "red", green = "green", blue = "blue", parametric = "parametric"
     }
     var rgb = Curve.identity
@@ -447,9 +448,34 @@ struct CurveSet: Codable, Equatable, Sendable {
     /// the desktop does not read; a desktop edit has none, and is neutral here.
     var parametric = ParametricSet()
 
+    // Decode uses the luminance row before film exposure. Leave both keys absent
+    // for a neutral curve, including every older edit and ordinary Edit curves.
+    private var highlightAmount: Double?
+    private var shadowAmount: Double?
+    var decodeHighlights: Double {
+        get { highlightAmount ?? 0 }
+        set { highlightAmount = newValue == 0 ? nil : min(100, max(-100, newValue)) }
+    }
+    var decodeShadows: Double {
+        get { shadowAmount ?? 0 }
+        set { shadowAmount = newValue == 0 ? nil : min(100, max(-100, newValue)) }
+    }
+
+    // One smooth bump on each half of the ±8-stop axis. At full strength
+    // it moves ±4 stops by two stops. Value and slope meet the identity at
+    // grey and both ends. The maximum slope change is 4√3/9 < 1.
+    private func input(_ channel: CurveChannel, _ x: CGFloat) -> CGFloat {
+        guard channel == .luma else { return x }
+        let amount = x < 0.5 ? decodeShadows : decodeHighlights
+        let t = abs(2 * x - 1)
+        let w = 4 * t * (1 - t)
+        return x + CGFloat(amount / 800) * w * w
+    }
+
     /// Applies nothing: every point curve the identity and every parametric neutral.
     var isIdentity: Bool {
         rgb.isIdentity && luma.isIdentity && red.isIdentity && green.isIdentity && blue.isIdentity && parametric.isNeutral
+            && highlightAmount == nil && shadowAmount == nil
     }
 
     /// The point curve of a channel (the desktop's subscript).
@@ -475,21 +501,32 @@ struct CurveSet: Codable, Equatable, Sendable {
     }
 
     /// Whether a channel applies nothing, in either view.
-    func isIdentity(_ channel: CurveChannel) -> Bool { self[channel].isIdentity && parametric[channel].isNeutral }
+    func isIdentity(_ channel: CurveChannel) -> Bool {
+        self[channel].isIdentity && parametric[channel].isNeutral
+            && (channel != .luma || (highlightAmount == nil && shadowAmount == nil))
+    }
 
     /// The channels that apply something, in the tabs' order.
     var changedChannels: [CurveChannel] { CurveChannel.allCases.filter { !isIdentity($0) } }
 
-    /// A channel as applied: its parametric curve, then its point curve.
+    /// Decode tones, then the channel's parametric and point curves.
     func evaluate(_ channel: CurveChannel, _ x: CGFloat) -> CGFloat {
         let p = parametric[channel]
-        return self[channel].evaluate(p.isNeutral ? x : p.curve.evaluate(x))
+        let u = input(channel, x)
+        return self[channel].evaluate(p.isNeutral ? u : p.curve.evaluate(u))
     }
 
-    /// One channel's table, composed: entry `i` is the channel at `i / 255`.
-    /// A channel with no parametric curve is the desktop's table exactly.
+    /// A composed row with both endpoints. Keep the original point-only table at rest.
     func table(_ channel: CurveChannel, size: Int = Curve.tableSize) -> [Float] {
         let p = parametric[channel]
+        if channel == .luma && (highlightAmount != nil || shadowAmount != nil) {
+            let pc = p.isNeutral ? nil : p.curve
+            let point = self[channel]
+            return (0..<size).map { i in
+                let u = input(channel, CGFloat(i) / CGFloat(size - 1))
+                return Float(point.evaluate(pc?.evaluate(u) ?? u))
+            }
+        }
         guard !p.isNeutral else { return self[channel].table(size: size) }
         let pc = p.curve, point = self[channel]
         return (0..<size).map { Float(point.evaluate(pc.evaluate(CGFloat($0) / CGFloat(size - 1)))) }
@@ -501,10 +538,11 @@ struct CurveSet: Codable, Equatable, Sendable {
         CurveChannel.allCases.flatMap { table($0) }
     }
 
-    /// Back to the identity: one channel, both views.
+    /// Reset the whole channel, including Decode tones on luminance.
     mutating func reset(_ channel: CurveChannel) {
         self[channel] = .identity
         parametric[channel] = .neutral
+        if channel == .luma { highlightAmount = nil; shadowAmount = nil }
     }
 
     init() {}
@@ -518,6 +556,8 @@ struct CurveSet: Codable, Equatable, Sendable {
         green = try c.decodeIfPresent(Curve.self, forKey: .green) ?? .identity
         blue = try c.decodeIfPresent(Curve.self, forKey: .blue) ?? .identity
         parametric = try c.decodeIfPresent(ParametricSet.self, forKey: .parametric) ?? ParametricSet()
+        decodeHighlights = try c.decodeIfPresent(Double.self, forKey: .highlightAmount) ?? 0
+        decodeShadows = try c.decodeIfPresent(Double.self, forKey: .shadowAmount) ?? 0
     }
 }
 
