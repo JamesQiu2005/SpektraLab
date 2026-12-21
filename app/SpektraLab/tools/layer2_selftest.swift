@@ -227,6 +227,7 @@ func run(_ m: Mutation) -> Checks {
     gpu(c)
     gpuNewSteps(c)
     neutralPick(c)
+    printerProof(c)
     proofDifferenceChecks(c)
     gamutWarningChecks(c)
     return c
@@ -346,6 +347,52 @@ func proofDifferenceChecks(_ c: Checks) {
         let samples = Array(repeating: 3.0, count: above) + Array(repeating: 2.0, count: 43776 - above)
         let map = ProofDifference(width: 256, height: 171, values: samples)
         c.expect(map.areaLabel(above: 2) == label, "proof area for \(above) of 43776 samples")
+    }
+}
+
+/// A real output profile from macOS. The red and cyan patches must change without
+/// changing the original pixels, the image dimensions or the source colour space.
+func printerProof(_ c: Checks) {
+    let bytes: [UInt8] = [255, 0, 0, 255, 0, 255, 255, 255, 0, 0, 255, 255, 128, 128, 128, 255]
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    let image = CGImage(width: 2, height: 2, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 8,
+                        space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                        provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil,
+                        shouldInterpolate: false, intent: .defaultIntent)!
+    let file = URL(fileURLWithPath: "/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc")
+    do {
+        let profile = try Data(contentsOf: file)
+        for intent in PrinterProof.Intent.allCases {
+            let made = try PrinterProof.render(image, profile: profile, intent: intent)
+            c.expect(made.width == 2 && made.height == 2 && made.colorSpace == space, "proof keeps geometry and RGB profile")
+            let top = NeutralPick.sample(made, at: CGPoint(x: 0.25, y: 0.25), radius: 0)!
+            let right = NeutralPick.sample(made, at: CGPoint(x: 0.75, y: 0.25), radius: 0)!
+            c.expect(top.x > 0.5 && top.x < 0.99 && top.x > top.z, "printable red in the same corner")
+            c.expect(right.y > right.x && right.z > right.x && right.y < 0.99, "cyan mapped into the print gamut")
+        }
+        c.expect((image.dataProvider!.data! as Data) == Data(bytes), "proof does not alter input pixels")
+        // The system printer shares its intent tables. Hide just the relative entry in
+        // memory to check that a perceptual-only profile cannot silently stand in for it.
+        var partial = profile
+        if let tag = partial.range(of: Data("B2A1".utf8), in: 132..<partial.count) {
+            partial[tag.lowerBound] = 120
+            do {
+                _ = try PrinterProof.render(image, profile: partial, intent: .relative)
+                c.expect(false, "relative proof requires the selected table")
+            } catch PrinterProof.Failure.missingTransform {
+                c.expect(true, "missing relative intent reported")
+            }
+            c.expect((try? PrinterProof.render(image, profile: partial, intent: .perceptual)) != nil,
+                     "perceptual proof uses its own table")
+        } else { c.expect(false, "expected a relative printer table") }
+        var broken = profile
+        broken[136] = 0xff
+        for bad in [Data(), Data(profile.dropLast()), broken, space.copyICCData()! as Data] {
+            c.expect((try? PrinterProof.render(image, profile: bad, intent: .relative)) == nil,
+                     "invalid, truncated or display profiles are rejected")
+        }
+    } catch {
+        c.expect(false, "macOS Generic CMYK soft proof failed: \(error)")
     }
 }
 

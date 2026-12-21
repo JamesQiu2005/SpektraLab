@@ -7679,6 +7679,28 @@
         }
       }
     },
+    "Cannot use this ICC profile. Choose another file." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このICCプロファイルは使用できません。別のファイルを選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法使用此 ICC 配置文件，请选择其他文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法使用此 ICC 描述檔，請選擇其他檔案。"
+          }
+        }
+      }
+    },
     "Canvas Colour Space" : {
       "localizations" : {
         "ja" : {
@@ -8603,6 +8625,50 @@
         }
       }
     },
+    "Choose a printer and paper ICC profile." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プリンターと用紙に合うICCプロファイルを選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择与打印机和纸张匹配的 ICC 配置文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選擇與印表機和紙張相符的 ICC 描述檔。"
+          }
+        }
+      }
+    },
+    "Choose an RGB or CMYK printer profile." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RGBまたはCMYKのプリンタープロファイルを選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择 RGB 或 CMYK 打印机配置文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選擇 RGB 或 CMYK 印表機描述檔。"
+          }
+        }
+      }
+    },
     "Choose one or two photographs" : {
       "localizations" : {
         "ja" : {
@@ -8621,6 +8687,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選擇一張或兩張照片"
+          }
+        }
+      }
+    },
+    "Choose printer ICC…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プリンターICCを選択…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择打印 ICC…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇列印 ICC…"
           }
         }
       }
@@ -26863,6 +26951,28 @@
         }
       }
     },
+    "Perceptual" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "知覚的"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "感知"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "感知"
+          }
+        }
+      }
+    },
     "Perforation Data" : {
       "localizations" : {
         "ja" : {
@@ -28271,6 +28381,28 @@
         }
       }
     },
+    "Printer proof" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プリンター校正"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打印软打样"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "列印軟打樣"
+          }
+        }
+      }
+    },
     "Printing" : {
       "localizations" : {
         "ja" : {
@@ -29415,6 +29547,28 @@
         }
       }
     },
+    "Relative colorimetric" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "相対的な色域を維持"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "相对比色"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "相對比色"
+          }
+        }
+      }
+    },
     "Release Notes" : {
       "localizations" : {
         "ja" : {
@@ -30075,6 +30229,28 @@
         }
       }
     },
+    "Rendering intent" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "レンダリングインテント"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "渲染意图"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "轉換色彩演算方式"
+          }
+        }
+      }
+    },
     "Repair %@" : {
       "localizations" : {
         "ja" : {
@@ -30731,6 +30907,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SDR"
+          }
+        }
+      }
+    },
+    "SDR preview only. Export settings and pixels stay unchanged." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SDRプレビューのみ。書き出し設定や画素は変わりません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅用于 SDR 预览。导出设置和像素保持不变。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅用於 SDR 預覽。匯出設定和像素保持不變。"
           }
         }
       }
@@ -32315,6 +32513,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 Finder 中顯示"
+          }
+        }
+      }
+    },
+    "Show original preview" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "元のプレビューを表示"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示原预览"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示原預覽"
           }
         }
       }
@@ -38871,6 +39091,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此設定檔在這裡不校正色差。"
+          }
+        }
+      }
+    },
+    "This profile lacks the required rendering tables." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このプロファイルには必要な変換テーブルがありません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此配置文件缺少所需的转换表。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此描述檔缺少所需的轉換表。"
           }
         }
       }

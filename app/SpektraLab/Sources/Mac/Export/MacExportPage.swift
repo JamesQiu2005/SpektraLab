@@ -178,6 +178,7 @@ private struct MacExportScreen: View {
     private var frames: [LibraryFrame] { pictures.compactMap { $0.frameID.flatMap { library.frame($0) } } }
     private var pictureIDs: Set<MacImage.ID> { Set(pictures.map(\.image.id)) }
     /// A batch under way, this page's or one it was opened over (Develop's Exporting).
+    @State private var printerProof = false
     private var busy: Bool { run.isRunning || exporter.isExporting }
     /// Results for a finished file batch belong to its selection. A running batch can always be stopped here.
     private var showsRun: Bool {
@@ -330,6 +331,19 @@ private struct MacExportScreen: View {
                 }
                 .modifier(Separated())
                 ColourRow(recipe: recipe).modifier(Separated())
+                if let i = focus, pictures.indices.contains(i), let id = pictures[i].frameID, let frame = library.frame(id) {
+                    let current = MacShownFrame.of(frame, model: model, pending: true)
+                    Button { printerProof = true } label: {
+                        Label(L("Printer proof"), systemImage: "printer").frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .disabled(current.edit.hdr || current.isComposite || current.develop != .developed || current.shownDevelop == nil)
+                    .accessibilityIdentifier("mac.export.printerProof")
+                    .sheet(isPresented: $printerProof) {
+                        MacPrinterProof(frame: current, live: MacShownFrame.live(frame, model: model),
+                                        gamut: CanvasGamut(recipe.wrappedValue.colour)).id(current.id)
+                    }
+                    .modifier(Separated())
+                }
                 ExportEstimateRow(bytes: estimate, of: frames.count > 1 ? shown?.stem : nil)
             }
             .padding(.horizontal, Theme.Metric.margin)
