@@ -8537,6 +8537,28 @@
         }
       }
     },
+    "Choose a midtone away from black or white" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "黒や白に近くない中間調を選んでください"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择远离纯黑和纯白的中间调"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選擇遠離純黑和純白的中間調"
+          }
+        }
+      }
+    },
     "Choose a paper to print it." : {
       "localizations" : {
         "ja" : {
@@ -10491,6 +10513,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法沖洗"
+          }
+        }
+      }
+    },
+    "Could not match the midtone" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中間調を一致させられませんでした"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法匹配所选中灰"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法匹配所選中灰"
           }
         }
       }
@@ -21363,6 +21407,28 @@
         }
       }
     },
+    "Lock midtone" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中間調を固定"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "锁定中灰"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鎖定中灰"
+          }
+        }
+      }
+    },
     "Log" : {
       "localizations" : {
         "ja" : {
@@ -22437,6 +22503,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "中點"
+          }
+        }
+      }
+    },
+    "Midtone outside the brightness range" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "明るさの範囲内で中間調を維持できません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "亮度范围不足，无法保持中灰"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "亮度範圍不足，無法保持中灰"
           }
         }
       }
@@ -40169,6 +40257,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "取消連結…"
+          }
+        }
+      }
+    },
+    "Unlock midtone" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固定を解除"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解除锁定"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解除鎖定"
           }
         }
       }

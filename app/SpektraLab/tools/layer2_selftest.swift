@@ -227,7 +227,34 @@ func run(_ m: Mutation) -> Checks {
     gpu(c)
     gpuNewSteps(c)
     neutralPick(c)
+    gradeExposure(c)
     return c
+}
+
+/// Feed back measured L*, just as successive prints of one patch will do.
+func gradeExposure(_ c: Checks) {
+    func solve(_ target: Double, from start: Double = 0, _ measure: (Double) -> Double) -> GradeExposure.Step {
+        var search = GradeExposure(target: target, start: start)
+        for _ in 0..<12 {
+            let ev = search.stops
+            c.expect((-3...3).contains(ev), "the next exposure stays within the enlarger")
+            let result = search.read(measure(ev))
+            if result != .measure { return result }
+        }
+        c.expect(false, "the grade solver terminates")
+        return .unresolved
+    }
+    c.expect(solve(50) { _ in 50 } == .matched(0), "no correction when the selected grey already matches")
+    for (base, slope) in [(42.0, 23.0), (62.0, 40.0), (20.0, 12.0), (80.0, 12.0)] {
+        let curve: (Double) -> Double = { min(100, max(0, base + slope * $0)) }
+        if case let .matched(ev) = solve(50, curve) {
+            c.expect(abs(curve(ev) - 50) <= 0.25, "the actual patch meets the target")
+        } else { c.expect(false, "reachable grade") }
+    }
+    c.expect(solve(50, from: 2.95) { _ in 35 } == .limit, "no headroom at the bright end")
+    c.expect(solve(50, from: -3) { _ in 80 } == .limit, "no headroom at the dark end")
+    c.expect(solve(50) { _ in .nan } == .unresolved, "no invalid measurement becomes a correction")
+    c.expect(solve(50) { $0 < 0.1 ? 40 : 60 } == .unresolved, "a discontinuous response cannot fake a match")
 }
 
 /// Edit › Temperature's neutral-grey eyedropper (2026-11-11, `NeutralPick.printBalance`): the temperature and

@@ -200,6 +200,83 @@ final class OpenFrameSession {
     /// The neutral-grey eyedropper that is waiting for a click on the picture, if one is (`NeutralPick`,
     /// `pickNeutral(at:)`, 2026-11-11). Nil when no eyedropper is out.
     var neutralPick: NeutralPick.Target?
+
+    /// Only the accepted enlarger settings persist. A point belongs to this visit and this crop.
+    struct GradeAnchor {
+        let point: CGPoint
+        let light: Double
+        let manual: Double
+    }
+    private(set) var gradeAnchor: GradeAnchor?
+    private(set) var proposedGrade: FilmParams?
+    @ObservationIgnored private var gradeTask: Task<Void, Never>?
+
+    func anchorGrade(at point: CGPoint, image: CGImage) {
+        guard let frame, let darkroom, !frame.isComposite, edit.appliesFilm,
+              StockCatalog.shared.isSilverPrint(edit.params), !edit.params.digitalIntermediate,
+              let stamp = darkroom.stamp(frame, edit: edit, longEdge: frame.previewDevelopLongEdge(edit)),
+              developed?.stamp == stamp, !showsOriginal else {
+            neutralNote = L("The picture is still developing")
+            return
+        }
+        guard let light = GradeExposure.lightness(image, at: point), (1...99).contains(light) else {
+            neutralNote = L("Choose a midtone away from black or white")
+            return
+        }
+        clearGrade()
+        gradeAnchor = GradeAnchor(point: point, light: light, manual: edit.params.printBrightnessStops)
+    }
+
+    private func cancelGradeProposal() {
+        gradeTask?.cancel()
+        gradeTask = nil
+        proposedGrade = nil
+    }
+
+    private func clearGrade() {
+        cancelGradeProposal()
+        gradeAnchor = nil
+        if neutralPick == .grade { neutralPick = nil }
+    }
+
+    func unlockGrade() {
+        guard let anchor = gradeAnchor else { return }
+        clearGrade()
+        change { $0.params.printBrightnessStops = anchor.manual }
+    }
+
+    func proposeGrade(_ path: WritableKeyPath<FrameEdit, Double>, value: Double) {
+        guard let anchor = gradeAnchor, let frame, let darkroom, opened,
+              let stamp = darkroom.stamp(frame, edit: edit, longEdge: frame.previewDevelopLongEdge(edit)) else { return }
+        gradeTask?.cancel()
+        let before = edit
+        var next = before
+        next.params = proposedGrade ?? before.params
+        next[keyPath: path] = value
+        proposedGrade = next.params
+        neutralNote = nil
+        let scheduler = self.scheduler
+        gradeTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+            let result = await darkroom.gradeExposure(frame: frame, edit: next, at: anchor.point,
+                                                     target: anchor.light, start: anchor.manual, scheduler: scheduler)
+            guard !Task.isCancelled, let self else { return }
+            guard self.opened, self.edit == before, let current = self.frame, current.edit == frame.edit,
+                  darkroom.stamp(current, edit: before, longEdge: current.previewDevelopLongEdge(before)) == stamp else {
+                self.clearGrade()
+                return
+            }
+            self.proposedGrade = nil
+            self.gradeTask = nil
+            guard case let .matched(stops) = result else {
+                self.neutralNote = result == .limit ? L("Midtone outside the brightness range") : L("Could not match the midtone")
+                return
+            }
+            next.params.printBrightnessStops = stops
+            self.change { $0.params = next.params }
+            self.gradeAnchor = anchor
+        }
+    }
     /// What the last pick came to, for the canvas's line: "Neutral at 5,240 K, tint +6", or why none was set.
     var neutralNote: String?
     /// The page's own develop as a picture, for the print's eyedropper: what Layer 2 is applied to.
@@ -1062,6 +1139,17 @@ final class OpenFrameSession {
         }
         if frame?.isDouble == true { next = next.asDoubleLook }
         guard next != edit || pieceMoved else { return }
+        if gradeAnchor != nil || neutralPick == .grade {
+            // Edit adjustments are downstream of the print. Keep the manual return point
+            // through those changes, but never apply a pending proposal across edits.
+            var printEdit = edit
+            printEdit.adjustments = next.adjustments
+            if pieceMoved || printEdit != next {
+                clearGrade()
+            } else {
+                cancelGradeProposal()
+            }
+        }
         // The picture under the placement moves on: a measurement that is out
         // is of another (`measure`).
         if pieceMoved || !ChangeDescriber.layers(from: edit.withoutPlacement, to: next.withoutPlacement).isEmpty { turns &+= 1 }
@@ -1410,6 +1498,7 @@ final class OpenFrameSession {
     /// leaves behind is the frame's kept develop — its last picture when that
     /// is of the edit as it stands, a develop in the queue when it is not.
     private func close() {
+        clearGrade()
         // Repair's held marks: the page's own develop is not asked for them — the frame's is, below (`onStale`), as for
         // any edit the page leaves ahead of its picture. One develop, never a canvas one cancelled on its way out.
         leaveRepairHold(develop: false)
