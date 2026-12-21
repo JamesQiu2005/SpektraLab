@@ -941,6 +941,10 @@ reasoning: RFC-032 §25, §27.
   (Helvetica Neue Bold ×1.3 along the line, "KODAK" 7.3 mm at caps 1.13), the
   rest of the name follows 2.5 mm on in an ordinary bold (Medium on Portra) —
   a gap, not a word space.
+  **No print** (2026-12-21, 2.5.0): a stock outside the edge table (`kEdgeLooks`), and the
+  Fujifilm colour negatives listed at its end, draws no maker's print -- no name, numbers, arrows
+  or bars on any gauge -- and the host sends an empty `edge_text`. The film edge itself, the
+  date back and (those Fujifilm negatives, on 135) the stripes are drawn as ever. No wire change.
   **Borrowed, no reference:** Pro 400H on 135 (X-Tra's layout), Velvia 100
   (Velvia 50's), E100 on 135 (Kodak's), every half-frame layout. The host's
   `edge_text` is the film's own words, with the emulsion suffix where a strip

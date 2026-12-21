@@ -436,7 +436,8 @@ struct EdgeStepPanel: View {
                 .opacity(0.4)
             DrawnText(L("The light the film’s name, numbers and barcode were printed with."), 11.5, .medium, Theme.dim, fit: true)
                 .spanning(leading: 16, trailing: 16).baseline(106)
-            DrawnText(L("Printed at 1× on the Mac: as the film was measured."), 11.5, .medium, Theme.dim, fit: true)
+            DrawnText(EdgeLook.of(draft.params.filmStock).print ? L("Printed at 1× on the Mac: as the film was measured.")
+                                                                 : L("This film’s edge print has not been measured: none is printed."), 11.5, .medium, Theme.dim, fit: true)
                 .spanning(leading: 16, trailing: 16).baseline(122)
         }
     }

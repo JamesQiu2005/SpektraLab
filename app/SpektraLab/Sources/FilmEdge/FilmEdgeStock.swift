@@ -5,8 +5,9 @@
 //  owner's strips 2026-10-03): which layout, whether there is a DX code and
 //  which number it carries. The table below is that table, by profile id, so
 //  the page can say what a film's edge has before it is developed — and say
-//  the same thing the develop then shows. A stock not listed takes Kodak's
-//  layout and prints no bars, as it does in the engine.
+//  the same thing the develop then shows. A stock not listed has no print
+//  (`print`): its film edge is the film without the maker's marks, as in the
+//  engine (the owner, 2026-12-21: a print nobody has seen is not drawn).
 //
 //  **Names.** The engine is handed the edge's words by the host
 //  (`overscan_edge_text`): the film's own words where it prints something
@@ -65,6 +66,10 @@ struct EdgeLook: Sendable {
     var stripes = false
     /// Kodak 135: two blocks after the name on the top band (Portra NC/VC; the engine's `name_blocks`).
     var nameBlocks = false
+    /// The maker's print is known (a reference, or a design the owner adopted). False: no name, numbers, arrows
+    /// or bars on any gauge, the film edge and the date back as ever, Fujifilm's 135 stripes where the family
+    /// carries them (the engine's `EdgeLook::print`; the owner, 2026-12-21).
+    var print = true
 
     /// Fujifilm's red and green factory stripes on every 135-gauge edge (135, half, XPan, 135 Full Width), never
     /// on 120: the colour negatives' edge (the owner, 2026-11-11), so every stock with Fujifilm's negative 135
@@ -72,7 +77,7 @@ struct EdgeLook: Sendable {
     /// (Velvia, Provia, Acros). The engine's `edge_stripes_135` (overscan.cpp).
     var stripes135: Bool { k135 == .fujiNeg || stripes }
 
-    static let fallback = EdgeLook(k135: .kodak, k120: .kodak)
+    static let fallback = EdgeLook(k135: .kodak, k120: .kodak, print: false)
 
     static let table: [String: EdgeLook] = [
         "kodak_gold_200": EdgeLook(k135: .kodak, k120: .kodak, dx: 1548, ink120: (1, 0.83, 0.68)),
@@ -126,6 +131,18 @@ struct EdgeLook: Sendable {
         // layout (`Edge135::CineStill`, `Edge120::CineStill`: the name alone, no bars); the page's
         // nearest is Kodak's without a DX number, in the engine's orange (1, .45, 0).
         "cinestill_800t": EdgeLook(k135: .kodak, k120: .kodak, ink135: (1, 0.45, 0), ink120: (1, 0.45, 0)),
+        // Fujifilm colour negatives made in 135 with no strip of their own: no print, Fujifilm's stripes (the
+        // engine's rows; not Fujifilm 200 and 400, Kodak-made, nor Nexia, APS).
+        "fujifilm_pro_160s": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
+        "fujifilm_pro_160c": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
+        "fujifilm_npl_160": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
+        "fujifilm_pro_800z": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
+        "fujifilm_superia_reala": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
+        "fujifilm_superia_100": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
+        "fujifilm_superia_200": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
+        "fujifilm_true_definition_400": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
+        "fujifilm_superia_xtra_800": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
+        "fujifilm_superia_1600": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
     ]
 
     static func of(_ stockID: String) -> EdgeLook { table[stockID] ?? fallback }
@@ -256,6 +273,8 @@ extension Stock {
     /// The same, for a film of this gauge: Gold 200 is "KODAK GB 200-7" on 135
     /// and "KODAK 200" on 120.
     func edgeText(gauge: String) -> String {
+        // No print known: nothing to say (`EdgeLook.print`).
+        guard edgeLook.print else { return "" }
         if let own = EdgeWords.table[id] { return gauge == "120" ? own.k120 : own.k135 }
         var words = name
         if let open = words.firstIndex(of: "(") { words = String(words[..<open]) }
