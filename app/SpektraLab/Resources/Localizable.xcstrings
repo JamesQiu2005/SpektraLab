@@ -5655,6 +5655,28 @@
         }
       }
     },
+    "Advance after rating" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "評価後に次の写真へ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "评分后自动前进"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "評分後自動前進"
+          }
+        }
+      }
+    },
     "Advanced" : {
       "localizations" : {
         "ja" : {

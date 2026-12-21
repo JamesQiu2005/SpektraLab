@@ -377,12 +377,15 @@ struct MacImageQuery: Equatable, Sendable {
 }
 
 extension MacImageQuery {
+    func acceptsRating(_ rating: Int) -> Bool {
+        if let minimumRating, rating < minimumRating { return false }
+        return ratings.isEmpty || ratings.contains(rating)
+    }
+
     /// Whether one variant's own rating and label pass the stars and labels ticked (PRD-G: a grid cell is a variant,
     /// and the helper's filter matches an image when one of its variants does). 0 is "no stars", "no label".
     func shows(_ v: LibraryVariant) -> Bool {
-        let rating = v.rating ?? 0
-        if let m = minimumRating, rating < m { return false }
-        if !ratings.isEmpty, !ratings.contains(rating) { return false }
+        guard acceptsRating(v.rating ?? 0) else { return false }
         if !colorLabels.isEmpty, !colorLabels.contains(v.colorTag ?? 0) { return false }
         return true
     }

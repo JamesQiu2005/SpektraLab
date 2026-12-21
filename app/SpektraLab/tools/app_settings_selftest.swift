@@ -35,8 +35,14 @@ struct AppSettingsSelfTest {
 
         // Where nothing was kept: reading wrote nothing.
         let fresh = suite("fresh")
-        _ = AppSettings(defaults: fresh)
+        let preferences = AppSettings(defaults: fresh)
         expect(fresh.object(forKey: key) == nil, "no paper: reading nothing writes no key")
+
+        expect(!preferences.advanceAfterRating, "rating: off by default")
+        preferences.advanceAfterRating = true
+        expect(AppSettings(defaults: fresh).advanceAfterRating, "rating: remember opt-in")
+        preferences.advanceAfterRating = false
+        expect(!AppSettings(defaults: fresh).advanceAfterRating, "rating: remember opt-out")
 
         // A library kept by 2.4.0: its other settings, no such key.
         let older = suite("older")
