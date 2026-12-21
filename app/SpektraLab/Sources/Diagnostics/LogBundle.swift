@@ -12,8 +12,8 @@
 //        summary.json     this build, this reference device, the app's settings, what was sent
 //        logs/*.jsonl     every session's file the host still keeps (7 days)
 //
-//  No names to take out first, as the desktop's has: this log carries none
-//  (`LogStore`).
+//  Recheck retained sessions before archiving. Older builds could write
+//  names that LogStore now omits.
 //
 //  `ZipWriter` and `CRC32` are the desktop's own, from
 //  `modern_UI/Spektrafilm/Spektrafilm/Diagnostics/DiagnosticBundle.swift`,
@@ -84,7 +84,7 @@ enum LogBundle {
         for file in LogStore.sessions(in: folder) {
             guard let data = try? Data(contentsOf: file) else { continue }
             let written = (try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date) ?? Date()
-            zip.add("logs/" + file.lastPathComponent, data, date: written)
+            zip.add("logs/" + file.lastPathComponent, LogScrub.forSharing(data), date: written)
         }
         try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         try zip.finish().write(to: destination, options: .atomic)

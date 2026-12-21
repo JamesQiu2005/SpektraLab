@@ -338,7 +338,8 @@ final class LogStore: @unchecked Sendable {
                      _ fields: [String: Any]) -> Data {
         var text = "{\"t\":\"" + stamp(date) + "\",\"lvl\":\"" + level.rawValue + "\",\"cat\":\"" + category.rawValue
             + "\",\"msg\":" + LogJSON.string(LogScrub.clean(message))
-        for key in fields.keys.sorted() where !["t", "lvl", "cat", "msg"].contains(key) {
+        let omitted = LogScrub.privateFields(category.rawValue, message)
+        for key in fields.keys.sorted() where !["t", "lvl", "cat", "msg"].contains(key) && !omitted.contains(key) {
             guard let value = fields[key], let written = LogJSON.write(value) else { continue }
             text += "," + LogJSON.string(key) + ":" + written
         }
@@ -413,6 +414,54 @@ enum LogJSON {
 /// error's own words name the file it failed on, and the engine's may name a
 /// profile by its id.
 enum LogScrub {
+    /// A title may have no extension, and a path or an error can contain spaces.
+    /// Keep the event and its counts. Other events use "source" for an id or kind.
+    static func privateFields(_ category: String, _ message: String) -> [String] {
+        switch category {
+        case LogCategory.library.rawValue:
+            if message.hasPrefix("kept file unreadable,") { return ["file", "kept", "error"] }
+            if message.hasPrefix("relink: ") { return ["folder", "in", "to", "first_not_found", "error"] }
+            if message.hasPrefix("mac library move: a linked folder ") { return ["folder", "error"] }
+            switch message {
+            case "mac library: pair row", "mac library: double row", "mac library: pair rows not forgotten":
+                return ["source", "error"]
+            default: return ["file", "folder"]
+            }
+        case LogCategory.engine.rawValue where message.hasPrefix("LibRaw "):
+            return ["file", "why"]
+        case LogCategory.export.rawValue where message == "mac batch: not placed":
+            return ["file", "error"]
+        default: return []
+        }
+    }
+
+    /// Sessions retained across an upgrade may predate the write-time filter.
+    /// Leave intact records byte-for-byte where possible. Never share an
+    /// unreadable record (including an interrupted write at the end).
+    static func forSharing(_ data: Data) -> Data {
+        var result = Data()
+        result.reserveCapacity(data.count)
+        var remaining = data[...]
+        while !remaining.isEmpty {
+            let end = remaining.firstIndex(of: 10) ?? remaining.endIndex
+            let line = remaining[..<end]
+            let terminated = end != remaining.endIndex
+            remaining = remaining[end...].dropFirst()
+            guard var record = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
+            let keys = privateFields(record["cat"] as? String ?? "", record["msg"] as? String ?? "")
+            let count = record.count
+            for key in keys { record.removeValue(forKey: key) }
+            if record.count == count {
+                result.append(line)
+            } else {
+                guard let cleaned = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys, .withoutEscapingSlashes]) else { continue }
+                result.append(cleaned)
+            }
+            if terminated { result.append(10) }
+        }
+        return result
+    }
+
     /// Profile ids to the names the app shows (`StockCatalog`): set once, at launch.
     nonisolated(unsafe) static var stockNames: [String: String] = [:]
     /// The app's own folder on this host, which carries nothing but would

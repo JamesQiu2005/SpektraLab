@@ -21,7 +21,7 @@
 //    more than was sent, the oldest first; the session being written only when asked; a server that
 //    cannot be reached leaves everything due; one that refuses the key stops the run; nothing sent
 //    twice; the request is the one `server/logs` takes.
-//  - **the zip** (`LogBundle`): every session's file, the summary and the read-me, byte for byte as
+//  - **the zip** (`LogBundle`): private fields removed, safe records, summary and read-me intact as
 //    `unzip` reads them back.
 //
 //  Compiled with `Sources/Diagnostics/Log{Store,Shipping,Bundle}.swift` alone, in a folder of its
@@ -495,6 +495,54 @@ func run(_ rules: Rules, quiet: Bool) async -> (passed: Int, failed: [String]) {
     expect(request.url?.absoluteString == "https://logs.example.test/v1/logs/\(install)/\(a)" && request.value(forHTTPHeaderField: "X-SpektraLab-Build")?.count == 64
            && request.allowsConstrainedNetworkAccess == false, "the request is the server's, the build cut to what it keeps, and Low Data Mode honoured")
 
+    // Real Mac field shapes. A source title has no extension and relink's first missing name can contain spaces.
+    let marker = "Cobalt 婚礼"
+    let privateFields: [(LogCategory, String, [String: Any])] = [
+        (.engine, "LibRaw refused a file: Apple's decoder develops it", ["file": "\(marker) one.NEF", "why": marker]),
+        (.library, "kept file unreadable, set aside", ["file": marker, "kept": marker, "error": marker]),
+        (.library, "mac library: pair rows not forgotten", ["source": marker, "error": marker]),
+        (.library, "relink: failed", ["folder": marker, "error": marker, "moved": 1]),
+        (.library, "mac library: pair row", ["source": marker, "pair": "123"]),
+        (.library, "mac library: double row", ["source": marker, "double": "456"]),
+        (.library, "mac library move: a linked folder not kept", ["folder": marker, "error": marker]),
+        (.library, "relink: begins", ["folder": "/Volumes/\(marker)", "to": marker, "locations": 2]),
+        (.library, "relink: looked", ["folder": marker, "in": marker, "first_not_found": "\(marker) day one.NEF", "found": 2]),
+        (.library, "mac library: the image's new primary could not be given a frame of its own", ["file": "\(marker) image.ARW"]),
+        (.export, "mac batch: not placed", ["file": "\(marker) frame.jpg", "error": marker])
+    ]
+    let sourceID = UUID().uuidString
+    let relink = rules.line(at(0), .info, .library, "relink: begins", ["source": sourceID, "folder": marker])
+    expect(String(decoding: relink, as: UTF8.self).contains(sourceID), "relink keeps its source identifier")
+    var legacy = Data()
+    for (cat, msg, fields) in privateFields {
+        let line = rules.line(at(0), .info, cat, msg, fields)
+        expect(!String(decoding: line, as: UTF8.self).contains("Cobalt"), "no private name in " + msg)
+        var record = fields
+        record["cat"] = cat.rawValue
+        record["msg"] = msg
+        legacy.append(try! JSONSerialization.data(withJSONObject: record))
+        legacy.append(10)
+    }
+    let old = "20261010T000004Z-0000000d"
+    let retained = outbox.appendingPathComponent(old + ".jsonl")
+    let safe = Data("{\"cat\":\"library\",\"msg\":\"count\",\"frames\":42}\n".utf8)
+    legacy.append(safe)
+    legacy.append(Data("{\"cat\":\"library\",\"folder\":\"Cobalt".utf8))
+    expect((try? legacy.write(to: retained)) != nil, "retained session written")
+    server.forget()
+    server.answer(204)
+    let shipped = await shipper.ship(install: install, current: nil, includingCurrent: true)
+    let body = server.requests.first(where: { $0.path.hasSuffix("/" + old) })?.body ?? Data()
+    let cleanText = String(decoding: body, as: UTF8.self)
+    expect(!cleanText.contains("Cobalt") && body.suffix(safe.count) == safe,
+           "retained private fields and a truncated final line never reach transport")
+    expect(cleanText.contains("relink: looked") && cleanText.contains("\"found\":2"), "relink counts survive")
+    expect(shipped == .sent(files: 1, bytes: Int64(body.count)) && LogBook.read(outbox).sent[old] == Int64(legacy.count),
+           "record source bytes for deduplication and report actual bytes sent")
+    server.forget()
+    _ = await shipper.ship(install: install, current: nil, includingCurrent: true)
+    expect(server.requests.isEmpty, "a shorter scrubbed log is not uploaded twice")
+
     // MARK: the zip
 
     let summary = Data("{\"app\":\"0.1\",\"build\":\"7\"}".utf8)
@@ -516,8 +564,11 @@ func run(_ rules: Rules, quiet: Bool) async -> (passed: Int, failed: [String]) {
     let inZip = Set(((try? files.contentsOfDirectory(atPath: unzipped.appendingPathComponent("logs").path)) ?? []))
     let onDisk = LogStore.sessions(in: outbox)
     expect(inZip == Set(onDisk.map(\.lastPathComponent)) && !inZip.contains(LogBook.fileName), "every session's file is in it, and nothing else of the folder")
-    expect(!onDisk.isEmpty && onDisk.allSatisfy { (try? Data(contentsOf: $0)) == (try? Data(contentsOf: unzipped.appendingPathComponent("logs/" + $0.lastPathComponent))) },
+    expect(!onDisk.isEmpty && onDisk.filter { $0.lastPathComponent != retained.lastPathComponent }.allSatisfy { (try? Data(contentsOf: $0)) == (try? Data(contentsOf: unzipped.appendingPathComponent("logs/" + $0.lastPathComponent))) },
            "byte for byte")
+    let archived = try? Data(contentsOf: unzipped.appendingPathComponent("logs/" + old + ".jsonl"))
+    expect(archived == body && !cleanText.contains("Cobalt") && !body.isEmpty, "ZIP and transport protect retained names equally")
+    expect((try? Data(contentsOf: retained)) == legacy, "the old file on disk stays untouched")
     expect(LogBundle.readme.contains("never in it") && !LogBundle.readme.contains("\t"), "the read-me says what is never in the log")
 
     return (passed, failed)

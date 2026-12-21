@@ -1,15 +1,15 @@
 //  LogShipping.swift — the log, sent: to where, what is due, and what came of it.
 //
 //  With the user's word (`Diagnostics.consent`), each session's file is sent
-//  to SpektraLab's server as it stands — when the app is opened, the sessions
+//  to SpektraLab's server after filtering — when the app is opened, the sessions
 //  before this one; when the app is left, this one too:
 //
-//      PUT <base>/v1/logs/<install>/<session>      the file's bytes, as they are
+//      PUT <base>/v1/logs/<install>/<session>      the session after LogScrub.forSharing
 //      Authorization: Bearer <key>                 Content-Type: application/x-ndjson
 //
 //  `LogShipping.swift` is the server's side of it. The same session is
 //  sent again as it grows and the server keeps the latest, so what has been
-//  sent is one number a session: its bytes as the server last took them
+//  sent is one number a session: its size on disk at the last upload
 //  (`LogBook`, `sent.json` beside the files). A file is due when it has more.
 //
 //  **Where the server is, is the build's to say** (`LogEndpoint.bundled`): the
@@ -65,7 +65,7 @@ struct LogEndpoint: Equatable, Sendable {
     }
 }
 
-/// What has been sent: each session's bytes as the server last took them.
+/// What has been sent: each session's source size at the last upload.
 struct LogBook: Equatable, Sendable {
     var sent: [String: Int64] = [:]
 
@@ -138,12 +138,14 @@ actor LogShipper {
         var bytes: Int64 = 0
         for session in LogBook.due(files, sent: book.sent, current: current, includingCurrent: includingCurrent) {
             guard let data = try? Data(contentsOf: folder.appendingPathComponent(session + ".jsonl")), !data.isEmpty else { continue }
-            switch await transport(endpoint.request(install: install, session: session, build: build), data) {
+            let body = LogScrub.forSharing(data)
+            guard !body.isEmpty else { continue }
+            switch await transport(endpoint.request(install: install, session: session, build: build), body) {
             case .success(200..<300):
                 book.sent[session] = Int64(data.count)
                 book.write(folder)
                 count += 1
-                bytes += Int64(data.count)
+                bytes += Int64(body.count)
             case .success(let status) where status == 400 || status == 413:
                 // This file as it is will not be taken: not asked again until it has more.
                 book.sent[session] = Int64(data.count)
