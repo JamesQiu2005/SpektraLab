@@ -36,6 +36,7 @@ bool is_live(const char* name) {
         std::strcmp(name, "strip_budget_bytes") == 0) return true;
     return std::strcmp(name, "print_exposure") == 0 || std::strcmp(name, "m_filter_shift") == 0 ||
            std::strcmp(name, "y_filter_shift") == 0 || std::strcmp(name, "preflash_exposure") == 0 ||
+           std::strcmp(name, "preflash_y_filter_shift") == 0 || std::strcmp(name, "preflash_m_filter_shift") == 0 ||
            std::strcmp(name, "filter_shift_scale") == 0;
 }
 
@@ -207,6 +208,9 @@ const SchemaField kFields[] = {
     // request that does not name it renders exactly as the reference does.
     // Live, as the shifts are: it changes the print's light and nothing else.
     {"filter_shift_scale",     "enlarger.filter_shift_scale",          F, PRINT, true, 1.0, 60.0, true},
+    // Flash filtration is already in CC. It does not follow the main pack's scale.
+    {"preflash_y_filter_shift", "enlarger.preflash_y_filter_shift", F, PRINT, true, -40.0, 40.0, true},
+    {"preflash_m_filter_shift", "enlarger.preflash_m_filter_shift", F, PRINT, true, -40.0, 40.0, true},
     // The lens's colour filter (B&W research, 2026-10-07). Native only. SHOOT:
     // it changes the light the negative is made of.
     {"camera_filter",            "camera.filter",                         S, SHOOT, false, 0, 0, false},
@@ -322,6 +326,8 @@ double* float_slot(Params& p, const std::string& path) {
     if (path == "enlarger.m_filter_neutral") return &p.enlarger.m_filter_neutral;
     if (path == "enlarger.y_filter_neutral") return &p.enlarger.y_filter_neutral;
     if (path == "enlarger.preflash_exposure") return &p.enlarger.preflash_exposure;
+    if (path == "enlarger.preflash_y_filter_shift") return &p.enlarger.preflash_y_filter_shift;
+    if (path == "enlarger.preflash_m_filter_shift") return &p.enlarger.preflash_m_filter_shift;
     if (path == "scanner.lens_blur") return &p.scanner.lens_blur;
     if (path == "print_render.contrast_mask.highlights") return &p.print_render.contrast_mask.highlights;
     if (path == "print_render.contrast_mask.shadows") return &p.print_render.contrast_mask.shadows;

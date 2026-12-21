@@ -40,9 +40,43 @@ extension Color { init(hexString: String) { self = .gray } }
         expect(format.params.antihalationRemoved, "Format transfers the independent backing-layer state")
         expect(!source.resetting(.format).params.antihalationRemoved, "Format reset restores the backing layer")
         expect(paste([.light]).params.antihalationRemoved == target.params.antihalationRemoved, "Light cannot change the backing layer")
+        let neutral = source
+        source.params.preflashYellowCC = 23
+        source.params.preflashMagentaCC = -17
+        let flashDelta = source.params.delta(from: neutral.params)
+        expect(flashDelta.layers == [.print] && flashDelta.delta == ["preflash_y_filter_shift": .double(23),
+               "preflash_m_filter_shift": .double(-17)], "only flash filters move on the print wire, in CC")
+        let flashed = paste([.preflash]).params
+        expect(flashed.preflashExposure == 0.02 && flashed.preflashYellowCC == 23 && flashed.preflashMagentaCC == -17
+               && flashed.yFilterShift == target.params.yFilterShift, "copy flash without the main filters")
+        expect(paste([.enlarger]).params.preflashYellowCC == 0, "main filters do not paste the flash")
+        let reset = source.resetting(.preflash).params
+        expect(reset.preflashYellowCC == 0 && reset.preflashMagentaCC == 0 && reset.yFilterShift == 0.5, "reset flash independently")
+        var off = flashed
+        off.preflashExposure = 0
+        var plain = off
+        plain.preflashYellowCC = 0
+        plain.preflashMagentaCC = 0
+        expect(off.fullDelta == plain.fullDelta, "flash filtration at zero dose leaves the wire unchanged")
+        off = flashed
+        off.printEffects = false
+        expect(off.fullDelta["preflash_y_filter_shift"] == .double(0) && off.fullDelta["preflash_m_filter_shift"] == .double(0),
+               "print effects off suspends flash colour")
+        let reopened = try JSONDecoder().decode(FilmParams.self, from: JSONEncoder().encode(source.params))
+        expect(reopened == source.params, "reopen both flash filters")
         var oldParams = try JSONSerialization.jsonObject(with: JSONEncoder().encode(source.params)) as! [String: Any]
         oldParams.removeValue(forKey: "antihalationRemoved")
+        oldParams.removeValue(forKey: "preflashYellowCC")
+        oldParams.removeValue(forKey: "preflashMagentaCC")
+        source = neutral
         let migrated = try JSONDecoder().decode(FilmParams.self, from: JSONSerialization.data(withJSONObject: oldParams))
+        expect(migrated.preflashYellowCC == 0 && migrated.preflashMagentaCC == 0, "legacy pre-flash remains neutral")
+        oldParams["preflashYellowCC"] = 0
+        oldParams["preflashMagentaCC"] = 0
+        let explicitZero = try JSONDecoder().decode(FilmParams.self, from: JSONSerialization.data(withJSONObject: oldParams))
+        let saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(explicitZero)) as! [String: Any]
+        expect(explicitZero == migrated && saved["preflashYellowCC"] == nil && saved["preflashMagentaCC"] == nil,
+               "explicit zero and absent flash filters share one neutral representation")
         expect(!migrated.antihalationRemoved, "old saved parameters retain their own backing layer")
         let removal = source.params.wire.first { $0.name == "antihalation_removed" }
         expect(removal?.value == .bool(true) && removal?.layer == .shoot, "backing-layer change is an independent shoot wire field")

@@ -64,6 +64,8 @@ import Foundation
         e.filmOff = .init(filmEdgeActive: true, dateBackActive: false)
         e.hdrChoice = true
         e.hdrPeakStops = 3
+        e.params.preflashYellowCC = 8
+        e.params.preflashMagentaCC = -5
         e.params.edrChoice = false      // the one state that writes `edrOff`
         e.leak.kind = .allCases.last!
         e.leak.seed = 7
@@ -124,6 +126,8 @@ import Foundation
             h.meteredFor = "key"
             h.meterMethod = "balanced"
             h.print = HalfFramePair.PrintTrim()
+            h.print?.preflashYellowCC = 8
+            h.print?.preflashMagentaCC = -5
             h.adjustments = .object(["exposure": .number(0)])
             h.dated = false
             full(&h.geometry)
@@ -147,7 +151,8 @@ import Foundation
 
     /// A stored property's key where its JSON key is not its name.
     static let renamed = ["hdrChoice": "hdr", "hdrPeakStops": "hdrPeak", "lensBox": "lens", "tintAsShotOverride": "tintAsShot",
-                          "negativeHueValue": "negativeHue", "edrValue": "extendedDynamicRange", "edrChosenOff": "edrOff"]
+                          "negativeHueValue": "negativeHue", "edrValue": "extendedDynamicRange", "edrChosenOff": "edrOff",
+                          "flashYellowValue": "preflashYellowCC", "flashMagentaValue": "preflashMagentaCC"]
 
     /// A stored property never written: a copy of another field's state, which the walk sees there.
     /// `FilmParams.yieldsToHDR` is `FrameEdit.hdrChoice == true`, kept beside the params for EDR's default (2026-11-16).

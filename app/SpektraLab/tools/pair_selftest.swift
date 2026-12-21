@@ -1820,7 +1820,7 @@ func printLayerChecks(_ c: inout Checker, _ rules: Rules, catalog: StockCatalog)
     var layers = rules.printLayers(pair, look, catalog)
     c.expect(layers.count == 1 && layers.first?.index == 1, "a frame with a print of its own is one print more, and it is that frame's")
     if let layer = layers.first {
-        c.expect(Set(layer.rows.keys) == Set(PrintLayer.names), "a layer is the frame's whole print: the enlarger's four rows (\(layer.rows.keys.sorted()))")
+        c.expect(Set(layer.rows.keys) == Set(PrintLayer.names), "a layer is the frame's whole print: the enlarger's rows (\(layer.rows.keys.sorted()))")
         c.expect(layer.rows["print_exposure"] == .double(0.5), "a stop brighter is half the enlarger's exposure: \(String(describing: layer.rows["print_exposure"]))")
         c.expect(layer.rows["y_filter_shift"] == .double(0) && layer.rows["m_filter_shift"] == .double(0) && layer.rows["preflash_exposure"] == .double(0),
                  "and the rest of the frame's own print as it is")
@@ -1840,6 +1840,13 @@ func printLayerChecks(_ c: inout Checker, _ rules: Rules, catalog: StockCatalog)
         c.expect(layers[0].rect == pair.holeRects[.left] && layers[1].rect == pair.holeRects[.right], "each where its frame is")
         c.expect(!layers[0].rect.intersects(layers[1].rect), "and the two never meet: the film between them is the film's print")
     }
+    pair.left?.print?.preflashYellowCC = 12
+    pair.left?.print?.preflashMagentaCC = -9
+    let tinted = rules.printLayers(pair, look, catalog)
+    c.expect(tinted.first?.rows["preflash_y_filter_shift"] == .double(12)
+             && tinted.first?.rows["preflash_m_filter_shift"] == .double(-9)
+             && tinted.first?.key != layers.first?.key && tinted.last == layers.last,
+             "flash filtration changes only its own frame's print and cache key")
     // The film's own rows are the wire's, whatever the catalogue adds for the pair of stocks.
     let film = PrintLayer.rows(of: look), sent = catalog.wire(for: look)
     c.expect(PrintLayer.names.allSatisfy { film[$0] == sent[$0] && film[$0] != nil }, "the film's four rows are the ones the wire carries")

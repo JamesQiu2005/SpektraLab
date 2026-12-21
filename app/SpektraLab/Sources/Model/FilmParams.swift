@@ -622,6 +622,7 @@ struct FilmParams: Codable, Equatable, Sendable {
         case printBrightnessStops = "printBrightnessStops", yFilterShift = "yFilterShift",
             mFilterShift = "mFilterShift", glareActive = "glareActive", scanFilm = "scanFilm"
         case edrValue = "extendedDynamicRange", edrChosenOff = "edrOff", preflashExposure = "preflashExposure",
+            flashYellowValue = "preflashYellowCC", flashMagentaValue = "preflashMagentaCC",
             contrastMask = "contrastMask", sceneLatitude = "sceneLatitude", effects = "effects",
             printEffects = "printEffects"
         case negativeHueValue = "negativeHue"
@@ -771,6 +772,25 @@ struct FilmParams: Codable, Equatable, Sendable {
     /// of the mid-grey exposure and the useful range is 0…0.03 of the wire's
     /// 0…1 (`output/preflash_DSC2663/report.md`). Print layer, live.
     var preflashExposure: Double = 0
+    // The flash pack is in CC, independent of the main exposure's normalised sliders.
+    // Never add neutral fields to a legacy photograph, clipboard or preset when saving it.
+    private var flashYellowValue: Double?
+    private var flashMagentaValue: Double?
+    var preflashYellowCC: Double {
+        get { flashYellowValue ?? 0 }
+        set { flashYellowValue = newValue == 0 ? nil : newValue }
+    }
+    var preflashMagentaCC: Double {
+        get { flashMagentaValue ?? 0 }
+        set { flashMagentaValue = newValue == 0 ? nil : newValue }
+    }
+    static let flashRange = -40.0...40.0
+
+    mutating func takeFlash(from other: FilmParams) {
+        preflashExposure = other.preflashExposure
+        preflashYellowCC = other.preflashYellowCC
+        preflashMagentaCC = other.preflashMagentaCC
+    }
     /// The enlarger's pre-flash range a control gives: 0…0.2 of the wire's 0…1, shown as 0…1 (scaled at the control). The
     /// owner, 2026-11-10, widened it from 1.x's 0…0.03 (the range measured "useful" on `_DSC2663`): at 0.03 the
     /// highlights move by ~0.17 at most, too little to see on most frames.
@@ -897,6 +917,8 @@ struct FilmParams: Codable, Equatable, Sendable {
         edrValue = try c.decodeIfPresent(Bool.self, forKey: .edrValue) ?? false
         edrChosenOff = try c.decodeIfPresent(Bool.self, forKey: .edrChosenOff)
         preflashExposure = try c.decodeIfPresent(Double.self, forKey: .preflashExposure) ?? 0
+        flashYellowValue = try c.decodeIfPresent(Double.self, forKey: .flashYellowValue).flatMap { $0 == 0 ? nil : $0 }
+        flashMagentaValue = try c.decodeIfPresent(Double.self, forKey: .flashMagentaValue).flatMap { $0 == 0 ? nil : $0 }
         contrastMask = try c.decodeIfPresent(ContrastMaskSettings.self, forKey: .contrastMask)
             ?? ContrastMaskSettings()
         sceneLatitude = try c.decodeIfPresent(SceneLatitudeSettings.self, forKey: .sceneLatitude)
@@ -914,6 +936,7 @@ struct FilmParams: Codable, Equatable, Sendable {
 
     /// Wire representation of every field. Order is stable for tests.
     var wire: [(name: String, value: ParamValue, layer: ParamLayer)] {
+        let flash = printEffects && preflashExposure > 0 && !scanFilm && !digitalIntermediate
         var fields: [(name: String, value: ParamValue, layer: ParamLayer)] = [
             ("film_stock", .string(filmStock), .shoot),
             ("print_stock", .string(printStock), .print),
@@ -948,6 +971,8 @@ struct FilmParams: Codable, Equatable, Sendable {
             ("scan_film", .bool(scanFilm), .print),
             ("extended_dynamic_range", .bool(effectiveExtendedDynamicRange), .print),
             ("preflash_exposure", .double(printEffects ? preflashExposure : 0), .print),
+            ("preflash_y_filter_shift", .double(flash ? preflashYellowCC.clamped(to: Self.flashRange) : 0), .print),
+            ("preflash_m_filter_shift", .double(flash ? preflashMagentaCC.clamped(to: Self.flashRange) : 0), .print),
             // RFC-024 (API-SPEC §11). Sent always: the defaults are the
             // engine's, and off is a structural bypass, so a legacy frame
             // renders byte for byte as before.
@@ -1082,7 +1107,8 @@ struct FilmParams: Codable, Equatable, Sendable {
     /// delta either way — but the scheduler uses it to pick the tighter
     /// debounce.
     static let liveMutable: Set<String> = ["print_exposure", "m_filter_shift", "y_filter_shift",
-                                           "preflash_exposure", "filter_shift_scale"]
+                                           "preflash_exposure", "filter_shift_scale",
+                                           "preflash_y_filter_shift", "preflash_m_filter_shift"]
 
     /// What the ends of the Yellow and Magenta rulers are, in the enlarger
     /// head's CC units (`filter_shift_scale`). The wire's shifts are −1…1 and

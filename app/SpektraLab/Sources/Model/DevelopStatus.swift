@@ -110,6 +110,8 @@ enum ChangeDescriber {
         if a.printBrightnessStops != b.printBrightnessStops { return L("Brightness ") + Fmt.signed(b.printBrightnessStops) }
         if a.yFilterShift != b.yFilterShift { return L("Yellow ") + Fmt.signed(b.yFilterShift, decimals: 2) }
         if a.mFilterShift != b.mFilterShift { return L("Magenta ") + Fmt.signed(b.mFilterShift, decimals: 2) }
+        if a.preflashYellowCC != b.preflashYellowCC { return L("Flash yellow") + " " + Fmt.signed(b.preflashYellowCC, decimals: 0) + " CC" }
+        if a.preflashMagentaCC != b.preflashMagentaCC { return L("Flash magenta") + " " + Fmt.signed(b.preflashMagentaCC, decimals: 0) + " CC" }
         if a.preflashExposure != b.preflashExposure { return String(format: L("Pre-flash %.3f"), b.preflashExposure) }
         if a.sceneLatitude.highlightPullBack != b.sceneLatitude.highlightPullBack {
             return String(format: L("Highlight placement %.2f"), b.sceneLatitude.highlightPullBack)

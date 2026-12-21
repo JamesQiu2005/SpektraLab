@@ -60,7 +60,7 @@ struct EnlargerGroup: View {
 
     private var moved: Bool {
         let t = trim
-        return (showsHue && !params.negativeHue) || t.brightnessStops != 0 || t.yFilterShift != 0 || t.mFilterShift != 0 || t.preflashExposure != 0
+        return (showsHue && !params.negativeHue) || t.brightnessStops != 0 || t.yFilterShift != 0 || t.mFilterShift != 0 || t.hasFlash
     }
 
     var body: some View {
@@ -104,6 +104,17 @@ struct EnlargerGroup: View {
                     // Shown 0…1: the wire's 0…preflashMax, scaled at the binding (the stored value is the wire's).
                     row(L("Pre-flash"), field: .preflash, path: \.params.preflashExposure, range: 0...1, step: 0.01,
                         sub: nil, text: { String(format: "%.2f", $0) }, id: "preflash", scale: FilmParams.preflashMax)
+                    if trim.preflashExposure > 0, scales.tinted, reason == nil {
+                        Group {
+                            row(L("Flash yellow"), field: .flashYellow, path: \.params.preflashYellowCC,
+                                range: FilmParams.flashRange, step: 1, sub: nil,
+                                text: { Fmt.signed($0, decimals: 0) + " CC" }, id: "flashYellow")
+                            row(L("Flash magenta"), field: .flashMagenta, path: \.params.preflashMagentaCC,
+                                range: FilmParams.flashRange, step: 1, sub: nil,
+                                text: { Fmt.signed($0, decimals: 0) + " CC" }, id: "flashMagenta")
+                        }
+                        .rowEnabled(params.printEffects)
+                    }
                 }
                 .rowEnabled(reason == nil)
             }
