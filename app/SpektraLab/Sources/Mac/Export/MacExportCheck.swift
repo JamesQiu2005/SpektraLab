@@ -37,6 +37,7 @@
 
 #if DEBUG
 import Foundation
+import CryptoKit
 import ImageIO
 import UIKit
 import UniformTypeIdentifiers
@@ -94,7 +95,13 @@ enum MacExportCheck {
         let exits = arguments.contains("--export-check-exit")
         Task {
             try? await Task.sleep(for: .seconds(1.5))
-            let report = await run(model, out: out, pictures: pictures)
+            let report: [String: Any]
+            if arguments.contains("--export-check-delivery"), let input = pictures.first {
+                do { report = try await delivery(model, out: out, input: input) }
+                catch { report = ["failures": [error.localizedDescription]] }
+            } else {
+                report = await run(model, out: out, pictures: pictures)
+            }
             try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
             if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
                 try? data.write(to: out.appending(path: "report.json"))
@@ -164,6 +171,122 @@ enum MacExportCheck {
         print("export-restart-check: replacement ended before its job returned: \(earlyFinish)")
         return !earlyFinish && finished && exporter.batch?.items.first?.id == next
             && exporter.batch?.items.first?.state == .done
+    }
+
+    static var preparePair: ((ExportRecipe, ExportRecipe, URL) -> Void)?
+    static var showDetails: (() -> Void)?
+    private(set) static var blockedOutput: (slot: Int, url: URL)?
+
+    // --export-check-delivery uses ten local JPEGs and never opens their originals in the library.
+    private static func delivery(_ model: AppServices, out: URL, input: URL) async throws -> [String: Any] {
+        let fm = FileManager.default, r = Report(), run = MacExportRun.shared
+        let root = out.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let card = root.appending(path: "Card"), target = root.appending(path: "Output")
+        try fm.createDirectory(at: card, withIntermediateDirectories: true)
+        let sources = try fm.contentsOfDirectory(at: input, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension.lowercased() == "jpg" }.sorted { $0.path < $1.path }.prefix(10)
+        for (i, file) in sources.enumerated() { try fm.copyItem(at: file, to: card.appending(path: "Test-\(i).jpg")) }
+        let store = model.macLibrary
+        await store.start()
+        _ = try await store.open(card)
+        await store.loadAll()
+        let rows = store.images.filter { $0.fileName.hasPrefix("Test-") }
+        MacLibraryBrowser.shared.selection = Set(rows.map(\.id))
+        MacLibraryBrowser.shared.exportAsked = true
+        let ready = await until(60) { pagesShown.last == 10 && press != nil }
+        let frames = rows.compactMap { row in model.library.frames.first { $0.picture.fileURL?.lastPathComponent == row.fileName } }
+        guard ready, frames.count == 10 else { return ["failures": ["Expected ten frames on Export, found \(frames.count)"]] }
+        let web = ExportRecipe(format: .jpeg, size: .longEdge(640), colour: .sRGB)
+        let printFile = ExportRecipe(format: .tiff, size: .longEdge(960), colour: .proPhoto)
+        // Point one TIFF at an ordinary file instead of a directory, then retry just that receipt.
+        let blocker = root.appending(path: "not-a-directory")
+        try Data().write(to: blocker)
+        blockedOutput = (13, blocker)
+        defer { blockedOutput = nil }
+        try fm.createDirectory(at: target, withIntermediateDirectories: true)
+        preparePair?(web, printFile, target)
+        try? await Task.sleep(for: .milliseconds(600))
+        snapshot("pair", out: out)
+        press?(web, target)
+        let started = run.isRunning && run.pictureIDs == Set(rows.map(\.id))
+        let ended = await until(300) { run.isFinished }
+        blockedOutput = nil
+        try? await Task.sleep(for: .milliseconds(350))
+        snapshot("problem", out: out)
+        r.check(started && ended && run.lines.count == 20, "ten pictures make twenty delivery lines")
+        r.step("Delivery", 0, ["lines": run.lines.count, "saved": run.saved, "folder": target.path,
+                               "problems": run.problems.map { $0.name + ": " + ($0.problem ?? "") }])
+        r.check(run.saved == 19 && run.retryable == [13], "one TIFF failed to land")
+        guard run.retryable == [13] else { return ["steps": r.steps, "failures": r.failures] }
+        func hashes() throws -> [Int: SHA256.Digest] {
+            var result: [Int: SHA256.Digest] = [:]
+            for line in run.lines {
+                if case .saved(let url) = line.state { result[line.id] = SHA256.hash(data: try Data(contentsOf: url)) }
+            }
+            return result
+        }
+        let before = try hashes(), receipts = run.lines
+        r.check(run.receipts.map(\.id) == (0..<10).flatMap { [$0, $0 + 10] }, "each photo has its two receipts together")
+        r.check(Set(receipts.prefix(10).compactMap(\.frameID)) == Set(frames.map(\.id)), "all ten originals are represented")
+        // The second recipe must not silently deliver a newer edit alongside its earlier JPEG.
+        guard let changed = receipts[13].frameID, let original = model.library.frame(changed) else {
+            return ["failures": ["missing retry original"]]
+        }
+        model.library.update(changed) { $0.edit.adjustments.brightness += 10 }
+        let attempted = run.retryDelivery(exporter: model.exporter)
+        let refused = await until(60) { run.isFinished }
+        r.check(attempted && refused && run.saved == 19 && run.retryable == [13], "a different edit cannot replace the missing TIFF")
+        model.library.update(changed) { $0.edit = original.edit }
+        let retried = run.retryDelivery(exporter: model.exporter)
+        let one = model.exporter.batch?.items.count == 1
+        let finished = await until(120) { run.isFinished }
+        let after = try hashes()
+        r.check(retried && one && finished && run.saved == 20 && run.retryable.isEmpty, "only the failed item ran again")
+        r.check(before.count == 19 && before.allSatisfy { id, hash in
+            after[id] == hash && receipts[id] == run.lines[id]
+        }, "nineteen file hashes, paths and receipts stayed unchanged")
+        showDetails?()
+        try? await Task.sleep(for: .milliseconds(650))
+        snapshot("receipts", out: out)
+        for line in run.lines {
+            guard case .saved(let url) = line.state, let details = line.details else {
+                r.check(false, "missing file details for \(line.name)")
+                continue
+            }
+            var facts = readBack(url)
+            facts["iccBytes"] = details.iccBytes
+            let spec = line.id < 10 ? web : printFile
+            r.check(line.frameID == run.lines[line.id % 10].frameID
+                    && (line.id < 10 ? details.profile.contains("sRGB") : details.iccBytes > 0 && details.profile.contains("ROMM"))
+                    && url.deletingLastPathComponent().lastPathComponent == spec.format.rawValue
+                    && (facts["complete"] as? Bool) == true && facts["depth"] as? Int == spec.format.bitDepth
+                    && facts["width"] as? Int == details.size.width && facts["height"] as? Int == details.size.height
+                    && facts["profile"] as? String == details.profile, "read back \(line.name)")
+            r.step(line.name, 0, facts)
+        }
+        // Removal before the worker's first turn must not leave a batch waiting forever.
+        let local = FrameCatalog(DemoLibrary.seed(.home))
+        if let id = local.frames.first?.id {
+            let service = ExportService(library: local, scheduler: RenderQueue(engine: RestartEngine(), defaults: nil))
+            service.start([id], recipe: web)
+            local.remove([id])
+            let released = await until(2) { !service.isExporting }
+            r.check(released, "a removed frame ends its export slot")
+            service.stop()
+        }
+        let scratch = MacExportRun()
+        let alternate = root.appending(path: "Alternate")
+        let ids = [frames[0].id]
+        let began = scratch.startPair(ids, recipe: printFile, also: web, folder: alternate, exporter: model.exporter)
+        scratch.stop()
+        let stopped = await until(10) { scratch.isFinished }
+        r.check(began && stopped && scratch.saved == 0 && scratch.retryable == [0, 1]
+                && !fm.fileExists(atPath: alternate.path), "Stop before the first job leaves both recipes unstarted")
+        let resumed = scratch.retryDelivery(exporter: model.exporter)
+        let delivered = await until(60) { scratch.isFinished }
+        r.check(resumed && delivered && scratch.saved == 2 && scratch.lines.compactMap { $0.details?.depth } == [16, 8],
+                "resume both recipes in reverse format order")
+        return ["steps": r.steps, "failures": r.failures]
     }
 
     private final class Report {

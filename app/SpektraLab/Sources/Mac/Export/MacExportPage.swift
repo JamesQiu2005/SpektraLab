@@ -157,6 +157,8 @@ private struct MacExportScreen: View {
     /// Frames whose develop this page has asked for (`want`), by the stamp it asked for: a frame is asked again when
     /// what it needs moves (Settings' RAW decoder), when it is shown again, and by Try Again, never in a loop.
     @State private var asked: [LibraryFrame.ID: String] = [:]
+    @State private var companion: ExportRecipe?
+    @State private var showingReceipts = false
     @State private var requireLUTs = false
     @State private var choosingSize = false
     @State private var picking = false
@@ -196,6 +198,9 @@ private struct MacExportScreen: View {
         .background(Theme.background.ignoresSafeArea())
         .appColorScheme()
         .background { keys }
+        .sheet(isPresented: $showingReceipts) { receipts }
+        .onChange(of: binding.wrappedValue.format) { _, _ in companion = nil }
+        .onChange(of: binding.wrappedValue.destination) { _, _ in companion = nil }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
             let begins = startsAfterPicking
             startsAfterPicking = false
@@ -214,6 +219,14 @@ private struct MacExportScreen: View {
             if let i = followed { focus = i }
             #if DEBUG
             // `--export-check`: the check presses this page's own Export, with its recipe and folder.
+            if CommandLine.arguments.contains("--export-check-delivery") {
+                MacExportCheck.preparePair = { first, second, root in
+                    recipe = first
+                    folder = root
+                    companion = second
+                }
+                MacExportCheck.showDetails = { showingReceipts = true }
+            }
             MacExportCheck.attach { r, f in
                 recipe = r
                 if let f { folder = f }
@@ -336,8 +349,86 @@ private struct MacExportScreen: View {
             .padding(.horizontal, Theme.Metric.margin)
             .padding(.top, 18)
             .task(id: estimateKey(recipe.wrappedValue)) { await measureEstimate(recipe.wrappedValue) }
+            if recipe.wrappedValue.destination == .files, [.jpeg, .tiff].contains(recipe.wrappedValue.format) {
+                companionMenu(recipe.wrappedValue)
+            }
             namingAndDestination(recipe)
         }
+    }
+
+    private func companionMenu(_ first: ExportRecipe) -> some View {
+        let other: ExportRecipe.Format = first.format == .jpeg ? .tiff : .jpeg
+        let choices = recipes.recipes.filter { $0.format == other && !$0.isRefused }
+        let fallback = ExportRecipe.builtIn.filter { $0.format == other }
+        return Menu {
+            Button(L("Off")) { companion = nil }
+            Divider()
+            ForEach(choices.isEmpty ? fallback : choices) { saved in
+                let spec = ExportRecipe.opening(saved)
+                Button {
+                    var file = spec
+                    file.destination = .files
+                    companion = file
+                } label: {
+                    let title = spec.name + Fmt.dot + ExportWords.short(spec)
+                    if companion?.id == spec.id { Label(title, systemImage: "checkmark") }
+                    else { Text(title) }
+                }
+            }
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L("Also export")).font(Theme.Font.ui(13, .medium)).foregroundStyle(Theme.text)
+                    if let companion {
+                        Text(companion.builtName + Fmt.dot + ExportWords.short(companion))
+                            .font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer()
+                if companion == nil { Text(L("Off")).foregroundStyle(Theme.secondaryText) }
+                Image(systemName: "chevron.up.chevron.down").foregroundStyle(Theme.dim)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("export.companion")
+        .padding(.horizontal, Theme.Metric.margin)
+        .padding(.top, 10)
+    }
+
+    private var receipts: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(L("Export details")).font(Theme.Font.ui(17, .semibold))
+                Spacer()
+                Button(L("Done")) { showingReceipts = false }
+            }
+            .padding()
+            List(run.receipts) { line in
+                VStack(alignment: .leading, spacing: 5) {
+                    if case .saved(let url) = line.state {
+                        HStack {
+                            Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            Text(url.deletingLastPathComponent().lastPathComponent)
+                                .font(Theme.Font.ui(12, .semibold)).foregroundStyle(Theme.accent)
+                        }
+                        if let info = line.details {
+                            Text("\(info.size.width) × \(info.size.height) px" + Fmt.dot + "\(info.depth) bit" + Fmt.dot + info.profile)
+                                .font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.secondaryText)
+                            Text(info.iccBytes == 0 ? L("No embedded ICC profile") : "ICC" + Fmt.dot + Fmt.thousands(info.iccBytes) + " B")
+                                .font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.secondaryText)
+                        }
+                    } else {
+                        Text(line.name)
+                        Text(line.problem ?? L("Stopped. ")).foregroundStyle(Theme.danger)
+                    }
+                }
+            }
+        }
+        .appColorScheme()
     }
 
     /// Print Layout's column: the sheet's rows, then the File page's own Format, Quality, Colour, Naming and Save to.
@@ -465,7 +556,7 @@ private struct MacExportScreen: View {
     private var progress: some View {
         VStack(alignment: .leading, spacing: 6) {
             if run.isFinished, let recipe = run.recipe, recipe.destination == .files {
-                Text(L("Last export") + Fmt.dot + recipe.builtName)
+                Text(L("Last export") + Fmt.dot + (run.companion.map { recipe.format.rawValue + " + " + $0.format.rawValue } ?? recipe.builtName))
                     .font(Theme.Font.ui(11.5, .medium)).foregroundStyle(Theme.dim)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -490,12 +581,12 @@ private struct MacExportScreen: View {
                     .font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.accent)
                     .lineLimit(1).minimumScaleFactor(0.75)
             }
-            ForEach(run.problems.prefix(5)) { line in
+            ForEach(run.problems.prefix(run.companion == nil ? 5 : 1)) { line in
                 Text(line.name + Fmt.dot + (line.problem ?? ""))
                     .font(Theme.Font.ui(11.5, .medium)).foregroundStyle(Theme.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if run.problems.count > 5 {
+            if run.companion == nil, run.problems.count > 5 {
                 Text(L("\(run.problems.count - 5) more")).font(Theme.Font.ui(11.5, .medium)).foregroundStyle(Theme.danger)
             }
             if run.pictureIDs == pictureIDs, !run.restoredSlots(in: library).isEmpty {
@@ -505,6 +596,20 @@ private struct MacExportScreen: View {
                 .font(Theme.Font.ui(12.5, .semibold)).foregroundStyle(Theme.accent)
                 .buttonStyle(.plain).disabled(busy || MacBatchDevelop.shared.isRunning)
                 .accessibilityIdentifier("export.retryLUTs")
+            }
+            if run.isFinished, run.companion != nil {
+                HStack {
+                    Button(L("Export details")) { showingReceipts = true }
+                        .accessibilityIdentifier("export.receipts")
+                    if run.pictureIDs == pictureIDs, !run.retryable.isEmpty {
+                        Spacer()
+                        Button(L("Retry unfinished files")) { run.retryDelivery(exporter: exporter) }
+                            .disabled(busy || MacBatchDevelop.shared.isRunning)
+                            .accessibilityIdentifier("export.retryDelivery")
+                    }
+                }
+                .font(Theme.Font.ui(12.5, .semibold)).foregroundStyle(Theme.accent)
+                .buttonStyle(.plain)
             }
             if run.isFinished, let folder = run.folder, run.saved > 0 {
                 Button(L("Show in Finder")) { UIApplication.shared.open(folder) }
@@ -521,7 +626,7 @@ private struct MacExportScreen: View {
         switch line.state {
         case .waiting(let why): why.isEmpty ? L("Waiting its turn") : why
         case .running: run.layout != nil ? L("Developing its picture for the sheet")
-            : L("Developing at \(ExportWords.size(run.recipe?.size ?? .full, capped: nil))")
+            : L("Developing at \(ExportWords.size(run.specification(for: line)?.size ?? .full, capped: nil))")
         default: ""
         }
     }
@@ -604,6 +709,7 @@ private struct MacExportScreen: View {
     /// "Export 12 MP", "Export" at full size, "Export 3" (the sheet's words); Print Layout's "Export Sheet", "Export 3 Sheets".
     private func buttonTitle(_ recipe: ExportRecipe) -> String {
         if mode == .printLayout { return pictures.count > 1 ? L("Export \(frames.count) Sheets") : L("Export Sheet") }
+        if companion != nil && recipe.destination == .files { return L("Export \(frames.count * 2)") }
         if pictures.count > 1 { return L("Export \(frames.count)") }
         return recipe.size == .full ? L("Export") : L("Export \(ExportWords.short(recipe.size))")
     }
@@ -648,6 +754,11 @@ private struct MacExportScreen: View {
             model.printRecipes.remember(sheet)
             run.start(frames.map(\.id), leftOut: leftOut, recipe: recipe.forSheet, folder: folder, exporter: exporter, sheet: sheet,
                       pictureIDs: pictureIDs, requireLUTs: requireLUTs)
+            return
+        }
+        if let companion, recipe.destination == .files, let folder {
+            run.startPair(frames.map(\.id), leftOut: leftOut, recipe: recipe, also: companion, folder: folder,
+                          exporter: exporter, pictureIDs: pictureIDs, requireLUTs: requireLUTs)
             return
         }
         run.start(frames.map(\.id), leftOut: leftOut, recipe: recipe, folder: folder, exporter: exporter, pictureIDs: pictureIDs, requireLUTs: requireLUTs)

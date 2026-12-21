@@ -5897,6 +5897,28 @@
         }
       }
     },
+    "Also export" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同時に書き出す"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同时导出"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同時輸出"
+          }
+        }
+      }
+    },
     "Amount {a lens}" : {
       "localizations" : {
         "ja" : {
@@ -14275,6 +14297,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "輸出列印頁"
+          }
+        }
+      }
+    },
+    "Export details" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書き出しの詳細"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导出详情"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輸出詳情"
           }
         }
       }
@@ -23805,6 +23849,28 @@
         }
       }
     },
+    "No embedded ICC profile" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ICC プロファイルなし"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未嵌入 ICC 配置文件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未嵌入 ICC 描述檔"
+          }
+        }
+      }
+    },
     "No file was made." : {
       "localizations" : {
         "ja" : {
@@ -30427,6 +30493,28 @@
         }
       }
     },
+    "Retry unfinished files" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未完了のファイルを再試行"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重试未完成的文件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重試未完成的檔案"
+          }
+        }
+      }
+    },
     "Retry with restored LUTs in original folder" : {
       "localizations" : {
         "ja" : {
@@ -35153,6 +35241,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "編輯和一份預覽副本"
+          }
+        }
+      }
+    },
+    "The edit changed. Start a new export to use it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編集内容が変わりました。変更を反映するには新しく書き出してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑已更改。如需使用新版本，请重新导出整批照片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編輯已變更。如需使用新版本，請重新輸出整批照片。"
           }
         }
       }
