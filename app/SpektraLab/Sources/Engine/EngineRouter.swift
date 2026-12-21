@@ -47,6 +47,8 @@ final class EngineRouter {
         case canvas
         /// A frame's own develop — a shot's, an import's: the picture is kept.
         case keep
+        /// An isolated, repeatable SDR preview for the halation comparison.
+        case halationProbe
     }
 
     /// The engine every render goes to.
@@ -485,6 +487,8 @@ final class EngineRouter {
     @discardableResult
     func prepare(_ job: RenderJob, frame: LibraryFrame, edit: FrameEdit, purpose: Purpose, longEdge: Int?,
                  keepsBaseSource: Bool = false) -> Bool {
+        let probe = purpose == .halationProbe
+        if probe && (!makesPictures || frame.isComposite || edit.hdr || !edit.appliesFilm) { return false }
         // A double exposure: the frame is its two photographs' light, added by the host (RFC-048).
         if let double = frame.double {
             return prepare(job, double: double, item: frame, look: edit, purpose: purpose, longEdge: longEdge)
@@ -509,7 +513,8 @@ final class EngineRouter {
         let proxy = edit.appliesFilm ? longEdge.flatMap { edge in self.proxy(frame, decode: edit.decode, longEdge: edge, lens: lens).flatMap { edge <= $0.longEdge ? $0 : nil } } : nil
         guard let source = frame.developSource,
               isHere(frame) || proxy.map({ originals?.copies.hasProxy($0.url) ?? false }) == true else { return false }
-        let wire = wire(frame, edit: edit, longEdge: longEdge)
+        var wire = wire(frame, edit: edit, longEdge: longEdge)
+        if probe { wire["grain_seed"] = .double(Double(HDRGain.grainSeed(edit))) }
         let cut = edit.hostCut(source: frame.originalSize)
         let turns = edit.hostTurns(source: frame.originalSize)
         // 水印's 底片 marks, laid into this job's source (`EngineHost.decode`); their word in the stamp.
@@ -518,9 +523,9 @@ final class EngineRouter {
                                     longEdge: longEdge ?? frame.originalSize.longEdge, engine: identity,
                                     origin: frame.stampOrigin, lens: lens?.word ?? "", base: base?.key ?? "",
                                     repair: RepairRules.word(edit, isComposite: false))
-        var request = EngineHost.Request(frameID: frame.id, source: source, isRAW: frame.developsFromRAW,
+        var request = EngineHost.Request(frameID: probe ? job.frameID : frame.id, source: source, isRAW: frame.developsFromRAW,
                                          decode: edit.decode, longEdge: longEdge, cut: cut, wire: wire, turnsAfter: turns,
-                                         stamp: stamp, purpose: purpose == .canvas ? .canvas : .keep, proxy: proxy)
+                                         stamp: stamp, purpose: probe ? .alone : (purpose == .canvas ? .canvas : .keep), proxy: proxy)
         request.lens = lens
         request.base = base
         // 修复's repairs, healed into this job's source before the marks (`EngineHost.decode`); their word in the stamp.

@@ -227,8 +227,50 @@ func run(_ m: Mutation) -> Checks {
     gpu(c)
     gpuNewSteps(c)
     neutralPick(c)
+    halationRings(c)
     colourSamples(c)
     return c
+}
+
+/// A deliberately off-centre test chart: a red inner ring, green outer ring,
+/// blue core. The reverse scanline order would measure a different area.
+func halationRings(_ c: Checks) {
+    let point = CGPoint(x: 40.5 / 81, y: 24.5 / 81)
+    func chart(_ saturated: Bool = false, neighbour: Bool = false, plain: Bool = false) -> CGImage {
+        var bytes = [UInt8]()
+        for y in 0..<81 {
+            for x in 0..<81 {
+                let d = (x - 40) * (x - 40) + (y - 24) * (y - 24)
+                let color: [UInt8]
+                if neighbour && (x - 52) * (x - 52) + (y - 24) * (y - 24) < 4 { color = [220, 220, 220] }
+                else if d < 25 { color = saturated ? [255, 200, 200] : [190, 190, 220] }
+                else if !plain && d < 100 { color = [128, 0, 0] }
+                else if !plain && d < 225 { color = [0, 64, 0] }
+                else { color = [0, 0, 0] }
+                bytes += color + [255]
+            }
+        }
+        return CGImage(width: 81, height: 81, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 324,
+                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                       provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil, shouldInterpolate: false,
+                       intent: .defaultIntent)!
+    }
+    let image = chart()
+    guard let a = HalationRings.sample(image, at: point, radius: 5),
+          let b = HalationRings.sample(image, at: point, radius: 5),
+          let dark = HalationRings.sample(chart(plain: true), at: point, radius: 5) else {
+        c.expect(false, "valid concentric patches are readable")
+        return
+    }
+    c.expect(a.inner.count == 236 && abs(a.inner.y - 0.04589) < 0.0001, "the inner annulus excludes the core and the outer ring")
+    c.expect(a.outer.count == 392 && abs(a.outer.y - 0.03667) < 0.0001, "outer annulus averages linear green")
+    c.expect(abs((a.inner.uv?.x ?? 0) - 0.4507) < 0.001, "red CIE u prime")
+    c.expect(a.inner.shift(from: b.inner) == .zero && a.outer.y == b.outer.y, "identical previews give zero shift")
+    c.expect(dark.inner.shift(from: a.inner) == nil, "black has no chromaticity")
+    c.expect(!a.clipped && !a.possibleNeighbour && !a.weakCore, "isolated unsaturated lamp")
+    c.expect(HalationRings.sample(chart(true), at: point, radius: 5)?.clipped == true, "single-channel saturation")
+    c.expect(HalationRings.sample(chart(neighbour: true), at: point, radius: 5)?.possibleNeighbour == true, "nearby lamp")
+    c.expect(HalationRings.sample(image, at: .zero, radius: 5) == nil, "reject partial rings")
 }
 
 /// A point on a finished SDR image, independent of the white balance controls.
