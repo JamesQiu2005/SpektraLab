@@ -101,13 +101,20 @@ reference and need a checkout of spektrafilm on `PYTHONPATH`;
 
 ## Windows and Linux
 
-This repository also contains a C++/Vulkan backend for the engine, native LibRaw decoding, RGB16
-TIFF export and Windows desktop viewers, contributed separately from the Mac app. See the
-[Windows build guide](engine/WINDOWS.md) and [feature coverage](engine/WINDOWS_FEATURE_COVERAGE.md)
-for the tested scope. The [Qt Quick frontend](windows_UI/README.md) brings the film/print editor
-layout to Windows; the [minimal Win32 viewer](engine/WINDOWS_DESKTOP.md) is also retained. The Mac
-app described above has interface and display features they do not. Future development will have a
-Tauri-based frontend.
+**Windows x64.** The [Windows v2 branch](https://github.com/JamesQiu2005/SpektraLab/tree/Windows_Linux_v2)
+contains the Tauri app in `desktop/`. The [v2 alpha](https://github.com/JamesQiu2005/SpektraLab/releases/tag/spektralab-windows-v2.0.0-alpha.3)
+and the earlier [1.x beta](https://github.com/JamesQiu2005/SpektraLab/releases/tag/spektralab-windows-v1.3.4-beta.3)
+are separate prereleases. Both offer an installer and a portable ZIP.
+
+**Linux.** See the [Tauri frontend](https://github.com/JamesQiu2005/SpektraLab/tree/Windows_Linux/desktop)
+and [engine build guide](https://github.com/JamesQiu2005/SpektraLab/blob/Windows_Linux/engine/LINUX_WINDOWS.md)
+on `Windows_Linux`. Its [desktop workflow](https://github.com/JamesQiu2005/SpektraLab/blob/Windows_Linux/.github/workflows/desktop.yml)
+builds x64 .deb and AppImage packages as CI artifacts.
+
+**On `main`**, the [Qt Quick editor](windows_UI/README.md) and [minimal Win32 viewer](engine/WINDOWS_DESKTOP.md)
+remain available alongside the Mac app. The [Windows build guide](engine/WINDOWS.md) and
+[feature coverage](engine/WINDOWS_FEATURE_COVERAGE.md) describe the C++/Vulkan backend, native
+LibRaw decoding and RGB16 TIFF export on this branch.
 
 ## Support SpektraLab
 
