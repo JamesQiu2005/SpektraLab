@@ -788,6 +788,33 @@ func run(_ broken: Broken, catalog: StockCatalog, quiet: Bool) -> Checker {
     func layout(_ cards: [StockPreviewCard], _ width: Double) -> StockGridLayout {
         StockGridLayout(groups: groups(cards).map { (headed: !$0.brand.isEmpty, count: $0.cards.count) }, width: width)
     }
+    for cards in [films, shelfFor(porta)] {
+        let sections = groups(cards).map { (headed: !$0.brand.isEmpty, count: $0.cards.count) }
+        let list = StockGridLayout(groups: sections, width: 268, list: true)
+        c.expect(list.content == StockGridRule.contentHeight(groups: sections, width: 268, list: true),
+                 "list: the grip uses the actual height of the grouped rows")
+        c.expect(list.rows.map { Array($0.cards) } == cards.indices.map { [$0] },
+                 "list: one full-width row per stock, in shelf order")
+        c.expect(list.names.count == sections.filter { $0.headed }.count && list.rowHeight < 30,
+                 "list: keep maker headings and fit more names")
+        for i in cards.indices {
+            let y = list.reveal(row: i, from: 0, window: 112)
+            c.expect(list.shown(at: y, window: 112).rows.contains(i) && list.rows[i].top + list.rowHeight <= y + 112.01,
+                     "list: reveal the whole selected row #\(i) in a short strip")
+        }
+    }
+    let choices = Array(films.prefix(3))
+    func move(_ current: String, _ down: Bool) -> String? {
+        StockPreviewRules.adjacent(in: choices, to: current, down: down) { $0 != choices[1] }?.stock
+    }
+    c.expect(move(choices[0].stock, true) == choices[2].stock && move(choices[2].stock, false) == choices[0].stock,
+             "list keys: skip unavailable rows in either direction")
+    c.expect(move(choices[0].stock, false) == nil && move(choices[2].stock, true) == nil,
+             "list keys: never wrap")
+    c.expect(move("", true) == choices[0].stock && move("", false) == choices[2].stock,
+             "list keys: enter a filtered shelf from either end")
+    c.expect(StockPreviewRules.adjacent(in: choices, to: "", down: true) { _ in false } == nil,
+             "list keys: no selection on a disabled shelf")
     let paperLaid = layout(shelfFor(porta), 393), filmLaid = layout(films, 393)
     c.expect(paperLaid.content == paperTall && filmLaid.content == filmTall && paperLaid.rows.count == 5 && filmLaid.rows.count == filmRows,
              "layout: as tall as the cards (\(filmLaid.content), \(paperLaid.content)), \(filmRows) rows of film and 5 of paper at 393 pt")

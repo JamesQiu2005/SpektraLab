@@ -61,6 +61,15 @@ struct StockBrandGroup: Identifiable, Equatable, Sendable {
 }
 
 extension StockPreviewRules {
+    /// The selected stock may be outside the current shelf. Enter at the first or last live row.
+    static func adjacent(in cards: [StockPreviewCard], to selected: String, down: Bool,
+                         live: (StockPreviewCard) -> Bool) -> StockPreviewCard? {
+        let current = cards.firstIndex { $0.stock == selected }
+        if down { return cards.dropFirst(current.map { $0 + 1 } ?? 0).first(where: live) }
+        return cards.prefix(current ?? cards.count).last(where: live)
+    }
+
+
     /// Two names as a reader files them: case-blind, a number by its value, the same in every language.
     static func filed(_ a: String, before b: String) -> Bool { filing(a, b) == .orderedAscending }
 
@@ -137,6 +146,7 @@ extension StockPreviewRules {
 /// 66 × 55 pt, 0.43 of the old card — at half its width a paper's name ("Crystal Archive II") no longer fits two
 /// lines of type that can be read.
 enum StockGridRule {
+    static let listHeight = 24.0
     /// The narrowest a card is laid: one more column is added only when every card keeps this.
     static let minCell = 64.0
     /// Between cards, across and down, and between a maker's header and its first row.
@@ -171,8 +181,8 @@ enum StockGridRule {
     static func rowHeight(width: Double) -> Double { imageHeight(width: width) + captionGap + caption }
 
     /// A strip's cards laid out, top to bottom: each group its header (where it has a name) and its rows.
-    static func contentHeight(groups: [(headed: Bool, count: Int)], width: Double) -> Double {
-        let n = columns(width: width), row = rowHeight(width: width)
+    static func contentHeight(groups: [(headed: Bool, count: Int)], width: Double, list: Bool = false) -> Double {
+        let n = list ? 1 : columns(width: width), row = list ? listHeight : rowHeight(width: width)
         var lines = 0, height = 0.0
         for group in groups where group.count > 0 {
             if group.headed { lines += 1; height += brandHeader }
@@ -228,10 +238,11 @@ struct StockGridLayout: Equatable, Sendable {
     /// The cards' height: `StockGridRule.contentHeight`.
     let content: Double
 
-    init(groups: [(headed: Bool, count: Int)], width: Double) {
-        let across = StockGridRule.columns(width: width)
-        rowHeight = StockGridRule.rowHeight(width: width)
-        imageHeight = StockGridRule.imageHeight(width: width)
+    init(groups: [(headed: Bool, count: Int)], width: Double, list: Bool = false) {
+        let across = list ? 1 : StockGridRule.columns(width: width)
+        rowHeight = list ? StockGridRule.listHeight : StockGridRule.rowHeight(width: width)
+        // A list item remains visible until its entire label has passed under the maker.
+        imageHeight = list ? rowHeight : StockGridRule.imageHeight(width: width)
         var rows: [Row] = [], names: [Double] = []
         var y = StockGridRule.padTop, card = 0
         for group in groups where group.count > 0 {

@@ -9659,6 +9659,28 @@
         }
       }
     },
+    "Compact list" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンパクトリスト"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "紧凑列表"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "精簡列表"
+          }
+        }
+      }
+    },
     "Compare" : {
       "localizations" : {
         "ja" : {

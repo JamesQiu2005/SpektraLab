@@ -38,6 +38,7 @@ struct StockGrid: View {
     let width: CGFloat
     /// "film" or "paper": the grid's accessibility identifier's tail.
     let name: String
+    let list: Bool
     /// The slots of the cards on screen; the page that holds the grid asks for those.
     @Binding var visible: Set<String>
     /// Whether a card is offered beyond what the strip can render (the film strip's shelf, for the papers).
@@ -105,9 +106,9 @@ struct StockGrid: View {
         let live: (StockPreviewCard) -> Bool = { [active, serves] card in
             active && (card.strip == .film || papers.contains(card)) && serves(card)
         }
-        let across = StockGridRule.columns(width: Double(width))
-        let cell = CGFloat(StockGridRule.cell(width: Double(width)))
-        let layout = StockGridLayout(groups: groups.map { (headed: !$0.brand.isEmpty, count: $0.cards.count) }, width: Double(width))
+        let across = list ? 1 : StockGridRule.columns(width: Double(width))
+        let cell = list ? max(0, width - 2 * CGFloat(StockGridRule.margin)) : CGFloat(StockGridRule.cell(width: Double(width)))
+        let layout = StockGridLayout(groups: groups.map { (headed: !$0.brand.isEmpty, count: $0.cards.count) }, width: Double(width), list: list)
         let named = groups.filter { !$0.brand.isEmpty }
         return GeometryReader { viewport in
             let window = Double(viewport.size.height)
@@ -201,7 +202,7 @@ struct StockGrid: View {
     /// What the strip shows where it now is: drawn (the held name, the rows gone under it), and its cards asked for.
     private func show(_ next: StockGridLayout.Shown, layout: StockGridLayout) {
         if shown != next { shown = next }
-        let asked = Set(next.rows.flatMap { layout.rows[$0].cards }.filter { $0 < cards.count }.map { cards[$0].slot })
+        let asked: Set<String> = list ? [] : Set(next.rows.flatMap { layout.rows[$0].cards }.filter { $0 < cards.count }.map { cards[$0].slot })
         let mine = Set(cards.map(\.slot))
         let kept = visible.subtracting(mine).union(asked)
         if kept != visible { visible = kept }
@@ -244,10 +245,36 @@ struct StockGrid: View {
     private func cell(_ card: StockPreviewCard, live: Bool) -> some View {
         let chosen = card.stock == selected
         return StockCardButton(session: session, strip: strip, card: card, selected: chosen, live: live,
-                               tapped: { scrolled.tapped = card.stock }) { state, starred in
-            StockGridCard(card: card, state: state, starred: starred, selected: chosen, live: live,
-                          imageHeight: CGFloat(StockGridRule.imageHeight(width: Double(width))))
+                               tapped: { scrolled.tapped = card.stock }, preview: !list) { state, starred in
+            if list {
+                listItem(card, selected: chosen, starred: starred, live: live)
+            } else {
+                StockGridCard(card: card, state: state, starred: starred, selected: chosen, live: live,
+                              imageHeight: CGFloat(StockGridRule.imageHeight(width: Double(width))))
+            }
         }
+    }
+
+    private func listItem(_ card: StockPreviewCard, selected: Bool, starred: Bool, live: Bool) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
+                .opacity(selected ? 1 : 0)
+            Text(card.shownName).font(Theme.Font.ui(12, selected ? .semibold : .medium))
+                .lineLimit(1).truncationMode(.middle)
+            if StockPreviewRules.wearsCinePill(card) { CinePill() }
+            if card.strip == .paper, StockCatalog.shared.isRecommendedPairing(film: card.film, paper: card.stock) {
+                Circle().fill(StockCatalog.shared.stock(card.film)?.color ?? Theme.text).frame(width: 6, height: 6)
+            }
+            Spacer(minLength: 0)
+            if starred { Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(Theme.accent) }
+        }
+        .padding(.horizontal, 7)
+        .frame(height: CGFloat(StockGridRule.listHeight))
+        .foregroundStyle(Theme.text)
+        .background(RoundedRectangle(cornerRadius: 5).fill(Theme.accent.opacity(selected ? 0.20 : 0)))
+        .contentShape(Rectangle())
+        .opacity(live ? 1 : Theme.disabledOpacity)
+        .help(card.shownName)
     }
 }
 
