@@ -131,7 +131,7 @@ extension DevelopWorkspace {
         let _ = TransitionMarks.mark("canvas.body")
         let _ = TransitionMarks.canvas(frame.id)
         #endif
-        DevelopCanvas(frame: frame, edit: session.edit, showsOriginal: original,
+        let base = DevelopCanvas(frame: frame, edit: session.edit, showsOriginal: original,
                       comparing: comparing, split: $split, initialZoom: opening.zoom,
                       developed: session.developed, progress: status.progress, piece: pieceMarks,
                       allowsOriginalHold: true)
@@ -140,16 +140,22 @@ extension DevelopWorkspace {
             // 摆放 puts the canvas back to its fit: a fraction of the picture on screen is then a fraction
             // of the frame (`ArrangeOverlay`).
             .id(arranging == nil ? "canvas" : "canvas.arranging")
-            .overlay {
-                let aspect = CGFloat(DevelopedFrameView.shownAspect(frame: frame, edit: session.edit, model: model,
-                                                                    developed: session.developed))
-                if let arranging {
-                    ArrangeOverlay(session: session, frame: frame, pick: arranging, aspect: aspect)
-                } else if let alone = session.alone, session.double != nil, cropping == nil {
-                    // One exposure alone (the panel's eye, R9).
-                    LayerAloneOverlay(session: session, frame: frame, position: alone, aspect: aspect)
+        let aspect = CGFloat(DevelopedFrameView.shownAspect(frame: frame, edit: session.edit, model: model,
+                                                            developed: session.developed))
+        Group {
+            if let arranging, case .frame = arranging {
+                PairArrangeCanvas(session: session, frame: frame, pick: arranging, aspect: aspect, content: base)
+            } else {
+                base.overlay {
+                    if let arranging {
+                        ArrangeOverlay(session: session, frame: frame, pick: arranging, aspect: aspect)
+                    } else if let alone = session.alone, session.double != nil, cropping == nil {
+                        // One exposure alone (the panel's eye, R9).
+                        LayerAloneOverlay(session: session, frame: frame, position: alone, aspect: aspect)
+                    }
                 }
             }
+        }
             .opacity(cropping == nil ? 1 : 0)
             .allowsHitTesting(cropping == nil)
             .accessibilityHidden(cropping != nil)

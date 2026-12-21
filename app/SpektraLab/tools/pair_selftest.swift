@@ -907,6 +907,32 @@ struct Rules {
 
 /// `testTheLayoutIsTwoHolesAndTheGap`, `testTurnedThePieceIsStackedAndTheHolesAreLandscape`.
 func layoutChecks(_ c: inout Checker, _ rules: Rules) {
+    let fit = CGRect(x: 10, y: 30, width: 800, height: 600)
+    for turned in [false, true] {
+        var pair = Pair()
+        pair.turned = turned
+        pair.spacingMM = 2
+        let gates = pair.holeRects
+        guard let seam = PairSeam(gates: gates, turned: turned) else {
+            c.expect(false, "two holes give a seam")
+            continue
+        }
+        let target = seam.point(at: 0.25, in: fit)
+        c.expect(target == (turned ? CGPoint(x: 210, y: 330) : CGPoint(x: 410, y: 180)), "guide crosses both holes at a quarter")
+        let detail = seam.detail(at: 0.25, in: fit)
+        c.expect(detail.size == CGSize(width: 2000, height: 1500), "magnification is for the view only")
+        c.expect(seam.point(at: 0.25, in: detail) == CGPoint(x: 410, y: 330), "magnification centres the chosen seam point")
+        c.expect(seam.fraction(at: seam.point(at: 0.35, in: detail), in: detail) == 0.35, "drag maps back through magnification")
+        c.expect(seam.fraction(at: .zero, in: fit) == 0 && seam.fraction(at: CGPoint(x: 999, y: 999), in: fit) == 1,
+                 "a drag stops at the ends of the seam")
+    }
+    let strip: [Pair.Side: CGRect] = [.left: CGRect(x: 0.1, y: 0.25, width: 0.3, height: 0.5),
+                                     .right: CGRect(x: 0.45, y: 0.25, width: 0.3, height: 0.5)]
+    let top = PairSeam(gates: strip, turned: false)?.point(at: 0, in: fit) ?? .zero
+    c.expect(abs(top.x - 350) < 1e-10 && top.y == 180,
+             "film edge uses the actual gates, not the middle of the canvas")
+    c.expect(PairSeam(gates: [:], turned: false) == nil, "no guide before strip geometry arrives")
+
     // The drawn pair: two 1600 × 2133 pictures 1.0 mm apart.
     let l = rules.layout(2133, 1.0, false)
     c.expect(l.hole == CGSize(width: 1600, height: 2133), "held level, a hole 2133 across the film is 1600 × 2133: \(l.hole)")
