@@ -626,6 +626,17 @@ Research-only environment switches, off the wire:
   which is RFC-024 §9.1's pointwise comparator.
 - `SPEKTRALAB_MASK_GUIDED=1` selects the self-guided base.
 
+**`spk_negative_density(session, tier, ax, ay, bx, by, radius, &a, &b)`**
+
+Reads two mean model densities above base on the same cached B&W negative,
+before printing. Each centre is in [0,1] from the top left of the uncropped
+tier. Use floor(coordinate × dimension), clamping 1 to the last pixel.
+Each square extends `radius` tier pixels (0–32) on either side, clipped to
+the frame. Average all three equally weighted layers and all included pixels.
+The caller may display B minus A. No render or print is requested.
+An absent negative returns `SPK_ERR_USER` and an incompatible stock returns
+`SPK_ERR_UNSUPPORTED`. Read both outputs only on success.
+
 ## 12. RFC-023 Scene Latitude — wire fields and `spk_scene_latitude` (2026-09-24)
 
 Eight native-only fields, all **shoot layer** and **not live**: the node sits

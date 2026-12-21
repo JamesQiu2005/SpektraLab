@@ -44,6 +44,7 @@
 #include "blob.hpp"
 #include "colour.hpp"
 #include "hdr_curves.hpp"
+#include "negative_density.hpp"
 #include "image.hpp"
 #include "json.hpp"
 #include "latitude_fit.hpp"
@@ -2411,6 +2412,57 @@ Json side_json(const slm::Side& s) {
 }
 
 }  // namespace
+
+spk_status spk_negative_density(spk_session* session, const char* tier,
+                                double ax, double ay, double bx, double by, uint32_t radius,
+                                double* out_a, double* out_b) {
+    if (!session || !out_a || !out_b || out_a == out_b) {
+        g_error = "expected a session and two distinct outputs";
+        return SPK_ERR_INVALID_ARG;
+    }
+    *out_a = *out_b = 0;
+    const auto unit = [](double v) { return v >= 0 && v <= 1; };
+    if (!unit(ax) || !unit(ay) || !unit(bx) || !unit(by) || radius > 32) {
+        g_error = "invalid negative sample location or radius";
+        return SPK_ERR_INVALID_ARG;
+    }
+    const std::string name = tier && *tier ? tier : "live";
+    const Tier* t = nullptr;
+    for (const Tier& k : kTiers) if (name == k.name) t = &k;
+    if (!t) { g_error = "unknown tier '" + name + "'"; return SPK_ERR_INVALID_ARG; }
+    std::lock_guard<std::mutex> guard(session->lock);
+    g_error.clear();
+    const auto& film = session->params.film;
+    const auto& weights = film.data.channel_density;
+    if (film.info.channel_model != "bw" || film.info.type != "negative" || weights.empty() ||
+        !std::all_of(weights.begin(), weights.end(), [](double w) { return std::abs(w - 1.0 / 3) < 1e-6; })) {
+        g_error = "density requires an equal-weight black-and-white negative";
+        return SPK_ERR_UNSUPPORTED;
+    }
+    const auto it = session->tiers.find(t->name);
+    if (it == session->tiers.end() || !it->second.has_negative) {
+        g_error = "tier '" + name + "' has no negative yet: render it first";
+        return SPK_ERR_USER;
+    }
+    const Image& image = it->second.negative;
+    gpu::Gpu* gpu = session->engine->gpu;
+    std::string error;
+    auto read = [&](size_t offset, size_t count, float* row) {
+        return gpu->read(image.buf.get(), offset * sizeof(float), row, count * sizeof(float), error);
+    };
+    double a, b;
+    gpu->begin_frame();
+    const bool ok = density_mean(image.w, image.h, ax, ay, radius, read, a) &&
+                    density_mean(image.w, image.h, bx, by, radius, read, b);
+    gpu->end_frame();
+    if (!ok) {
+        g_error = error.empty() ? "invalid negative density" : error;
+        return SPK_ERR_GPU;
+    }
+    *out_a = a;
+    *out_b = b;
+    return SPK_OK;
+}
 
 spk_status spk_contrast_mask_field(spk_session* session, const char* tier, const float** out_delta,
                                    uint32_t* out_grid_w, uint32_t* out_grid_h) {

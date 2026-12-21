@@ -311,6 +311,12 @@ struct DevelopCanvas: View {
                 }
             }
             .overlay {
+                if allowsOriginalHold, !showsSplit, !displaysOriginal,
+                   let session = model.openSession(frame.id), session.densityMeter, session.canMeterNegative {
+                    NegativeMeterStage(session: session, shown: shown).id(frame.id)
+                }
+            }
+            .overlay {
                 if showsSplit {
                     CompareLine(picture: shown, area: area, split: $split)
                 }
@@ -971,5 +977,109 @@ struct CollapseHandle: View {
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(collapsed ? L("Show the controls") : L("Fold the controls away"))
+    }
+}
+
+private struct NegativeMeterStage: View {
+    let session: OpenFrameSession
+    let shown: CGRect
+
+    private struct Request: Equatable {
+        let a: CGPoint
+        let b: CGPoint
+        let picture: DevelopedPicture?
+        let edit: FrameEdit
+
+        // The print may be catching up with a new paper or brightness.
+        // Keep the reading only while the same negative is still on screen.
+        func holds(_ previous: Request) -> Bool {
+            a == previous.a && b == previous.b && picture == previous.picture &&
+                edit.printCrop == previous.edit.printCrop &&
+                ChangeDescriber.layers(from: previous.edit, to: edit) == [.print]
+        }
+    }
+
+    @State private var first: CGPoint?
+    @State private var second: CGPoint?
+    @State private var answer: Request?
+    @State private var values: (Double, Double)?
+
+    private var request: Request? {
+        guard let first, let second else { return nil }
+        return Request(a: first, b: second, picture: session.developed, edit: session.edit)
+    }
+
+    var body: some View {
+        let asked = request
+        ZStack(alignment: .top) {
+            Color.clear.contentShape(Rectangle())
+                .gesture(SpatialTapGesture().onEnded { tap in
+                    guard shown.width > 1, shown.height > 1, shown.contains(tap.location) else { return }
+                    let point = CGPoint(x: (tap.location.x - shown.minX) / shown.width,
+                                        y: (tap.location.y - shown.minY) / shown.height)
+                    if first == nil || second != nil {
+                        first = point
+                        second = nil
+                    } else {
+                        second = point
+                    }
+                })
+                .accessibilityElement()
+                .accessibilityLabel(L("Negative density meter"))
+                .accessibilityIdentifier("negative.canvas")
+            if let first { marker("A", first) }
+            if let second { marker("B", second) }
+            HStack(spacing: 8) {
+                VStack(spacing: 3) {
+                    Text(L("Model density above base")).font(Theme.Font.ui(11, .medium))
+                    if let asked {
+                        if let answer, let values, answer == asked || asked.holds(answer) {
+                            Text(verbatim: String(format: "A %.3f   B %.3f   Δ B−A %+.3f",
+                                                  values.0, values.1, values.1 - values.0))
+                                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+                        } else if answer != asked || session.status.busy {
+                            Text(L("The picture is still developing"))
+                        } else {
+                            Text(L("Negative unavailable"))
+                        }
+                    } else {
+                        Text(first == nil ? L("Click point A") : L("Click point B"))
+                    }
+                }
+                Button { session.densityMeter = false } label: {
+                    Image(systemName: "xmark.circle.fill").frame(width: 26, height: 26).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("Close"))
+                .accessibilityIdentifier("negative.close")
+            }
+            .font(Theme.Font.ui(13, .semibold))
+            .foregroundStyle(.white)
+            .padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 6)
+            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 10))
+            .padding(10)
+        }
+        .clipped()
+        .task(id: asked) {
+            guard let asked else { answer = nil; return }
+            if let answer, values != nil, asked.holds(answer) { return }
+            let pair = await session.densityAt(asked.a, asked.b)
+            guard !Task.isCancelled, request == asked else { return }
+            values = pair
+            answer = asked
+        }
+    }
+
+    private func marker(_ letter: String, _ point: CGPoint) -> some View {
+        Circle().stroke(.white, lineWidth: 1.5)
+            .background(Circle().stroke(.black, lineWidth: 3))
+            .frame(width: 12, height: 12)
+            .overlay {
+                Text(verbatim: letter).font(Theme.Font.ui(11, .bold)).foregroundStyle(.white)
+                    .frame(width: 18, height: 18).background(.black.opacity(0.8), in: Circle())
+                    .offset(x: 13, y: -13)
+            }
+            .position(x: shown.minX + point.x * shown.width, y: shown.minY + point.y * shown.height)
+            .allowsHitTesting(false)
     }
 }

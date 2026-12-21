@@ -200,6 +200,28 @@ final class OpenFrameSession {
     /// The neutral-grey eyedropper that is waiting for a click on the picture, if one is (`NeutralPick`,
     /// `pickNeutral(at:)`, 2026-11-11). Nil when no eyedropper is out.
     var neutralPick: NeutralPick.Target?
+    var densityMeter = false
+
+    var canMeterNegative: Bool {
+        guard let frame, !frame.isPair, frame.double == nil, edit.appliesFilm, !edit.filmEdge.effective,
+              let stock = StockCatalog.shared.stock(edit.params.filmStock) else { return false }
+        return stock.isMonochrome && stock.type == "negative"
+    }
+
+    func densityAt(_ a: CGPoint, _ b: CGPoint) async -> (Double, Double)? {
+        guard canMeterNegative, let frame, let darkroom, let developed,
+              darkroom.stamp(frame, edit: edit, longEdge: frame.previewDevelopLongEdge(edit)) == developed.stamp
+        else { return nil }
+        // The engine has already framed the negative. Only the crop of the finished
+        // picture remains to be undone here (film edges have a separate canvas).
+        let size = CGSize(width: developed.size.width, height: developed.size.height)
+        let crop = edit.printCrop.onFinished(size)
+        func point(_ p: CGPoint) -> CGPoint {
+            crop.isIdentity ? p : crop.sourcePoint(forOutput: p, imageSize: size)
+        }
+        return await darkroom.negativeDensity(frame: frameID, stamp: developed.stamp, a: point(a), b: point(b))
+    }
+
     /// What the last pick came to, for the canvas's line: "Neutral at 5,240 K, tint +6", or why none was set.
     var neutralNote: String?
     /// The page's own develop as a picture, for the print's eyedropper: what Layer 2 is applied to.
@@ -1410,6 +1432,7 @@ final class OpenFrameSession {
     /// leaves behind is the frame's kept develop — its last picture when that
     /// is of the edit as it stands, a develop in the queue when it is not.
     private func close() {
+        densityMeter = false
         // Repair's held marks: the page's own develop is not asked for them — the frame's is, below (`onStale`), as for
         // any edit the page leaves ahead of its picture. One develop, never a canvas one cancelled on its way out.
         leaveRepairHold(develop: false)

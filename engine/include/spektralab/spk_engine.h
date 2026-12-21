@@ -235,6 +235,13 @@ spk_status spk_solve(spk_session* session, const char* target, char** out_json);
 spk_status spk_contrast_mask_field(spk_session* session, const char* tier, const float** out_delta,
                                    uint32_t* out_grid_w, uint32_t* out_grid_h);
 
+/* Two mean B&W model densities above base, before printing. Coordinates
+ * are normalised to [0,1] from the cached negative's top left. Square
+ * radius in tier pixels (0..32), clipped at edges. Requires a rendered tier. */
+spk_status spk_negative_density(spk_session* session, const char* tier,
+                                double ax, double ay, double bx, double by, uint32_t radius,
+                                double* out_a, double* out_b);
+
 /* RFC-023's Scene Latitude: measure, suggest and solve -- never render.
  * `request_json` may be NULL or an object with any of `highlight_pull_back`,
  * `shadow_pull_back` (stops; 0 turns a side off; absent = the suggestion),

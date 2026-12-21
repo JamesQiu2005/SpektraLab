@@ -160,6 +160,7 @@ struct StockPreviewPanel: View {
             ColumnSectionHeader(title: L("Film"), folded: filmFolded, id: "film",
                                 toggleFold: { prefs.filmRowCollapsed.toggle() }) {
                 presentation($filmList, name: "film")
+                meterButton
                 filmPill(small: true).rowEnabled(appliesFilm)
                 if let crop { cropButton(crop).rowEnabled(appliesFilm) }
             }
@@ -240,6 +241,26 @@ struct StockPreviewPanel: View {
             .accessibilityIdentifier("v5.develop.grip." + (which == .film ? "film" : "paper"))
     }
 
+    @ViewBuilder private var meterButton: some View {
+        if session.canMeterNegative {
+            Button {
+                session.neutralPick = nil
+                session.neutralNote = nil
+                session.densityMeter.toggle()
+            } label: {
+                Image(systemName: "scope")
+                    .foregroundStyle(session.densityMeter ? Theme.selectionFrame : Theme.secondaryText)
+                    .frame(width: 26, height: 26).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L("Negative density meter"))
+            .accessibilityLabel(L("Negative density meter"))
+            .accessibilityAddTraits(session.densityMeter ? .isSelected : [])
+            .accessibilityIdentifier("negative.meter")
+            .onDisappear { session.densityMeter = false }
+        }
+    }
+
     /// The owner, 2026-10-21: "a on / off switch under film exposure called 'apply film emulation'".
     /// In the foldable column a 32 pt row under the hairline, its switch small (2026-11-11, Edit's size).
     @ViewBuilder private var filmSwitch: some View {
@@ -277,6 +298,7 @@ struct StockPreviewPanel: View {
                 // shelf's small pill at the right. The pill greys with the film off; the fold still works.
                 ColumnSectionHeader(title: L("Film"), folded: filmFolded, id: "film",
                                     toggleFold: { prefs.filmRowCollapsed.toggle() }) {
+                    meterButton
                     filmPill(small: true).rowEnabled(appliesFilm)
                     if let crop { cropButton(crop).rowEnabled(appliesFilm) }
                 }
@@ -288,6 +310,7 @@ struct StockPreviewPanel: View {
                 if !paperFolded { paperRow.rowEnabled(appliesFilm).padding(.bottom, Self.stripGap) }
             } else if rows > 1 {
                 HStack(spacing: 8) {
+                    meterButton
                     filmPill
                     Spacer(minLength: 0)
                     if let crop { cropButton(crop) }
@@ -338,6 +361,7 @@ struct StockPreviewPanel: View {
 
     private func pillsRow(cropInWords: Bool) -> some View {
         HStack(spacing: 8) {
+            meterButton
             filmPill
             paperPill
             Spacer(minLength: 0)
