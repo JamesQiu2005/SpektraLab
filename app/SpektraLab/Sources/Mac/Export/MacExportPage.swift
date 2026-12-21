@@ -330,7 +330,13 @@ private struct MacExportScreen: View {
                 }
                 .modifier(Separated())
                 ColourRow(recipe: recipe).modifier(Separated())
-                ExportEstimateRow(bytes: estimate, of: frames.count > 1 ? shown?.stem : nil)
+                if recipe.wrappedValue.byteLimitInEffect == nil {
+                    ExportEstimateRow(bytes: estimate, of: frames.count > 1 ? shown?.stem : nil)
+                } else {
+                    Text(L("Keeps dimensions. Skips files that exceed the limit at minimum quality."))
+                        .font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true).padding(14)
+                }
             }
             .padding(.horizontal, Theme.Metric.margin)
             .padding(.top, 18)
@@ -529,7 +535,7 @@ private struct MacExportScreen: View {
 
     /// What the estimate depends on: the picture shown and its develop, and what the recipe makes of it.
     private func estimateKey(_ recipe: ExportRecipe) -> String {
-        guard let f = shown else { return "none" }
+        guard recipe.byteLimitInEffect == nil, let f = shown else { return "none" }
         let out = exporter.outputSize(f, recipe)
         return [f.id.uuidString, f.shownDevelop?.stamp ?? "-", recipe.format.rawValue, recipe.colour.rawValue,
                 "\(recipe.format.takesQuality ? recipe.quality : 0)",
@@ -539,7 +545,7 @@ private struct MacExportScreen: View {
     /// The estimate for the picture shown (`ExportEstimate`), measured on its kept develop, a moment after
     /// the recipe stops moving: a dragged slider measures where it lands.
     private func measureEstimate(_ recipe: ExportRecipe) async {
-        guard let f = shown, let source = (f.shownDevelop?.picture ?? f.picture).fileURL else { estimate = nil; return }
+        guard recipe.byteLimitInEffect == nil, let f = shown, let source = (f.shownDevelop?.picture ?? f.picture).fileURL else { estimate = nil; return }
         try? await Task.sleep(for: .milliseconds(150))
         guard !Task.isCancelled else { return }
         let prepared = exporter.prepared(f, recipe)

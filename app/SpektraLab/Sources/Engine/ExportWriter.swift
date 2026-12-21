@@ -78,6 +78,7 @@ struct ExportOrder: Equatable, Sendable {
     /// Print Layout (DESIGN 2.5.0 §8.2): the finished picture laid on this sheet (`PrintSheetComposer`) and the sheet
     /// written in its place, SDR, tagged at the sheet's PPI. Nil: the picture alone, as before.
     var sheet: PrintSheetPlan? = nil
+    var jpegByteLimit: Int64? = nil
 }
 
 /// What became of an export job's file.
@@ -97,11 +98,13 @@ enum ExportWriter {
         case write(String)
         /// The file is there and is not what was asked.
         case notAsWritten(String)
+        case jpegLimit
 
         /// In the page's words.
         var text: String {
             switch self {
             case .noEncoder(let format): "This Mac cannot write \(format)"
+            case .jpegLimit: "JPEG exceeds the limit at minimum quality"
             case .depth: "The picture was not made at the file's depth"
             case .write: "The file could not be written"
             case .notAsWritten: "The file did not come out as asked"
@@ -144,7 +147,42 @@ enum ExportWriter {
     @discardableResult
     static func write(_ image: CGImage, format: ExportRecipe.Format, quality: Int, to url: URL,
                       metadataFrom source: URL? = nil, gainMap: HDRGainMap.Attachment? = nil,
-                      layout: ExportRecipe.HDRLayout = .appleCamera, ppi: Int? = nil) throws -> Written {
+                      layout: ExportRecipe.HDRLayout = .appleCamera, ppi: Int? = nil,
+                      jpegByteLimit: Int64? = nil) throws -> Written {
+        if format == .jpeg, let limit = jpegByteLimit {
+            // Each trial includes the profile, metadata, resolution and any gain map.
+            // Keep the best fitting file off the destination until the search finishes.
+            let started = DispatchTime.now().uptimeNanoseconds
+            let trial = url.deletingLastPathComponent().appendingPathComponent("." + UUID().uuidString + ".jpg")
+            defer { try? FileManager.default.removeItem(at: trial) }
+            var best: Written?
+            var low = quality.clamped(to: 1...100), high = 100
+            var q = high
+            while low <= high {
+                do {
+                    best = try autoreleasepool {
+                        try encode(image, format: format, quality: q, to: trial, metadataFrom: source,
+                                   gainMap: gainMap, layout: layout, ppi: ppi, limit: limit)
+                    }
+                    low = q + 1
+                } catch Failure.jpegLimit {
+                    high = q - 1
+                }
+                q = best == nil ? low : low + (high - low + 1) / 2
+            }
+            guard var result = best else { throw Failure.jpegLimit }
+            try install(trial, at: url)
+            result.url = url
+            result.seconds = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e9
+            return result
+        }
+        return try encode(image, format: format, quality: quality, to: url, metadataFrom: source,
+                          gainMap: gainMap, layout: layout, ppi: ppi, limit: nil)
+    }
+
+    private static func encode(_ image: CGImage, format: ExportRecipe.Format, quality: Int, to url: URL,
+                               metadataFrom source: URL?, gainMap: HDRGainMap.Attachment?,
+                               layout: ExportRecipe.HDRLayout, ppi: Int?, limit: Int64?) throws -> Written {
         let started = DispatchTime.now().uptimeNanoseconds
         guard image.bitsPerComponent == format.bitDepth else {
             throw Failure.depth(asked: format.bitDepth, given: image.bitsPerComponent)
@@ -285,6 +323,19 @@ enum ExportWriter {
         }
         guard let made else { throw Failure.notAsWritten("it cannot be read back") }
 
+        if let limit {
+            guard let bytes = (try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value,
+                  bytes > 0 else { throw Failure.notAsWritten("missing JPEG length") }
+            guard bytes <= limit else { throw Failure.jpegLimit }
+        }
+        try install(file, at: url)
+        let bytes = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
+        return Written(url: url, size: PixelSize(width: made.width, height: made.height), bytes: bytes,
+                       seconds: Double(DispatchTime.now().uptimeNanoseconds - started) / 1e9, hdr: said,
+                       phases: phases.mapValues { ($0 * 1000).rounded() / 1000 })
+    }
+
+    private static func install(_ file: URL, at url: URL) throws {
         do {
             if FileManager.default.fileExists(atPath: url.path) {
                 _ = try FileManager.default.replaceItemAt(url, withItemAt: file)
@@ -294,10 +345,6 @@ enum ExportWriter {
         } catch {
             throw Failure.write(error.localizedDescription)
         }
-        let bytes = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
-        return Written(url: url, size: PixelSize(width: made.width, height: made.height), bytes: bytes,
-                       seconds: Double(DispatchTime.now().uptimeNanoseconds - started) / 1e9, hdr: said,
-                       phases: phases.mapValues { ($0 * 1000).rounded() / 1000 })
     }
 
     /// The resolution a file's properties say, in whole pixels an inch: ImageIO's DPI, which it reads from each

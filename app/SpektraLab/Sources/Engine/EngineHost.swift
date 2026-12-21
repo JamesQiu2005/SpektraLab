@@ -1119,8 +1119,8 @@ final class EngineHost: FrameSource, @unchecked Sendable {
                 do {
                     written = try ExportWriter.write(image, format: order.format, quality: order.quality, to: order.url,
                                                      metadataFrom: order.metadataFrom, gainMap: gainMap, layout: order.hdrLayout,
-                                                     ppi: order.ppi)
-                } catch where gainMap != nil {
+                                                     ppi: order.ppi, jpegByteLimit: order.jpegByteLimit)
+                } catch where gainMap != nil && order.jpegByteLimit == nil {
                     log.error("the file with its gain map was not written (\(String(describing: error), privacy: .public)); written again without it")
                     written = try ExportWriter.write(image, format: order.format, quality: order.quality, to: order.url,
                                                      metadataFrom: order.metadataFrom, ppi: order.ppi)

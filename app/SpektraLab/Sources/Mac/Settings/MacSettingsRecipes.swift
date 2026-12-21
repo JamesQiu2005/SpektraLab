@@ -123,9 +123,10 @@ struct MacSettingsRecipes: View {
                                  selection: draft.colour)
             }
             .macSettingsItem("Colour")
-            MacSettingsRow(label: L("Quality"), caption: draft.wrappedValue.mayBand ? L("In 8 bits ProPhoto can band in smooth tones") : nil) {
+            let qualityLabel = draft.wrappedValue.byteLimitInEffect == nil ? L("Quality") : L("Minimum quality")
+            MacSettingsRow(label: qualityLabel, caption: draft.wrappedValue.mayBand ? L("In 8 bits ProPhoto can band in smooth tones") : nil) {
                 if draft.wrappedValue.format.takesQuality {
-                    MacSettingsPopUp(label: L("Quality"), options: Self.qualities.map { ($0, "\($0)") }, selection: draft.quality,
+                    MacSettingsPopUp(label: qualityLabel, options: Self.qualities.map { ($0, "\($0)") }, selection: draft.quality,
                                      other: "\(draft.wrappedValue.quality)")
                 } else {
                     Text(L("\(draft.wrappedValue.format.bitDepth)-bit, lossless")).font(MacMetric.font(12)).foregroundStyle(Theme.secondaryText)
@@ -133,6 +134,12 @@ struct MacSettingsRecipes: View {
                 }
             }
             .macSettingsItem("Quality")
+            if draft.wrappedValue.format == .jpeg {
+                MacSettingsRow(label: L("Byte limit per file")) {
+                    JPEGByteLimitControl(limit: draft.jpegByteLimit)
+                }
+                .macSettingsItem("Byte limit per file")
+            }
             MacSettingsRow(label: L("Naming"), caption: L("For example: \(draft.wrappedValue.fileName(Self.sampleContext))")) {
                 naming(draft)
             }
