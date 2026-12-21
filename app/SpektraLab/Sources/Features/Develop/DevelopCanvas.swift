@@ -294,6 +294,14 @@ struct DevelopCanvas: View {
                                             DevelopedFrameView.finishedSize(frame: frame, edit: edit, model: model, developed: developed)))
                 }
             }
+            .overlay {
+                if allowsOriginalHold, !showsSplit, !displaysOriginal, !edit.hdr,
+                   let session = model.openSession(frame.id), session.colourSampler.visible,
+                   session.neutralPick == nil, let view = maskViewMatrix,
+                   let finished = model.finishedToSource(frame, edit: edit) {
+                    ColourPinOverlay(session: session, shown: shown, viewToSource: view, finishedToSource: finished)
+                }
+            }
             .overlay(alignment: .bottom) {
                 if let session = model.openSession(frame.id), session.neutralPick != nil || session.neutralNote != nil {
                     Text(session.neutralPick != nil ? L("Click a neutral grey in the picture") : (session.neutralNote ?? ""))

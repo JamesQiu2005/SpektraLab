@@ -928,6 +928,7 @@
     "$src/Engine/Layer2LUT.swift",
     "$src/Engine/PictureMemory.swift",
     "$src/Engine/NeutralPick.swift",
+    "$src/Engine/ColourSample.swift",
     "$src/Engine/RawExposure.swift",
     "$src/Engine/LibRawDecode.swift",
     "$src/Engine/LensProfile.swift",

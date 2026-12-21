@@ -227,7 +227,71 @@ func run(_ m: Mutation) -> Checks {
     gpu(c)
     gpuNewSteps(c)
     neutralPick(c)
+    colourSamples(c)
     return c
+}
+
+/// A point on a finished SDR image, independent of the white balance controls.
+func colourSamples(_ c: Checks) {
+    let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+    let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
+    func patch(_ space: CGColorSpace, _ pixel: (Int, Int) -> SIMD3<UInt8>) -> CGImage {
+        var bytes = [UInt8]()
+        for y in 0..<11 {
+            for x in 0..<11 {
+                let rgb = pixel(x, y)
+                bytes += [rgb.x, rgb.y, rgb.z, 255]
+            }
+        }
+        return CGImage(width: 11, height: 11, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 44, space: space,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                       provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    }
+    let spot = patch(srgb) { x, y in
+        (3...7).contains(x) && (3...7).contains(y) ? [100, 150, 200] : .zero
+    }
+    let middle = CGPoint(x: 0.5, y: 0.5)
+    let rgb = ColourSample.read(spot, at: middle)!.rgb
+    c.near(rgb.x * 255, 100, 0.01, "read the centre five by five, without the dark rim")
+    let corner = patch(srgb) { x, y in (x == 4 && y == 4) ? [250, 0, 0] : .zero }
+    c.near(ColourSample.read(corner, at: .zero)!.rgb.x * 255, 10, 0.01, "keep 25 pixels at the corner")
+    for value in [0, 64, 128, 192, 255] {
+        let gray = patch(srgb) { _, _ in SIMD3(repeating: UInt8(value)) }
+        guard let read = ColourSample.read(gray, at: middle) else { c.expect(false, "read grey"); continue }
+        let v = Double(value) / 255
+        let y = v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        let lightness = y > 216.0 / 24389 ? 116 * cbrt(y) - 16 : y * 24389 / 27
+        c.near(read.lab.x, lightness, 0.05, "L* on the neutral ramp")
+        c.expect(abs(read.lab.y) < 0.05 && abs(read.lab.z) < 0.05, "a* and b* on the neutral ramp")
+    }
+    let red = patch(srgb) { _, _ in [255, 0, 0] }
+    // sRGB red, encoded in Display P3 and rounded to 8 bits.
+    let equivalent = patch(p3) { _, _ in [234, 51, 35] }
+    let wide = patch(p3) { _, _ in [255, 0, 0] }
+    guard let ref = ColourSample.read(red, at: middle), let same = ColourSample.read(equivalent, at: middle),
+          let different = ColourSample.read(wide, at: middle) else { c.expect(false, "profiled colours"); return }
+    c.expect(ref.profile == "sRGB" && same.profile == "Display P3", "report each actual encoding")
+    c.near(ref.lab.x, 54.29, 0.1, "sRGB red D50 lightness")
+    c.expect(same.deltaE76(from: ref) < 0.6 && different.deltaE76(from: ref) > 10, "equal colours, not equal codes")
+    c.expect(ColourSample.read(red, at: CGPoint(x: -0.1, y: 0.5)) == nil, "off picture is not an edge reading")
+    let point = CGPoint(x: 0.75, y: 0.3)
+    let pin = ColourPin(source: point, reference: ref)
+    let size = CGSize(width: 1200, height: 800)
+    var crop = Geometry.default
+    crop.crop = CropRect(x: 0, y: 0, width: 0.5, height: 1)
+    let cut = MaskFrame.view(finished: .identity, printCrop: crop, finishedSize: size)
+    c.expect(pin.location(in: cut) == nil && pin.location(in: .identity) == point, "hidden by crop and restored")
+    for turns in 0..<4 {
+        var geometry = Geometry.default
+        geometry.quarterTurns = turns
+        geometry.flipH = true
+        geometry.vertical = 0.1
+        let map = MaskFrame.finished(picture: geometry, source: size)
+        let shown = CGPoint(x: 0.37, y: 0.42)
+        let fixed = ColourPin(source: geometry.originalPoint(forOutput: shown, imageSize: size), reference: ref)
+        guard let found = fixed.location(in: map) else { c.expect(false, "visible after turn"); continue }
+        c.near(hypot(found.x - shown.x, found.y - shown.y), 0, 1e-7, "pin on the photograph through perspective and turn")
+    }
 }
 
 /// Edit › Temperature's neutral-grey eyedropper (2026-11-11, `NeutralPick.printBalance`): the temperature and

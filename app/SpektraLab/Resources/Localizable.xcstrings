@@ -9241,6 +9241,28 @@
         }
       }
     },
+    "Click the picture to place a sample" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真をクリックして測色"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点击画面放置测色点"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按一下畫面放置測色點"
+          }
+        }
+      }
+    },
     "Clipboard: " : {
       "localizations" : {
         "ja" : {
@@ -9435,6 +9457,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "色輪"
+          }
+        }
+      }
+    },
+    "Colour samples" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "測色点"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固定测色点"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固定測色點"
           }
         }
       }
@@ -27347,6 +27391,28 @@
         }
       }
     },
+    "Place sample" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "測色点を追加"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放置测色点"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放置測色點"
+          }
+        }
+      }
+    },
     "Placed" : {
       "localizations" : {
         "ja" : {
@@ -29701,6 +29767,28 @@
         }
       }
     },
+    "Remove sample" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "測色点を削除"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除测色点"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除測色點"
+          }
+        }
+      }
+    },
     "Remove the Dates" : {
       "localizations" : {
         "ja" : {
@@ -30713,6 +30801,28 @@
         }
       }
     },
+    "Sample unavailable" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "測色できません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前无法测色"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前無法測色"
+          }
+        }
+      }
+    },
     "Saturation" : {
       "localizations" : {
         "ja" : {
@@ -31391,6 +31501,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "工作階段：%@"
+          }
+        }
+      }
+    },
+    "Set reference" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "基準に設定"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设为参考"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設為參考"
           }
         }
       }

@@ -167,7 +167,8 @@ final class OpenFrameSession {
     /// What the controls bind to. Set it through `change`, so the session sees it.
     private(set) var edit: FrameEdit
     /// What the last finished render was made from.
-    @ObservationIgnored private var rendered: FrameEdit
+    // The sampler waits for the edit this picture represents, which settles after landed().
+    private var rendered: FrameEdit
     /// A half-frame pair: the piece the last finished render was made from.
     /// The piece is the library's (`LibraryFrame.pair`), changed through
     /// `AppServices.changePair`; what a change of it owes the picture is told
@@ -200,6 +201,7 @@ final class OpenFrameSession {
     /// The neutral-grey eyedropper that is waiting for a click on the picture, if one is (`NeutralPick`,
     /// `pickNeutral(at:)`, 2026-11-11). Nil when no eyedropper is out.
     var neutralPick: NeutralPick.Target?
+    var colourSampler = ColourSampler()
     /// What the last pick came to, for the canvas's line: "Neutral at 5,240 K, tint +6", or why none was set.
     var neutralNote: String?
     /// The page's own develop as a picture, for the print's eyedropper: what Layer 2 is applied to.
