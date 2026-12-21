@@ -165,6 +165,14 @@ enum MacLayersCheck {
         }
         step("made in the order picked (R6)", made[.bottom]?.frame == first.id && made[.top]?.frame == second.id && made.origin == nil,
              "bottom \(model.library.frame(made[.bottom]?.frame ?? UUID())?.fileName ?? "-"), top \(model.library.frame(made[.top]?.frame ?? UUID())?.fileName ?? "-")")
+        // A double can have different proportions from its bottom photograph, even from pixel rounding.
+        // Export reads the stored look before any edit. Opening the page must not change the film pitch.
+        if let frame = model.library.frame(id) {
+            let stored = frame.edit.params.filmFormatMM
+            let opened = OpenFrameSession.pageEdit(of: frame).params.filmFormatMM
+            step("first export and page agree on film size", stored == opened,
+                 "\(frame.originalSize.width) × \(frame.originalSize.height): stored \(stored) mm, page \(opened) mm")
+        }
         if let mirror = model.makeDouble(first.id, first.id, beginsWithFirst: true), let m = model.library.frame(mirror)?.double {
             step("the same photograph twice starts with its top flipped (G8)", m[.top]?.placement.flipped == true && m[.bottom]?.placement.flipped == false,
                  "top flipped \(m[.top]?.placement.flipped ?? false), bottom flipped \(m[.bottom]?.placement.flipped ?? true)")

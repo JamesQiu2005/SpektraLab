@@ -177,7 +177,9 @@ extension AppServices {
             return existing
         }
 
-        let fresh = double.startingLook(look)
+        // Export can read this look before the page opens. Use the double's pixel dimensions
+        // for the film pitch, just as OpenFrameSession.pageEdit does on the first adjustment.
+        let fresh = double.startingLook(look).held(to: own)
         let id = UUID()
         // Never another frame's own file: a double exposure's picture goes with it (`ImportService.discard`).
         guard let guide = DoubleGuide.write(double, frames: frames, id: id, in: folder) else { return nil }
