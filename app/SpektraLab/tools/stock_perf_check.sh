@@ -34,10 +34,14 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 if [[ ${#raws[@]} -eq 0 ]]; then
-  t="$here/../../tests/Test_image/A7m3"
-  raws=("$t/DSC03710.ARW" "$t/DSC03733.ARW")
+  # The two A7 III frames, from the RAW decode set (tools/gate/fixtures.sh: RAW_decode_tests, wherever this Mac keeps it).
+  source "$here/tools/gate/fixtures.sh"
+  for f in A7m3/DSC03710.ARW A7m3/DSC03733.ARW; do
+    r=$(spk_fixture "$f") || { echo "stock-perf: not run: no $f in RAW_decode_tests (SPEKTRALAB_FIXTURES_ROOT, this checkout, the main checkout; trap 26)"; exit 2; }
+    raws+=("$r")
+  done
 fi
-for r in "${raws[@]}"; do [[ -f "$r" ]] || { echo "stock-perf: FAIL no picture at $r (the tests link: docs/agents/TRAPS.md trap 26)"; exit 2; }; done
+for r in "${raws[@]}"; do [[ -f "$r" ]] || { echo "stock-perf: FAIL no picture at $r (trap 26)"; exit 2; }; done
 # 2.4.2's films (spektralab-v2.4.2:app/SpektraLab/Resources/StockCatalog.json), the catalogue before PR #143.
 films29="kodak_portra_400,kodak_gold_200,kodak_ektar_100,kodak_vision3_500t,cinestill_800t,fujifilm_pro_400h,kodak_portra_160,kodak_portra_800,kodak_portra_800_push1,kodak_portra_800_push2,kodak_portra_160nc,kodak_portra_160vc,kodak_portra_400nc,kodak_portra_400vc,kodak_ultramax_400,fujifilm_c200,fujifilm_xtra_400,kodak_ektachrome_100,kodak_kodachrome_64,fujifilm_provia_100f,fujifilm_velvia_100,kodak_vision3_50d,kodak_vision3_200t,kodak_vision3_250d,kodak_verita_200d,kodak_tri_x_400,kodak_tmax_100,fujifilm_neopan_acros_100_ii,ilford_hp5_plus_400"
 narrow=""
