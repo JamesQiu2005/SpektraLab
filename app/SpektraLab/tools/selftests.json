@@ -67,6 +67,19 @@
    "component": "library"
   },
   {
+   "id": "camera_clock_selftest",
+   "build": [
+    "-O",
+    "-parse-as-library",
+    "$src/Mac/Library/MacCameraClock.swift",
+    "$here/tools/camera_clock_selftest.swift",
+    "-o",
+    "$out/camera_clock_selftest"
+   ],
+   "run": "\"$out/camera_clock_selftest\"",
+   "component": "library"
+  },
+  {
    "id": "libraw_verdicts_selftest",
    "build": [
     "-O",

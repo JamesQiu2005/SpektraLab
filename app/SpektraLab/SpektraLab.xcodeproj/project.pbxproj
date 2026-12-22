@@ -121,6 +121,7 @@
 		12B55DEC29C6996723D17B6D /* EditHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EEC93E66264818BF57FCF91 /* EditHistoryStore.swift */; };
 		1309042FEFF9E6A6C21BD868 /* LightTableView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C4090D253B3A032192FAE6 /* LightTableView.swift */; };
 		1324CAA781DFA51406BD9B30 /* StockPerf.swift in Sources */ = {isa = PBXBuildFile; fileRef = B16001DAF450A7783FBDBF17 /* StockPerf.swift */; };
+		1363CC40CDE0BB350D61DD11 /* MacCameraClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB43383E4ADD37610B07540E /* MacCameraClock.swift */; };
 		13764C0A4634D42C1C29E290 /* WatermarkPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DBF462CD708500A334D5635 /* WatermarkPage.swift */; };
 		138B1987DA53ACF8897FF78B /* LayerPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBEFF2E8D4957B7E7C46EC83 /* LayerPage.swift */; };
 		13EE332ABA7A3CB0E346E2A2 /* MacDevelopBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDevelopBrowser.swift; sourceTree = "<group>"; };
@@ -916,6 +917,7 @@
 				A5B4441C6C89D05D521F91D4 /* HelperProcess.swift */,
 				126703E579C76F164CDB045A /* LibraryAPI.swift */,
 				5106684521E1C080C4E8AE05 /* LibraryHost.swift */,
+				1363CC40CDE0BB350D61DD11 /* MacCameraClock.swift */,
 				4EAAEC742FA7A3FC57061F62 /* MacCatalogActions.swift */,
 				7F53927C8F6F6FBF206049EC /* MacDoubleRows.swift */,
 				F44190FCE525E6A853C3D367 /* MacLibraryCheck.swift */,
@@ -939,6 +941,7 @@
 				BC64F3CD29C99CF55EFAFA64 /* MacBatchDevelopViews.swift */,
 				F7AAA2E334719BFCE3A380BB /* MacBrowserSplit.swift */,
 				25A4C237DC49B3F3AB6586E6 /* MacClipboardCheck.swift */,
+				5E4E2BAF9DD046CE9375BF75 /* MacClockSheet.swift */,
 				1F020A6723BA2CC6AA7BC9E9 /* MacDevelopBrowser.swift */,
 				73E28348BEB410F881BFA83A /* MacInfoStrip.swift */,
 				6CEFE95AC9B17AFB46675045 /* MacLibraryActions.swift */,
@@ -1111,6 +1114,7 @@
 		5C9C6377AC9BACD93CB57436 /* PairWithSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairWithSheet.swift; sourceTree = "<group>"; };
 		5CCBEB8E89A3F0A443E184C5 /* MacHistoryPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 596DE2C127DD132B30BA47D6 /* MacHistoryPage.swift */; };
 		5DBF462CD708500A334D5635 /* WatermarkPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatermarkPage.swift; sourceTree = "<group>"; };
+		5E4E2BAF9DD046CE9375BF75 /* MacClockSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF81A190223E5E9931B5AD32 /* MacClockSheet.swift */; };
 		5E7DA9C40C4D74BADA40D562 /* StockPreviewPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StockPreviewPanel.swift; sourceTree = "<group>"; };
 		5E8ACABCCBE1DB5D311988C9 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -1673,6 +1677,7 @@
 				262202534243004505D8E57B /* MacBatchDevelopViews.swift */,
 				5071F7FF48AD55E4D62AA57E /* MacBrowserSplit.swift */,
 				127DB119A57280FC2E1D80EE /* MacClipboardCheck.swift */,
+				AF81A190223E5E9931B5AD32 /* MacClockSheet.swift */,
 				13EE332ABA7A3CB0E346E2A2 /* MacDevelopBrowser.swift */,
 				7BEB3A0F0258AD180FABF7FD /* MacInfoStrip.swift */,
 				C45D610BA130E2D2E0F93372 /* MacLibraryActions.swift */,
@@ -1754,6 +1759,7 @@
 		AE52D3251F01C2B3FF04BABB /* MacCatalogCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DDB570605B0120A11F209E7 /* MacCatalogCheck.swift */; };
 		AF6C9C3ACFA46D107CC19227 /* MacLensCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78375D7C64DD74A8A45B2239 /* MacLensCheck.swift */; };
 		AF7A702837A29C4FA7977F81 /* FeatureFlags.swift in Sources */ = {isa = PBXBuildFile; fileRef = C60E54EB40A39EA165BF0D64 /* FeatureFlags.swift */; };
+		AF81A190223E5E9931B5AD32 /* MacClockSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacClockSheet.swift; sourceTree = "<group>"; };
 		AFD4903E1751F009A38505C7 /* EngineHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 647673B7C552B631CD8AC9E1 /* EngineHost.swift */; };
 		AFF51A11D6DFFBD0C328F4B6 /* LocateSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C67D0B723112B38F3D72123 /* LocateSheet.swift */; };
 		B0284227F4F9BBDCC96B3DD5 /* LensResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3DE69F8FBBEEE5CEC0623FA /* LensResolver.swift */; };
@@ -1989,6 +1995,7 @@
 		CAD30BF3557AEBA5D1ACCBA0 /* MacLightTableRail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C76B5DDEB88F1F7B4B1AFAB /* MacLightTableRail.swift */; };
 		CAF51F184B82293C13DBF678 /* Layer2Kernel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Layer2Kernel.swift; sourceTree = "<group>"; };
 		CB1735149B54079AE8094685 /* MacLibraryDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLibraryDriver.swift; sourceTree = "<group>"; };
+		CB43383E4ADD37610B07540E /* MacCameraClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacCameraClock.swift; sourceTree = "<group>"; };
 		CB834054720006343E96BD6D /* DevelopPanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 640025A011B09D62BFC05B9C /* DevelopPanels.swift */; };
 		CB8F4F17133932923125F54E /* EditHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditHistory.swift; sourceTree = "<group>"; };
 		CBD3E651D29C5991BA44CAA0 /* HDRLatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HDRLatch.swift; sourceTree = "<group>"; };
@@ -2362,6 +2369,7 @@
 				2A41FF721D3AE50188B77B53 /* HelperProcess.swift */,
 				8B7F85FF4C9467FC761F1980 /* LibraryAPI.swift */,
 				80F6A6597797456F679ED6F6 /* LibraryHost.swift */,
+				CB43383E4ADD37610B07540E /* MacCameraClock.swift */,
 				A671D8956FD4BE6A2CD7FC6E /* MacCatalogActions.swift */,
 				15DE3B069FD0B9EA53483D76 /* MacDoubleRows.swift */,
 				DAE2CB9F6DCF19330E793878 /* MacLibraryCheck.swift */,
