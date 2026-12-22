@@ -8537,6 +8537,28 @@
         }
       }
     },
+    "Choose a brighter isolated core" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "より明るい単独の光源を選択してください"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择更亮的孤立灯芯"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選擇更亮的孤立燈芯"
+          }
+        }
+      }
+    },
     "Choose a folder or pictures to import." : {
       "localizations" : {
         "ja" : {
@@ -9197,6 +9219,28 @@
         }
       }
     },
+    "Click an isolated light and fit the first circle to its core" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "単独の光源をクリックして最初の円を光源に合わせます"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点击孤立光源，调整第一圈使其贴合灯芯"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點選孤立光源，調整第一圈使其貼合燈芯"
+          }
+        }
+      }
+    },
     "Click on the picture" : {
       "localizations" : {
         "ja" : {
@@ -9237,6 +9281,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "點按另一格，擺放那一格。"
+          }
+        }
+      }
+    },
+    "Click the picture to place a sample" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真をクリックして測色"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点击画面放置测色点"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按一下畫面放置測色點"
           }
         }
       }
@@ -9435,6 +9501,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "色輪"
+          }
+        }
+      }
+    },
+    "Colour samples" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "測色点"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固定测色点"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固定測色點"
           }
         }
       }
@@ -9699,6 +9787,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "對比"
+          }
+        }
+      }
+    },
+    "Compare halation" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ハレーションを比較"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "光晕对照"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "光暈對照"
           }
         }
       }
@@ -10275,6 +10385,50 @@
         }
       }
     },
+    "Core radius" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "光源の半径"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "灯芯半径"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "燈芯半徑"
+          }
+        }
+      }
+    },
+    "Core channel at preview limit" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "光源の一部がプレビューのチャンネル上限に達しています"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "灯芯有通道达到预览上限"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "燈芯有通道達到預覽上限"
+          }
+        }
+      }
+    },
     "Corner" : {
       "localizations" : {
         "ja" : {
@@ -10755,6 +10909,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前"
+          }
+        }
+      }
+    },
+    "Current strength" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在の強度"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前强度"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前強度"
           }
         }
       }
@@ -11899,6 +12075,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "沖洗預覽"
+          }
+        }
+      }
+    },
+    "Develop preview · fixed grain seed · paper glare off" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現像プレビュー · 粒子シード固定 · 印画紙のグレアなし"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "冲洗预览 · 颗粒种子固定 · 相纸眩光关闭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沖洗預覽 · 顆粒種子固定 · 相紙眩光關閉"
           }
         }
       }
@@ -18701,6 +18899,28 @@
         }
       }
     },
+    "Inner ring" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内輪"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内环"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "內環"
+          }
+        }
+      }
+    },
     "Input:" : {
       "localizations" : {
         "ja" : {
@@ -21627,6 +21847,28 @@
         }
       }
     },
+    "Luminance waveform" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輝度波形"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "亮度波形"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "亮度波形"
+          }
+        }
+      }
+    },
     "MCP server" : {
       "localizations" : {
         "ja" : {
@@ -22789,6 +23031,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "放入目錄"
+          }
+        }
+      }
+    },
+    "Move inward or reduce the radius" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内側に移動するか半径を小さくしてください"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请向画面内侧移动或缩小半径"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請向畫面內側移動或縮小半徑"
           }
         }
       }
@@ -26379,6 +26643,28 @@
         }
       }
     },
+    "Outer ring" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外輪"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外环"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外環"
+          }
+        }
+      }
+    },
     "Output" : {
       "localizations" : {
         "ja" : {
@@ -27347,6 +27633,28 @@
         }
       }
     },
+    "Place sample" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "測色点を追加"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放置测色点"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放置測色點"
+          }
+        }
+      }
+    },
     "Placed" : {
       "localizations" : {
         "ja" : {
@@ -27497,6 +27805,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正片"
+          }
+        }
+      }
+    },
+    "Possible nearby light" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "近くの光源の影響の可能性があります"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "附近可能有其他光源干扰"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "附近可能有其他光源干擾"
           }
         }
       }
@@ -27849,6 +28179,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "預覽尺寸"
+          }
+        }
+      }
+    },
+    "Preview unavailable" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プレビューできません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法预览"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法預覽"
           }
         }
       }
@@ -28685,6 +29037,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "匯入 RAW、JPEG、HEIF、TIFF、PNG 和 DNG 檔案；附屬檔案和影片不匯入。"
+          }
+        }
+      }
+    },
+    "RGB parade" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RGB パレード"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RGB 分列"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RGB 分列"
           }
         }
       }
@@ -29701,6 +30075,28 @@
         }
       }
     },
+    "Remove sample" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "測色点を削除"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除测色点"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除測色點"
+          }
+        }
+      }
+    },
     "Remove the Dates" : {
       "localizations" : {
         "ja" : {
@@ -30669,6 +31065,28 @@
         }
       }
     },
+    "SDR · linear sRGB (%)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SDR · リニア sRGB (%)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SDR · 线性 sRGB (%)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SDR · 線性 sRGB (%)"
+          }
+        }
+      }
+    },
     "SLIDE" : {
       "localizations" : {
         "ja" : {
@@ -30709,6 +31127,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "同一張 · 鏡像"
+          }
+        }
+      }
+    },
+    "Sample unavailable" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "測色できません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前无法测色"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前無法測色"
           }
         }
       }
@@ -31391,6 +31831,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "工作階段：%@"
+          }
+        }
+      }
+    },
+    "Set reference" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "基準に設定"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设为参考"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設為參考"
           }
         }
       }
@@ -41009,6 +41471,50 @@
         }
       }
     },
+    "Waveform" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "波形"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "波形图"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "波形圖"
+          }
+        }
+      }
+    },
+    "Waveform unavailable" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "波形を表示できません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前无法显示波形"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前無法顯示波形"
+          }
+        }
+      }
+    },
     "What Export opens with" : {
       "localizations" : {
         "ja" : {
@@ -41973,6 +42479,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的浮水印"
+          }
+        }
+      }
+    },
+    "Zero strength" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "強度ゼロ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "强度为零"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "強度為零"
           }
         }
       }
@@ -43887,6 +44415,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "右上"
+          }
+        }
+      }
+    },
+    "ΔY (pp)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ΔY（ポイント）"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ΔY（百分点）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ΔY（百分點）"
           }
         }
       }

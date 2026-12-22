@@ -227,7 +227,113 @@ func run(_ m: Mutation) -> Checks {
     gpu(c)
     gpuNewSteps(c)
     neutralPick(c)
+    halationRings(c)
+    colourSamples(c)
     return c
+}
+
+/// A deliberately off-centre test chart: a red inner ring, green outer ring,
+/// blue core. The reverse scanline order would measure a different area.
+func halationRings(_ c: Checks) {
+    let point = CGPoint(x: 40.5 / 81, y: 24.5 / 81)
+    func chart(_ saturated: Bool = false, neighbour: Bool = false, plain: Bool = false) -> CGImage {
+        var bytes = [UInt8]()
+        for y in 0..<81 {
+            for x in 0..<81 {
+                let d = (x - 40) * (x - 40) + (y - 24) * (y - 24)
+                let color: [UInt8]
+                if neighbour && (x - 52) * (x - 52) + (y - 24) * (y - 24) < 4 { color = [220, 220, 220] }
+                else if d < 25 { color = saturated ? [255, 200, 200] : [190, 190, 220] }
+                else if !plain && d < 100 { color = [128, 0, 0] }
+                else if !plain && d < 225 { color = [0, 64, 0] }
+                else { color = [0, 0, 0] }
+                bytes += color + [255]
+            }
+        }
+        return CGImage(width: 81, height: 81, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 324,
+                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                       provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil, shouldInterpolate: false,
+                       intent: .defaultIntent)!
+    }
+    let image = chart()
+    guard let a = HalationRings.sample(image, at: point, radius: 5),
+          let b = HalationRings.sample(image, at: point, radius: 5),
+          let dark = HalationRings.sample(chart(plain: true), at: point, radius: 5) else {
+        c.expect(false, "valid concentric patches are readable")
+        return
+    }
+    c.expect(a.inner.count == 236 && abs(a.inner.y - 0.04589) < 0.0001, "the inner annulus excludes the core and the outer ring")
+    c.expect(a.outer.count == 392 && abs(a.outer.y - 0.03667) < 0.0001, "outer annulus averages linear green")
+    c.expect(abs((a.inner.uv?.x ?? 0) - 0.4507) < 0.001, "red CIE u prime")
+    c.expect(a.inner.shift(from: b.inner) == .zero && a.outer.y == b.outer.y, "identical previews give zero shift")
+    c.expect(dark.inner.shift(from: a.inner) == nil, "black has no chromaticity")
+    c.expect(!a.clipped && !a.possibleNeighbour && !a.weakCore, "isolated unsaturated lamp")
+    c.expect(HalationRings.sample(chart(true), at: point, radius: 5)?.clipped == true, "single-channel saturation")
+    c.expect(HalationRings.sample(chart(neighbour: true), at: point, radius: 5)?.possibleNeighbour == true, "nearby lamp")
+    c.expect(HalationRings.sample(image, at: .zero, radius: 5) == nil, "reject partial rings")
+}
+
+/// A point on a finished SDR image, independent of the white balance controls.
+func colourSamples(_ c: Checks) {
+    let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+    let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
+    func patch(_ space: CGColorSpace, _ pixel: (Int, Int) -> SIMD3<UInt8>) -> CGImage {
+        var bytes = [UInt8]()
+        for y in 0..<11 {
+            for x in 0..<11 {
+                let rgb = pixel(x, y)
+                bytes += [rgb.x, rgb.y, rgb.z, 255]
+            }
+        }
+        return CGImage(width: 11, height: 11, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 44, space: space,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                       provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    }
+    let spot = patch(srgb) { x, y in
+        (3...7).contains(x) && (3...7).contains(y) ? [100, 150, 200] : .zero
+    }
+    let middle = CGPoint(x: 0.5, y: 0.5)
+    let rgb = ColourSample.read(spot, at: middle)!.rgb
+    c.near(rgb.x * 255, 100, 0.01, "read the centre five by five, without the dark rim")
+    let corner = patch(srgb) { x, y in (x == 4 && y == 4) ? [250, 0, 0] : .zero }
+    c.near(ColourSample.read(corner, at: .zero)!.rgb.x * 255, 10, 0.01, "keep 25 pixels at the corner")
+    for value in [0, 64, 128, 192, 255] {
+        let gray = patch(srgb) { _, _ in SIMD3(repeating: UInt8(value)) }
+        guard let read = ColourSample.read(gray, at: middle) else { c.expect(false, "read grey"); continue }
+        let v = Double(value) / 255
+        let y = v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        let lightness = y > 216.0 / 24389 ? 116 * cbrt(y) - 16 : y * 24389 / 27
+        c.near(read.lab.x, lightness, 0.05, "L* on the neutral ramp")
+        c.expect(abs(read.lab.y) < 0.05 && abs(read.lab.z) < 0.05, "a* and b* on the neutral ramp")
+    }
+    let red = patch(srgb) { _, _ in [255, 0, 0] }
+    // sRGB red, encoded in Display P3 and rounded to 8 bits.
+    let equivalent = patch(p3) { _, _ in [234, 51, 35] }
+    let wide = patch(p3) { _, _ in [255, 0, 0] }
+    guard let ref = ColourSample.read(red, at: middle), let same = ColourSample.read(equivalent, at: middle),
+          let different = ColourSample.read(wide, at: middle) else { c.expect(false, "profiled colours"); return }
+    c.expect(ref.profile == "sRGB" && same.profile == "Display P3", "report each actual encoding")
+    c.near(ref.lab.x, 54.29, 0.1, "sRGB red D50 lightness")
+    c.expect(same.deltaE76(from: ref) < 0.6 && different.deltaE76(from: ref) > 10, "equal colours, not equal codes")
+    c.expect(ColourSample.read(red, at: CGPoint(x: -0.1, y: 0.5)) == nil, "off picture is not an edge reading")
+    let point = CGPoint(x: 0.75, y: 0.3)
+    let pin = ColourPin(source: point, reference: ref)
+    let size = CGSize(width: 1200, height: 800)
+    var crop = Geometry.default
+    crop.crop = CropRect(x: 0, y: 0, width: 0.5, height: 1)
+    let cut = MaskFrame.view(finished: .identity, printCrop: crop, finishedSize: size)
+    c.expect(pin.location(in: cut) == nil && pin.location(in: .identity) == point, "hidden by crop and restored")
+    for turns in 0..<4 {
+        var geometry = Geometry.default
+        geometry.quarterTurns = turns
+        geometry.flipH = true
+        geometry.vertical = 0.1
+        let map = MaskFrame.finished(picture: geometry, source: size)
+        let shown = CGPoint(x: 0.37, y: 0.42)
+        let fixed = ColourPin(source: geometry.originalPoint(forOutput: shown, imageSize: size), reference: ref)
+        guard let found = fixed.location(in: map) else { c.expect(false, "visible after turn"); continue }
+        c.near(hypot(found.x - shown.x, found.y - shown.y), 0, 1e-7, "pin on the photograph through perspective and turn")
+    }
 }
 
 /// Edit › Temperature's neutral-grey eyedropper (2026-11-11, `NeutralPick.printBalance`): the temperature and
@@ -1110,6 +1216,74 @@ func gpu(_ c: Checks) {
             }
         }
     }
+
+    // Swapping left and right preserves every histogram count.
+    func stripes(_ reverse: Bool) throws -> Layer2Histogram {
+        var pixels = [UInt16]()
+        for _ in 0..<32 {
+            for x in 0..<64 {
+                let v: UInt16 = (x < 32) == reverse ? 65535 : 0
+                pixels += [v, v, v, 65535]
+            }
+        }
+        let input = try renderer.source(rgba16: pixels, width: 64, height: 32)
+        return try renderer.histogram(input, Adjustments()).0
+    }
+    do {
+        let left = try stripes(false), right = try stripes(true)
+        c.expect(left.samples == 2048 && left == right, "mirrored halves have identical histograms")
+        func chart(width: Int = 64, height: Int = 32, _ colour: (Int, Int) -> [UInt8], space: CFString = CGColorSpace.sRGB) -> CGImage {
+            var bytes = [UInt8]()
+            for y in 0..<height {
+                for x in 0..<width { bytes += colour(x, y) + [255] }
+            }
+            return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                           space: CGColorSpace(name: space)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                           provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil, shouldInterpolate: false,
+                           intent: .defaultIntent)!
+        }
+        let forward = chart { x, _ in [UInt8](repeating: x < 32 ? 0 : 255, count: 3) }
+        let reverse = chart { x, _ in [UInt8](repeating: x < 32 ? 255 : 0, count: 3) }
+        guard let a = SDRWaveform.measure(forward), let b = SDRWaveform.measure(reverse) else {
+            c.expect(false, "read SDR charts"); return
+        }
+        c.expect(a[.y, 0, 0] == 32 && b[.y, 0, 100] == 32, "the plot distinguishes a white left half from a white right half")
+        c.expect((0..<256).allSatisfy { x in
+            (0...100).allSatisfy { a[.y, x, $0] == b[.y, 255 - x, $0] }
+        }, "mirrored halves have mirrored waveforms")
+        let hairline = chart(width: 1024, height: 640) { x, y in
+            x == 100 ? [255, 0, 0] : y == 2 ? [0, 255, 0] : [0, 0, 0]
+        }
+        let thin = SDRWaveform.measure(hairline)
+        c.expect((thin?[.red, 25, 100] ?? 0) > 0 && thin?[.red, 24, 100] == 0, "one-pixel red vertical survives binning")
+        c.expect((thin?[.green, 0, 100] ?? 0) > 0, "one-pixel green horizontal survives binning")
+        let parade = thin?.raster(parade: true)
+        if let data = parade?.dataProvider?.data, let bytes = CFDataGetBytePtr(data), parade?.width == 768, parade?.height == 101 {
+            c.expect(bytes[25 * 4 + 3] > 0 && bytes[256 * 4 + 3] > 0 && bytes[512 * 4 + 3] == 0, "parade preserves thin red and green at the top, blue stays dark")
+        } else { c.expect(false, "three-channel parade raster") }
+        let grey = SDRWaveform.measure(chart { _, _ in [128, 128, 128] })
+        c.expect(grey?[.y, 100, 22] == 32, "128 sRGB is 21.59 percent linear light")
+        let red = SDRWaveform.measure(chart { x, _ in x < 32 ? [255, 0, 0] : [0, 0, 0] })
+        c.expect(red?[.red, 0, 100] == 32 && red?[.red, 255, 0] == 32 && red?[.green, 0, 0] == 32
+            && red?[.blue, 0, 0] == 32 && red?[.y, 0, 21] == 32, "only the red trace rises in the parade")
+        let wide = SDRWaveform.measure(chart({ _, _ in [255, 0, 0] }, space: CGColorSpace.displayP3))
+        c.expect(wide?[.y, 0, 23] == 32, "P3 red has Y 0.229, measured before clipping")
+        var crop = Geometry.default
+        crop.crop = CropRect(x: 0.5, y: 0, width: 0.5, height: 1)
+        let map = MaskFrame.view(finished: .identity, printCrop: crop, finishedSize: CGSize(width: 64, height: 32))
+        let cut = SDRWaveform.measure(forward, viewToImage: map)
+        c.expect((0..<256).allSatisfy { cut?[.y, $0, 100] == 32 }, "only the right white half in the print crop")
+        let vertical = chart(width: 1024, height: 640) { _, y in [UInt8](repeating: y < 320 ? 255 : 0, count: 3) }
+        crop.crop = CropRect(x: 0, y: 0, width: 1, height: 0.5)
+        let top = MaskFrame.view(finished: .identity, printCrop: crop, finishedSize: CGSize(width: 2048, height: 1280))
+        let upper = SDRWaveform.measure(vertical, viewToImage: top)
+        c.expect((0..<256).allSatisfy { upper?[.y, $0, 100] == 1280 && upper?[.y, $0, 0] == 0 }, "top crop excludes the black lower half")
+        crop.crop = .full
+        crop.quarterTurns = 1
+        let rotated = MaskFrame.view(finished: .identity, printCrop: crop, finishedSize: CGSize(width: 2048, height: 1280))
+        let turned = SDRWaveform.measure(vertical, viewToImage: rotated)
+        c.expect((turned?[.y, 0, 0] ?? 0) > 0 && (turned?[.y, 255, 100] ?? 0) > 0, "white top turns clockwise to the right")
+    } catch { c.expect(false, "mirror fixtures: \(error)") }
 
     // The histogram: of the picture as shown, after the pass.
     if let hs = try? renderer.source(rgba16: smooth(width: 640, height: 480), width: 640, height: 480) {

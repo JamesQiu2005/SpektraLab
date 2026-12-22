@@ -81,6 +81,12 @@ extension DevelopWorkspace {
                                 toggleFold: { prefs.effectsCollapsed.toggle() })
             if !prefs.effectsCollapsed {
                 wideEffects
+                #if targetEnvironment(macCatalyst) && SPK_ENGINE
+                if pair == nil, !frame.isComposite, session.edit.appliesFilm, !session.edit.hdr,
+                   session.edit.params.halationActive {
+                    HalationComparisonButton(frame: frame, session: session)
+                }
+                #endif
                 // 漏光 (PRD-D §3.3): light on the film, beside its other effects; a single frame's, on an engine that has it.
                 if pair == nil, frame.pair == nil, EngineFeatures.offers(.leaks) { LeakSection(session: session) }
             }
