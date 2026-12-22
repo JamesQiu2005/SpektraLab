@@ -418,7 +418,8 @@ enum FilmLayout {
                 bot.append(.poly([a1 - head, tc - halfH, a1, tc, a1 - head, tc + halfH]))
             }
 
-            for m in mLo...mHi {
+            // No print known (`EdgeLook.print`, the engine's): no name, numbers, arrows or bars; the stripes stay.
+            for m in mLo...mHi where look.print {
                 let s = grid0 + 19.0 * Double(m) + ((look.k135 == .kodak || fujiNeg) ? 19.0 : 0.0)
                 let half = 2 * n0 + m
                 let num = Int(floor(Double(half) / 2.0))
@@ -596,7 +597,9 @@ enum FilmLayout {
             // (ks65: 65 mm cine film slit to 120 carries no 120 print, on any stock; API-SPEC §21.3.)
             // 120. Not sprocket-locked, so where the marks land relative to
             // the frame is the frame's draw.
-            if look.k120 == .fuji {
+            if !look.print {
+                // No print known (`EdgeLook.print`): the 120 edge is the film alone.
+            } else if look.k120 == .fuji {
                 // One edge only, in a 5 × 7 dot matrix, zeros slashed: every
                 // 41.1 mm a frame number, a tack pointing back at it, the
                 // stock's words, and on Pro 400H a code. Ending 3.7 mm before

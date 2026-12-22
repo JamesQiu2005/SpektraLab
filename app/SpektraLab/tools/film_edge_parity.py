@@ -90,7 +90,8 @@ def frame_size(fmt: str, along_is_width: bool) -> tuple[int, int]:
 
 # Fujifilm's colour negatives in the catalogue that carry its factory stripes on 135 (the owner, 2026-11-11). C200,
 # Fujicolor 200, is made by Kodak and printed with Kodak's edge (its 135 reference): no stripes.
-STRIPED = {"fujifilm_xtra_400", "fujifilm_pro_400h"}
+# The Fujifilm negatives with no strip of their own carry them too, and no print (`EdgeLook.print`, 2026-12-21).
+STRIPED = {"fujifilm_xtra_400", "fujifilm_pro_400h", "fujifilm_superia_200"}
 
 
 def cases() -> list[dict]:
@@ -151,6 +152,15 @@ def cases() -> list[dict]:
             if not any(c["id"] == f"{fmt}_{stock}" for c in out):
                 add(f"{fmt}_{stock}", fmt, True, stock=stock, text=text)
     add("135_half_fujifilm_provia_100f", "135_half", True, stock="fujifilm_provia_100f", text="FUJI RDPIII")
+    # No print known (the owner, 2026-12-21): a stock outside the edge table -- Kodachrome 64 above, a 2.5.0 Kodak
+    # and a 2.5.0 Fujifilm negative here -- shows the film edge and no name, numbers or bars. The host sends no
+    # words (`Stock.edgeText`); these send some, so an engine that drew them anyway is seen. The Fujifilm one keeps
+    # its stripes (`STRIPED`).
+    for stock, text in (("kodak_pro_400mc", "KODAK PRO 400MC"), ("fujifilm_superia_200", "FUJI SUPERIA 200")):
+        for fmt in ("135", "135_half", "120_6x7", "120_645"):
+            add(f"{fmt}_{stock}", fmt, True, stock=stock, text=text)
+    add("135_date_lcd_kodak_pro_400mc", "135", True, stock="kodak_pro_400mc", text="",
+        date=dict(text="'26 10 1", style="lcd", corner="br"))
     # the frame's own number
     add("135_no12", "135", True, frame_number=12)
     add("120_6x7_no7", "120_6x7", True, frame_number=7)

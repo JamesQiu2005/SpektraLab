@@ -37863,6 +37863,28 @@
         }
       }
     },
+    "This film’s edge print has not been measured: none is printed." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフィルムのエッジプリントは未計測のため、印字しません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此胶片的片边印字尚未实测，不印字。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此底片的片邊印字尚未實測，不印字。"
+          }
+        }
+      }
+    },
     "This film’s edge prints no frame numbers." : {
       "localizations" : {
         "ja" : {

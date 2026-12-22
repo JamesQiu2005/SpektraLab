@@ -354,6 +354,11 @@ struct EdgeLook {
     // (Portra 160NC/VC, 400NC/VC; the owner's 160NC strip, 2026-11-15, 25.8 px/mm from the
     // 4.75 mm pitch): 1.09 mm wide, 0.43 mm apart, the first 0.58 mm after the name's last letter.
     bool name_blocks = false;
+    // The maker's print is known: a reference, or a design the owner adopted for the stock. False for
+    // every stock this table does not list and for the Fujifilm negatives at its end: their film edge
+    // is the film -- base, fog, holes, Fujifilm's stripes, the date back -- with no name, numbers or
+    // bars, because a print nobody has seen is not drawn (the owner, 2026-12-21, for 2.5.0's stocks).
+    bool print = true;
 };
 // Fujifilm's factory edge stripes (green 2.83 mm, red 3.73 mm from each edge) are the colour
 // negatives' edge (the owner, 2026-11-11): every stock with Fujifilm's negative 135 layout carries
@@ -441,10 +446,25 @@ constexpr EdgeLook kEdgeLooks[] = {
     // .16) on the other, (1, .59-.83, .16-.22) on the 120 frames -- the
     // scanners' balance, not the film's; the middle of that is taken.
     {"cinestill_800t",        Edge135::CineStill, Edge120::CineStill, {1.0, 0.45, 0.0}, 6.0, false, ""},
+    // Fujifilm colour negatives made in 135 with no strip of their own (2.5.0's profiles): no print
+    // (`print` false), but Fujifilm's negative 135 family, so the stripes every Fujifilm negative's 135
+    // edge carries (the owner, 2026-11-11; `edge_stripes_135`), at X-Tra 400's light. Not Fujifilm
+    // 200 and 400 (Kodak-made, as C200: no stripes) nor Nexia (APS, never 135).
+    {"fujifilm_pro_160s",           Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
+    {"fujifilm_pro_160c",           Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
+    {"fujifilm_npl_160",            Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
+    {"fujifilm_pro_800z",           Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
+    {"fujifilm_superia_reala",      Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
+    {"fujifilm_superia_100",        Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
+    {"fujifilm_superia_200",        Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
+    {"fujifilm_true_definition_400", Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
+    {"fujifilm_superia_xtra_800",   Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
+    {"fujifilm_superia_1600",       Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
 };
 // Anything else -- Kodachrome, Verita, a stock added later -- has no
-// reference: Kodak's layout and its negative colour.
-constexpr EdgeLook kEdgeLookDefault = {"", Edge135::Kodak, Edge120::Kodak, {1.0, 0.40, 0.26}, 5.3, false, ""};
+// reference, and no print: the film edge without the maker's marks (`print`). The layout and the
+// colour below are Kodak's only so that the film's light has a value; nothing is drawn with them.
+constexpr EdgeLook kEdgeLookDefault = {"", Edge135::Kodak, Edge120::Kodak, {1.0, 0.40, 0.26}, 5.3, false, "", false, false, false};
 const EdgeLook& edge_look_for(const std::string& stock) {
     for (const EdgeLook& e : kEdgeLooks) if (stock == e.stock) return e;
     return kEdgeLookDefault;
@@ -2293,7 +2313,8 @@ void imprint_groups(const OverscanLayout& L, const Params& params, double frame_
             h.pts = {a1 - head, tc - half_h, a1, tc, a1 - head, tc + half_h};
             bot.ops.push_back(h);
         };
-        for (int m = m_lo; m <= m_hi; ++m) {
+        // No print known (`EdgeLook::print`): no name, numbers, arrows or bars; the stripes below stay.
+        if (look.print) for (int m = m_lo; m <= m_hi; ++m) {
             // Kodak's and X-Tra's grids are half a frame on from the perforation
             // the DX code starts at: "18A" under the frame's middle, "19" at its
             // right end (Gold 200, Portra 800; "10A" / "11" on X-Tra 400), with
@@ -2570,7 +2591,9 @@ void imprint_groups(const OverscanLayout& L, const Params& params, double frame_
         const double e_120 = look.k120 == Edge120::Fuji ? e_edge * kDotFill : e_edge;
         Group top = group_for(L.edge_rgb, e_120, 0.038);
         Group bot = group_for(L.edge_rgb, e_120, 0.038);
-        if (look.k120 == Edge120::Fuji) {
+        if (!look.print) {
+            // No print known (`EdgeLook::print`): the 120 edge is the film alone.
+        } else if (look.k120 == Edge120::Fuji) {
             // Pro 400H (6x7, 16.3 px/mm; Actual_Pro400h.jpg, 14.5), RVP50
             // (6x6) and RDPIII (645): one edge only, in a 5x7 dot matrix --
             // caps 1.05 mm (16 px of 14.5, a pixel of it the scan's blur), a

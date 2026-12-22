@@ -325,6 +325,46 @@ func frameNumberChecks(_ c: inout Checker, _ r: Rules) {
     c.expect(cases >= 200, "only \(cases) layouts held the frame number")
 }
 
+// MARK: - no print known
+
+/// 2.5.0 (the owner, 2026-12-21): a stock whose film edge has no reference (`EdgeLook.print` false: every stock the
+/// table does not list, and the Fujifilm negatives at its end) prints no name, numbers, arrows or bars on any gauge,
+/// even when words are sent -- the film edge and the date back as ever -- and the frame number says why it is greyed.
+/// A Fujifilm colour negative among them keeps its 135 stripes (the owner, 2026-11-11), and never prints them on 120.
+/// The controls: a stock with a reference still prints its name and numbers.
+func noPrintChecks(_ c: inout Checker) {
+    func lay(_ format: FilmEdgeFormat, _ stock: String, words: String = "SOME FILM 400") -> FilmGeometry? {
+        var q = FilmEdgeRequest(); q.format = format; q.mode = .strip; q.cameraSeed = 19; q.frameSeed = 5
+        q.frameNumber = 12; q.stockID = stock; q.edgeText = words
+        q.frame = PixelSize(width: 3600, height: Int((3600 * format.acrossMM / format.alongMM).rounded()))
+        q.date = DateRequest(text: "'26 10 1")
+        return FilmLayout.layout(q)
+    }
+    let formats: [FilmEdgeFormat] = [.f135, .half, .xpan, .sprocket135, .f645, .f6x7, .f6x17]
+    for stock in ["kodak_pro_400mc", "kodak_kodachrome_64", "ilford_delta_400", "fujifilm_superia_200"] {
+        let fuji = stock.hasPrefix("fujifilm_")
+        for format in formats {
+            guard let g = lay(format, stock) else { c.expect(false, "\(stock) \(format.label): no layout"); continue }
+            c.expect(g.printedName.isEmpty && g.printedNumbers.isEmpty && g.dxCodes.isEmpty,
+                     "\(stock) \(format.label): prints '\(g.printedName)' \(g.printedNumbers) with no reference")
+            // (a date where the format carries one: 135, Half, 645; XPan, Full Width, 6×7 and 6×17 carry none)
+            if [.f135, .half, .f645].contains(format) {
+                c.expect(!g.date.isEmpty, "\(stock) \(format.label): the date back went with the edge print")
+            }
+            // What is left on the film's edge: Fujifilm's stripes on 135-gauge film, nothing else.
+            let striped = fuji && g.perforated
+            c.expect(g.edge.isEmpty == !striped, "\(stock) \(format.label): " + (g.edge.isEmpty ? "no stripes" : "\(g.edge.count) marks"))
+            var edge = FilmEdgeSettings(); edge.active = true; edge.format = format
+            c.expect(FilmEdgeOptions.frameNumberReason(edge, stockID: stock) != nil,
+                     "\(stock) \(format.label): the frame number is open with no edge print")
+        }
+    }
+    for (stock, words) in [("kodak_gold_200", "KODAK GB 200-7"), ("fujifilm_xtra_400", "FUJI S-400")] {
+        let g = lay(.f135, stock, words: words)
+        c.expect(g.map { !$0.printedName.isEmpty && !$0.printedNumbers.isEmpty } ?? false, "\(stock) 135: its own print is gone")
+    }
+}
+
 // MARK: - View
 
 /// View (Strip · Filed) is open exactly where the View kept changes what the engine is told and what is laid out:
@@ -515,6 +555,7 @@ enum Main {
             holesRowChecks(&c, rules)
             viewChecks(&c, rules)
             cineChecks(&c)
+            noPrintChecks(&c)
             return c
         }
         if CommandLine.arguments.contains("--self-test") {

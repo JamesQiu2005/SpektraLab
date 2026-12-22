@@ -159,6 +159,7 @@ enum FilmEdgeOptions {
         let look = EdgeLook.of(stockID)
         if let cine = edge.format.edgePrintReason { return cine }
         if edge.perforation.on(edge.format) == .ks65 { return L("Keyholed 120 carries no edge print.") }
+        if !look.print { return L("This film’s edge print has not been measured: none is printed.") }
         if edge.format.isPerforated, look.k135 == .cine { return L("This film’s edge prints no frame numbers.") }
         let nearGate = !edge.format.isPerforated && look.k120 == .fuji
         // The View drawn: 135 Full Width is a strip whatever is kept (`FilmEdgeFormat.fixedView`).
