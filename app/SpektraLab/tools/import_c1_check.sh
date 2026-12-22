@@ -14,7 +14,7 @@
 set -euo pipefail
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 out="$here/build/import-c1-check"; app="$here/build/DerivedData/Build/Products/Debug-maccatalyst/SpektraLab.app"; keep=0
-sdk="${SPKLIB_SOURCE:-$here/../../../SpektraLab_library}"
+sdk="${SPKLIB_SOURCE:-$(source "$here/tools/gate/fixtures.sh"; spk_sibling SpektraLab_library || echo "$here/../../../SpektraLab_library")}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) out=$2; shift 2 ;;

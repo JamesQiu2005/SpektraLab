@@ -64,10 +64,12 @@ def load(name):
 
 
 def dataset():
-    """The main checkout's RAWs (a worktree has none of its own: git's common directory is the main checkout's .git)."""
+    """The 45 MP RAWs: under SPEKTRALAB_FIXTURES_ROOT, this checkout or the main checkout (a worktree has none of its own:
+    git's common directory is the main checkout's .git). The same order as tools/gate/fixtures.sh."""
     common = subprocess.run(["git", "-C", str(HERE), "rev-parse", "--path-format=absolute", "--git-common-dir"],
                             capture_output=True, text=True).stdout.strip()
-    for root in [REPO, Path(common).parent if common else None]:
+    env = os.environ.get("SPEKTRALAB_FIXTURES_ROOT")
+    for root in [Path(env) if env else None, REPO, Path(common).parent if common else None]:
         if root and (root / "research" / "natural_shadow" / "dataset").is_dir():
             return sorted((root / "research" / "natural_shadow" / "dataset").glob("*.NEF"))
     return []

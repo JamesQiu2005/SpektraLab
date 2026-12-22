@@ -44,8 +44,8 @@ Do not change these without a reason; every recorded number assumes them.
 |---|---|
 | film profile | `kodak_portra_400` |
 | print profile | `kodak_portra_endura` |
-| smoke image | `tests/Test_image/_smoke_1mp.tif` (1 MP, for fast iteration) |
-| 45 MP frame | `tests/Test_image/Nikon Z7ii/_DSC2439.NEF` (5504×8256) |
+| smoke image | `_smoke_1mp.tif` in the RAW set (1 MP, for fast iteration; where a Mac has none, `parity_render`/`parity_lut` `--size 512`, the synthetic frame, and `engine_check.sh` says so) |
+| 45 MP frame | `Nikon Z7ii/_DSC2439.NEF` in the RAW set (5504×8256) |
 | device precision | float32 on macOS (see Traps) |
 | grain sampler | `exact` (RFC-002); `--sampler scipy` for the old stream |
 | working precision | `float32` (the default since RFC-006; `float64` is the validation baseline) |
@@ -171,7 +171,11 @@ python3 tools/gate.py sweep    # the empty defaults suites past self-test runs l
 
 **What a run needs that no checkout has.** The fixtures are gitignored and found from the main checkout: the 45 MP set
 `research/natural_shadow/dataset` (the masks, layers and finished-layers checks) and `RAW_decode_tests`
-(`lens_profile_selftest`, `raw_samples_check`, `lens_check`), both skipped and said without them; and the Python
+(`lens_profile_selftest`, `raw_samples_check`, `lens_check`, `stock_perf`, the engine's parity harnesses), both skipped and
+said without them. They are looked for under `SPEKTRALAB_FIXTURES_ROOT`, then this checkout, then the main checkout
+(`tools/gate/fixtures.sh`, `engine/tests/fixtures.py`, `gate.py`'s `dataset()`); `tests/Test_image/`, the 1.x layout, is
+read after `RAW_decode_tests/` for a Mac that still has one. The Capture One checks (`import_c1`, `variant`'s §6.4) read
+the SDK's schema from `SPKLIB_SOURCE` or a `SpektraLab_library` checkout beside this one or the main one. And the Python
 reference for `engine_check.sh` (`SPEKTRALAB_REFERENCE_ROOT`). The in-app checks run the Debug app at
 `build/DerivedData` (build it first: a stale build tests stale code), in a logged-in GUI session.
 
@@ -314,7 +318,7 @@ The app's own timing instrument, which you should not delete:
 
 ```
 $ SPEKTRAFILM_CANVAS_LOG=1 …/Spektrafilm --snapshot 1600x900 /tmp/o.png \
-      --open "tests/Test_image/A7m3/DSC03710.ARW" --wait 90 2>&1 >/dev/null \
+      --open "RAW_decode_tests/A7m3/DSC03710.ARW" --wait 90 2>&1 >/dev/null \
   | grep -E "open path|full render"
 session: open path (ms): decode 76 · preview-texture 195 · linear-tiff 51
          · service.open 1613 · solve 30 · reprint 44 · TOTAL 2011

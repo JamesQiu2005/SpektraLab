@@ -88,6 +88,7 @@ ENGINE = Path(__file__).resolve().parents[1]
 REPO = ENGINE.parent
 sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(ENGINE / "tests"))
+from fixtures import find  # noqa: E402  (the RAW set, wherever this Mac keeps it)
 
 MIDGRAY = 0.184
 NEW = ("balanced", "center", "protect_highlights", "protect_shadows")
@@ -97,10 +98,11 @@ EV_TOLERANCE = 1e-9
 COLOR_SPACE = "ProPhoto RGB"
 BASE = {"grain_active": False, "glare_active": False, "auto_exposure": True,
         "input_color_space": COLOR_SPACE, "input_cctf_decoding": False}
+# By their place in the RAW set (`fixtures.find`: RAW_decode_tests, or the 1.x tests/Test_image).
 REAL_FRAMES = [
-    "tests/Test_image/Nikon Z7ii/_DSC2439.NEF",
-    "tests/Test_image/A7RV/DSC00185.ARW",
-    "tests/Test_image/A7m3/DSC03710.ARW",
+    "Nikon Z7ii/_DSC2439.NEF",
+    "A7RV/DSC00185.ARW",
+    "A7m3/DSC03710.ARW",
 ]
 CACHE = ENGINE / "build" / "parity_exposure_cache"
 
@@ -164,8 +166,10 @@ def synthetic_frames() -> list[tuple[str, np.ndarray]]:
 
 
 def smoke_frame() -> tuple[str, np.ndarray] | None:
-    path = REPO / "tests/Test_image/_smoke_1mp.tif"
-    if not path.exists():
+    from fixtures import find
+    path = find("_smoke_1mp.tif")
+    if path is None:
+        print("skip smoke_1mp: no _smoke_1mp.tif on this Mac")
         return None
     from spektrafilm.utils.io import load_image_oiio
     array = np.asarray(load_image_oiio(str(path)), dtype=np.float32)[..., :3]
@@ -180,8 +184,8 @@ def real_frames() -> list[tuple[str, np.ndarray]]:
     out = []
     CACHE.mkdir(parents=True, exist_ok=True)
     for rel in REAL_FRAMES:
-        path = REPO / rel
-        if not path.exists():
+        path = find(rel)
+        if path is None:
             print(f"skip {rel}: not present")
             continue
         cached = CACHE / (path.stem + "_live.npy")
@@ -525,7 +529,7 @@ def report(label: str, problems: list[str], verbose: bool, detail: str) -> int:
 # which is their control.
 
 SEVEN = LEGACY + NEW
-TIER_RAWS = REAL_FRAMES + ["tests/Test_image/Nikon Z7ii/_DSC2704.NEF"]
+TIER_RAWS = REAL_FRAMES + ["Nikon Z7ii/_DSC2704.NEF"]
 # What Params.swift sends for a new frame, minus the two stochastic stages.
 APP = {"film_stock": "kodak_portra_400", "print_stock": "kodak_supra_endura",
        "film_format_mm": 36.0, "grain_active": False, "grain_sublayers_active": False,
@@ -583,8 +587,8 @@ def load_full_res(engine, rel: str) -> np.ndarray | None:
     from spektrafilm.service.engine import _load_image
     from spk_ctypes import EngineError
 
-    path = REPO / rel
-    if not path.exists():
+    path = find(rel)
+    if path is None:
         print(f"skip {rel}: not present")
         return None
     img = np.ascontiguousarray(np.asarray(_load_image(path)[0], dtype=np.float32)[..., :3])

@@ -80,10 +80,18 @@ CASES = [
 ]
 
 
-def load_frame() -> np.ndarray:
+def load_frame(size: int | None = None) -> np.ndarray:
+    """The 1 MP smoke frame (`fixtures.find`), or at `size` parity_render's deterministic synthetic one: the two
+    engines are compared on the same input either way, so a Mac without the smoke frame can still run this."""
+    if size is not None:
+        from parity_render import load_frame as synthetic
+        return synthetic(size)
     from spektrafilm.utils.io import load_image_oiio
-    array = np.asarray(load_image_oiio(str(REPO / "tests/Test_image/_smoke_1mp.tif")),
-                       dtype=np.float32)
+    from fixtures import find, where
+    path = find("_smoke_1mp.tif")
+    if path is None:
+        raise SystemExit(f"no _smoke_1mp.tif in {where()}: run with --size 512 for the synthetic frame")
+    array = np.asarray(load_image_oiio(str(path)), dtype=np.float32)
     return np.ascontiguousarray(array[..., :3])
 
 
@@ -181,6 +189,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--stock", action="append", help="run only these print stocks")
     ap.add_argument("--verbose", "-v", action="store_true")
+    ap.add_argument("--size", type=int, default=None,
+                    help="a synthetic frame this many pixels tall (parity_render's) instead of the 1 MP smoke frame")
     add_engine_arguments(ap)
     args = ap.parse_args()
 
@@ -189,7 +199,7 @@ def main() -> int:
     from spektrafilm.service.engine import _apply_lut_cpu
 
     luts = REFERENCE / "src/spektrafilm/data/luts/print_preview"
-    frame = load_frame()
+    frame = load_frame(args.size)
     print(f"frame: {frame.shape[1]}x{frame.shape[0]} "
           f"({frame.shape[0] * frame.shape[1] / 1e6:.2f} MP)\n")
 

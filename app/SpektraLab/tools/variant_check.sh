@@ -31,7 +31,7 @@
 set -euo pipefail
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 out="$here/build/variant-check"; app="$here/build/DerivedData/Build/Products/Debug-maccatalyst/SpektraLab.app"; keep=0
-raw=""; sdk="${SPKLIB_SOURCE:-$here/../../../SpektraLab_library}"; keys=0; menus=0
+raw=""; sdk="${SPKLIB_SOURCE:-$(source "$here/tools/gate/fixtures.sh"; spk_sibling SpektraLab_library || echo "$here/../../../SpektraLab_library")}"; keys=0; menus=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) out=$2; shift 2 ;;

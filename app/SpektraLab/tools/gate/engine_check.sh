@@ -18,12 +18,19 @@ cd "$repo"
 start=$(date +%s)
 engine/build.sh all > "$here/build/engine-check-build.log" 2>&1 || { tail -20 "$here/build/engine-check-build.log"; echo "engine_check: FAIL engine/build.sh all"; exit 1; }
 status=0
+# parity_render and parity_lut compare the two engines on the 1 MP smoke frame (tools/gate/fixtures.sh); a Mac without
+# it runs them on parity_render's synthetic 512-pixel frame, and every line they print says so (trap 26).
+source "$here/tools/gate/fixtures.sh"
+frame=(); frame_note=""
+if ! spk_fixture _smoke_1mp.tif > /dev/null; then frame=(--size 512); frame_note=", synthetic 512 px: no _smoke_1mp.tif"; fi
 for h in parity_setup parity_schema parity_render parity_session parity_grain parity_lut; do
   t0=$(date +%s)
-  if SPEKTRALAB_REFERENCE_ROOT="$ref" PYTHONPATH="$ref/src:engine/tests" "$ref/.venv/bin/python" "engine/tests/$h.py" > "$here/build/engine-check-$h.log" 2>&1; then
-    echo "engine_check: ok    $h ($(( $(date +%s) - t0 )) s)"
+  args=(); note=""
+  if [[ $h == parity_render || $h == parity_lut ]]; then args=(${frame[@]+"${frame[@]}"}); note=$frame_note; fi
+  if SPEKTRALAB_REFERENCE_ROOT="$ref" PYTHONPATH="$ref/src:engine/tests" "$ref/.venv/bin/python" "engine/tests/$h.py" ${args[@]+"${args[@]}"} > "$here/build/engine-check-$h.log" 2>&1; then
+    echo "engine_check: ok    $h ($(( $(date +%s) - t0 )) s$note)"
   else
-    echo "engine_check: FAIL  $h ($(( $(date +%s) - t0 )) s): $(tail -1 "$here/build/engine-check-$h.log")"; status=1
+    echo "engine_check: FAIL  $h ($(( $(date +%s) - t0 )) s$note): $(tail -1 "$here/build/engine-check-$h.log")"; status=1
   fi
 done
 # The product's own colour negatives (engine/resources_product: Portra 160NC/VC, 400NC/VC): the engine's packs for

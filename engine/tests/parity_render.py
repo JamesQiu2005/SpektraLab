@@ -154,7 +154,10 @@ def load_frame(size: int | None) -> np.ndarray:
     """
     if size is None:
         from spektrafilm.utils.io import load_image_oiio
-        path = REPO / "tests/Test_image/_smoke_1mp.tif"
+        from fixtures import find, where
+        path = find("_smoke_1mp.tif")
+        if path is None:
+            raise SystemExit(f"no _smoke_1mp.tif in {where()}: run with --size 512 for the synthetic frame")
         array = np.asarray(load_image_oiio(str(path)), dtype=np.float32)
         return np.ascontiguousarray(array[..., :3])
     rng = np.random.default_rng(7)
