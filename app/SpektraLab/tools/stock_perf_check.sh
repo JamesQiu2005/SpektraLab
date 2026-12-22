@@ -34,12 +34,10 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 if [[ ${#raws[@]} -eq 0 ]]; then
-  # The two A7 III frames, from the RAW decode set (tools/gate/fixtures.sh: RAW_decode_tests, wherever this Mac keeps it).
+  # The folder's first two RAWs. tools/stock_perf_budgets.json was measured on two 24 MP Sony frames: name those to grade it.
   source "$here/tools/gate/fixtures.sh"
-  for f in A7m3/DSC03710.ARW A7m3/DSC03733.ARW; do
-    r=$(spk_fixture "$f") || { echo "stock-perf: not run: no $f in RAW_decode_tests (SPEKTRALAB_FIXTURES_ROOT, this checkout, the main checkout; trap 26)"; exit 2; }
-    raws+=("$r")
-  done
+  while IFS= read -r f; do raws+=("$f"); done < <(spk_raws | sed -n 1,2p)
+  [[ ${#raws[@]} -eq 2 ]] || { echo "stock-perf: FAIL two RAWs are needed in $(spk_raw_folder)"; exit 2; }
 fi
 for r in "${raws[@]}"; do [[ -f "$r" ]] || { echo "stock-perf: FAIL no picture at $r (trap 26)"; exit 2; }; done
 # 2.4.2's films (spektralab-v2.4.2:app/SpektraLab/Resources/StockCatalog.json), the catalogue before PR #143.

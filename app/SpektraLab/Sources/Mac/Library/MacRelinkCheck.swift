@@ -7,7 +7,7 @@
 //
 //  `tools/relink_check.sh` runs phase 1, then phase 2 in the same scratch home: the relaunch. Each writes
 //  `<dir>/report-<phase>.json` and exits 0 when every check passes. Phase 1:
-//  A. **A catalog of real pictures**: copies of RAWs of `RAW_decode_tests` in `Old Disk/Trip` (one with a name that needs
+//  A. **A catalog of real pictures**: copies of the first RAWs of `curated_RAW_test` in `Old Disk/Trip` (one with a name that needs
 //     escaping) and `Trip/Day 2` (nested), `Old Disk/Other` beside it, `Fail` (and `Fail/Sub`), `Crash`, and `Many`
 //     (2,000 small JPEGs), each kept in step. Frames made; two edited through their history, one rated, one labelled,
 //     two in an album, one with a second variant (Clone Variant), two made a half-frame pair, one developed and kept.

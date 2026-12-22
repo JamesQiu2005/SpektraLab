@@ -12,7 +12,7 @@ rm -rf "$out"; mkdir -p "$out"
 rev=6ad18046
 extract() { awk '/^enum DevelopStamp/{f=1} f{print} f&&/^}/{exit}'; }
 { echo "import CryptoKit"; echo "import Foundation"
-  git -C "$here" show "$rev:app/SpektraLab/Sources/Engine/DevelopedPicture.swift" | extract | sed 's/^enum DevelopStamp /enum DevelopStamp242 /'
+  cat "$here/tools/past/$rev/Sources/Engine/DevelopedPicture.swift" | extract | sed 's/^enum DevelopStamp /enum DevelopStamp242 /'
 } > "$out/DevelopStamp242.swift"
 { echo "import CryptoKit"; echo "import Foundation"; extract < "$src/Engine/DevelopedPicture.swift"; } > "$out/DevelopStamp.swift"
 { echo "import CoreGraphics"; echo "import Foundation"; awk '/^extension Geometry \{/{f=1} f{print} f&&/^}/{exit}' < "$src/Engine/EngineWire.swift"; } > "$out/CutKey.swift"

@@ -2,11 +2,10 @@
 # import_c1_check.sh -- a Capture One catalog or session is never an import destination, and Remove from SpektraLab
 # works on a picture 2.4.0 imported into one (2026-11-16, Round 4b E2; Sources/Mac/Import/MacImportC1Check.swift).
 #
-#   tools/import_c1_check.sh [--out DIR] [--app PATH] [--sdk DIR] [--keep]
+#   tools/import_c1_check.sh [--out DIR] [--app PATH] [--schema FILE] [--keep]
 #
-# --sdk: SpektraLab_library's checkout, for its Capture One 16.8 schema (tests/fixtures/capture_one_16_8_schema.sql),
-#   on which tools/variant_c1_fixture.py builds a three-picture catalog (read only; default $SPKLIB_SOURCE, else
-#   ../../../SpektraLab_library). Without it the check cannot run and says so: exit 2, never a green.
+# --schema: Capture One 16.8's tables, on which tools/variant_c1_fixture.py builds a three-picture catalog; default the
+#   tree's own copy (tools/fixtures/, from the MIT-licensed SpektraLab_library's tests/fixtures).
 # The fixtures are made in a scratch folder: a Capture One catalog and its pictures, and a Capture One session folder
 # (`<Name>.cosessiondb` and a picture in Capture/). The app is a copy with a bundle id of the run's own
 # (tools/check_app.sh) under a scratch home, launched in the background (`open -g -n`: never activated, the cursor
@@ -14,18 +13,17 @@
 set -euo pipefail
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 out="$here/build/import-c1-check"; app="$here/build/DerivedData/Build/Products/Debug-maccatalyst/SpektraLab.app"; keep=0
-sdk="${SPKLIB_SOURCE:-$(source "$here/tools/gate/fixtures.sh"; spk_sibling SpektraLab_library || echo "$here/../../../SpektraLab_library")}"
+schema="$here/tools/fixtures/capture_one_16_8_schema.sql"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) out=$2; shift 2 ;;
     --app) app=$2; shift 2 ;;
-    --sdk) sdk=$2; shift 2 ;;
+    --schema) schema=$2; shift 2 ;;
     --keep) keep=1; shift ;;
     *) echo "unknown: $1"; exit 2 ;;
   esac
 done
-schema="$sdk/tests/fixtures/capture_one_16_8_schema.sql"
-[[ -f "$schema" ]] || { echo "import-c1-check: no SDK schema at $schema (--sdk or SPKLIB_SOURCE): not run"; exit 2; }
+[[ -f "$schema" ]] || { echo "import-c1-check: FAIL no schema at $schema"; exit 2; }
 mkdir -p "$out"; out=$(CDPATH= cd -- "$out" && pwd)
 bin="$app/Contents/MacOS/SpektraLab"
 [[ -x "$bin" ]] || { echo "no app at $app (build Debug first)"; exit 2; }

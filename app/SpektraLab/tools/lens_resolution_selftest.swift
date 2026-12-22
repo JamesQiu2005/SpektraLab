@@ -150,17 +150,14 @@ extension LensProfileSelftest {
 
     // MARK: - the samples
 
-    static func resolutionSamples(_ root: URL, adobe: LensDatabase?) {
-        let files = (FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? [])
-            .filter { rawExtensions.contains($0.pathExtension.lowercased()) && !$0.path.contains("/_") }
-            .sorted { $0.path < $1.path }
+    static func resolutionSamples(_ files: [URL], adobe: LensDatabase?) {
         LensResolver.configure(database: adobe, verdicts: scratch.appendingPathComponent("sample-verdicts.json"))
         let on = { var d = DecodeSettings(); d.lensCorrection = true; return d }()
         func pad(_ s: String, _ n: Int) -> String { s.count >= n ? String(s.prefix(n)) : s + String(repeating: " ", count: n - s.count) }
         print("\nautomatic, resolved (Core Image measured once a camera, lens and focal length; the database \(adobe == nil ? "absent" : "Adobe's"))")
         print(pad("file", 16) + pad("camera", 22) + pad("lens", 30) + pad("who corrects", 13) + pad("Core Image", 18) + "why")
         var costs: [Double] = []
-        var nikon: URL?, canon: URL?
+        var nikon: URL?, canon: URL?, measured: [URL] = []
         for url in files {
             let f = LensResolver.facts(url)
             let t = Date()
@@ -173,15 +170,18 @@ extension LensProfileSelftest {
                   + pad(r.corrector.rawValue + (r.lens.map { " " + $0.name } ?? ""), 13) + pad(ci, 18) + r.why.text + (r.lens.map { ": " + $0.name } ?? ""))
             expect(r.settled, "\(url.lastPathComponent): resolved")
             let ext = url.pathExtension.lowercased()
-            if ["nef", "cr3", "raf", "rw2"].contains(ext) { expect(r.corrector == .coreImage, "\(url.lastPathComponent): Core Image really corrects it") }
-            if ext == "arw" { expect(r.corrector == .embedded, "\(url.lastPathComponent): the file's own parameters") }
+            let expected = KnownCameras.expected(f.model, f.lens)
+            if let expected {
+                if KnownCameras.registered.contains(url.lastPathComponent) { measured.append(url) }
+                // Nobody's is the database's to correct, where this Mac has Adobe's profile of the lens (the GR II's).
+                expect(r.corrector.rawValue == expected.rawValue || (expected == .nobody && adobe != nil && r.corrector == .database), "\(url.lastPathComponent): resolved, the lens is corrected by \(expected.rawValue) (\(r.corrector.rawValue))")
+            }
             if ext == "nef", nikon == nil { nikon = url }
             if ext == "cr3", canon == nil { canon = url }
             if f.make.lowercased().hasPrefix("apple") {
                 let recs = waitFor { await LensResolver.recommended(for: url) }
                 expect(r.corrector == .nobody && r.why == .alreadyCorrected && recs.isEmpty, "\(url.lastPathComponent): a ProRAW gets nothing and no recommendation")
             }
-            if f.model.contains("Q3") { expect(r.corrector == .coreImage, "\(url.lastPathComponent): Core Image corrects the Q3's DNG") }
         }
         costs = costs.filter { $0 > 5 }
         if !costs.isEmpty {
@@ -198,9 +198,9 @@ extension LensProfileSelftest {
         }
         // The engine's and Apple's decodes of a Nikon and a Canon, resolved: bit-identical to 2.3's.
         for url in [nikon, canon].compactMap({ $0 }) { identityCase(url) }
-        distortionCase(files.first { $0.lastPathComponent == "9218571104.arw" } ?? files.first { $0.pathExtension.lowercased() == "arw" })
-        if let adobe, let canon { chosenCase(canon, adobe) }
-        if let adobe { falloffCases(files, adobe) }
+        distortionCase(measured.first { $0.lastPathComponent == "9218571104.arw" } ?? measured.first { $0.pathExtension.lowercased() == "arw" })
+        if let adobe, let canon, measured.contains(canon) { chosenCase(canon, adobe) }
+        if let adobe { falloffCases(measured, adobe) }
         LensResolver.configure(database: nil)
     }
 

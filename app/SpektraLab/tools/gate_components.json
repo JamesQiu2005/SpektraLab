@@ -252,6 +252,8 @@
     "Sources/Services/StripSource.swift",
     "Sources/Mac/CaptureOneSource.swift",
     "tools/variant_check.sh",
+    "tools/fixtures/",
+    "tools/past/",
     "tools/variant_keep_old.sh",
     "tools/variant_keep_old.swift",
     "tools/variant_c1_fixture.py",
@@ -344,6 +346,8 @@
     "../../engine/raw-helper/",
     "../../engine/third_party/libraw-pin/",
     "../../vendor/libraw/",
+    "../../curated_RAW_test/",
+    "tools/raw_known_cameras.swift",
     "tools/libraw_decode_check.sh",
     "tools/libraw_decode_check.swift"
    ],
@@ -529,7 +533,8 @@
  "untested": {
   "why": "tools a person runs and reads, which gate nothing on their own: generators, log readers, captures, and measurements (memory, a quit while rendering)",
   "paths": [
-   "tools/gen_catalog.py",
+   "tools/setup_tests.sh",
+    "tools/gen_catalog.py",
    "tools/gen_icons.py",
    "tools/logs_",
    "tools/localization_add.py",

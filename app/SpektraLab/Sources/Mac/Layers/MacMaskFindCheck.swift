@@ -207,7 +207,9 @@ enum MacMaskFindCheck {
         if rule == nil { await canvasIsExport(m, r, a: a, out: out) }
         await combine(m, r, s: m.openSession(a.id) ?? s, a: a, capture: rule == nil)
         if rule == nil {
-            await people(m, r, a: a)
+            // On the tree's own picture with a person in it (plain_bund): the RAW is anybody's, and may have nobody.
+            await people(m, r, a: b)
+            _ = await MacMasksCheck.develop(m, a.id)
             await refine(m, r, a: a)
         }
         await geometryMark(m, r, a: a, capture: rule == nil)
@@ -360,7 +362,7 @@ enum MacMaskFindCheck {
     // MARK: 人
 
     static func people(_ m: AppServices, _ r: R, a: LibraryFrame) async {
-        guard let s = m.openSession(a.id) else { return }
+        guard let s = await MacMasksCheck.develop(m, a.id) else { return r.check(false, "人: the picture with a person opens in Develop") }
         s.show(.develop)
         s.change { $0.layers = nil }
         s.pick(row: .film)

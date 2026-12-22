@@ -5,8 +5,8 @@
 #   tools/batch_develop_check.sh --measure FOLDER [--out DIR]     # the memory and the pace over a folder of RAWs
 #
 # The app runs under a scratch home (CFFIXED_USER_HOME), a defaults suite of its own and a copy of the app with a bundle
-# identifier of its own (check_app.sh), on copies of RAWs of RAW_decode_tests (the main checkout's, gitignored): without
-# them the check says SKIPPED and exits 3 (trap 26: a skip is not a pass). Nothing of the screen is read.
+# identifier of its own (check_app.sh), on copies of the first four RAWs of curated_RAW_test/
+# (tools/gate/fixtures.sh); without one it fails (trap 26: a skip is not a pass). Nothing of the screen is read.
 # --self-test runs it once with `--batch-develop-check-break recheck` (a batch that trusts its first count), then step F
 # alone once per defect of 2026-11-25 put back (`stopall`: Stop cancels a person's develops; `stocks`: frames made mid-batch
 # take the film current then; `counts`: the line does not add up), and passes when every run is red; the plain run must
@@ -39,13 +39,8 @@ bin="$app/Contents/MacOS/SpektraLab"
 source "$here/tools/check_app.sh"; check_app_isolate "$app"
 
 raws=()
-common=$(git -C "$here" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
-for c in "$here/../../RAW_decode_tests" "${common%/.git}/RAW_decode_tests"; do
-  if [[ -f "$c/A7m3/DSC03710.ARW" ]]; then
-    raws=("$c/A7m3/DSC03710.ARW" "$c/A7m3/DSC03733.ARW" "$c/Nikon Z6iii/9143972759.nef" "$c/Lumix S1/P2319446.RW2")
-    break
-  fi
-done
+source "$here/tools/gate/fixtures.sh"
+while IFS= read -r f; do raws+=("$f"); done < <(spk_raws | sed -n 1,4p)
 
 home=""; suite=""; pid=""
 cleanup_run() {
@@ -92,8 +87,8 @@ if [[ -n "$measure" ]]; then
   echo "batch-develop-measure: ran $(( $(date +%s) - start )) s, exit $code, load $(uptime | sed 's/.*load averages*: //')"
   exit $code
 fi
-if [[ ${#raws[@]} -eq 0 ]]; then
-  echo "batch-develop-check: SKIPPED (no RAW_decode_tests here: nothing to develop)"; exit 3
+if [[ ${#raws[@]} -lt 4 ]]; then
+  echo "batch-develop-check: FAIL four different RAWs are needed in $(spk_raw_folder) (${#raws[@]} found)"; exit 2
 fi
 if [[ $selftest -eq 1 ]]; then
   # recheck: the whole run (B holds it). stopall, stocks, counts (2026-11-25's defects put back): step F alone.

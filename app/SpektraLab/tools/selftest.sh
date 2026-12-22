@@ -21,10 +21,10 @@
 # the store on disk and in memory, a kill between steps, a newer build's file, the reconciliation guard;
 # tools/history_label_selftest.swift: every field of a revision named),
 # a RAW's lens correction where Core Image has none (tools/lens_profile_selftest.sh: a Sony ARW's own parameters and a DNG's
-# opcodes read and applied, against Adobe's measured profile and Core Image's own; SKIPPED without RAW_decode_tests),
-# the film path's RAW decode over the owner's samples (tools/raw_samples_check.sh: every file decodes, the black repair finds
-# the DC-S1M2 and nothing else, every other file bit for bit as before it, the DC-S1M2's repaired shadows neutral, the fade
-# on a made-up ramp, the lens column; SKIPPED without RAW_decode_tests),
+# opcodes read and applied, against Adobe's measured profile and Core Image's own, where the RAW folder has such a file),
+# the film path's RAW decode over curated_RAW_test/, the repository's files and anyone's (tools/raw_samples_check.sh: every file
+# decodes; on the cameras it was measured on, the black repair finds the DC-S1M2 and nothing else, every other file bit for bit as before it, the DC-S1M2's repaired shadows neutral, the fade
+# on a made-up ramp, the lens column),
 # Check for Updates' arithmetic (tools/update_selftest.swift: which release is newer, what a manifest must hold),
 # Settings' Supporters (tools/supporters_selftest.swift: the shipped Resources/Supporters.json decodes, and the
 # page lists every entry with its note, over the shipped file and a fixture of its own),

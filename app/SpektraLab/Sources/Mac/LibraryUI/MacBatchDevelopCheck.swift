@@ -4,7 +4,7 @@
 //          --batch-develop-check <dir> --batch-develop-check-files <RAW> <RAW> … [--batch-develop-check-break recheck]
 //      … --batch-develop-measure <dir> --batch-develop-measure-folder <folder>      (the memory and the pace)
 //
-//  `tools/batch_develop_check.sh` runs it on copies of RAWs of `RAW_decode_tests` (the main checkout's, gitignored) in a
+//  `tools/batch_develop_check.sh` runs it on copies of the first RAWs of `curated_RAW_test` in a
 //  catalog made for it. Writes `<dir>/report.json` and exits 0 when every check passes. The steps:
 //  A. **The count**: a catalog of the copies, one edited through its history (a person's Exposure), one with only a
 //     quarter turn and no history, one whose file is removed: the sheet's counts for the whole catalog, a folder and the

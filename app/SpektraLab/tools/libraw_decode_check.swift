@@ -1,5 +1,5 @@
 // libraw_decode_check.swift — Settings' RAW decoder (2.4.2) through the app's own decode (`RawExposure.prepare`), over
-// a folder of RAW files (the owner's `RAW_decode_tests/`, local, never in the repository), with the helper the app
+// a folder of RAW files (`curated_RAW_test/`: the repository's four, and whatever anyone drops in), with the helper the app
 // bundles (`vendor/libraw/macos/spkraw-host`, named by SPEKTRALAB_RAW_HOST).
 //
 // The bars, as checked numbers:
@@ -8,7 +8,7 @@
 // - every file LibRaw reads is decoded by LibRaw (its facts say `libraw …`), at the size asked, with the frame's shape
 //   and orientation: aspect within 2 % of Apple's, and the two decodes' log-luminance at 64 px correlated above
 //   `correlationBar` (a picture upside down or turned correlates far below it);
-// - LibRaw's exposure is Core Image's, roughly: its mean linear luminance within ±`exposureBar` (0.5 EV) of Apple's, the
+// - LibRaw's exposure is Core Image's, roughly: its midtones within ±`exposureBar` (0.5 EV) of Apple's (`midtoneEV`), the
 //   file's baseline exposure applied by both (another decoder, not another exposure);
 // - a custom white balance moves LibRaw's picture (warmer at 7500 K than at 3500 K: R/B rises), and the neutral pick
 //   (`NeutralPick.decodeBalance`) returns a white balance in range, in one decode;
@@ -18,10 +18,11 @@
 // - with no helper (SPEKTRALAB_RAW_HOST naming nothing), no file is decoded, and the failure says the helper is missing
 //   (2.5.0: until then it was Apple's decode under LibRaw's keys, docs/rfc/2026-11-22-libraw-export-preview.md).
 // A file neither decoder reads is a failure; a file only Apple reads is listed, not failed (LibRaw's camera table), with
-// LibRaw's refusal: under LibRaw it is a failure the app says, never Apple's picture.
+// LibRaw's refusal, unless the refusal is of the file itself (truncated, damaged: Apple's decoder draws what is there): under LibRaw it is a failure the app says, never Apple's picture.
 //
 //   tools/libraw_decode_check.sh [samples folder]
 //   LIBRAW_CHECK_BREAK_ORIENTATION=1 tools/libraw_decode_check.sh   # LibRaw's picture turned over: every row must fail
+//   LIBRAW_CHECK_BREAK_EXPOSURE=1 tools/libraw_decode_check.sh      # LibRaw's picture a stop up: every row must fail
 
 import CoreImage
 import Foundation
@@ -34,7 +35,7 @@ extension Color { init(hexString: String) { self = .gray } }
 @main
 struct LibRawDecodeCheck {
     static let correlationBar = 0.80
-    /// LibRaw's mean linear luminance against Core Image's, in EV: the same exposure, give or take the decoders' own.
+    /// LibRaw's midtones against Core Image's, in EV: the same exposure, give or take the decoders' own.
     static let exposureBar = 0.5
     /// The longest `LibRawDecode.size` may take, in seconds: the helper's `probe` (an open, nothing unpacked) is a few
     /// milliseconds and a process; a 45 MP decode is 1.3 s.
@@ -65,6 +66,24 @@ struct LibRawDecodeCheck {
         var s = SIMD3<Double>(0, 0, 0)
         for i in 0..<(w * h) { s += SIMD3(Double(px[4 * i]), Double(px[4 * i + 1]), Double(px[4 * i + 2])) }
         return s / Double(w * h)
+    }
+
+    /// How much brighter `b` is than `a`, in EV: the median over the picture's midtones (`a`'s 20th to 60th percentile). The
+    /// means' ratio alone was the measure until 2026-12-22, and each has a picture it misreads: Apple's decoder rebuilds
+    /// clipped highlights and LibRaw does not, so a bright sky moves the mean (0.6 EV, healthy files of three cameras);
+    /// Apple takes too much black off a DC-S1M2's file (`RawBlack`), which moves a dark frame's midtones (0.54 EV).
+    static func midtoneEV(_ a: (w: Int, h: Int, y: [Double]), _ b: (w: Int, h: Int, y: [Double])) -> Double {
+        let sorted = a.y.sorted()
+        let lo = sorted[sorted.count / 5], hi = sorted[sorted.count * 3 / 5]
+        var evs: [Double] = []
+        for r in 0..<a.h { for c in 0..<a.w {
+            let v = a.y[r * a.w + c]
+            guard v >= lo, v <= hi, v > 1e-6 else { continue }
+            let w = b.y[min(b.h - 1, r * b.h / a.h) * b.w + min(b.w - 1, c * b.w / a.w)]
+            evs.append(log2(max(w, 1e-7) / v))
+        } }
+        evs.sort()
+        return evs.isEmpty ? 0 : evs[evs.count / 2]
     }
 
     /// Pearson correlation of log luminance, `b` resampled to `a`'s grid by nearest neighbour.
@@ -160,7 +179,8 @@ struct LibRawDecodeCheck {
             }
             return
         }
-        let samples = URL(fileURLWithPath: args.count > 1 ? args[1] : "RAW_decode_tests")
+        let samples = URL(fileURLWithPath: args.count > 1 ? args[1] : "../../curated_RAW_test")
+        let breakExposure = ProcessInfo.processInfo.environment["LIBRAW_CHECK_BREAK_EXPOSURE"] == "1"
         let breakOrientation = ProcessInfo.processInfo.environment["LIBRAW_CHECK_BREAK_ORIENTATION"] == "1"
         var failures = 0
         func fail(_ s: String) { failures += 1; print("FAIL " + s) }
@@ -184,11 +204,8 @@ struct LibRawDecodeCheck {
         print("helper: \(LibRawDecode.executable.path), LibRaw \(version)")
 
         let fm = FileManager.default
-        let raws = (fm.enumerator(at: samples, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? [])
-            .filter { ["arw", "cr3", "cr2", "nef", "raf", "rw2", "orf", "dng"].contains($0.pathExtension.lowercased()) }
-            .filter { !$0.path.contains("/_prints/") }
-            .sorted { $0.path < $1.path }
-        guard !raws.isEmpty else { print("SKIPPED: no samples at \(samples.path)"); exit(failures == 0 ? 0 : 1) }
+        let raws = RawFolder.files(samples)
+        guard !raws.isEmpty else { print("FAIL no RAW file in \(samples.path): the repository carries four (curated_RAW_test/README.md)"); exit(1) }
 
         decode = DecodeSettings()
         let lens = LensResolution.off(decode, isRAW: true)
@@ -211,6 +228,8 @@ struct LibRawDecodeCheck {
             guard let lib else {
                 print("| \(name) | none: \(refusal.isEmpty ? "no picture" : refusal) | | | | | | | |")
                 if apple == nil { fail("\(name): neither decoder reads it") }
+                // A format LibRaw has no reader for is its table's business; anything else it says is a file that does not read.
+                if !refusal.isEmpty && !refusal.contains("Unsupported file format") { fail("\(name): LibRaw cannot read the file: damaged, or a camera to report (\(refusal))") }
                 if refusal.isEmpty { fail("\(name): LibRaw gave no picture and said nothing") }
                 return
             }
@@ -235,7 +254,9 @@ struct LibRawDecodeCheck {
             guard let la = luminance(apple.image), let lb = luminance(image) else { fail("\(name): no luminance"); return }
             let corr = correlation(la, lb)
             if corr < correlationBar { fail("\(name): correlation \(String(format: "%.3f", corr)) with Apple's decode") }
-            let ev = log2(lb.y.reduce(0, +) / max(la.y.reduce(0, +), 1e-12))
+            // Two readings, and the nearer one held: an exposure that is wrong moves both.
+            let mean = log2(lb.y.reduce(0, +) / max(la.y.reduce(0, +), 1e-12)), mid = midtoneEV(la, lb)
+            let ev = (abs(mid) < abs(mean) ? mid : mean) + (breakExposure ? 1 : 0)
             if abs(ev) > exposureBar { fail("\(name): LibRaw's exposure is \(String(format: "%+.2f", ev)) EV from Apple's") }
             // White balance: 3500 K and 7500 K custom.
             var warm = decode, cool = decode

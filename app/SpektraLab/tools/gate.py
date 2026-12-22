@@ -63,23 +63,36 @@ def load(name):
     return json.loads((HERE / "tools" / name).read_text())
 
 
-def dataset():
-    """The 45 MP RAWs: under SPEKTRALAB_FIXTURES_ROOT, this checkout or the main checkout (a worktree has none of its own:
-    git's common directory is the main checkout's .git). The same order as tools/gate/fixtures.sh."""
-    common = subprocess.run(["git", "-C", str(HERE), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                            capture_output=True, text=True).stdout.strip()
-    env = os.environ.get("SPEKTRALAB_FIXTURES_ROOT")
-    for root in [Path(env) if env else None, REPO, Path(common).parent if common else None]:
-        if root and (root / "research" / "natural_shadow" / "dataset").is_dir():
-            return sorted((root / "research" / "natural_shadow" / "dataset").glob("*.NEF"))
-    return []
+def raws():
+    """The RAWs the checks develop, in tools/gate/fixtures.sh's order (curated_RAW_test/, or SPEKTRALAB_RAW_TESTS)."""
+    out = subprocess.run(["bash", "-c", 'source "$1"; spk_raws', "-", str(SHIM / "fixtures.sh")], capture_output=True, text=True).stdout
+    return [line for line in out.split("\n") if line]
+
+
+# What a run could not do here (a camera's file, the Python reference), by a check's own word: "NOT RUN HERE: what: why".
+# Said again beside the verdict, so a run that did less never reads as one that did everything (trap 26); a release
+# is not passed with any.
+NOT_RUN = []
+
+
+def note_not_run(line):
+    m = re.match(r"\s*NOT RUN HERE: (.+)", line)
+    if m and m.group(1).strip() not in NOT_RUN:
+        NOT_RUN.append(m.group(1).strip())
+
+
+def verdict(tier, worst, t0):
+    word = "passed" if worst == 0 else "FAILED" if worst == 1 else "incomplete"
+    print(f"gate {tier}: {word} in {time.time() - t0:.0f} s" + (f"; {len(NOT_RUN)} not run here:" if NOT_RUN else ""))
+    for n in NOT_RUN:
+        print(f"  not run here: {n}")
 
 
 def expand(s):
     s = s.replace("$here", str(HERE)).replace("$src", str(SRC)).replace("$out", str(OUT))
     if "$raw" in s:
-        raws = dataset()
-        s = s.replace("$raw1", str(raws[0]) if raws else "/no-raw-dataset").replace("$raw2", str(raws[1]) if len(raws) > 1 else "/no-raw-dataset")
+        found = raws() + ["/no-RAW-in-curated_RAW_test"] * 2
+        s = s.replace("$raw1", found[0]).replace("$raw2", found[1])
     return s
 
 
@@ -364,9 +377,14 @@ def selftest(args, steps, table):
         r = results[s["id"]]
         print(f"── {s['id']} ({r.seconds:.1f} s){'  FAILED rc=' + str(r.rc) if r.rc else ''}")
         sys.stdout.write(r.out if r.out.endswith("\n") or not r.out else r.out + "\n")
+        for line in r.out.split("\n"):
+            note_not_run(line)
     gone = sweep(since=started - 1)
     print(f"gate selftest: {len(chosen) - len(failed)} of {len(chosen)} steps passed in {time.time() - t0:.0f} s "
           f"({len(built)} built, {len(hits)} from the cache, {args.jobs} at once; {gone} empty defaults suites swept)")
+    if args.tier == "selftest":
+        for n in NOT_RUN:
+            print(f"  not run here: {n}")
     if failed:
         print("gate selftest: FAILED " + ", ".join(failed))
     return 1 if failed else 0
@@ -386,6 +404,7 @@ def watched(cmd, quiet):
     def pump():
         for line in p.stdout:
             last[0] = time.time()
+            note_not_run(line)
             sys.stdout.write(line); sys.stdout.flush()
     t = threading.Thread(target=pump, daemon=True)
     t.start()
@@ -406,6 +425,10 @@ def watched(cmd, quiet):
 
 def run_checks(entries, field, plan):
     status, t0 = 0, time.time()
+    if entries and not plan:
+        # The Mac and its display kept awake while the app is checked, as they were for the runs a clean clone passed
+        # (2026-12-22): most Macs put the display to sleep within the half hour this takes. It ends with this process.
+        subprocess.Popen(["caffeinate", "-d", "-u", "-t", "14400", "-w", str(os.getpid())])
     for a in entries:
         cmd = a.get(field)
         if not cmd:
@@ -467,7 +490,7 @@ def change(args, steps, table):
     s2 = run_checks(chosen, "run", args.plan)
     worst = 1 if 1 in (s1, s2) else max(s1, s2)
     if not args.plan:
-        print(f"gate change ({scope}): {'passed' if worst == 0 else 'FAILED' if worst == 1 else 'incomplete'} in {time.time() - t0:.0f} s")
+        verdict(f"change ({scope})", worst, t0)
     return worst
 
 
@@ -624,8 +647,10 @@ def main():
     s3 = run_checks(every, "selftest", args.plan) if args.tier == "release" else 0
     s4 = timing(args, table) if args.tier == "release" else 0
     worst = 1 if 1 in (s1, s2, s3, s4) else max(s1, s2, s3, s4)
+    if args.tier == "release" and worst == 0 and NOT_RUN:
+        worst = 3
     if not args.plan:
-        print(f"gate {args.tier}: {'passed' if worst == 0 else 'FAILED' if worst == 1 else 'incomplete'} in {time.time() - t0:.0f} s")
+        verdict(args.tier, worst, t0)
     sys.exit(worst)
 
 

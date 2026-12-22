@@ -35,12 +35,20 @@ done
 mkdir -p "$out"; out=$(CDPATH= cd -- "$out" && pwd)
 bin="$app/Contents/MacOS/SpektraLab"
 [[ -x "$bin" ]] || { echo "no app at $app (build Debug first)"; exit 2; }
-if [[ -z "$samples" ]]; then
-  common=$(git -C "$here" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
-  for c in "$here/../../RAW_decode_tests" "${common%/.git}/RAW_decode_tests"; do [[ -d "$c" ]] && { samples="$c"; break; }; done
-fi
-[[ -d "$samples" ]] || { echo "lens-check: SKIPPED: no RAW_decode_tests folder (give --samples)"; exit 2; }
+[[ -n "$samples" ]] && export SPEKTRALAB_RAW_TESTS="$samples"
+source "$here/tools/gate/fixtures.sh"
+# This check walks five kinds of file, each from a camera whose correction was measured, and installs Adobe's profiles of
+# their lenses. Without all of them it proves nothing, and says so: they are not the repository's to give.
 adobe_root="/Library/Application Support/Adobe/CameraRaw/LensProfiles/1.0"
+arw=$(spk_raw_named DSC03710.ARW) || true; cr3=$(spk_raw_named 8153398483.cr3) || true
+gr=$(spk_raw_named R0030139.DNG || spk_raw_named R0030032.DNG) || true; proraw=$(spk_raw_named IMG_9826.DNG) || true; tg7=$(spk_raw_named TG-7_UWAG0002.ORF) || true
+missing=""
+[[ -n "$arw" ]] || missing+=", a Sony A7 III ARW (DSC03710.ARW)"
+[[ -n "$cr3" ]] || missing+=", a Canon R6 III CR3 (8153398483.cr3)"
+[[ -n "$gr" ]] || missing+=", a Ricoh GR II DNG (R0030032.DNG)"
+[[ -n "$proraw" ]] || missing+=", an iPhone ProRAW (IMG_9826.DNG)"
+[[ -d "$adobe_root" ]] || missing+=", Adobe's lens profiles ($adobe_root)"
+if [[ -n "$missing" ]]; then spk_not_run "lens_check (the lens panel in the app)" "it needs ${missing#, }"; exit 0; fi
 source "$here/tools/check_app.sh"; check_app_isolate "$app"
 mkdir -p "$here/build/tools"
 swiftc -O "$here/tools/capture_windows.swift" -o "$here/build/tools/capture_windows" 2> /dev/null || true
@@ -49,18 +57,14 @@ swiftc -O "$here/tools/post_keys.swift" -o "$here/build/tools/post_keys" 2> /dev
 home=$(mktemp -d "${TMPDIR:-/tmp}/lens-check-home.XXXXXX")
 suite="spk.lens-check.$(basename "$home")"
 mkdir -p "$home/in" "$home/lcp/Canon" "$home/lcp/Ricoh" "$home/lcp/Sony"
-cp "$samples/A7m3/DSC03710.ARW" "$home/in/a-DSC03710.ARW"
-cp "$samples/EOS R6iii/8153398483.cr3" "$home/in/b-8153398483.cr3"
-cp "$samples/DNG RAW/R0030139.DNG" "$home/in/c-R0030139.DNG"
-cp "$samples/DNG RAW/IMG_9826.DNG" "$home/in/d-IMG_9826.DNG"
+cp "$arw" "$home/in/a-DSC03710.ARW"
+cp "$cr3" "$home/in/b-8153398483.cr3"
+cp "$gr" "$home/in/c-R0030139.DNG"
+cp "$proraw" "$home/in/d-IMG_9826.DNG"
 cp "$here/SampleSources/overscan/plain_bund.jpg" "$home/in/e-plain_bund.jpg"
-# Issue #144's case (O): an OM System TG-7 ORF, from build/orf-samples (CC0, raw.pixls.us; never committed) -- absent, the
-# case says SKIPPED.
-common=${common:-$(git -C "$here" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)}
-for c in "$here/../../build/orf-samples" "${common%/.git}/build/orf-samples"; do
-  if [[ -f "$c/TG-7_UWAG0002.ORF" ]]; then cp "$c/TG-7_UWAG0002.ORF" "$home/in/f-TG7.ORF"; break; fi
-done
-[[ -f "$home/in/f-TG7.ORF" ]] || echo "lens-check: SKIPPED O: no TG-7 ORF under build/orf-samples"
+# Issue #144's case (O): an OM System TG-7 ORF (CC0, raw.pixls.us), where the folder has it.
+if [[ -n "$tg7" ]]; then cp "$tg7" "$home/in/f-TG7.ORF"
+else spk_not_run "lens_check's case O" "no OM System TG-7 ORF (TG-7_UWAG0002.ORF) in the RAW folder"; fi
 # The samples' lenses and one more Canon, copied as Adobe lays them out (the maker is the folder).
 lcp_found=0
 for f in "Canon/Canon (Canon RF 28-70mm F2 L USM) - RAW.lcp" "Canon/Canon (Canon RF 28-70mm F2.8 IS STM) - RAW.lcp" \

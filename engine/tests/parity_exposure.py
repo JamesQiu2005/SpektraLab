@@ -98,7 +98,7 @@ EV_TOLERANCE = 1e-9
 COLOR_SPACE = "ProPhoto RGB"
 BASE = {"grain_active": False, "glare_active": False, "auto_exposure": True,
         "input_color_space": COLOR_SPACE, "input_cctf_decoding": False}
-# By their place in the RAW set (`fixtures.find`: RAW_decode_tests, or the 1.x tests/Test_image).
+# By their place or their name in the RAW folder (`fixtures.find`).
 REAL_FRAMES = [
     "Nikon Z7ii/_DSC2439.NEF",
     "A7RV/DSC00185.ARW",

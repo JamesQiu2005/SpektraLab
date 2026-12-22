@@ -39,8 +39,10 @@
 #if targetEnvironment(macCatalyst)
 import Darwin
 import Foundation
+import ImageIO
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 @MainActor
 enum MacStockPerfCheck {
@@ -520,9 +522,21 @@ enum MacStockPerfCheck {
         return n > 0 ? Double(sum) / Double(n) : nil
     }
 
+    /// `image` as the disk keeps a card: a JPEG at `StockPreviews.write`'s quality, read back.
+    static func asKept(_ image: CGImage?) -> CGImage? {
+        guard let image else { return nil }
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+        guard CGImageDestinationFinalize(dest), let source = CGImageSourceCreateWithData(data, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
+
     /// The cards on screen three ways: as made (memory), read back from disk (the memory emptied, as a warning empties
     /// it), and made afresh (memory and disk emptied). Read-back and made-afresh must be one picture up to the JPEG the
-    /// disk keeps (`StockPreviews.write`, quality 0.9); made and made-afresh, up to the render's own noise.
+    /// disk keeps (`StockPreviews.write`, quality 0.9); made and made-afresh, up to the render's own noise. What the JPEG
+    /// costs is the picture's own (a night street loses 2.8 of 255 where two daylight frames lost under 2.5, the fixed
+    /// bar until 2026-12-22), so it is measured on the card made afresh, and the bar is that and half a level.
     static func cacheAgrees(_ m: AppServices, _ strip: StockStrip, check: (Bool, String) -> Void) async -> [String: Any] {
         let sample = Array(strip.shown.filter { $0.strip == .film }.prefix(6)) + Array(strip.shown.filter { $0.strip == .paper }.prefix(2))
         guard !sample.isEmpty else { check(false, "cache: cards on screen to compare"); return [:] }
@@ -548,10 +562,16 @@ enum MacStockPerfCheck {
         for (i, card) in sample.enumerated() {
             let r: Double = difference(read[i], fresh[i]) ?? -1
             let d: Double = difference(made[i], fresh[i]) ?? -1
-            let rs = String(format: "%.2f", r), ds = String(format: "%.2f", d)
-            facts[card.id] = ["disk_vs_fresh": rs, "made_vs_fresh": ds]
-            check(r >= 0 && r < 2.5, "cache: \(card.id)'s card read back from disk is the picture made afresh (mean |Δ| \(rs) of 255)")
+            let loss: Double = difference(asKept(fresh[i]), fresh[i]) ?? -1
+            let rs = String(format: "%.2f", r), ds = String(format: "%.2f", d), ls = String(format: "%.2f", loss)
+            facts[card.id] = ["disk_vs_fresh": rs, "made_vs_fresh": ds, "jpeg_loss": ls]
+            check(r >= 0 && loss >= 0 && r <= loss + 0.5,
+                  "cache: \(card.id)'s card read back from disk is the picture made afresh (mean |Δ| \(rs) of 255, its JPEG's own loss \(ls))")
             check(d >= 0 && d < 2.5, "cache: \(card.id)'s card as made is the picture made afresh (mean |Δ| \(ds) of 255)")
+        }
+        // The bar can see another card: the first film's as kept, against the second's made afresh.
+        if sample.count > 1, let loss = difference(asKept(fresh[1]), fresh[1]), let other = difference(read[0], fresh[1]) {
+            check(other > loss + 0.5, "cache: … and another film's card is not (mean |Δ| \(String(format: "%.2f", other)))")
         }
         return facts
     }

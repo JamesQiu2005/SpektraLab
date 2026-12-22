@@ -6,7 +6,7 @@
 Writes `<out>/Variants.cocatalog/Variants.cocatalogdb` and `<out>/Photos/{A,B,C}.jpg` (copies, so a develop's writes
 never reach the tree's pictures). The catalog is the SDK's own synthetic one (`SpektraLab_library/tests/tests.cpp`,
 `FakeCatalog`), row for row, on the SDK's Capture One 16.8 schema (`tests/fixtures/capture_one_16_8_schema.sql`,
-passed in: the SDK's repository is read, never copied here), with three differences: the files are real pictures
+passed in: tools/fixtures has the tree's copy), with three differences: the files are real pictures
 the app can make frames of, there are three images, and image A has two variants -- VAR-A1 (index 127, no stars)
 and VAR-A2 (index 255, four stars), as Capture One numbers a second variant.
 

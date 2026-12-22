@@ -77,14 +77,26 @@ The library helper `spklib-host` is in this repository as a prebuilt, checksumme
 
 ## Test
 
+A fresh clone has everything the tests need, wherever it is on your Mac:
+
 ```bash
 cd app/SpektraLab
-tools/selftest.sh                   # the model and page self-tests, compiled with swiftc
-python3 tools/localization_check.py # every sentence in four languages
+tools/setup_tests.sh                # once: looks for Xcode, the Metal toolchain and the RAW files, and says what is missing
+tools/selftest.sh                   # the self-tests, compiled with swiftc; opens no window
+./run.sh                            # build the app and open it, for the checks that run inside it
+python3 tools/gate.py full          # everything: the self-tests, the engine, and the checks in the running app
 ```
 
-The engine's parity harnesses (`engine/tests/parity_*.py`) compare it with spektrafilm's Python
-reference and need a checkout of spektrafilm on `PYTHONPATH`;
+`gate.py full` opens and closes the app many times and brings it to the front, so leave the Mac to it. While
+working, `python3 tools/gate.py change --changed origin/main` runs only what your change reaches.
+
+**Your own camera.** Drop its RAW files into [`curated_RAW_test/`](curated_RAW_test/README.md), as many as you like: the
+decode checks go through every file there.
+
+**What a run says it left out.** A few checks need what the repository cannot carry (a particular camera's file, Adobe's
+lens profiles, spektrafilm's Python reference). They do not fail; the last lines list them as `not run here`, with what
+each would need. The engine's colour is held by a generated chart (`engine/tests/chart_checks.py`) on any Mac; the parity
+harnesses (`engine/tests/parity_*.py`), which compare it with spektrafilm itself, need a checkout of spektrafilm:
 [`docs/agents/BUILD-AND-TEST.md`](docs/agents/BUILD-AND-TEST.md) says how.
 
 ## Layout

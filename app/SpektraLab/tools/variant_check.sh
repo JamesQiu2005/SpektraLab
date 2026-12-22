@@ -9,7 +9,7 @@
 # The first run makes the variants and their frames and writes what it made; the second relaunches and finds every
 # variant's frame, edit and history again (§6.7).
 #
-#   tools/variant_check.sh [--out DIR] [--app PATH] [--raw FILE] [--sdk DIR] [--keep] [--keys]
+#   tools/variant_check.sh [--out DIR] [--app PATH] [--raw FILE] [--schema FILE] [--keep] [--keys]
 #
 # --keys: run 3 also presses F2 and F3 for real: tools/post_keys.swift posts the key events to the app's process
 #   (`CGEvent.postToPid`) when the check says READY. The posting process (the terminal) needs the Mac's
@@ -18,10 +18,9 @@
 #   tools/capture_windows.swift captures the app's windows while each is open, menu windows included, into
 #   run3/captures/context-menu-*. Only the check's process's windows are captured.
 #
-# --raw: a RAW for §6.6 (two frames of one RAW, one proxy; another white balance, two). Default: the first ARW of
-#   the main checkout's research/natural_shadow/dataset, copied; none found, §6.6 is skipped and said.
-# --sdk: SpektraLab_library's checkout, for its Capture One 16.8 schema (tests/fixtures/capture_one_16_8_schema.sql),
-#   which tools/variant_c1_fixture.py builds a three-picture catalog on (§6.4: one image with two variants). Read only.
+# --raw: a RAW for §6.6 (two frames of one RAW, one proxy; another white balance, two). Default: the
+#   smallest of curated_RAW_test/, copied; none found, §6.6 is skipped and said.
+# --schema: Capture One 16.8's tables (default the tree's tools/fixtures/capture_one_16_8_schema.sql), which tools/variant_c1_fixture.py builds a three-picture catalog on (§6.4: one image with two variants). Read only.
 #
 # Run 3 is part 2's (Sources/Mac/Library/MacVariantActsCheck.swift): New, Clone and Delete Variant through the Image
 # menu and the cells' menus, the greyed items, export names, paging, the Light Table, the shared RAW proxy, and the
@@ -31,13 +30,13 @@
 set -euo pipefail
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 out="$here/build/variant-check"; app="$here/build/DerivedData/Build/Products/Debug-maccatalyst/SpektraLab.app"; keep=0
-raw=""; sdk="${SPKLIB_SOURCE:-$(source "$here/tools/gate/fixtures.sh"; spk_sibling SpektraLab_library || echo "$here/../../../SpektraLab_library")}"; keys=0; menus=0
+raw=""; schema="$here/tools/fixtures/capture_one_16_8_schema.sql"; keys=0; menus=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) out=$2; shift 2 ;;
     --app) app=$2; shift 2 ;;
     --raw) raw=$2; shift 2 ;;
-    --sdk) sdk=$2; shift 2 ;;
+    --schema) schema=$2; shift 2 ;;
     --keep) keep=1; shift ;;
     --keys) keys=1; shift ;;
     --context-menu) menus=1; shift ;;
@@ -50,10 +49,8 @@ bin="$app/Contents/MacOS/SpektraLab"
 [[ -x "$bin" ]] || { echo "no app at $app (build Debug first)"; exit 2; }
 # A copy with a bundle identifier of this run's own: the build's preferences are never reachable (tools/check_app.sh).
 source "$here/tools/check_app.sh"; check_app_isolate "$app"
-if [[ -z "$raw" ]]; then
-  main=$(cd "$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)
-  raw=$(ls "$main/research/natural_shadow/dataset/"*.ARW 2>/dev/null | head -1 || true)
-fi
+source "$here/tools/gate/fixtures.sh"
+[[ -n "$raw" ]] || raw=$(spk_raw_smallest) || true
 home=$(mktemp -d "${TMPDIR:-/tmp}/variant-check-home.XXXXXX")
 suite="spk.variant-check.$(basename "$home")"
 rm -rf "$out"; mkdir -p "$out/run1" "$out/run2" "$home/in"
@@ -65,12 +62,11 @@ if [[ -n "$raw" && -f "$raw" ]]; then
 else
   echo "variant-check: no RAW: §6.6 is skipped"
 fi
-schema="$sdk/tests/fixtures/capture_one_16_8_schema.sql"
 if [[ -f "$schema" ]]; then
   c1=$(python3 -I "$here/tools/variant_c1_fixture.py" "$schema" "$home/c1" "$here/SampleSources/scene_raw_srgb.jpg" "$here/SampleSources/overscan/plain_bund.jpg")
   args+=(--variant-check-c1 "$c1")
 else
-  echo "variant-check: no SDK schema at $schema: §6.4 is skipped"
+  echo "variant-check: FAIL no schema at $schema"; exit 2
 fi
 start=$(date +%s)
 set +e

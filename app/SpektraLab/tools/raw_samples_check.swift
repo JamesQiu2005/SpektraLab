@@ -1,14 +1,15 @@
-// raw_samples_check.swift — one check over a folder of RAW files (the owner's `RAW_decode_tests/`, local, never in the
-// repository) for the film path's decode (`RawExposure.prepare`) and its black repair (`RawBlack`), through the app's
+// raw_samples_check.swift — one check over a folder of RAW files (`curated_RAW_test/`: the repository's four, and whatever
+// anyone drops in) for the film path's decode (`RawExposure.prepare`) and its black repair (`RawBlack`), through the app's
 // own functions. One row a file: camera, lens, ISO, Apple's decoder version, size, decoded or not; the share of
 // 8 × 8 blocks below zero per channel in linear Rec.2020 (the engine's recipe, 1,536 px), before the repair and after
 // it, the four darkest bands' R/G · B/G before and after, the pedestal the repair measured; and who corrects the lens
 // (`LensResolver.resolve`, automatic, as the lens stages resolve it) and whether that correction changed the picture.
 // The DC-S1M2's row also has its bands with the pedestal alone (2.4.0's first form, `RawBlack.fades` off).
 //
-// The bars, as checked numbers:
+// The bars, as checked numbers. The first is every RAW's; the rest are held for the camera and lens pairs they were
+// measured on (tools/raw_known_cameras.swift), and any other pair's reading is printed as a "look:" line:
 // - every file decodes;
-// - after the repair, no channel has more than `negativeBar` (1 %) of its blocks below zero;
+// - where the repair acts, no channel then has more than `negativeBar` (1 %) of its blocks below zero;
 // - every file the repair does not find decodes bit for bit as it did before the repair (its decode with the repair
 //   compiled in and the file resolved, against the same decode with the repair's answer taken out), and its key's
 //   word is unchanged; the DC-S1M2 (`P2319446.RW2`) is found, and nothing else;
@@ -44,7 +45,6 @@ enum RawSamplesCheck {
     nonisolated(unsafe) static var passes = 0
     static func expect(_ ok: Bool, _ label: String) { if ok { passes += 1 } else { failures.append(label); print("FAIL: \(label)") } }
 
-    static let rawExtensions: Set<String> = ["arw", "nef", "cr3", "raf", "rw2", "dng", "orf"]
     /// After the repair, the most of a channel's blocks that may sit below zero: 1 %. The repair lifts the darkest real
     /// blocks to zero and not past (`RawBlack`), so blocks within a noise of zero stay below it — the DC-S1M2's green,
     /// 0.6 % of its blocks below zero before and after, has 0.06 % below twice its block noise (2026-11-13).
@@ -70,18 +70,12 @@ enum RawSamplesCheck {
         let pedestalOnly = ProcessInfo.processInfo.environment["RAW_CHECK_PEDESTAL_ONLY"] == "1"
         RawBlack.fades = !pedestalOnly
         let args = CommandLine.arguments
-        let root = URL(fileURLWithPath: args.count > 1 ? args[1] : FileManager.default.currentDirectoryPath + "/RAW_decode_tests")
+        let root = URL(fileURLWithPath: args.count > 1 ? args[1] : FileManager.default.currentDirectoryPath + "/../../curated_RAW_test")
         let out = URL(fileURLWithPath: args.count > 2 ? args[2] : FileManager.default.currentDirectoryPath + "/build/raw-samples-check")
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         synthetic()
         fade()
-        var skipped = 0
-        if FileManager.default.fileExists(atPath: root.path) {
-            samples(root, out: out, disabled: disabled)
-        } else {
-            skipped += 1
-            print("SKIPPED: no samples at \(root.path) — the sample rows did not run")
-        }
+        let skipped = samples(root, out: out, disabled: disabled) ? 0 : 1
         print(String(format: "raw_samples_check: %d checks, %d failures, %d skipped%@, %.1f s", passes + failures.count, failures.count,
                      skipped, disabled ? ", the repair OFF" : pedestalOnly ? ", the pedestal ALONE" : "", Date().timeIntervalSince(started)))
         if !failures.isEmpty { failures.forEach { print("  - \($0)") }; exit(1) }
@@ -185,13 +179,13 @@ enum RawSamplesCheck {
         var measureMs = 0.0
     }
 
-    static func samples(_ root: URL, out: URL, disabled: Bool) {
-        let files = (FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? [])
-            // A folder whose name starts with "_" holds what was made from the samples (`DNG RAW/_prints`); a file's own
-            // name may (a Nikon's `_DSC2663.NEF`).
-            .filter { rawExtensions.contains($0.pathExtension.lowercased())
-                && !$0.deletingLastPathComponent().pathComponents.contains { $0.hasPrefix("_") } }
-            .sorted { $0.path < $1.path }
+    /// What a pair nobody measured reads, where a measured one would have failed: said, never counted.
+    static func look(_ ok: Bool, _ label: String) { if !ok { print("look: \(label)") } }
+
+    /// False where a measured case had no file to run on.
+    static func samples(_ root: URL, out: URL, disabled: Bool) -> Bool {
+        let files = RawFolder.files(root)
+        guard !files.isEmpty else { expect(false, "no RAW file in \(root.path): the repository carries four (curated_RAW_test/README.md)"); return true }
         let verdicts = FileManager.default.temporaryDirectory.appendingPathComponent("raw-samples-check-\(getpid()).json")
         LensResolver.configure(database: nil, verdicts: verdicts)
         defer { try? FileManager.default.removeItem(at: verdicts) }
@@ -274,17 +268,27 @@ enum RawSamplesCheck {
             if row.before.found || row.file == affected { print("    " + detail(row.before)) }
             judge(row)
         }
-        expect(rows.contains { $0.file == affected } || disabled, "the DC-S1M2 sample (\(affected)) is among the samples")
+        let hasAffected = rows.contains { $0.file == affected }
+        if !hasAffected {
+            print("NOT RUN HERE: raw_samples_check's repaired shadows: no Panasonic S1 II file \(affected) in the RAW folder (the rule itself ran on made-up blocks)")
+        }
         let md = markdown(rows, root: root, disabled: disabled)
         let name = disabled ? "raw-samples-check-repair-off.md" : RawBlack.fades ? "raw-samples-check.md" : "raw-samples-check-pedestal-only.md"
         try? md.write(to: out.appendingPathComponent(name), atomically: true, encoding: .utf8)
         print("written: \(out.appendingPathComponent(name).path)")
+        return hasAffected
     }
 
     static func judge(_ r: Row) {
+        // LibRaw's turn is libraw_decode_check's, which fails a file neither decoder reads.
+        let expected = KnownCameras.expected(r.camera, r.lens)
+        guard r.decoded || expected != nil else { return look(false, "\(r.file): Apple's decoder does not read it") }
         expect(r.decoded, "\(r.file): decodes")
+        let hold = expected == nil ? look : expect
         let worst = r.afterBelow.max() ?? 0
-        expect(worst <= negativeBar, "\(r.file): after the repair no channel has more than \(negativeBar * 100) % of its blocks below zero ("
+        // A dark, noisy frame has blocks below zero that no repair is owed (a night frame of an A7 III: 9 % of green,
+        // 2026-12-22): the bar is on what the repair did, where it acted.
+        (r.before.found || r.file == affected ? expect : look)(worst <= negativeBar, "\(r.file): after the repair no channel has more than \(negativeBar * 100) % of its blocks below zero ("
                + r.afterBelow.map { String(format: "%.2f %%", $0 * 100) }.joined(separator: " ") + ")")
         if r.file == affected {
             expect(r.before.found && !r.pedestal.isZero, "\(r.file): the repair finds it and measures a pedestal")
@@ -299,17 +303,12 @@ enum RawSamplesCheck {
             let worse = zip(r.ratiosBefore, r.ratiosAfter).filter { off($0.1) > off($0.0) + 0.02 }.count
             expect(worse == 0, "\(r.file): no band's colour is further from neutral after the repair than before (\(r.bandsBefore.joined(separator: "; ")) → \(r.bandsAfter.joined(separator: "; ")))")
         } else {
-            expect(!r.before.found && r.pedestal.isZero, "\(r.file): the repair does not find it")
-            expect(r.identical == true, "\(r.file): decoded bit for bit as before the repair")
-            expect(r.wordAfter == r.wordBefore, "\(r.file): its key's word is unchanged (\(r.wordAfter))")
+            hold(!r.before.found && r.pedestal.isZero, "\(r.file): the repair does not find it")
+            hold(r.identical == true, "\(r.file): decoded bit for bit as before the repair")
+            hold(r.wordAfter == r.wordBefore, "\(r.file): its key's word is unchanged (\(r.wordAfter))")
         }
-        let ext = (r.file as NSString).pathExtension.lowercased()
-        var expected: String? = nil
-        if ["nef", "cr3", "raf", "rw2"].contains(ext) || r.camera.contains("Q3") { expected = "core-image" }
-        if ext == "arw" { expected = "embedded" }
-        if r.camera.lowercased().hasPrefix("iphone") || r.lens.lowercased().contains("iphone") { expected = "nobody" }
-        if let expected { expect(r.corrector == expected, "\(r.file): the lens is corrected by \(expected) (\(r.corrector))") }
-        expect((r.corrector == "nobody") == !r.changed.hasPrefix("yes"),
+        if let expected { expect(r.corrector == expected.rawValue, "\(r.file): the lens is corrected by \(expected.rawValue) (\(r.corrector))") }
+        hold((r.corrector == "nobody") == !r.changed.hasPrefix("yes"),
                "\(r.file): the lens correction changes the picture where someone corrects it, and only there (\(r.corrector), \(r.changed))")
     }
 

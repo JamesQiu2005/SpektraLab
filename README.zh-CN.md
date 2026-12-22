@@ -49,11 +49,17 @@ open build/DerivedData/Build/Products/Debug-maccatalyst/SpektraLab.app
 
 ```bash
 cd app/SpektraLab
-tools/selftest.sh                   # 模型与页面的自检，用 swiftc 编译
-python3 tools/localization_check.py # 四种语言的全部文案
+tools/setup_tests.sh                # 只需一次：检查 Xcode、Metal 工具链与 RAW 文件，并说明缺什么、怎么装
+tools/selftest.sh                   # 自检，用 swiftc 编译，不打开窗口
+./run.sh                            # 构建并打开应用，供应用内的检查使用
+python3 tools/gate.py full          # 全部：自检、引擎，以及在运行中的应用里做的检查
 ```
 
-引擎的一致性检验（`engine/tests/parity_*.py`）把它与 spektrafilm 的 Python 参考实现逐项比对，需要在 `PYTHONPATH` 上提供一份 spektrafilm 检出；方法见 [`docs/agents/BUILD-AND-TEST.md`](docs/agents/BUILD-AND-TEST.md)。
+刚克隆的仓库就带有测试所需的一切，放在 Mac 的任何位置都可以。`gate.py full` 会多次打开、关闭应用并把它带到最前，运行时请不要使用这台 Mac。平时改动只需 `python3 tools/gate.py change --changed origin/main`，它只运行改动涉及的部分。
+
+**测试你自己的相机：** 把它的 RAW 文件放进 [`curated_RAW_test/`](curated_RAW_test/README.md)，数量不限，解码检查会逐个处理其中的每个文件。
+
+**没有运行的部分会说明。** 少数检查需要仓库无法附带的东西（某台相机的文件、Adobe 的镜头配置文件、spektrafilm 的 Python 参考实现）。它们不算失败，而是在最后以 `not run here` 列出，并注明各需要什么。引擎的色彩在任何 Mac 上都由生成的色卡检验（`engine/tests/chart_checks.py`）；与 spektrafilm 逐项比对的一致性检验（`engine/tests/parity_*.py`）需要一份 spektrafilm 检出，方法见 [`docs/agents/BUILD-AND-TEST.md`](docs/agents/BUILD-AND-TEST.md)。
 
 ## 目录
 

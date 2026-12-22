@@ -11,7 +11,7 @@ rm -rf "$out"; mkdir -p "$out"
 rev=8e5ce17b
 extract() { awk '/^enum DevelopStamp/{f=1} f{print} f&&/^}/{exit}'; }
 { echo "import CryptoKit"; echo "import Foundation"
-  git -C "$here" show "$rev:app/SpektraLab/Sources/Engine/DevelopedPicture.swift" | extract | sed 's/^enum DevelopStamp /enum DevelopStamp240 /'
+  cat "$here/tools/past/$rev/Sources/Engine/DevelopedPicture.swift" | extract | sed 's/^enum DevelopStamp /enum DevelopStamp240 /'
 } > "$out/DevelopStamp240.swift"
 { echo "import CryptoKit"; echo "import Foundation"; extract < "$src/Engine/DevelopedPicture.swift"; } > "$out/DevelopStamp.swift"
 # The cut's word the stamp reads (`Geometry.cutKey`, Engine/EngineWire.swift's first extension), today's, for both.

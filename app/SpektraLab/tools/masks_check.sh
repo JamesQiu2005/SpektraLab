@@ -20,7 +20,7 @@
 # overlay's geometry on the flat frame. gate_components.json's `parts` names the paths that bring each back.
 # --untimed: the whole check (captures, both languages) without the two timing rows: `gate.py full`, the nightly.
 #
-# RAW: default the first NEF of the main checkout's research/natural_shadow/dataset (45 MP); --raw24 a second, for the
+# RAW: default the first of curated_RAW_test/ (45 MP; tools/gate/fixtures.sh); --raw24 a second, for the
 # tools' cost on a 24 MP frame (default its first ILCE-7M3 ARW, 6000 × 4000). --self-test runs run 1 once per
 # broken mapping (`--masks-check-break`: neutral, identity, meter, panel, stage, digital, and M1b's geometry-crop,
 # -printcrop, -straighten, -turn, -flip, -film, which run the tools' geometry case alone; M1c's geometry-halftexel, the
@@ -60,15 +60,11 @@ bin="$app/Contents/MacOS/SpektraLab"
 [[ -x "$bin" ]] || { echo "no app at $app (build Debug first)"; exit 2; }
 # A copy with a bundle identifier of this run's own: the build's preferences are never reachable (tools/check_app.sh).
 source "$here/tools/check_app.sh"; check_app_isolate "$app"
-if [[ -z "$raw" ]]; then
-  raw=$(ls "$here/../../../../research/natural_shadow/dataset/"*NEF 2>/dev/null | head -1 || true)
-  # In a worktree the dataset is the main checkout's (git's common directory is its .git).
-  [[ -n "$raw" ]] || raw=$(ls "$(git -C "$here" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/../research/natural_shadow/dataset/"*NEF 2>/dev/null | head -1 || true)
-fi
-[[ -f "$raw" ]] || { echo "no RAW to check on (give one)"; exit 2; }
-if [[ -z "$raw24" ]]; then
-  raw24=$(ls "$(dirname "$raw")"/*ILCE-7M3*.ARW 2>/dev/null | head -1 || true)
-fi
+source "$here/tools/gate/fixtures.sh"
+[[ -n "$raw" ]] || raw=$(spk_raw 1) || true
+[[ -f "$raw" ]] || { echo "masks-check: FAIL no RAW in $(spk_raw_folder)"; exit 2; }
+# A second RAW, a Sony's, where the folder has one: a coarser frame beside the large one.
+[[ -n "$raw24" ]] || raw24=$(spk_raw 1 arw) || true
 mkdir -p "$here/build/tools"
 swiftc -O "$here/tools/capture_windows.swift" -o "$here/build/tools/capture_windows" 2> /dev/null || true
 swiftc -O "$here/tools/post_keys.swift" -o "$here/build/tools/post_keys" 2> /dev/null || true

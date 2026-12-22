@@ -13,11 +13,9 @@
 # What it needs that no checkout has (AGENTS.md "Test gates"; docs/agents/BUILD-AND-TEST.md):
 # - the runner in the logged-in GUI session: the in-app checks launch the app and bring it to the front. The runner
 #   here is a LaunchAgent in gui/501, so it is, while that user is logged in;
-# - the RAW sets, linked into the checkout's root from the main checkout (`SPEKTRALAB_FIXTURES_ROOT`): the 45 MP set
-#   (research/natural_shadow/dataset) and the RAW decode set (RAW_decode_tests), both gitignored;
-# - the Python reference, for the engine's parity harnesses (`SPEKTRALAB_REFERENCE_ROOT`); without it the engine
-#   check exits 3, "incomplete", never a pass;
-# - the whole history (fetch-depth 0): checks compile old releases' coders from commits by hash;
+# - the larger RAW set (`SPEKTRALAB_RAW_TESTS`); without it, the checkout's own curated_RAW_test/;
+# - the Python reference, for the engine's parity harnesses (`SPEKTRALAB_REFERENCE_ROOT`); without it they
+#   are listed as not run;
 # - privacy grants for the runner's process (launchd starts /usr/bin/python3 ~/runner-control/supervisor.py): files on a
 #   removable volume, Automation of System Events, and posting events. Without the first, the app blocks on its first
 #   write to the work folder and is killed silent (measured 2026-11-15; BUILD-AND-TEST.md, "The nightly").
@@ -51,9 +49,9 @@ jobs:
         shell: bash
     env:
       # Repository variables, set on the private repository (a machine's paths are not written in the tree): the
-      # checkout that holds the RAW sets, and the Python reference. Without the first the job stops at its fixtures
-      # step, by name; without the second the engine check reports incomplete.
-      SPEKTRALAB_FIXTURES_ROOT: ${{ vars.SPEKTRALAB_FIXTURES_ROOT }}
+      # larger RAW set, and the Python reference. Without the first the checks read the checkout's curated_RAW_test/;
+      # without the second the parity harnesses are listed as not run.
+      SPEKTRALAB_RAW_TESTS: ${{ vars.SPEKTRALAB_RAW_TESTS }}
       SPEKTRALAB_REFERENCE_ROOT: ${{ vars.SPEKTRALAB_REFERENCE_ROOT }}
     steps:
       - uses: actions/checkout@v4
@@ -68,13 +66,8 @@ jobs:
 
       - name: Fixtures
         run: |
-          f="$SPEKTRALAB_FIXTURES_ROOT"
-          for d in research/natural_shadow/dataset RAW_decode_tests; do
-            [ -d "$f/$d" ] || { echo "::error::no $d under $f (SPEKTRALAB_FIXTURES_ROOT)"; exit 1; }
-            mkdir -p "$(dirname "$d")"; rm -rf "$d"; ln -s "$f/$d" "$d"
-            echo "$d -> $f/$d ($(ls "$d" | wc -l | tr -d ' ') files)"
-          done
-          [ -d "$SPEKTRALAB_REFERENCE_ROOT/src" ] || echo "::warning::no Python reference at $SPEKTRALAB_REFERENCE_ROOT: the engine check will report incomplete"
+          app/SpektraLab/tools/setup_tests.sh
+          [ -d "$SPEKTRALAB_REFERENCE_ROOT/src" ] || echo "::warning::no Python reference at $SPEKTRALAB_REFERENCE_ROOT: the parity harnesses will be listed as not run"
 
       - name: Engine for Mac Catalyst
         run: app/SpektraLab/tools/build_engine_mac.sh

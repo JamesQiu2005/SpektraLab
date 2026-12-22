@@ -13,17 +13,26 @@
   {
    "id": "lens_profile_selftest",
    "run": "bash \"$here/tools/lens_profile_selftest.sh\"",
-   "weight": 90
+   "weight": 90,
+   "reads": [
+    "../../curated_RAW_test/"
+   ]
   },
   {
    "id": "raw_samples_check",
    "run": "bash \"$here/tools/raw_samples_check.sh\"",
-   "weight": 55
+   "weight": 55,
+   "reads": [
+    "../../curated_RAW_test/"
+   ]
   },
   {
    "id": "libraw_decode_check",
    "run": "bash \"$here/tools/libraw_decode_check.sh\"",
-   "weight": 190
+   "weight": 190,
+   "reads": [
+    "../../curated_RAW_test/"
+   ]
   },
   {
    "id": "library_browser_selftest",
@@ -1305,12 +1314,19 @@
   {
    "id": "layers_keep_check",
    "run": "bash \"$here/tools/layers_keep_check.sh\" | tail -1",
-   "weight": 20
+   "weight": 20,
+   "reads": [
+    "tools/past/99a82477/",
+    "tools/past/ba05fe00/"
+   ]
   },
   {
    "id": "found_mask_selftest",
    "run": "bash \"$here/tools/found_mask_selftest.sh\" | grep -E \"^(FAIL|ok    mutant|ok    2\\.3\\.2|[0-9]+ passed)\"",
-   "weight": 30
+   "weight": 30,
+   "reads": [
+    "tools/past/88685135/"
+   ]
   },
   {
    "id": "hdr_histogram_selftest",
@@ -1516,12 +1532,16 @@
    "id": "repair_seam_selftest",
    "run": "bash \"$here/tools/repair_seam_selftest.sh\" | tail -2",
    "weight": 25,
-   "component": "layers"
+   "component": "layers",
+   "reads": [
+    "tools/past/6ad18046/"
+   ]
   },
   {
    "id": "grain_softness_selftest",
    "run": "bash \"$here/tools/grain_softness_selftest.sh\" | tail -2",
    "reads": [
+    "tools/past/97e27876/",
     "Sources/Model/FilmParams.swift",
     "Sources/Model/FrameEdit.swift",
     "Sources/Engine/DevelopedPicture.swift",
@@ -1610,7 +1630,10 @@
    "id": "watermark_base_selftest",
    "run": "bash \"$here/tools/watermark_base_selftest.sh\" | tail -2",
    "weight": 25,
-   "component": "layers"
+   "component": "layers",
+   "reads": [
+    "tools/past/8e5ce17b/"
+   ]
   }
  ]
 }

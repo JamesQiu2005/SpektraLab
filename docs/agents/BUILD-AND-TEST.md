@@ -44,7 +44,7 @@ Do not change these without a reason; every recorded number assumes them.
 |---|---|
 | film profile | `kodak_portra_400` |
 | print profile | `kodak_portra_endura` |
-| smoke image | `_smoke_1mp.tif` in the RAW set (1 MP, for fast iteration; where a Mac has none, `parity_render`/`parity_lut` `--size 512`, the synthetic frame, and `engine_check.sh` says so) |
+| smoke image | `parity_render`/`parity_lut` `--size 512`, the synthetic frame (what `engine_check.sh` runs); `_smoke_1mp.tif` where a RAW folder has it |
 | 45 MP frame | `Nikon Z7ii/_DSC2439.NEF` in the RAW set (5504×8256) |
 | device precision | float32 on macOS (see Traps) |
 | grain sampler | `exact` (RFC-002); `--sampler scipy` for the old stream |
@@ -128,7 +128,7 @@ component for most changes; across components only where shared code or a contra
 `main` and at a release. `tools/gate_components.json` is the table: its contracts (the engine wire, `FrameEdit`, `FilmParams`, the
 persisted formats, the agent table), its shared code (`Model/` core, `DesignSystem`, `Diagnostics`, `HostCut`,
 `AppSettings`), and 12 components, each with its paths, its in-app checks and the components it depends on.
-`tools/selftests.json` lists the 55 self-tests (`tools/selftest.sh` runs them all through `gate.py selftest`).
+`tools/selftests.json` lists the self-tests (`tools/selftest.sh` runs them all through `gate.py selftest`).
 
 ```bash
 cd app/SpektraLab
@@ -161,26 +161,40 @@ python3 tools/gate.py sweep    # the empty defaults suites past self-test runs l
 - **Timing is its own gate.** The cost and transition rows run in `gate.py timing` and the release only: `--function`
   and `full` (`masks_check.sh --untimed`) leave them out, so another session's load cannot turn a function gate red.
   `timing` refuses to grade above load cores/4 and says so (exit 3, never a pass).
-- **Exit 3 is "incomplete", never a pass**: `tools/gate/engine_check.sh` without the Python reference
-  (`SPEKTRALAB_REFERENCE_ROOT`) reports it, and the summary says the tier is incomplete.
+- **Exit 3 is "incomplete", never a pass**: a timing row on a busy Mac, and a release with anything listed as not run.
 - **A silent check is killed** with its process group (the app, its watcher and the watcher's `tail -F`): 600 s by
   default, a check's own `quiet` in the table. Every check script makes `--out` absolute, and the app refuses a relative
   folder aloud (`MacCheckFolder`).
 - **Read the summary line.** It prints the scope, what ran and why, and the time; a commit records it (trap 26: a short
   run where a long one was due is a skip, and is seen).
 
-**What a run needs that no checkout has.** The fixtures are gitignored and found from the main checkout: the 45 MP set
-`research/natural_shadow/dataset` (the masks, layers and finished-layers checks) and `RAW_decode_tests`
-(`lens_profile_selftest`, `raw_samples_check`, `lens_check`, `stock_perf`, the engine's parity harnesses), both skipped and
-said without them. They are looked for under `SPEKTRALAB_FIXTURES_ROOT`, then this checkout, then the main checkout
-(`tools/gate/fixtures.sh`, `engine/tests/fixtures.py`, `gate.py`'s `dataset()`); `tests/Test_image/`, the 1.x layout, is
-read after `RAW_decode_tests/` for a Mac that still has one. The Capture One checks (`import_c1`, `variant`'s §6.4) read
-the SDK's schema from `SPKLIB_SOURCE` or a `SpektraLab_library` checkout beside this one or the main one. And the Python
-reference for `engine_check.sh` (`SPEKTRALAB_REFERENCE_ROOT`). The in-app checks run the Debug app at
-`build/DerivedData` (build it first: a stale build tests stale code), in a logged-in GUI session.
+**What a run needs, a clone has** (2026-12-22; until then the RAW sets, a sibling repository and commits of the private
+history were read from the owner's Macs, and five self-tests failed in every other clone). `tools/setup_tests.sh` looks
+for the rest: Xcode, the Metal toolchain, numpy (put in `build/tests-venv`).
+- **RAW files: `curated_RAW_test/`** at the repository's root, four of them tracked and anyone's dropped in beside them
+  (ignored by git). `tools/gate/fixtures.sh` and `engine/tests/fixtures.py` are the only two places that know the folder;
+  `SPEKTRALAB_RAW_TESTS` names another (the owner's larger set). The decode checks (`raw_samples_check`,
+  `libraw_decode_check`, `lens_profile_selftest`) walk all of it; the in-app checks take the tracked four first. A bar
+  that is true of every RAW is held for every file; one measured on a camera or a picture is held for those in
+  `tools/raw_known_cameras.swift`, and said (`look:`) of any other. **No RAW at all is a failure**, never a skip.
+- **Past versions' code: `tools/past/`**, never `git show` (its README).
+- **Capture One's tables: `tools/fixtures/capture_one_16_8_schema.sql`.**
+- **The engine's colour: `engine/tests/chart_checks.py`**, a generated chart on six film and paper pairs against
+  `fixtures/chart_reference.json`. It says the engine has not *moved*; the parity harnesses say it is *right*. Bake the
+  reference again (`--bake`) only with parity green on the same engine.
 
-**Before a merge to `main`: `gate.py full` by hand** on the Mac mini, in its main checkout or a worktree with the RAW sets
-reachable (above), after building the engine and the Debug app, in a logged-in session; record its summary line in the
+**What a run cannot do here, it says.** A part that needs what no clone carries prints `NOT RUN HERE: what: why`
+(`spk_not_run`), and `gate.py` lists every one again under its verdict: the parity harnesses without
+`SPEKTRALAB_REFERENCE_ROOT`, `lens_check` without its cameras' files and Adobe's profiles, the measured lens cases of
+cameras not in the folder. `change` and `full` pass with them listed; **`release` does not** (exit 3, incomplete). A
+commit that records a summary line records those too (trap 26). On the owner's Macs, a run with nothing left out is
+`SPEKTRALAB_RAW_TESTS=<the larger set> SPEKTRALAB_REFERENCE_ROOT=<spektrafilm> python3 tools/gate.py full`.
+
+The in-app checks run the Debug app at `build/DerivedData` (build it first: a stale build tests stale code), in a
+logged-in GUI session.
+
+**Before a merge to `main`: `gate.py full` by hand** on the Mac mini, in any checkout, with the larger RAW set and the Python reference named
+(above), after building the engine and the Debug app, in a logged-in session; record its summary line in the
 merge's message. This replaces the nightly while it is paused (the owner, 2026-11-15): merges are rare and made by hand,
 so the whole suite runs before a change lands rather than the morning after.
 
@@ -189,8 +203,8 @@ run (43715853541) was killed in the Debug build by the runner's 6 GB cap and lef
 Bring it back only with both fixed, or as a plain launchd job on the Mac mini outside the runner's supervisor. As written,
 `.github/workflows/nightly.yml` runs `gate.py full` on the private repository's
 self-hosted runner at 02:00 Shanghai time, never in the public repository or a fork (its `if:`: the release copies
-this tree into the public one, which must never schedule work on a private runner). It links the RAW sets
-in from `SPEKTRALAB_FIXTURES_ROOT` (a repository variable: the Mac mini's main checkout), builds the engine and the Debug app, and
+this tree into the public one, which must never schedule work on a private runner). It reads the
+larger RAW set at `SPEKTRALAB_RAW_TESTS` (a repository variable), builds the engine and the Debug app, and
 uploads the gate's log and the checks' logs.
 
 **What the runner needs before the nightly can pass** (found 2026-11-15 by running a check from a LaunchAgent with the
@@ -318,7 +332,7 @@ The app's own timing instrument, which you should not delete:
 
 ```
 $ SPEKTRAFILM_CANVAS_LOG=1 …/Spektrafilm --snapshot 1600x900 /tmp/o.png \
-      --open "RAW_decode_tests/A7m3/DSC03710.ARW" --wait 90 2>&1 >/dev/null \
+      --open "curated_RAW_test/_DSC2663.NEF" --wait 90 2>&1 >/dev/null \
   | grep -E "open path|full render"
 session: open path (ms): decode 76 · preview-texture 195 · linear-tiff 51
          · service.open 1613 · solve 30 · reprint 44 · TOTAL 2011

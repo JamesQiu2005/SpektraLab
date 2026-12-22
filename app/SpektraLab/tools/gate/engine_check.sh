@@ -3,26 +3,35 @@
 # harnesses only when engine inputs, kernels, resources or the render boundary changed").
 #
 # `engine/build.sh all`, never `dylib` alone: `dylib` leaves dump_json, dump_setup and gpu_smoke as they were, and three
-# harnesses then grade a days-old engine green. Then the six parity harnesses (docs/agents/BUILD-AND-TEST.md), the
-# boundary (gpu_smoke) and the math guard. The harnesses need the Python reference: SPEKTRALAB_REFERENCE_ROOT (or REF)
-# names its checkout. Without one this exits 3, which `gate.py` reports as an incomplete tier, never as a pass.
+# harnesses then grade a days-old engine green. Then:
+#
+# - **what any Mac can run**: the generated colour chart against its reference (engine/tests/chart_checks.py), the
+#   product's own films, the shadows' toe guard, Grain Softness, the boundary (gpu_smoke) and the math guard. They need
+#   numpy: SPEKTRALAB_PYTHON, else build/tests-venv (tools/setup_tests.sh makes it), else a python3 that has it.
+# - **the six parity harnesses** (docs/agents/BUILD-AND-TEST.md) against spektrafilm's Python, where
+#   SPEKTRALAB_REFERENCE_ROOT (or REF) names its checkout with its .venv. Without one they are said not to have run,
+#   which gate.py says again beside its verdict, and which a release is not passed with.
 set -uo pipefail
 here=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 repo=$(CDPATH= cd -- "$here/../.." && pwd)
 ref=${SPEKTRALAB_REFERENCE_ROOT:-${REF:-}}
-if [[ -z "$ref" || ! -x "$ref/.venv/bin/python" ]]; then
-  echo "engine_check: NOT RUN: no Python reference (set SPEKTRALAB_REFERENCE_ROOT to the spektrafilm checkout with its .venv)"
-  exit 3
-fi
+[[ -n "$ref" && ! -x "$ref/.venv/bin/python" ]] && { echo "engine_check: FAIL no .venv/bin/python under SPEKTRALAB_REFERENCE_ROOT ($ref)"; exit 2; }
+py=""
+for c in "${SPEKTRALAB_PYTHON:-}" "$here/build/tests-venv/bin/python" "${ref:+$ref/.venv/bin/python}" python3; do
+  if [[ -n "$c" ]] && "$c" -c 'import numpy' 2> /dev/null; then py=$c; break; fi
+done
+[[ -n "$py" ]] || { echo "engine_check: FAIL no Python with numpy: run tools/setup_tests.sh"; exit 2; }
 cd "$repo"
+mkdir -p "$here/build"
 start=$(date +%s)
 engine/build.sh all > "$here/build/engine-check-build.log" 2>&1 || { tail -20 "$here/build/engine-check-build.log"; echo "engine_check: FAIL engine/build.sh all"; exit 1; }
 status=0
-# parity_render and parity_lut compare the two engines on the 1 MP smoke frame (tools/gate/fixtures.sh); a Mac without
-# it runs them on parity_render's synthetic 512-pixel frame, and every line they print says so (trap 26).
 source "$here/tools/gate/fixtures.sh"
-frame=(); frame_note=""
-if ! spk_fixture _smoke_1mp.tif > /dev/null; then frame=(--size 512); frame_note=", synthetic 512 px: no _smoke_1mp.tif"; fi
+# parity_render and parity_lut compare the two engines on parity_render's synthetic 512-pixel frame.
+frame=(--size 512); frame_note=", synthetic 512 px"
+if [[ -z "$ref" ]]; then
+  spk_not_run "the engine's six parity harnesses" "no checkout of spektrafilm's Python reference (SPEKTRALAB_REFERENCE_ROOT); the colour chart stands in for them"
+else
 for h in parity_setup parity_schema parity_render parity_session parity_grain parity_lut; do
   t0=$(date +%s)
   args=(); note=""
@@ -33,10 +42,18 @@ for h in parity_setup parity_schema parity_render parity_session parity_grain pa
     echo "engine_check: FAIL  $h ($(( $(date +%s) - t0 )) s$note): $(tail -1 "$here/build/engine-check-$h.log")"; status=1
   fi
 done
+fi
+# A generated chart on six film and paper pairs, against the prints of the engine the parity harnesses last passed.
+t0=$(date +%s)
+if "$py" engine/tests/chart_checks.py --dylib engine/build/libspektralab_engine.dylib > "$here/build/engine-check-chart.log" 2>&1; then
+  echo "engine_check: ok    chart_checks ($(( $(date +%s) - t0 )) s)"
+else
+  echo "engine_check: FAIL  chart_checks ($(( $(date +%s) - t0 )) s): $(grep FAIL "$here/build/engine-check-chart.log" | head -1)"; status=1
+fi
 # The product's own colour negatives (engine/resources_product: Portra 160NC/VC, 400NC/VC): the engine's packs for
 # them, the print stage's hue on all 32 pairs, their film edge. Needs only numpy and the dylib built above.
 t0=$(date +%s)
-if "$ref/.venv/bin/python" engine/tests/portra_nc_vc_checks.py --dylib engine/build/libspektralab_engine.dylib \
+if "$py" engine/tests/portra_nc_vc_checks.py --dylib engine/build/libspektralab_engine.dylib \
      > "$here/build/engine-check-portra_nc_vc.log" 2>&1; then
   echo "engine_check: ok    portra_nc_vc_checks ($(( $(date +%s) - t0 )) s)"
 else
@@ -46,7 +63,7 @@ fi
 # and the one table that ships — the ramps monotone, the grain on black, the floor, and nothing at or above −2 EV moved.
 # Each bar is shown red with the guard off by the check itself. Needs only numpy and the dylib built above.
 t0=$(date +%s)
-if "$ref/.venv/bin/python" engine/tests/minilab_toe_checks.py --dylib engine/build/libspektralab_engine.dylib \
+if "$py" engine/tests/minilab_toe_checks.py --dylib engine/build/libspektralab_engine.dylib \
      > "$here/build/engine-check-minilab_toe.log" 2>&1; then
   echo "engine_check: ok    minilab_toe_checks ($(( $(date +%s) - t0 )) s)"
 else
@@ -57,7 +74,7 @@ fi
 # layer is every black-and-white film's). Needs only numpy and the dylib built above. `--before` (an engine built from
 # 1340cae3^) is the bar that can see a field acting at 0; it is run by hand, not here.
 t0=$(date +%s)
-if "$ref/.venv/bin/python" engine/tests/grain_softness_checks.py --dylib engine/build/libspektralab_engine.dylib \
+if "$py" engine/tests/grain_softness_checks.py --dylib engine/build/libspektralab_engine.dylib \
      > "$here/build/engine-check-grain_softness.log" 2>&1; then
   echo "engine_check: ok    grain_softness_checks ($(( $(date +%s) - t0 )) s)"
 else

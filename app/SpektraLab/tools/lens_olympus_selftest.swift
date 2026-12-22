@@ -9,8 +9,7 @@
 // the reading LibRaw's alone; the keys under each decoder (Apple's: what they were, byte for byte); the camera match and
 // the default on a scratch database; 色差's word and step.
 //
-// With ORF samples (`LENS_ORF_SAMPLES`, by default the worktree's build/orf-samples — CC0 files from raw.pixls.us, never
-// in the repository; absent, the run says SKIPPED loudly, AGENTS.md trap 26): per file, the app's correction from the
+// With an OM System TG-7 ORF in the RAW folder (CC0 files: raw.pixls.us; none, the run says so): per file, the app's correction from the
 // file's own parameters against Core Image's own correction of the same file (radial residual, a scale and shift removed,
 // at 3000 px wide; the bar 0.1 % of the half-diagonal wherever uncorrected is larger), on Core Image's decode and on
 // LibRaw's (the helper at SPEKTRALAB_RAW_HOST; absent, SKIPPED); and under Apple's decoder the engine's and the stock
@@ -229,14 +228,11 @@ extension LensProfileSelftest {
 
     // MARK: - the samples
 
-    static func olympusSamples() {
-        let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["LENS_ORF_SAMPLES"] ?? "build/orf-samples")
-        let files = ((try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.pathExtension.lowercased() == "orf" }.sorted { $0.path < $1.path }
-        guard !files.isEmpty else {
-            return print("SKIPPED: no ORF samples at \(root.path) — the Olympus cases did not run (CC0 samples: raw.pixls.us, OM System TG-7)")
-        }
-        print("\n\(files.count) ORF samples under \(root.path)\(disableStep ? "  [LENS_SELFTEST_DISABLE_STEP: the app's step is left out]" : "")")
+    static func olympusSamples(_ all: [URL]) {
+        // The camera it was measured on (issue #144): the TG-7. Another ORF's parameters are read, and nothing held of them.
+        let files = all.filter { $0.pathExtension.lowercased() == "orf" && Facts($0).camera == "TG-7" }
+        guard !files.isEmpty else { return absent.append("an OM System TG-7 ORF (CC0 samples: raw.pixls.us)") }
+        print("\n\(files.count) ORF samples\(disableStep ? "  [LENS_SELFTEST_DISABLE_STEP: the app's step is left out]" : "")")
         let libRaw = LibRawDecode.isAvailable
         if !libRaw { print("SKIPPED: no LibRaw helper (SPEKTRALAB_RAW_HOST) — the ORF cases on LibRaw's decode did not run") }
         for url in files {

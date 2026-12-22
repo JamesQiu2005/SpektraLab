@@ -8,7 +8,7 @@
 # copy of a picture of the tree's (a develop writes a sidecar). Nothing of the screen is read: the page is drawn as the
 # window holds it, so the app is never brought to the front.
 # The R steps (MacExportPreviewRawCheck.swift: a RAW across a change of Settings' RAW decoder, LibRaw run for real) need a
-# RAW of RAW_decode_tests (the main checkout's, gitignored; --raw names another): without one they say SKIPPED (trap 26).
+# RAW: curated_RAW_test's smallest (tools/gate/fixtures.sh; --raw names another).
 # --self-test runs it once per 2.4.2 behaviour put back (`--export-preview-check-break pass|marks|resolution`, and with a RAW
 # `asked|fallback|decoder`) and passes when every one is red; the plain run must be green.
 # A run that prints nothing new for 180 s is killed and red.
@@ -37,19 +37,14 @@ mkdir -p "$out"; out=$(CDPATH= cd -- "$out" && pwd)
 bin="$app/Contents/MacOS/SpektraLab"
 [[ -x "$bin" ]] || { echo "no app at $app (build Debug first)"; exit 2; }
 source "$here/tools/check_app.sh"; check_app_isolate "$app"
-# The RAW: the Olympus E-300's 8 MP (LibRaw decodes it in about a second; its frame is a row and a column off Core Image's).
+# The RAW: the smallest, which LibRaw decodes in a second or two. R8 needs a file LibRaw refuses: an iPhone's ProRAW, where the
+# folder has that one.
+source "$here/tools/gate/fixtures.sh"
 if [[ -z "$raw" ]]; then
-  common=$(git -C "$here" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
-  for c in "$here/../../RAW_decode_tests" "${common%/.git}/RAW_decode_tests"; do
-    if [[ -f "$c/Olympus E300/sample1.orf" ]]; then
-      raw="$c/Olympus E300/sample1.orf"
-      [[ -f "$c/DNG RAW/IMG_9826.DNG" ]] && refused="$c/DNG RAW/IMG_9826.DNG"
-      break
-    fi
-  done
+  raw=$(spk_raw_smallest) || { echo "export-preview-check: FAIL no RAW in $(spk_raw_folder)"; exit 2; }
+  refused=$(spk_raw_named IMG_9826.DNG) || spk_not_run "export_preview's step R8 (a RAW LibRaw refuses)" "no iPhone ProRAW IMG_9826.DNG in the RAW folder"
 fi
-if [[ -n "$raw" && ! -f "$raw" ]]; then echo "export-preview-check: no RAW at $raw"; exit 2; fi
-[[ -n "$raw" ]] || echo "export-preview-check: SKIPPED R (no RAW_decode_tests here: the RAW steps do not run)"
+[[ -f "$raw" ]] || { echo "export-preview-check: no RAW at $raw"; exit 2; }
 
 home=""; suite=""; pid=""
 cleanup_run() {

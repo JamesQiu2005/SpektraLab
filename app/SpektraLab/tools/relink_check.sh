@@ -4,10 +4,10 @@
 #   tools/relink_check.sh [--out DIR] [--app PATH] [--keep] [--self-test]
 #
 # The app runs twice under one scratch home (CFFIXED_USER_HOME), a defaults suite of its own and a copy of the app with a
-# bundle identifier of its own (check_app.sh): phase 1 builds a catalog of copies of RAWs of RAW_decode_tests (the main
-# checkout's, gitignored), edits, pairs, moves the folders on disk, relinks them, and quits as a crash would right after
+# bundle identifier of its own (check_app.sh): phase 1 builds a catalog of copies of the first four RAWs of
+# curated_RAW_test/ (tools/gate/fixtures.sh), edits, pairs, moves the folders on disk, relinks them, and quits as a crash would right after
 # the helper's last write; phase 2 is the relaunch: the journal recovered, every identity read again, a relinked RAW
-# developed and exported. Without the RAWs it says SKIPPED and exits 3 (trap 26: a skip is not a pass).
+# developed and exported. Without a RAW it fails (trap 26: a skip is not a pass).
 # --self-test runs it with each broken rule (`--relink-check-break frames|verify|all-matching|journal`) and passes when
 # every one is red; the plain run must be green.
 set -euo pipefail
@@ -26,18 +26,16 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 mkdir -p "$out"; out=$(CDPATH= cd -- "$out" && pwd)
+# A clone under /tmp or /var: the app reads those paths without the /private they really have, and this check compares paths
+# by their spelling.
+case "$out" in /private/tmp/*|/private/var/*) out=${out#/private} ;; esac
 bin="$app/Contents/MacOS/SpektraLab"
 [[ -x "$bin" ]] || { echo "no app at $app (build Debug first)"; exit 2; }
 source "$here/tools/check_app.sh"; check_app_isolate "$app"
 
 raws=()
-common=$(git -C "$here" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
-for c in "$here/../../RAW_decode_tests" "${common%/.git}/RAW_decode_tests"; do
-  if [[ -f "$c/A7m3/DSC03710.ARW" ]]; then
-    raws=("$c/A7m3/DSC03710.ARW" "$c/A7m3/DSC03733.ARW" "$c/Nikon Z6iii/9143972759.nef" "$c/Lumix S1/P2319446.RW2")
-    break
-  fi
-done
+source "$here/tools/gate/fixtures.sh"
+while IFS= read -r f; do raws+=("$f"); done < <(spk_raws | sed -n 1,4p)
 
 home=""; suite=""; pid=""
 cleanup_home() {
@@ -85,8 +83,8 @@ run() {
 }
 
 start=$(date +%s)
-if [[ ${#raws[@]} -eq 0 ]]; then
-  echo "relink-check: SKIPPED (no RAW_decode_tests here: nothing to relink)"; exit 3
+if [[ ${#raws[@]} -lt 4 ]]; then
+  echo "relink-check: FAIL four different RAWs are needed in $(spk_raw_folder) (${#raws[@]} found)"; exit 2
 fi
 if [[ $selftest -eq 1 ]]; then
   caught=0; total=0

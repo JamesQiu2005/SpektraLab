@@ -1,12 +1,12 @@
 // lens_profile_selftest.swift — the app's own lens correction (LensProfile, LensProfileReader, LensCorrection):
-// synthetic cases that always run, and the samples over RAW_decode_tests when that folder is here.
+// synthetic cases that always run, and the RAWs of curated_RAW_test/.
 //
 // The synthetic cases: the radial curve through its knots; Sony's tags and a DNG's opcodes read from bytes made here;
 // the kernel's mapping read back pixel by pixel from a picture of its own coordinates (each pixel's source, to
 // 0.02 px); the gain on a flat field; "hide distorted areas" leaving no empty pixel at the same extent; the keys.
 //
-// The samples (`RAW_decode_tests/`, local and never in the repository; absent, the run says SKIPPED loudly, AGENTS.md
-// trap 26): a table per file of camera, lens, focal length, who corrects, and
+// The samples (`curated_RAW_test/`, or the folder given: anybody's files): each resolves to an answer; the cases below run on the
+// cameras and pictures they were measured on (tools/raw_known_cameras.swift), and say which had no file. A table per file of camera, lens, focal length, who corrects, and
 //
 // - a Sony ARW: the radial residual of Core Image's uncorrected decode and of the app's corrected decode against
 //   (a) the camera's own preview JPEG and (b) the same decode corrected by Adobe's measured profile of the lens (Camera
@@ -42,14 +42,15 @@ enum LensProfileSelftest {
         databaseCases()
         let adobe = adobeCases()
         let root = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1]
-                       : FileManager.default.currentDirectoryPath + "/RAW_decode_tests")
+                       : FileManager.default.currentDirectoryPath + "/../../curated_RAW_test")
         modelCases()
         olympusSynthetic()
         reportCase(adobe)
-        if FileManager.default.fileExists(atPath: root.path) { samples(root, adobe: adobe); resolutionSamples(root, adobe: adobe) } else {
-            print("SKIPPED: no samples at \(root.path) — the sample cases did not run")
-        }
-        olympusSamples()
+        let files = RawFolder.files(root)
+        expect(!files.isEmpty, "a RAW file in \(root.path): the repository carries four (curated_RAW_test/README.md)")
+        if !files.isEmpty { samples(files, root, adobe: adobe); resolutionSamples(files, adobe: adobe) }
+        olympusSamples(files)
+        if !absent.isEmpty { print("NOT RUN HERE: lens_profile_selftest's measured cases on \(absent.joined(separator: ", ")): no such file in the RAW folder") }
         try? FileManager.default.removeItem(at: scratch)
         print(String(format: "lens_profile_selftest: %d checks, %d failures, %.1f s", passes + failures.count, failures.count,
                      Date().timeIntervalSince(started)))
@@ -241,36 +242,40 @@ enum LensProfileSelftest {
 
     // MARK: - the samples
 
-    static let rawExtensions: Set<String> = ["arw", "nef", "cr3", "raf", "rw2", "dng", "orf"]
+    /// The measured cases no file here is of.
+    nonisolated(unsafe) static var absent: [String] = []
 
-    static func samples(_ root: URL, adobe: LensDatabase?) {
-        let files = (FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? [])
-            .filter { rawExtensions.contains($0.pathExtension.lowercased()) && !$0.path.contains("/_") }
-            .sorted { $0.path < $1.path }
+    static func samples(_ files: [URL], _ root: URL, adobe: LensDatabase?) {
         print("\n\(files.count) RAW samples under \(root.path)\(disableStep ? "  [LENS_SELFTEST_DISABLE_STEP: the app's step is left out]" : "")")
         func pad(_ s: String, _ n: Int) -> String { s.count >= n ? String(s.prefix(n)) : s + String(repeating: " ", count: n - s.count) }
         print(pad("file", 16) + pad("camera", 22) + pad("lens", 36) + "focal  who corrects")
-        var nikon: URL?, canon: URL?, leica: URL?, sony: [URL] = []
+        var nikon: URL?, canon: URL?, leica: URL?, sony: [URL] = [], measured: [URL] = []
         for url in files {
             let facts = Facts(url)
             print(pad(url.lastPathComponent, 16) + pad(facts.camera, 22) + pad(facts.lens, 36)
                   + pad(String(format: "%3.0f mm", facts.focal), 7) + facts.corrector.rawValue)
             let ext = url.pathExtension.lowercased()
+            // Bit for bit against the decode before 2.4.0: true of any Nikon and any Canon.
             if ext == "nef", nikon == nil { nikon = url }
             if ext == "cr3", canon == nil { canon = url }
-            if ext == "dng", facts.supported, leica == nil { leica = url }
-            if facts.corrector == .app, ext == "arw" { sony.append(url) }
+            guard let expected = KnownCameras.expected(facts.camera, facts.lens) else { continue }
+            if KnownCameras.registered.contains(url.lastPathComponent) {
+                measured.append(url)
+                if ext == "dng", facts.supported, leica == nil { leica = url }
+                if facts.corrector == .app, ext == "arw" { sony.append(url) }
+            }
             // Who corrects is what was measured on this Mac (2026-11-13): Core Image for these, the app for Sony.
-            if ["nef", "cr3", "raf", "rw2"].contains(ext) { expect(facts.corrector == .coreImage, "\(url.lastPathComponent): Core Image corrects it") }
-            if ext == "arw" { expect(facts.corrector == .app, "\(url.lastPathComponent): the app corrects a Sony ARW") }
-            if ext == "orf" { expect(facts.corrector == .nobody, "\(url.lastPathComponent): nobody corrects an E-300") }
+            let want: LensCorrection.Corrector = switch expected { case .coreImage: .coreImage; case .embedded: .app; case .nobody: .nobody }
+            expect(facts.corrector == want, "\(url.lastPathComponent): the lens is corrected by \(want.rawValue) (\(facts.corrector.rawValue))")
         }
         for url in sony { sonyCase(url) }
         if let first = sony.first { pathCase(first) }
-        if let leica { opcodeCase(leica) } else { print("SKIPPED: no DNG Core Image corrects among the samples") }
+        if let leica { opcodeCase(leica) } else { absent.append("a Leica Q3 DNG") }
+        if sony.isEmpty { absent.append("a Sony ARW") }
         for url in [nikon, canon].compactMap({ $0 }) { identityCase(url) }
-        if nikon == nil || canon == nil { print("SKIPPED: no Nikon or no Canon sample for the bit-identity check") }
-        if let adobe { databaseSamples(files, adobe) } else { print("SKIPPED: no Adobe lens profiles installed — the database's sample cases did not run") }
+        if nikon == nil { absent.append("a Nikon NEF") }
+        if canon == nil { absent.append("a Canon CR3") }
+        if let adobe { databaseSamples(measured, adobe) } else { print("SKIPPED: no Adobe lens profiles installed — the database's sample cases did not run") }
     }
 
     struct Facts {

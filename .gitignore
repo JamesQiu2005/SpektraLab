@@ -377,5 +377,13 @@ desktop/src-tauri/tauri.bundle.json
 Apple-ICP-Exception-Letter/
 Capture_One_UX/
 
-# RAW samples for the decode and lens-correction checks (2026-11-13): local only, 1.4 GB.
+# A larger RAW set kept beside the curated one (SPEKTRALAB_RAW_TESTS names it): local only.
 /RAW_decode_tests/
+
+# curated_RAW_test/ carries four RAW files for everyone's tests; what anyone else drops in stays on their Mac.
+/curated_RAW_test/*
+!/curated_RAW_test/README.md
+!/curated_RAW_test/_DSC2663.NEF
+!/curated_RAW_test/_DSC2704.NEF
+!/curated_RAW_test/R0030032.DNG
+!/curated_RAW_test/TG-7_UWAG0002.ORF

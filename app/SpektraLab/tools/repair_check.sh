@@ -5,8 +5,8 @@
 #    (tools/repair_dusty.swift, made from SampleSources/scene_raw_srgb.jpg), a repair layer made from the 图层 panel's
 #    own 新建修复图层 disc, 自动查找 of each kind against where the defects were laid, a spot and a scratch by hand, delete /
 #    Undo / Redo, the export against the canvas with the film and with it off, the eye, repairs.json.
-# 2. Its render scheduling (Sources/Mac/Layers/MacRepairBurstCheck.swift; DESIGN 2.5.0 §1, bedrock §2.3 3a) on the main
-#    checkout's 45 MP NEF (research/natural_shadow/dataset), with Apple's decoder and with LibRaw: a burst of marks
+# 2. Its render scheduling (Sources/Mac/Layers/MacRepairBurstCheck.swift; DESIGN 2.5.0 §1, bedrock §2.3 3a) on the
+#    first RAW of curated_RAW_test/ (45 MP), with Apple's decoder and with LibRaw: a burst of marks
 #    counts no film or paper render while Repair owns the canvas, exactly one on leaving by 胶片's row, by 编辑, by another
 #    frame, one for Develop Now; an export mid-burst has the marks; then a relaunch keeps the marks and their Undo and
 #    develops them. Renders are the scheduler's count of the jobs it started, not a timing. `footprint -p` is read
@@ -76,12 +76,9 @@ if [[ $burst_only -eq 0 ]]; then
 fi
 
 # Part 2: the 45 MP NEF (the main checkout's; a worktree's git common directory is its .git) and a small JPEG.
-raw=$(ls "$here/../../../../research/natural_shadow/dataset/"*NEF 2>/dev/null | head -1 || true)
-[[ -n "$raw" ]] || raw=$(ls "$(git -C "$here" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/../research/natural_shadow/dataset/"*NEF 2>/dev/null | head -1 || true)
-if [[ ! -f "$raw" ]]; then
-  echo "part 2: no 45 MP NEF found (research/natural_shadow/dataset): INCOMPLETE"
-  exit 3
-fi
+source "$here/tools/gate/fixtures.sh"
+raw=$(spk_raw 1) || true
+[[ -f "$raw" ]] || { echo "part 2: FAIL no RAW in $(spk_raw_folder)"; exit 2; }
 
 # One app run, opened in the background as every check that drives the app is (`check_app_open_background`: never
 # brought to the front), `footprint -p` read every half second beside it. Its verdict is its own last line

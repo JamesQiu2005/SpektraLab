@@ -1,7 +1,7 @@
 //  MacExportPreviewRawCheck.swift — the Export page's preview of a RAW across a change of Settings › Develop › RAW decoder
 //  (docs/rfc/2026-11-22-libraw-export-preview.md), in the running app: the R steps of `--export-preview-check`
 //  (`MacExportPreviewCheck`), run when the launch imported a RAW beside the JPEG (`tools/export_preview_check.sh` copies one
-//  of RAW_decode_tests; without them it says SKIPPED, trap 26).
+//  of curated_RAW_test; without them it says SKIPPED, trap 26).
 //
 //  The report (2026-11-22): "Export preview cannot render after switching the decoder to LibRaw". The steps, on one RAW
 //  with a crop and a quarter turn (so the file and the preview are compared through Develop's geometry), LibRaw executed
@@ -44,7 +44,7 @@ enum MacExportPreviewRawCheck {
 
     static func run(_ model: AppServices, _ r: Report, out: URL, jpeg: UUID) async {
         guard let raw = model.library.frames.first(where: { $0.isRAW && !$0.isComposite && !$0.fileName.contains("refused") }) else {
-            r.note("R: SKIPPED", ["why": "no RAW was imported (RAW_decode_tests is not reachable from this checkout)"])
+            r.note("R: SKIPPED", ["why": "no RAW was imported (none in curated_RAW_test)"])
             return
         }
         r.note("R: the RAW", ["file": raw.fileName, "helper": LibRawDecode.executable.path, "available": LibRawDecode.isAvailable,
@@ -184,7 +184,7 @@ enum MacExportPreviewRawCheck {
         await refused(model, r, out: out, recipe: recipe)
     }
 
-    /// **R8. A file LibRaw refuses** (RAW_decode_tests' IMG_9826.DNG, an iPhone's ProRAW: "Unsupported file format"), with
+    /// **R8. A file LibRaw refuses** (IMG_9826.DNG, an iPhone's ProRAW: "Unsupported file format"), with
     /// LibRaw chosen in Settings: developed by Apple's decoder under Apple's keys — its decodes, its kept develop's stamp,
     /// its proxy and its header, the staleness memo, the export — and said once, under Decode's title; Settings switched
     /// to Apple then reuses those pixels (no decode). A second copy (another file, never asked about) with the helper
@@ -193,7 +193,7 @@ enum MacExportPreviewRawCheck {
         let pair = model.library.frames.filter { $0.isRAW && !$0.isComposite && $0.fileName.contains("refused") }
             .sorted { $0.fileName < $1.fileName }
         guard pair.count == 2, let x = pair.first, let y = pair.last, let fx = x.developSource, let fy = y.developSource else {
-            r.note("R8: SKIPPED", ["why": "the refused DNG of RAW_decode_tests was not imported twice", "frames": pair.count])
+            r.note("R8: SKIPPED", ["why": "no RAW that LibRaw refuses was imported (IMG_9826.DNG)", "frames": pair.count])
             return
         }
         model.router.dismissAllSheets()
