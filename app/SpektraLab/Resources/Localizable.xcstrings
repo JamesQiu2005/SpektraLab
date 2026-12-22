@@ -4775,6 +4775,50 @@
         }
       }
     },
+    "A picture changed or is being exported. Nothing was undone." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更済みまたは書き出し中の写真があります。取り消しは行われませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有照片已更改或正在导出。未撤销任何编辑。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有照片已更改或正在輸出。未還原任何編輯。"
+          }
+        }
+      }
+    },
+    "A picture is unavailable or being exported. No edits were changed." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "利用できない写真または書き出し中の写真があります。編集は変更されませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有照片不可用或正在导出。未更改任何编辑。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有照片無法使用或正在輸出。未更改任何編輯。"
+          }
+        }
+      }
+    },
     "A picture to share: the table on a white desk, with the SpektraLab mark and a code to the app. Its style, format and size are fixed." : {
       "localizations" : {
         "ja" : {
@@ -5545,6 +5589,28 @@
         }
       }
     },
+    "Adjust Edit exposure only. Film exposure stays unchanged." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「編集」の露出だけを調整します。フィルムの露出は変わりません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只调整「编辑」中的曝光，胶片曝光保持不变。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅調整「編輯」中的曝光，底片曝光維持不變。"
+          }
+        }
+      }
+    },
     "Adjust Framing" : {
       "localizations" : {
         "ja" : {
@@ -5585,6 +5651,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "調整"
+          }
+        }
+      }
+    },
+    "Adjustments are off" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "調整がオフ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调整已关闭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "調整已關閉"
           }
         }
       }
@@ -6271,6 +6359,28 @@
         }
       }
     },
+    "Applied combination to %@ pictures" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@枚に編集の組み合わせを適用しました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已对 %@ 张照片应用编辑组合"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已對 %@ 張照片套用編輯組合"
+          }
+        }
+      }
+    },
     "Applies the preset" : {
       "localizations" : {
         "ja" : {
@@ -6289,6 +6399,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "套用此預設"
+          }
+        }
+      }
+    },
+    "Apply Combination to %@ Photos" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@枚に編集の組み合わせを適用"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用编辑组合到 %@ 张照片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "套用編輯組合到 %@ 張照片"
           }
         }
       }
@@ -6333,6 +6465,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "套用底片模擬已關：底圖與成片相同，浮水印落在成片上。"
+          }
+        }
+      }
+    },
+    "Apply to %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@枚に適用"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用到 %@ 张"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "套用至 %@ 張"
           }
         }
       }
@@ -14279,6 +14433,28 @@
         }
       }
     },
+    "Export in progress" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書き出し中"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在导出"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在輸出"
+          }
+        }
+      }
+    },
     "Exporting" : {
       "localizations" : {
         "ja" : {
@@ -14319,6 +14495,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "曝光"
+          }
+        }
+      }
+    },
+    "Exposure Offset" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "露出の一括調整"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批量调整曝光"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批次調整曝光"
+          }
+        }
+      }
+    },
+    "Exposure Offset…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "露出を一括調整…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批量调整曝光…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批次調整曝光…"
           }
         }
       }
@@ -23651,6 +23871,28 @@
         }
       }
     },
+    "No change" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更なし"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无变化"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無變化"
+          }
+        }
+      }
+    },
     "No combinations yet" : {
       "localizations" : {
         "ja" : {
@@ -25631,6 +25873,28 @@
         }
       }
     },
+    "One or more photos changed or are being exported. No edits were made." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更された写真または書き出し中の写真があるため、今回は何も変更しませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有照片已变更或正在导出。本次未更改任何照片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有照片已變更或正在輸出。本次未更改任何照片。"
+          }
+        }
+      }
+    },
     "One picture was added." : {
       "localizations" : {
         "ja" : {
@@ -26419,6 +26683,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "輸出："
+          }
+        }
+      }
+    },
+    "Outside −3 to +3 EV" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "−3〜+3 EV の範囲外"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "超出 −3 至 +3 EV"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "超出 −3 至 +3 EV"
           }
         }
       }
@@ -32605,6 +32891,28 @@
         }
       }
     },
+    "Skipped: %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スキップする写真は%@枚"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过 %@ 张"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "略過 %@ 張"
+          }
+        }
+      }
+    },
     "Skipped: %@." : {
       "localizations" : {
         "ja" : {
@@ -34999,6 +35307,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "彩色底片和相紙的描述檔來自 Andrea Volpato 的 spektrafilm，以 CC BY-SA 4.0 授權。"
+          }
+        }
+      }
+    },
+    "The combination changed. Choose it again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編集の組み合わせが変更されました。もう一度選択してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑组合已更改，请重新选择。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編輯組合已變更，請重新選擇。"
           }
         }
       }
@@ -39865,6 +40195,28 @@
         }
       }
     },
+    "Unavailable for this edit" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この調整は利用できません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不支持此项调整"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不支援此項調整"
+          }
+        }
+      }
+    },
     "Unavailable materials" : {
       "localizations" : {
         "ja" : {
@@ -39975,6 +40327,28 @@
         }
       }
     },
+    "Undo Batch Exposure Offset" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前回の露出の一括調整を取り消す"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撤销上次批量曝光调整"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "還原上次批次曝光調整"
+          }
+        }
+      }
+    },
     "Undo Delete" : {
       "localizations" : {
         "ja" : {
@@ -39993,6 +40367,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "復原刪除"
+          }
+        }
+      }
+    },
+    "Undo Edit Combination" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編集の組み合わせを取り消す"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撤销编辑组合"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "還原編輯組合"
           }
         }
       }

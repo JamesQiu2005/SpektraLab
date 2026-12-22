@@ -41,6 +41,7 @@ import Foundation
         defer { try? FileManager.default.removeItem(at: scratch) }
 
         rules()
+        relativeExposure()
         await saveRelaunchApply(scratch)
         await order(scratch)
         await sameName(scratch)
@@ -81,6 +82,25 @@ import Foundation
     }
 
     // MARK: the cases
+
+    static func relativeExposure() {
+        var target = look()
+        for (old, delta, expected) in [(-0.7, 0.3, -0.4), (0, 0.3, 0.3), (0.5, 0.3, 0.8),
+                                       (2.7, 0.3, 3), (-2.7, -0.3, -3), (0.125, -0.1, 0.025)] {
+            target.exposure = old
+            let plan = RelativeExposure(target, offset: delta, exporting: false)
+            guard case let .change(from, to) = plan else { expect(false, "valid offset skipped"); continue }
+            expect(from == old && abs(to - expected) < 1e-12, "offset retains each starting value and precision")
+        }
+        target.exposure = 2.9
+        expect(RelativeExposure(target, offset: 0.3, exporting: false) == .outOfRange, "skip above the limit")
+        target.exposure = -2.9
+        expect(RelativeExposure(target, offset: -0.3, exporting: false) == .outOfRange, "skip below the limit")
+        expect(RelativeExposure(target, offset: 0, exporting: false) == .unchanged, "no history for zero")
+        expect(RelativeExposure(target, offset: 0.3, exporting: true) == .exporting, "respect export ownership")
+        target.enabled = false
+        expect(RelativeExposure(target, offset: 0.3, exporting: false) == .disabled, "leave hidden edits off")
+    }
 
     @MainActor static func rules() {
         let p = EditPreset(name: "Warm", groups: [.light, .colour], from: look())

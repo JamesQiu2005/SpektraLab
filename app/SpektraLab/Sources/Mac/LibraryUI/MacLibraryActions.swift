@@ -341,6 +341,143 @@ final class MacLibraryActions {
         model.library.frame(id)?.isPair
     }
 
+    // A saved combination changes only its groups. Keep one batch undo, scoped to the
+    // source and guarded against later edits to those groups on any target.
+    private struct CombinationChange {
+        let image: MacImage.ID
+        let frame: LibraryFrame.ID
+        let before: FrameEdit
+        let after: FrameEdit
+    }
+
+    private var lastCombination: (preset: LookPreset, changes: [CombinationChange])?
+    private(set) var applyingCombination = false
+
+    func canUndoCombination(in source: MacSource.ID?) -> Bool {
+        guard let first = lastCombination?.changes.first else { return false }
+        return !applyingCombination && first.image.source == source
+    }
+
+    /// Snapshot both exporters once per synchronous validation pass, even for a large selection.
+    private func exporting(_ model: AppServices) -> Set<LibraryFrame.ID> {
+        var held = Set<LibraryFrame.ID>()
+        if model.exporter.isExporting {
+            for item in model.exporter.batch?.items ?? [] { held.insert(item.id) }
+        }
+        let run = MacExportRun.shared
+        if run.isRunning { held.formUnion(run.lines.compactMap(\.frameID)) }
+        return held
+    }
+
+    private func editable(_ image: MacImage.ID, frame id: LibraryFrame.ID, model: AppServices,
+                          held: Set<LibraryFrame.ID>) -> FrameEdit? {
+        let run = MacExportRun.shared
+        guard image.source == model.macLibrary.selectedSourceID,
+              let frame = model.library.frame(id), !frame.isComposite, !held.contains(id),
+              !(run.isRunning && run.pictureIDs.contains(image)) else { return nil }
+        return model.openSession(id)?.edit ?? frame.edit
+    }
+
+    private func refuseCombination(_ message: String) -> Bool {
+        refusalTitle = L("Edit Combinations")
+        refusal = message
+        return false
+    }
+
+    @discardableResult
+    func applyCombination(_ preset: LookPreset, to images: [MacImage], store: any MacLibraryData, model: AppServices) async -> Bool {
+        guard !applyingCombination, images.count > 1 else { return false }
+        applyingCombination = true
+        defer { applyingCombination = false }
+        guard model.presets.presets.contains(preset) else {
+            return refuseCombination(L("The combination changed. Choose it again."))
+        }
+        let ids = images.map(\.id)
+        let unavailable = L("A picture is unavailable or being exported. No edits were changed.")
+        guard ids.allSatisfy({ $0.source == store.selectedSourceID }) else { return refuseCombination(unavailable) }
+        if let missing = preset.clip.missingMaterialsLine { return refuseCombination(missing) }
+        var frames: [MacImage.ID: LibraryFrame.ID] = [:]
+        do {
+            let limit = CatalogSourcesStore.carryLimit
+            for start in stride(from: 0, to: ids.count, by: limit) {
+                let batch = Array(ids[start..<min(start + limit, ids.count)])
+                let made = try await store.frames(for: batch, focus: nil)
+                frames.merge(made.frames) { first, _ in first }
+            }
+        } catch { return refuseCombination(error.localizedDescription) }
+
+        // Frame creation suspends. Re-read the preset, the source and the export holds
+        // before committing any edits, then perform the entire write without suspending.
+        guard model.presets.presets.contains(preset) else {
+            return refuseCombination(L("The combination changed. Choose it again."))
+        }
+        if let missing = preset.clip.missingMaterialsLine { return refuseCombination(missing) }
+        var seen = Set<LibraryFrame.ID>()
+        let held = exporting(model)
+        var changes: [CombinationChange] = []
+        for image in ids {
+            guard let id = frames[image], let before = editable(image, frame: id, model: model, held: held)
+            else { return refuseCombination(unavailable) }
+            guard seen.insert(id).inserted, let frame = model.library.frame(id) else { continue }
+            let after = preset.clip.applied(to: before, picture: frame.originalSize)
+            if after != before {
+                changes.append(.init(image: image, frame: id, before: before, after: after))
+            }
+        }
+        for change in changes {
+            model.change(change.frame, as: .combination, .combination(preset.name)) { $0 = change.after }
+        }
+        if !changes.isEmpty {
+            lastCombination = (preset, changes)
+            model.macLibrary.refreshDevelopInfo()
+        }
+        say(Notice(said: L("Applied combination to \(changes.count) pictures")), for: .seconds(3))
+        return true
+    }
+
+    @discardableResult
+    func undoCombination(_ model: AppServices) -> Bool {
+        guard !applyingCombination, let (preset, changes) = lastCombination else { return false }
+        let conflict = L("A picture changed or is being exported. Nothing was undone.")
+        let held = exporting(model)
+        var restores: [(LibraryFrame.ID, FrameEdit)] = []
+        for change in changes {
+            guard let current = editable(change.image, frame: change.frame, model: model, held: held) else {
+                return refuseCombination(conflict)
+            }
+            // A transfer can assign new repair and watermark IDs. Restore the exact snapshots
+            // instead of pasting a second time. Preserve unrelated edits to Layer 2.
+            var expected = change.after
+            var restored = change.before
+            // A background RAW develop can fill in camera and meter readings after the paste.
+            // Keep camera values only on axes that remain As Shot, never over a custom value.
+            expected.decode.keepCamera(of: current.decode)
+            restored.decode.keepCamera(of: current.decode)
+            expected.rawExposureFacts = current.rawExposureFacts
+            restored.rawExposureFacts = current.rawExposureFacts
+            expected.solvedEV = current.solvedEV
+            if restored.params.autoExposure == current.params.autoExposure,
+               restored.params.autoExposureMethod == current.params.autoExposureMethod {
+                restored.solvedEV = current.solvedEV
+            }
+            expected.adjustments = current.adjustments
+            restored.adjustments = current.adjustments
+            for tool in preset.clip.groups.compactMap(\.layer2Tool) {
+                expected.adjustments.take(tool, from: change.after.adjustments)
+                restored.adjustments.take(tool, from: change.before.adjustments)
+            }
+            guard expected == current else { return refuseCombination(conflict) }
+            restores.append((change.frame, restored))
+        }
+        for (id, edit) in restores {
+            model.change(id, as: .combination, HistoryLabel("Undo Edit Combination")) { $0 = edit }
+        }
+        lastCombination = nil
+        model.macLibrary.refreshDevelopInfo()
+        say(Notice(said: L("Undo Edit Combination")), for: .seconds(3))
+        return true
+    }
+
     // MARK: Copy and Paste Settings (the owner, 2026-11-05)
 
     /// ⌘C: the frame's settings into the clipboard with the groups last ticked on the Copy Settings sheet
@@ -615,6 +752,7 @@ struct MacLibraryDialogs: ViewModifier {
     private var actions: MacLibraryActions { MacLibraryActions.shared }
 
     func body(content: Content) -> some View {
+        @Bindable var offset = MacRelativeExposure.shared
         content
             .alert(actions.refusalTitle ?? L("This picture cannot be opened"),
                    isPresented: Binding(get: { actions.refusal != nil },
@@ -644,6 +782,9 @@ struct MacLibraryDialogs: ViewModifier {
             }
             // Delete Variant's question (MacVariantActions.swift), on the same pages.
             .modifier(MacVariantDialogs())
+            .sheet(item: $offset.asking) { request in
+                MacRelativeExposureSheet(request: request).appEnvironment(model)
+            }
             // Develop with Defaults' sheet (DESIGN 2.5.0 §5).
             .sheet(item: Binding(get: { MacBatchDevelop.shared.asking }, set: { MacBatchDevelop.shared.asking = $0 })) { asking in
                 MacBatchDevelopSheet(asking: asking).appEnvironment(model)

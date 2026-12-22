@@ -689,6 +689,12 @@ final class MacKeyFocus {
     /// used the wide test (`isEditingText`). The window's own anchor takes no text and is never one.
     static var editingField: UIView? {
         guard let r = UIResponder.spkFirstResponder, !(r is MacKeyAnchor) else { return nil }
+        // Selectable Info text also implements UITextInput. Only exclude an explicitly
+        // read-only interaction. Real selections still go through MacEditCommands.copier.
+        if let view = r as? UIView, r is UITextInput, !(r is UITextField), !(r is UITextView) {
+            let modes = view.interactions.compactMap { ($0 as? UITextInteraction)?.textInteractionMode }
+            if modes.contains(.nonEditable), !modes.contains(.editable) { return nil }
+        }
         return (r is UITextField || r is UITextView || r is UITextInput) ? r as? UIView : nil
     }
 

@@ -950,3 +950,18 @@ struct Layer2Uniforms: Equatable, Sendable {
         return u
     }
 }
+
+/// A batch changes only Edit exposure. Never clamp a picture or switch on hidden adjustments.
+enum RelativeExposure: Equatable, Sendable {
+    case change(from: Double, to: Double)
+    case exporting, disabled, outOfRange, unchanged
+
+    init(_ adjustments: Adjustments, offset: Double, exporting: Bool) {
+        if exporting { self = .exporting; return }
+        if !adjustments.enabled { self = .disabled; return }
+        let old = adjustments.exposure
+        let next = old + offset
+        guard Layer2Control.exposure.range.contains(next) else { self = .outOfRange; return }
+        self = next == old ? .unchanged : .change(from: old, to: next)
+    }
+}

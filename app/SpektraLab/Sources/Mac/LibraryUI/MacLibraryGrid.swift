@@ -452,11 +452,43 @@ struct MacLibraryGrid: View {
     /// 按默认冲洗… beside Develop Preview (DESIGN 2.5.0 §5): the sheet, with the chosen pictures its first scope. While a
     /// batch runs it is greyed, and its title says why.
     @ViewBuilder private func batchItem(_ chosen: [MacImage]) -> some View {
+        let actions = MacLibraryActions.shared
+        if chosen.count > 1 && !model.presets.presets.isEmpty {
+            Menu {
+                ForEach(model.presets.presets) { preset in
+                    Button {
+                        Task { await actions.applyCombination(preset, to: chosen, store: store, model: model) }
+                    } label: {
+                        Text(verbatim: preset.name)
+                        Text(preset.clip.groups.sorted { $0.rawValue < $1.rawValue }.map(\.title).joined(separator: ", "))
+                    }
+                }
+            } label: {
+                Label(L("Apply Combination to \(chosen.count) Photos"), systemImage: "slider.horizontal.3")
+            }
+            .disabled(actions.applyingCombination)
+        }
+        if actions.canUndoCombination(in: store.selectedSourceID) {
+            Button { actions.undoCombination(model) } label: {
+                Label(L("Undo Edit Combination"), systemImage: "arrow.uturn.backward")
+            }
+        }
         let running = MacBatchDevelop.shared.isRunning
         Button { MacBatchDevelop.shared.ask(chosen: chosen, store: store, model: model) } label: {
             Label(running ? L("Developing…") : L("Develop with Defaults…"), systemImage: "wand.and.stars")
         }
         .disabled(running)
+        let offset = MacRelativeExposure.shared
+        if chosen.count > 1 {
+            Button { offset.asking = .init(images: chosen, store: store) } label: {
+                Label(L("Exposure Offset…"), systemImage: "plusminus.circle")
+            }
+        }
+        if offset.canUndo(in: store.selectedSourceID) {
+            Button { offset.undo(model) } label: {
+                Label(L("Undo Batch Exposure Offset"), systemImage: "arrow.uturn.backward")
+            }
+        }
     }
 
     /// 粘贴设置 beside 拷贝设置 (the owner, 2026-11-05: the menu had Copy and never Paste): onto every chosen
