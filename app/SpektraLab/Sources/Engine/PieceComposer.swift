@@ -59,6 +59,13 @@ struct PieceAsk: Equatable, Sendable {
         /// the three colour channels only (`PieceAdder`). The order of laying
         /// does not change the sum, byte for byte.
         case add
+        /// One of three linear components in an aligned trichrome.
+        case channel(PieceAdder.Channel)
+
+        var component: PieceAdder.Channel? {
+            if case .channel(let c) = self { return c }
+            return nil
+        }
     }
 
     /// How a picture is exposed on the film.
@@ -171,6 +178,7 @@ struct PieceAsk: Equatable, Sendable {
     static func layWords(_ p: Picture) -> [String] {
         var words: [String] = []
         if p.lay == .add { words.append("added") }
+        if let c = p.lay.component { words.append("trichrome \(c.rawValue)") }
         if p.flipped { words.append("flipped") }
         let after = ((p.turnedAfter % 4) + 4) % 4
         if after != 0 { words.append("then turned \(after)") }
@@ -179,6 +187,14 @@ struct PieceAsk: Equatable, Sendable {
 
     /// Whether any picture is added rather than placed: a double exposure's piece.
     var adds: Bool { pictures.contains { $0.lay == .add } }
+
+    var wholeFrame: Bool { pictures.contains { $0.lay != .place } }
+
+    /// Never develop a partial colour record, even if a source went missing.
+    var validChannels: Bool {
+        let channels = pictures.compactMap { $0.lay.component }
+        return channels.isEmpty || (pictures.count == 3 && Set(channels) == Set(PieceAdder.Channel.allCases))
+    }
 
     /// The long edge to decode a picture at so that its window fills its hole
     /// without being made larger: nil when that is the file's own size or
@@ -202,3 +218,43 @@ struct PieceReport: Sendable {
     /// The stops each picture was exposed by, by its index.
     var stops: [Int: Double] = [:]
 }
+
+#if SPK_ENGINE
+extension PieceAsk {
+    /// Captures in RGB order. The assignment travels with the file and its
+    /// alignment. Exposure is left to the single develop of the assembled frame.
+    struct Capture {
+        let source: DecodeAsk
+        let size: PixelSize
+        let shift: CGPoint
+    }
+
+    static func trichrome(_ captures: [Capture], longEdge: Int?) -> PieceAsk? {
+        guard let first = captures.first, captures.count == 3,
+              captures.allSatisfy({ $0.size == first.size && $0.source.cut == nil }),
+              let layout = TrichromeLayout(size: CGSize(width: first.size.width, height: first.size.height),
+                                            shifts: captures.map(\.shift)) else { return nil }
+        let full = PixelSize(width: Int(layout.size.width), height: Int(layout.size.height))
+        let size = longEdge.map { full.scaled(toLongEdge: $0) } ?? full
+        guard size.shortEdge > 0 else { return nil }
+        let hole = CGRect(x: 0, y: 0, width: size.width, height: size.height)
+        let pictures = PieceAdder.Channel.allCases.map { channel -> Picture in
+            let i = channel.rawValue, input = captures[i].source
+            let window = layout.windows[i]
+            // A rounded short edge may ask for one extra pixel on the long
+            // edge. With no crop this would resample an already scaled RAW.
+            let edge: Int?
+            if full == first.size {
+                edge = size == full ? nil : size.longEdge
+            } else {
+                edge = PieceAsk.longEdge(original: first.size, framed: CGSize(width: first.size.width, height: first.size.height),
+                                         window: window, hole: hole.size)
+            }
+            return Picture(index: i, url: input.url, isRAW: input.isRAW, settings: input.settings, longEdge: edge,
+                           cut: .default, quarterTurns: 0, window: window, hole: hole, exposure: .own(0),
+                           meterWire: [:], lay: .channel(channel), lens: input.lens, decoder: input.decoder)
+        }
+        return PieceAsk(size: size, pictures: pictures)
+    }
+}
+#endif

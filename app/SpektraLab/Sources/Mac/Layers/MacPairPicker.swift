@@ -160,7 +160,7 @@ final class MacPairPickerModel {
 
     /// A pair's or a double's row: a piece, not a photograph.
     func isPiece(_ image: MacImage) -> Bool {
-        image.kind == .pair || ["spektradouble", "spektrapair"].contains(image.url.pathExtension.lowercased())
+        image.kind == .pair || ["spektradouble", "spektrapair", "spektratrichrome"].contains(image.url.pathExtension.lowercased())
             || image.develop.flatMap { store.model?.library.frame($0.frameID) }?.isComposite == true
     }
 

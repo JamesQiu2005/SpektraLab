@@ -88,3 +88,26 @@ enum PiecePlacer {
         return CGRect(x: x, y: y, width: w, height: h)
     }
 }
+
+/// Translate equal-sized captures in full-resolution pixels, right and down
+/// positive. Crop all three to the intersection so no channel needs padding.
+/// A preview scales this same cut, never a separately rounded displacement.
+struct TrichromeLayout {
+    let size: CGSize
+    let windows: [CGRect]
+
+    init?(size: CGSize, shifts: [CGPoint]) {
+        let w = size.width, h = size.height
+        guard shifts.count == 3, w.isFinite, h.isFinite, w >= 1, h >= 1,
+              shifts.allSatisfy({ abs($0.x) < w && abs($0.y) < h &&
+                                  $0.x.rounded() == $0.x && $0.y.rounded() == $0.y }) else { return nil }
+        let frames = shifts.map { CGRect(origin: $0, size: size) }
+        let common = frames.dropFirst().reduce(frames[0]) { $0.intersection($1) }
+        guard !common.isEmpty else { return nil }
+        self.size = common.size
+        windows = shifts.map {
+            CGRect(x: (common.minX - $0.x) / w, y: (common.minY - $0.y) / h,
+                   width: common.width / w, height: common.height / h)
+        }
+    }
+}

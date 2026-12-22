@@ -64,7 +64,11 @@
 import Foundation
 
 enum LibraryShelf {
-    /// The double exposures' own file, beside `library.json`.
+    /// Trichrome projects beside `library.json`.
+    static func trichromesURL(beside library: URL) -> URL {
+        library.deletingLastPathComponent().appendingPathComponent("trichromes.json")
+    }
+
     static let doublesFileName = "doubles.json"
 
     static func doublesURL(beside library: URL) -> URL {

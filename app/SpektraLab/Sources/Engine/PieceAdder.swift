@@ -48,6 +48,9 @@ import Accelerate
 import Foundation
 
 enum PieceAdder {
+    /// Linear ProPhoto component to take from one capture before development.
+    enum Channel: Int, CaseIterable, Sendable { case red, green, blue }
+
     /// About this many pixels a band: `FrameDecoder.render`'s figure, which is
     /// what kept Core Image's own peak down (751 MB against 1,334 for a 48 MP
     /// ProRAW at 2,400 px, on the Mac).
@@ -110,15 +113,26 @@ enum PieceAdder {
     /// holds `scratchBytes(width:height:)` at least. A cancel is the render's
     /// to throw, between bands, as `FrameDecoder.render` asks it.
     static func lay(width w: Int, height h: Int, gain: Float, into piece: UnsafeMutableRawPointer, scratch: UnsafeMutableRawPointer,
+                    channel: Channel? = nil, minimumBands: Int = 1,
                     render: (UnsafeMutableRawPointer, Range<Int>) throws -> Void) throws {
-        let n = bands(width: w, height: h)
+        let n = max(minimumBands, bands(width: w, height: h))
         for b in 0..<n {
             let r = rows(b, of: n, height: h)
             guard !r.isEmpty else { continue }
             try autoreleasepool {
                 try render(scratch, r)
             }
-            add(scratch, gain: gain, into: piece + r.lowerBound * w * 16, pixels: r.count * w)
+            let destination = piece + r.lowerBound * w * 16
+            if let c = channel?.rawValue {
+                // A trichrome owns this component outright, including negative
+                // and above-white values. Leave both other components and alpha alone.
+                let source = scratch.assumingMemoryBound(to: Float.self) + c
+                let target = destination.assumingMemoryBound(to: Float.self) + c
+                var g = gain
+                vDSP_vsmul(source, 4, &g, target, 4, vDSP_Length(r.count * w))
+            } else {
+                add(scratch, gain: gain, into: destination, pixels: r.count * w)
+            }
         }
     }
 }

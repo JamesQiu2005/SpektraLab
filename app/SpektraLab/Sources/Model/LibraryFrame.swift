@@ -154,6 +154,7 @@ struct LibraryFrame: Identifiable, Equatable, Sendable {
     /// for a pair: an item is one of the three. On the Mac it is also a row of its library, as a pair is
     /// (`Mac/Library/MacDoubleRows.swift`).
     var double: DoubleExposure? = nil
+    var trichrome: Trichrome? = nil
     /// Shot by the host app's camera; kept as the library file has it (this app sets it on
     /// nothing). Nil for anything brought in.
     var shotHere: Bool? = nil
@@ -181,6 +182,7 @@ struct LibraryFrame: Identifiable, Equatable, Sendable {
     var composedOf: [LibraryFrame.ID] {
         if let pair { return [pair.left?.frame, pair.right?.frame].compactMap { $0 } }
         if let double { return double.frameIDs }
+        if let trichrome { return trichrome.captures.map(\.frame) }
         return []
     }
 
@@ -195,7 +197,7 @@ struct LibraryFrame: Identifiable, Equatable, Sendable {
     /// "made of frames" — removal, the export's source, "not a frame of another piece" —
     /// asks this; code that means the pair's own geometry keeps asking `isPair` (RFC-047 §6, lane A
     /// classifies the sites).
-    var isComposite: Bool { isPair || isDouble }
+    var isComposite: Bool { isPair || isDouble || trichrome != nil }
 
     /// Picked from the Photos library: read where it is there, or its original
     /// kept in the app (2026-10-21) — which Photos may then delete without the
@@ -214,7 +216,7 @@ struct LibraryFrame: Identifiable, Equatable, Sendable {
     /// copy is here at the moment or not: whoever hands it to the engine
     /// brings the original first (`EngineRouter.bring`).
     var developSource: URL? {
-        guard !isDemo, original.isAvailable else { return nil }
+        guard trichrome == nil, !isDemo, original.isAvailable else { return nil }
         return readsFromPhotos ? workingCopy : picture.fileURL
     }
 

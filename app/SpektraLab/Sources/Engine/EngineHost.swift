@@ -485,8 +485,12 @@ final class EngineHost: FrameSource, @unchecked Sendable {
             }
             // A pair's holes are first and second; a double exposure's exposures bottom and top.
             let names = piece.adds ? ("bottom", "top") : ("first", "second")
+            func name(_ index: Int) -> String {
+                if let c = piece.pictures.first(where: { $0.index == index })?.lay.component { return String(describing: c) }
+                return index == 0 ? names.0 : names.1
+            }
             let stops = report.stops.sorted { $0.key < $1.key }
-                .map { "\($0.key == 0 ? names.0 : names.1) \(String(format: "%+.2f", $0.value)) EV" }.joined(separator: ", ")
+                .map { "\(name($0.key)) \(String(format: "%+.2f", $0.value)) EV" }.joined(separator: ", ")
             log.info("composed a piece of \(piece.pictures.count) by \(report.how.joined(separator: ", "), privacy: .public): \(frame.size.width) x \(frame.size.height); \(stops, privacy: .public)\(report.readings.isEmpty ? "" : "; metered \(report.readings.count)", privacy: .public)")
             var said = frame
             said.how = Self.recorded(report.how.joined(separator: ", "))
@@ -956,7 +960,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
     /// frames are, and for any job with a frame's own print to cut in there.
     func wantsFilmGeometry(_ job: RenderJob) -> Bool {
         // A pair's only: a double exposure is one frame in one gate, and nothing is cut in along a hole.
-        guard let r = request(job.id), let piece = r.piece, !piece.adds, r.wearsFilm else { return false }
+        guard let r = request(job.id), let piece = r.piece, !piece.wholeFrame, r.wearsFilm else { return false }
         if case .canvas = r.purpose { return true }
         return !r.layers.isEmpty
     }
@@ -1097,7 +1101,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
             switch r.purpose {
             case .canvas:
                 // A pair's strip: where its two frames are on the picture that follows.
-                if let piece = r.piece, !piece.adds, r.wearsFilm, let said = pixels.filmGeometry {
+                if let piece = r.piece, !piece.wholeFrame, r.wearsFilm, let said = pixels.filmGeometry {
                     let gates = FilmGates.rects(said)
                     log.debug("a pair's strip, \(pixels.size.width) x \(pixels.size.height): the engine's gates \(said, privacy: .public)")
                     if gates.count == 2 { onDelivery?(.gates(frame: r.frameID, rects: gates)) }

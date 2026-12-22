@@ -515,6 +515,81 @@ func run(_ rules: Rules, quiet: Bool) -> (passed: Int, failed: [String]) {
         expect(off == 0, "add: an empty layer is zero light: one exposure alone is exactly its gain on its picture (\(off) channels are not)")
         expect(dark == 0, "add: and with neither, the piece is unexposed film, alpha 1 (\(dark) pixels are not)")
     }
+    // Three captures, one working-space component each. White moves one pixel
+    // between exposures. The middle grey and the over-range highlight stay put.
+    do {
+        let w = 5, h = 1
+        let scratch = UnsafeMutableRawPointer.allocate(byteCount: w * 16, alignment: 64)
+        defer { scratch.deallocate() }
+        func compose(_ order: [Int]) -> [Float] {
+            var pixels = [Float](repeating: 7, count: w * 4)
+            pixels.withUnsafeMutableBytes { buffer in
+                PieceAdder.expose(buffer.baseAddress!, pixels: w)
+                for (c, shot) in order.enumerated() {
+                    try! PieceAdder.lay(width: w, height: h, gain: 1, into: buffer.baseAddress!, scratch: scratch,
+                                        channel: PieceAdder.Channel(rawValue: c)!) { band, _ in
+                        let p = band.assumingMemoryBound(to: Float.self)
+                        for x in 0..<w {
+                            for k in 0..<3 {
+                                p[4*x+k] = x == 4 ? [-0.25, 0.75, 1.5][k] : x == 3 ? 0.18 : x == shot ? 1 : 0
+                            }
+                            p[4*x+3] = 0.25
+                        }
+                    }
+                }
+            }
+            return pixels
+        }
+        let still: [Float] = [0.18,0.18,0.18,1, -0.25,0.75,1.5,1]
+        expect(compose([0,0,0]) == [1,1,1,1, 0,0,0,1, 0,0,0,1] + still, "trichrome: three identical captures restore one")
+        expect(compose([0,1,2]) == [1,0,0,1, 0,1,0,1, 0,0,1,1] + still, "trichrome: movement separates into RGB")
+        expect(compose([2,1,0]) == [0,0,1,1, 0,1,0,1, 1,0,0,1] + still, "trichrome: exchange red and blue captures")
+    }
+    do {
+        let size = CGSize(width: 11, height: 9)
+        let shifts: [CGPoint] = [.zero, CGPoint(x: 2, y: -1), CGPoint(x: -1, y: 2)]
+        let layout = TrichromeLayout(size: size, shifts: shifts)
+        expect(layout?.size == CGSize(width: 8, height: 6), "trichrome: cropped to common coverage")
+        expect(TrichromeLayout(size: size, shifts: [.zero, CGPoint(x: 6, y: 0), CGPoint(x: -6, y: 0)]) == nil,
+               "trichrome: refuse a crop with no shared columns")
+        expect(TrichromeLayout(size: size, shifts: [.zero, .zero]) == nil, "trichrome: refuse a missing capture")
+        if let layout {
+            var piece = [Float](repeating: 0, count: 8 * 6 * 4)
+            let scratch = UnsafeMutableRawPointer.allocate(byteCount: 8 * 6 * 16, alignment: 64)
+            defer { scratch.deallocate() }
+            var bands: [Range<Int>] = []
+            piece.withUnsafeMutableBytes { buffer in
+                PieceAdder.expose(buffer.baseAddress!, pixels: 48)
+                for c in PieceAdder.Channel.allCases {
+                    let i = c.rawValue
+                    var src = [Float](repeating: 1, count: 11 * 9 * 4)
+                    for y in 0..<9 {
+                        for x in 0..<11 {
+                            let row = y + Int(shifts[i].y), col = x + Int(shifts[i].x)
+                            src[(y * 11 + x) * 4 + i] = Float(row * 16 + col)
+                        }
+                    }
+                    let image = CIImage(bitmapData: src.withUnsafeBytes { Data($0) }, bytesPerRow: 11 * 16,
+                                        size: size, format: .RGBAf, colorSpace: nil)
+                    let placed = PiecePlacer.place(image, cut: geometry(), quarterTurns: 0,
+                                                   window: layout.windows[i], size: layout.size)
+                    try! PieceAdder.lay(width: 8, height: 6, gain: 1, into: buffer.baseAddress!, scratch: scratch,
+                                        channel: c, minimumBands: 4) { band, rows in
+                        if c == .red { bands.append(rows) }
+                        let bounds = CGRect(x: 0, y: 6 - rows.upperBound, width: 8, height: rows.count)
+                        context.render(placed, toBitmap: band, rowBytes: 8 * 16, bounds: bounds, format: .RGBAf, colorSpace: nil)
+                    }
+                }
+            }
+            var wrong = 0
+            expect(bands == [0..<1, 1..<3, 3..<4, 4..<6], "trichrome: preserve a reduced RAW’s uneven decode bands")
+            for i in 0..<48 {
+                let value = Float((i / 8 + 2) * 16 + i % 8 + 2)
+                for c in 0..<3 where piece[i * 4 + c] != value { wrong += 1 }
+            }
+            expect(wrong == 0, "trichrome: signed shifts align every sample (\(wrong) wrong)")
+        }
+    }
     // The same band walk drawn by Core Image as `FrameDecoder.add` draws it — each band's rows from the
     // top, which are the image's h − r1 ..< h − r0 in Core Image's own y — against the whole picture
     // rendered at once: a band upside down, or one row off, is a different frame.

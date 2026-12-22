@@ -15,6 +15,7 @@ struct MacCombineItems: View {
     let chosen: [MacImage]
     let makeDouble: (([MacImage]) -> Void)?
     let makePair: ([MacImage]) -> Void
+    var makeTrichrome: (([MacImage]) -> Void)? = nil
     @Environment(FrameCatalog.self) private var library
 
     /// Why nothing can be made of what is chosen, or nil.
@@ -46,6 +47,17 @@ struct MacCombineItems: View {
         }
         .disabled(refusal != nil)
         .accessibilityIdentifier("combine.pair")
+        if let makeTrichrome {
+            let ready = chosen.count == 3 && chosen.allSatisfy {
+                $0.kind != .pair && $0.develop.flatMap { library.frame($0.frameID) }?.isComposite != true
+            }
+            Button { makeTrichrome(chosen) } label: {
+                Label(L("Trichrome"), systemImage: "circle.hexagongrid")
+                Text(ready ? L("One capture for each RGB channel") : L("Choose three photographs"))
+            }
+            .disabled(!ready)
+            .accessibilityIdentifier("combine.trichrome")
+        }
     }
 }
 
@@ -54,10 +66,11 @@ struct MacCombineMenu: View {
     let chosen: [MacImage]
     let makeDouble: ([MacImage]) -> Void
     let makePair: ([MacImage]) -> Void
+    var makeTrichrome: (([MacImage]) -> Void)? = nil
 
     var body: some View {
         Menu {
-            MacCombineItems(chosen: chosen, makeDouble: makeDouble, makePair: makePair)
+            MacCombineItems(chosen: chosen, makeDouble: makeDouble, makePair: makePair, makeTrichrome: makeTrichrome)
         } label: {
             HStack(spacing: MacMetric.pt(5)) {
                 Image(systemName: "square.2.layers.3d").font(.system(size: MacMetric.pt(12), weight: .medium))
@@ -99,7 +112,7 @@ struct MacPhotoPicker: View {
     private var rows: [MacImage] {
         MacLibraryUI.store(model).images.filter { image in
             image.kind != .pair && image.develop.flatMap { library.frame($0.frameID) }?.isComposite != true
-                && !["spektradouble", "spektrapair"].contains(image.url.pathExtension.lowercased())
+                && !["spektradouble", "spektrapair", "spektratrichrome"].contains(image.url.pathExtension.lowercased())
         }
     }
 

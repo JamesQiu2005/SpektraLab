@@ -8735,6 +8735,50 @@
         }
       }
     },
+    "Choose three available photographs of the same dimensions." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同じ縦横サイズで読み込める写真を3枚選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择三张宽高相同且可读取的照片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選擇三張寬高相同且可讀取的照片。"
+          }
+        }
+      }
+    },
+    "Choose three photographs" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真を3枚選択"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择三张照片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選擇三張照片"
+          }
+        }
+      }
+    },
     "Choose where each folder is now. Edits, ratings and albums stay with their pictures." : {
       "localizations" : {
         "ja" : {
@@ -25499,6 +25543,28 @@
         }
       }
     },
+    "One capture for each RGB channel" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RGB 各チャンネルに写真を1枚ずつ割り当てます"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为红、绿、蓝通道各选一张照片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "為紅、綠、藍色版各選一張照片"
+          }
+        }
+      }
+    },
     "One fewer" : {
       "localizations" : {
         "ja" : {
@@ -27849,6 +27915,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "預覽尺寸"
+          }
+        }
+      }
+    },
+    "Preview unavailable" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プレビューを表示できません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法显示预览"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法顯示預覽"
           }
         }
       }
@@ -30291,6 +30379,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重設通道"
+          }
+        }
+      }
+    },
+    "Reset alignment" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "位置をリセット"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重置对齐"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重設對齊"
           }
         }
       }
@@ -34717,6 +34827,28 @@
         }
       }
     },
+    "The blue channel photograph is unavailable. Restore it before exporting." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "青チャンネルの写真が見つかりません。復元してから書き出してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取蓝色通道的照片。请恢复原片后再导出。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法讀取藍色色版的照片。請復原原片後再輸出。"
+          }
+        }
+      }
+    },
     "The body sets the gate, the margins and where the holes fall." : {
       "localizations" : {
         "ja" : {
@@ -35641,6 +35773,28 @@
         }
       }
     },
+    "The green channel photograph is unavailable. Restore it before exporting." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "緑チャンネルの写真が見つかりません。復元してから書き出してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取绿色通道的照片。请恢复原片后再导出。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法讀取綠色色版的照片。請復原原片後再輸出。"
+          }
+        }
+      }
+    },
     "The history could not be read" : {
       "localizations" : {
         "ja" : {
@@ -36323,6 +36477,28 @@
         }
       }
     },
+    "The photographs no longer overlap." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真に重なる部分がありません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "三张照片没有共同区域。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "三張照片沒有共同區域。"
+          }
+        }
+      }
+    },
     "The photograph’s original is not here to find in." : {
       "localizations" : {
         "ja" : {
@@ -36649,6 +36825,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "配方無法儲存：%@"
+          }
+        }
+      }
+    },
+    "The red channel photograph is unavailable. Restore it before exporting." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "赤チャンネルの写真が見つかりません。復元してから書き出してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取红色通道的照片。请恢复原片后再导出。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法讀取紅色色版的照片。請復原原片後再輸出。"
           }
         }
       }
@@ -38897,6 +39095,28 @@
         }
       }
     },
+    "This trichrome could not be made." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "三色分解合成を作成できませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法创建三色分时合成。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法建立三色分時合成。"
+          }
+        }
+      }
+    },
     "This variant is Capture One's own. Delete it in Capture One: SpektraLab never changes a Capture One catalog." : {
       "localizations" : {
         "ja" : {
@@ -39487,6 +39707,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "垃圾桶"
+          }
+        }
+      }
+    },
+    "Trichrome" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "三色分解合成"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "三色分时合成"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "三色分時合成"
           }
         }
       }

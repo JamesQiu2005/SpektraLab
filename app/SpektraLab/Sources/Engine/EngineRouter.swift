@@ -202,6 +202,59 @@ final class EngineRouter {
     /// settings — and the commit its sources were built at.
     var identity: String { engine.effectVersions + "|" + commit }
 
+    /// Always resolve references from the library. A missing source must
+    /// never turn a cached guide into a single-photo develop or export.
+    private func captures(_ project: Trichrome) -> [LibraryFrame] {
+        project.captures.compactMap { shot in
+            guard let photo = frames(shot.frame), !photo.isComposite, !photo.isDemo else { return nil }
+            return photo
+        }
+    }
+
+    #if SPK_ENGINE
+    private func trichrome(_ project: Trichrome, edge: Int?, evenAway: Bool = false) -> PieceAsk? {
+        let photos = captures(project)
+        guard photos.count == 3 else { return nil }
+        var inputs: [PieceAsk.Capture] = []
+        for (capture, shot) in zip(photos, project.captures) {
+            // Only the cache lookup may use an offline source's stored location.
+            var photo = capture
+            if evenAway { photo.original = .available }
+            guard let url = photo.developSource else { return nil }
+            let ask = DecodeAsk(url: url, isRAW: photo.developsFromRAW, settings: photo.edit.decode,
+                                longEdge: nil, decoder: RawDecoderChoice.forFile(url))
+            inputs.append(.init(source: ask, size: photo.developSize, shift: CGPoint(x: shot.x, y: shot.y)))
+        }
+        return PieceAsk.trichrome(inputs, longEdge: edge)?.resolvingLens()
+    }
+
+    private func note(_ job: RenderJob, piece: PieceAsk, project: Trichrome) {
+        let photos = captures(project)
+        guard photos.count == 3 else { return }
+        let decodes = zip(photos, piece.pictures).map { photo, picture in
+            RenderJob.Composition.decode(tier: job.tier, own: photo.developSize, original: photo.originalSize,
+                                         longEdge: picture.longEdge, isRAW: picture.isRAW)
+        }
+        let bytes = PieceAdder.scratchBytes(width: piece.size.width, height: piece.size.height)
+        composed[job.id] = RenderJob.Composition(decodes: decodes, scratchBytes: UInt64(bytes),
+                                                 raw: piece.pictures.contains { $0.isRAW })
+    }
+
+    private func prepareTrichrome(_ job: RenderJob, project: Trichrome, item: LibraryFrame, edit: FrameEdit,
+                                  edge: Int?, wireEdge: Int?, purpose: EngineHost.Purpose) -> Bool {
+        guard let host, let piece = trichrome(project, edge: edge), let first = piece.pictures.first,
+              captures(project).allSatisfy({ isHere($0) }) else { return false }
+        let params = wire(item, edit: edit, longEdge: wireEdge)
+        let stamp = DevelopStamp.of(wire: params, turns: 0, decode: DecodeSettings(), isRAW: false,
+                                    longEdge: wireEdge ?? piece.size.longEdge, engine: identity, piece: piece.key)
+        guard hand(host, job, EngineHost.Request(frameID: item.id, source: first.url, isRAW: false, decode: DecodeSettings(),
+                                                 longEdge: edge, cut: nil, wire: params, turnsAfter: 0, stamp: stamp,
+                                                 purpose: purpose, piece: piece, stripPixels: piece.key)) else { return false }
+        note(job, piece: piece, project: project)
+        return true
+    }
+    #endif
+
     /// The frame shows no develop of its own, or one its edit no longer makes: its preview is owed
     /// (2026-11-05: one test for Export's cells, the Light Table's films and a paste's tiles). Whether
     /// the original can be read now is not asked: a frame pasted onto while its disk is away is owed
@@ -216,6 +269,13 @@ final class EngineRouter {
     /// picture is made or the frame has nothing to develop from (`evenAway`: an
     /// original that is away now still has the stamp a develop of it would have).
     func stamp(_ frame: LibraryFrame, edit: FrameEdit, longEdge: Int, evenAway: Bool = false) -> String? {
+        #if SPK_ENGINE
+        if let project = frame.trichrome {
+            guard makesPictures, let piece = trichrome(project, edge: longEdge, evenAway: evenAway) else { return nil }
+            return DevelopStamp.of(wire: wire(frame, edit: edit, longEdge: longEdge), turns: 0, decode: DecodeSettings(),
+                                   isRAW: false, longEdge: longEdge, engine: identity, piece: piece.key)
+        }
+        #endif
         if let double = frame.double { return stamp(double, item: frame, look: edit, longEdge: longEdge) }
         if let pair = frame.pair { return stamp(pair, frames: held(by: pair), look: edit, longEdge: longEdge) }
         // Every key of a frame is made under its file's own decoder (a file LibRaw refused is Apple's, 2.5.0).
@@ -264,6 +324,7 @@ final class EngineRouter {
     /// for a half-frame pair, the frames on it; for a double exposure, its
     /// photographs, bottom first.
     func sources(of frame: LibraryFrame) -> [LibraryFrame] {
+        if let project = frame.trichrome { return captures(project) }
         if let double = frame.double {
             let frames = held(by: double)
             return DoubleExposure.Position.allCases.compactMap { frames[$0] }
@@ -460,6 +521,9 @@ final class EngineRouter {
     /// not the one before it opens the frame again (`SpkEngine`) and is priced
     /// as that (`OpenFrameSession.submit`). Nil where nothing is opened.
     func sourceKey(_ frame: LibraryFrame, edit: FrameEdit, longEdge: Int?) -> String? {
+        #if SPK_ENGINE
+        if let project = frame.trichrome { return trichrome(project, edge: longEdge)?.key }
+        #endif
         if let double = frame.double { return sourceKey(double, look: edit, longEdge: longEdge) }
         if let pair = frame.pair { return sourceKey(pair, frames: held(by: pair), look: edit, longEdge: longEdge) }
         if RawDecoderChoice.override == nil, let file = keyFile(frame) { return RawDecoderChoice.resolving(file) { sourceKey(frame, edit: edit, longEdge: longEdge) } }
@@ -485,6 +549,12 @@ final class EngineRouter {
     @discardableResult
     func prepare(_ job: RenderJob, frame: LibraryFrame, edit: FrameEdit, purpose: Purpose, longEdge: Int?,
                  keepsBaseSource: Bool = false) -> Bool {
+        #if SPK_ENGINE
+        if let project = frame.trichrome {
+            return prepareTrichrome(job, project: project, item: frame, edit: edit, edge: longEdge, wireEdge: longEdge,
+                                    purpose: purpose == .canvas ? .canvas : .keep)
+        }
+        #endif
         // A double exposure: the frame is its two photographs' light, added by the host (RFC-048).
         if let double = frame.double {
             return prepare(job, double: double, item: frame, look: edit, purpose: purpose, longEdge: longEdge)
@@ -545,6 +615,9 @@ final class EngineRouter {
     /// frame's original — or, for a pair, the larger of its two frames', which
     /// are decoded one at a time (`FrameDecoder.decode(_:meter:)`).
     func decodeSize(_ frame: LibraryFrame) -> PixelSize {
+        if let project = frame.trichrome {
+            return captures(project).map(\.originalSize).max { $0.megapixels < $1.megapixels } ?? frame.originalSize
+        }
         // A double exposure's two decodes are priced one by one, by the scheduler (`composition`); this is the larger.
         if let double = frame.double {
             return held(by: double).values.map(\.originalSize).max { $0.megapixels < $1.megapixels } ?? frame.originalSize
@@ -576,12 +649,26 @@ final class EngineRouter {
         }.value
     }
 
+    /// Check every component at export time. A catalog reference may
+    /// outlive its file, including while a previous preview remains cached.
+    func missingCapture(_ project: Trichrome) -> Trichrome.Channel? {
+        Trichrome.Channel.allCases.first { channel in
+            guard let photo = frames(project[channel].frame), !photo.isComposite,
+                  let url = photo.developSource else { return true }
+            return !FileManager.default.isReadableFile(atPath: url.path)
+        }
+    }
+
     /// The file an export's metadata is read from, and whether there is
     /// anything to export at all: a photograph's own file — or, for a pair,
     /// its first frame's, and only while both holes hold a frame the library
     /// still has with a file to read (the desktop's answer B9: a pair with an
     /// empty hole is not exported).
     func exportSource(_ frame: LibraryFrame) -> URL? {
+        if let project = frame.trichrome {
+            guard missingCapture(project) == nil else { return nil }
+            return frames(project[.red].frame)?.developSource
+        }
         if let double = frame.double {
             // Its bottom photograph's file, while both exposures hold a photograph the library has with a
             // file to read: a double with an empty layer is not exported, as a pair with an empty hole is not.
@@ -949,6 +1036,20 @@ final class EngineRouter {
     /// be metered smaller (AGENTS.md).
     func cardPlan(_ frame: LibraryFrame, edit: FrameEdit) -> CardPlan? {
         guard makesPictures else { return nil }
+        #if SPK_ENGINE
+        if let project = frame.trichrome {
+            guard let piece = trichrome(project, edge: StockPreviewSize.openLongEdge) else { return nil }
+            var look = edit
+            look.filmEdge.active = false
+            look.dateBack.active = false
+            let params = wire(frame, edit: look, longEdge: StockPreviewSize.renderLongEdge)
+            let key = StockPreviewKey.of(wire: params, decode: "", cut: nil, source: piece.key, engine: identity)
+            return CardPlan(key: key, source: StockPreviewKey.tag(piece.key), strip: piece.key, pixels: piece.key,
+                            wire: params, cut: nil, turns: 0, decodeLongEdge: StockPreviewSize.openLongEdge,
+                            opens: piece.size, canvas: piece.size.scaled(toLongEdge: StockPreviewSize.renderLongEdge),
+                            piece: piece)
+        }
+        #endif
         if let double = frame.double { return doubleCardPlan(double, item: frame, edit: edit) }
         if let pair = frame.pair { return pairCardPlan(pair, edit: edit) }
         if RawDecoderChoice.override == nil, let file = keyFile(frame) { return RawDecoderChoice.resolving(file) { cardPlan(frame, edit: edit) } }
@@ -1068,6 +1169,7 @@ final class EngineRouter {
                             wire: plan.wire, stamp: plan.key, purpose: .card(plan.key),
                             piece: piece, layers: plan.layers, strip: strip, decodesStrip: decodes)) else { return false }
             if decodes, let double = frame.double { note(job, piece: piece, frames: held(by: double)) }
+            if decodes, let project = frame.trichrome { note(job, piece: piece, project: project) }
             return true
         }
         // Under its file's own decoder, as its plan was made (`cardPlan`). No Apple twin: a card's key is its plan's, so a
@@ -1125,6 +1227,10 @@ final class EngineRouter {
         #if SPK_ENGINE
         guard let host else { return true }       // the simulation asks for nothing
         let edit = frame.edit
+        if let project = frame.trichrome {
+            return prepareTrichrome(job, project: project, item: frame, edit: edit, edge: plan.decodeLongEdge,
+                                    wireEdge: job.tier == .full ? nil : plan.decodeLongEdge, purpose: .export(order))
+        }
         if let kept = frame.double {
             // A double exposure: its two photographs' light added at the plan's size (RFC-048 §5: at Full,
             // the frame no larger than either fills unenlarged). `source` is only where the file's
