@@ -12,7 +12,7 @@
 //     JSON-RPC errors, and a tool's failure as an `isError` result.
 //
 // Compiled and run by tools/selftest.sh. `--self-test` runs the socket part against a stand-in app that
-// says yes to everything, whatever it is asked: it passes only when the checks notice.
+// says yes to everything, and checks a crop schema without its unknown-field rule: it passes only when the checks notice.
 import Darwin
 import Foundation
 
@@ -47,9 +47,11 @@ struct AgentSelfTest {
         await socket(breaking: breaking)
         if breaking {
             // The stand-in says yes to everything: the socket's checks must have caught it.
-            let caught = failed
-            print("agent --self-test: \(caught) failures caught")
-            exit(caught >= 4 ? 0 : 1)
+            let socketFailures = failed
+            nestedObjectCheck(breaking: true)
+            let nestedCaught = failed == socketFailures + 1
+            print("agent --self-test: \(socketFailures) socket failures caught; nested schema mutant \(nestedCaught ? "caught" : "missed")")
+            exit(socketFailures >= 4 && nestedCaught ? 0 : 1)
         }
         print("agent: \(passed) passed, \(failed) failed")
         exit(failed == 0 ? 0 : 1)
@@ -57,7 +59,18 @@ struct AgentSelfTest {
 
     // MARK: the table
 
+    static func nestedObjectCheck(breaking: Bool) {
+        guard var schema = AgentTools.named("set_geometry")?.properties["crop"]?.object else {
+            fatalError("set_geometry has no crop schema")
+        }
+        if breaking { schema["additionalProperties"] = nil }
+        let crop: JSONValue = ["x": 0, "y": 0, "width": 1, "height": 1, "extra": 1]
+        expect(AgentTools.check(crop, against: .object(schema))?.contains("takes no field extra") == true,
+               "the crop schema refuses an unknown nested field")
+    }
+
     static func table() {
+        nestedObjectCheck(breaking: false)
         let names = AgentTools.all.map(\.name)
         expect(Set(names).count == names.count, "every tool has its own name")
         for want in ["list_sources", "open_source", "create_catalog", "create_session", "list_collections", "list_images",
@@ -109,6 +122,8 @@ struct AgentSelfTest {
                                                               "parametric": ["highlights": -15, "shadows": 15]]]]) == nil, "full set_decode call is taken")
         expect(refusal("set_decode", ["image": "a", "white_balance": "Auto"])?.contains("one of") == true, "unknown white_balance is refused")
         expect(refusal("set_decode", ["image": "a", "temperature": 1500])?.contains("at least 2000") == true, "temperature < 2000 K is refused")
+        expect(refusal("set_decode", ["image": "a", "temperature": 10000]) == nil, "10000 K is allowed")
+        expect(refusal("set_decode", ["image": "a", "temperature": 10001])?.contains("at most 10000") == true, "temperature > 10000 K is refused")
         expect(refusal("set_decode", ["image": "a", "tint": 180])?.contains("at most 150") == true, "tint > 150 is refused")
         expect(refusal("set_decode", ["image": "a", "lens_distortion": 120])?.contains("at most 100") == true, "lens_distortion > 100 is refused")
         expect(refusal("set_develop", ["image": "a", "film_exposure_ev": 8.5])?.contains("at most 8") == true, "+8.5 EV is refused")
@@ -149,6 +164,8 @@ struct AgentSelfTest {
         expect(refusal("set_geometry", ["image": "a", "angle": 50])?.contains("at most 45") == true, "angle 50 is refused")
         expect(refusal("set_geometry", ["image": "a", "crop": ["x": 0, "y": 0, "width": 0.5]])?.contains("needs height") == true, "crop missing height is refused")
         expect(refusal("render_preview", ["image": "a", "max_edge": 1024, "quality": 85, "include_base64": true]) == nil, "render_preview call is taken")
+        expect(refusal("render_preview", ["image": "a", "include_base64": false]) == nil, "metadata-only preview is allowed")
+        expect(refusal("render_preview", ["image": "a", "path": "preview.jpg"])?.contains("takes no argument path") == true, "render_preview will not take a destination path")
         expect(refusal("render_preview", ["image": "a", "max_edge": 4096])?.contains("at most 2048") == true, "preview max_edge > 2048 is refused")
         expect(refusal("create_catalog", ["name": "  ", "folder": "/tmp"])?.contains("empty") == true, "a blank name is refused")
         expect(refusal("trash_images", ["images": .array(Array(repeating: "a", count: 501))]) != nil, "501 pictures are refused")

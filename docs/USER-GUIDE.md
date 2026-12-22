@@ -778,8 +778,13 @@ A picture is named `"<source id>/<image id>"`, as `list_images` gives it.
 | `list_recipes` | The export recipes. The first is the default for `export_images`. |
 | `export_images` | Export pictures with a recipe into a folder, each developed again from its original. Waits until the batch ends. |
 | `list_stocks` | The films and papers by id, and the Digital Intermediate. |
-| `get_develop` | A picture's film, paper, Digital Intermediate, Film Exposure and develop state. |
-| `set_develop` | Change a picture's film, paper, Digital Intermediate or Film Exposure (−8 to 8), as the strips do. |
+| `list_luts` | List installed LUTs by ID. |
+| `get_develop` | Read a picture's decode, film and print, Edit, and crop settings, including any saved film framing. |
+| `set_decode` | Change decode settings such as RAW white balance (2,000–10,000 K), lens corrections, and the scene curve. |
+| `set_develop` | Change film, paper, exposure, frame size, and other Develop settings. `film_side` alone does not convert a preset to Custom. |
+| `set_edit` | Change Edit adjustments, curves, colour controls, and LUT. |
+| `set_geometry` | Crop, straighten, turn, or flip. `print` (the default) crops the finished picture, including the film edge. `develop` crops the source or positions it in the film gate, which fixes the aspect. Perspective is RAW Develop only. |
+| `render_preview` | Return a small sRGB JPEG of the current edit (an image block in MCP), not a file path. Set `include_base64: false` for dimensions and byte count only. |
 
 A listing also selects what it lists in the window, so you can watch it work. There are no Light Table tools.
 
@@ -788,8 +793,8 @@ A listing also selects what it lists in the window, so you can watch it work. Th
 - **Trash only.** `trash_images` and `restore_images` move pictures in and out of a library's Trash collection. No tool moves a file to the system Trash, empties a Trash, or removes a file or a source. SpektraLab never deletes a file through this door.
 - **Capture One is read-only.** On a Capture One source, an agent can set ratings and colour labels (SpektraLab's own, kept in the mirror) and nothing else is written.
 - **Pairing rules hold.** A film is loaded, and a paper printed on, as the strips do: a slide is scanned, silver prints on silver, colour on colour. A paper that cannot print the film is refused.
-- **While an export batch runs,** the tools that change a picture or make files from one (`set_develop`, `export_images`) are refused.
-- The original file is never written.
+- **While an export batch runs,** `set_decode`, `set_develop`, `set_edit`, `set_geometry`, `render_preview`, and `export_images` are refused. The edit tools record changes in Edit History and support Undo.
+- Originals are never written. `export_images` never replaces an existing file. `render_preview` accepts no output path, discards its temporary render, and preserves the last export result.
 - The connection is a private socket in your own temporary folder, readable only by you.
 
 ### 16.6 A worked example
