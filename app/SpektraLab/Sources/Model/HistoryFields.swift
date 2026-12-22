@@ -431,9 +431,12 @@ enum HistoryFields {
         layerField(["opacity"], { $0.opacity }) { l in HistoryLabel("\(title(l)) · Opacity", value: "\(Int((l.opacity * 100).rounded()))") },
         layerField(["feather"], { $0.feather }) { l in HistoryLabel("\(title(l)) · Feather") },
         layerField(["invert"], { $0.invert }) { l in HistoryLabel("\(title(l)) · Invert", valueKey: on(l.invert)) },
-        layerField(["stage"], { $0.stage }) { l in HistoryLabel("\(title(l)) · Stage", valueKey: l.stage == .finished ? "Finished" : "Scene") },
+        layerField(["stage"], { $0.stage }) { l in HistoryLabel("\(title(l)) · Stage", valueKey: l.stage == .finished ? "Finished" : l.stage == .enlarger ? "Enlarger" : "Scene") },
         // The mask: a stroke, a gradient's drag, a part's join, eye or removal (one step each, PRD-E §5.4).
         layerField(["parts"], { $0.parts }) { l in HistoryLabel("\(title(l)) · Mask") },
+        layerField(["printBrightnessStops"], { $0.paperStops }) { l in
+            HistoryLabel("\(title(l)) · Brightness", value: Fmt.signed(l.paperStops, decimals: 2) + " EV")
+        },
         // 场景: 曝光, 色温, 色调 (RFC-052 §6.1). The 色调 is the decoder's word (`Tint`), as PRD-E §5.1 names it.
         scene("exposure", { $0.exposure }) { l, d in HistoryLabel("\(title(l)) · Exposure", value: Fmt.signed(d.exposure, decimals: 2) + " EV") },
         scene("temperature", { $0.temperature }) { l, d in HistoryLabel("\(title(l)) · Temperature", value: Fmt.signed(d.temperature, decimals: 0)) },

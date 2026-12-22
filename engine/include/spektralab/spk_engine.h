@@ -328,6 +328,13 @@ typedef struct spk_scene_layer {
 spk_status spk_set_scene_layers(spk_session* session, const spk_scene_layer* layers, uint32_t count,
                                 const float frame_to_source[9], const char* stamp, char** out_json);
 
+/* As above, for paper exposure only. Supply equal natural log gains in
+ * all channels (-brightness_stops * ln 2), up to three stops per layer.
+ * The independent enlarger_layers stamp is a print edit and retains the
+ * negative. Only supported on Metal. */
+spk_status spk_set_enlarger_layers(spk_session* session, const spk_scene_layer* layers, uint32_t count,
+                                const float frame_to_source[9], const char* stamp, char** out_json);
+
 /* RFC-032: where the gates are on the film canvas the session's last render
  * laid out (API-SPEC §13). `out_json`: `{"valid": false}` with overscan off or
  * before a render; else `canvas_w`, `canvas_h`, `mm_per_px`, `vertical`,

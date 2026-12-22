@@ -35,7 +35,7 @@
 // `meta`: 0 pixels in `in`, 1 its width, 2 its first row in the frame (a band),
 //         3 SH, 4 SW (the frame the cut was made of), 5 OH, 6 OW (the cut
 //         frame, whose band `in` is), 7 turns, 8 flips, 9 layer count (1…8),
-//         10 colour (0 scalar, 1 the cone matrices).
+//         10 mode (0 scalar, 1 cone matrices, 2 one-channel paper gain).
 // `p`:    0..8 frame_to_source (row-major, column vectors (x, y, 1)),
 //         9..17 C, 18..26 C⁻¹ (both row-major: out[i] = Σ_j m[3i + j] x[j]),
 //         27 + 8i: layer i's coverage, e_i (log2 gain, the scalar path),
@@ -76,7 +76,25 @@ kernel void spk_scene_layers(device const float* img [[buffer(0)]],
     uint i = thread_position_in_grid.x;
     if (i >= meta[0]) return;
     const uint W = meta[1];
-    const uint ox = i % W, oy = meta[2] + i / W;
+    float ox = float(i % W), oy = float(meta[2] + i / W);
+    if (meta[10] == 2u && p[9] > 0.0f) {
+        // Undo the scan before undoing the crop. Cine neighbours repeat
+        // the same frame, while a half-frame pair has one shared source.
+        const float px = p[9];
+        const float x = (ox + 0.5f) * px - p[14], y = (oy + 0.5f) * px - p[15];
+        float along = p[10] * x + p[11] * y + p[16] - p[18];
+        const float across = p[12] * x + p[13] * y + p[17] - p[19];
+        if (p[24] > 0.0f) {
+            if (along > 0.5f * (p[20] + p[24])) along -= p[24];
+            else if (along < 0.5f * (p[20] - p[23])) along += p[23];
+        }
+        ox = (p[22] ? p[21] - across : along) / px - 0.5f;
+        oy = (p[22] ? along : across) / px - 0.5f;
+        if (ox < -0.5f || oy < -0.5f || ox >= float(meta[6]) - 0.5f || oy >= float(meta[5]) - 0.5f) {
+            out[i] = 1.0f;
+            return;
+        }
+    }
     const float SH = (float)meta[3], SW = (float)meta[4];
     df fx, fy;
     spk_geometry_source_px(ox, oy, g, meta[5], meta[6], meta[7], meta[8], fx, fy);
@@ -100,6 +118,10 @@ kernel void spk_scene_layers(device const float* img [[buffer(0)]],
         if (k == 0.0f) continue;
         E += k * L[1];
         G += k * float3(L[2], L[3], L[4]);
+    }
+    if (meta[10] == 2u) {
+        out[i] = exp2(E);
+        return;
     }
     const float r = img[3u * i], gg = img[3u * i + 1u], b = img[3u * i + 2u];
     if (!colour) {

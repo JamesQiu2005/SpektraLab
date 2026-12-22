@@ -1082,7 +1082,8 @@ final class OpenFrameSession {
         same.printCrop = next.printCrop
         // A mask layer that changes nothing the 场景 stage's wire sees (a 成片 layer, a name, a part switched off and on
         // again) is made after it, as Edit's layer is; a 场景 layer's change is the film's (`ChangeDescriber.layers`).
-        if ChangeDescriber.sceneLayers(edit) == ChangeDescriber.sceneLayers(next) { same.layers = next.layers }
+        if ChangeDescriber.sceneLayers(edit) == ChangeDescriber.sceneLayers(next),
+           ChangeDescriber.paperLayers(edit) == ChangeDescriber.paperLayers(next) { same.layers = next.layers }
         // A 成片 watermark is laid over the full render's detail when it is shown (`FullDetail`); a 底片 one is in it.
         if ChangeDescriber.baseMarks(edit) == ChangeDescriber.baseMarks(next) { same.watermarks = next.watermarks }
         // A repair layer that heals nothing other (a name, a layer with no repair): the full render is the same.
@@ -1831,7 +1832,7 @@ final class OpenFrameSession {
         var shown = edit
         shown.layers = next.kept
         showFinished(shown)
-        guard layer.stage == .scene else { return }
+        guard layer.stage != .finished else { return }
         // Written only when it changes: an observed property notifies on every write, and the page's status line
         // reads the scheduler — a write per pointer move re-made the whole Develop page each move (2.4.0 A1: the main
         // actor busy ~30 ms a move in SwiftUI's update under a stroke, by `sample`).
@@ -1866,6 +1867,7 @@ final class OpenFrameSession {
     /// ↺ on 调整: the layer's adjustments back to zero, the mask as it is (one step).
     func resetLayerAdjustments(_ id: UUID) {
         changeLayer(id) { l in
+            l.printBrightnessStops = nil
             if l.scene != nil { l.scene = SceneDeltas() }
             if l.finished != nil { l.finished = FinishedDeltas() }
         }

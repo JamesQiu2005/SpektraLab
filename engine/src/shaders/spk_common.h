@@ -97,7 +97,7 @@ inline df df_sub(df a, df b) { return df_add(a, df{-b.hi, -b.lo}); }
 // `spk_geometry_resample_df`, which cuts the picture, and `spk_scene_layers`,
 // which maps a mask through the same cut (RFC-052 §3): one function, so the
 // mask cannot drift off the picture by a second transliteration.
-inline void spk_geometry_source_px(uint ox, uint oy, device const float* g, uint OH, uint OW,
+inline void spk_geometry_source_px(float ox, float oy, device const float* g, uint OH, uint OW,
                                    uint turns, uint flips, thread df& fx, thread df& fy) {
     // Output pixel -> the crop's unrotated frame, in *output pixels* (exact
     // integers plus 0.5) so the flips and quarter turns cost no rounding.

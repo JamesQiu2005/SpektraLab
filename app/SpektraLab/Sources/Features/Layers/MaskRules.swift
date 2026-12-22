@@ -70,7 +70,9 @@ enum MaskRules {
 
     /// Why one more layer of `stage` cannot be made, or nil when it can.
     static func refusal(adding stage: LayerStage, to layers: LocalLayers?) -> String? {
-        (layers ?? LocalLayers()).canAdd(stage) ? nil : stage == .finished
+        if (layers ?? LocalLayers()).canAdd(stage) { return nil }
+        if stage == .enlarger { return L("A photograph holds at most 8 Enlarger layers.") }
+        return stage == .finished
             ? L("A photograph holds at most 8 Finished layers.") : L("A photograph holds at most 8 Scene layers.")
     }
 
@@ -153,7 +155,7 @@ enum MaskRules {
         switch layer.stage {
         case .scene: !(layer.scene?.isZero ?? true)
         case .finished: !(layer.finished?.isZero ?? true)
-        case .enlarger: false
+        case .enlarger: layer.paperStops != 0
         }
     }
 
@@ -171,7 +173,8 @@ enum MaskRules {
         // Shortened from MASKS-SPEC §10's English, which takes two lines at 11.5 in the running window: UIKit's width of
         // a line under Catalyst is ~4.9 % past AppKit's (368 and 376 against 351 and 359, measured in the window
         // 2026-11-13), and the room is 361 (`--masks-check`). These are 346 and 355 there.
-        stage == .finished ? L("Changes the finished picture. The film and print stay as made.")
+        if stage == .enlarger { return L("Changes the light on the paper. The negative stays the same.") }
+        return stage == .finished ? L("Changes the finished picture. The film and print stay as made.")
             : L("Changes the light reaching the film. The film develops again.")
     }
 
@@ -181,7 +184,15 @@ enum MaskRules {
     }
 
     /// The menu's switch: "改为作用于成片" with "调整从零开始" under it.
-    static func switchTitle(to stage: LayerStage) -> String { stage == .finished ? L("Work on Finished") : L("Work on Scene") }
+    static let stages: [LayerStage] = [.scene, .enlarger, .finished]
+
+    static func switchTitle(to stage: LayerStage) -> String {
+        switch stage {
+        case .scene: L("Work on Scene")
+        case .enlarger: L("Work on Enlarger")
+        case .finished: L("Work on Finished")
+        }
+    }
 
     // MARK: parts (MASKS-SPEC §5)
 

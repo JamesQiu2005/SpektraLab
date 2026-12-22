@@ -188,6 +188,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
         /// answers, so its planes are made from the edit this job was submitted with (`SceneLayerWire.planes`). Nil:
         /// no layer can act, and the wire has no `scene_layers`.
         var sceneLayers: SceneLayerWire.Ask? = nil
+        var enlargerLayers: SceneLayerWire.Ask? = nil
         /// 镜头校正 as this request's keys name it (`stamp`, `sourceKey`, `pixelsKey`, its proxy's name), taken once when
         /// it was made (`EngineRouter.prepare`): every decode of the request is made with it (`DecodeAsk.lens`,
         /// `DigitalDecode.render`), so a resolution that settles between the two never puts a picture of one corrector
@@ -223,6 +224,10 @@ final class EngineHost: FrameSource, @unchecked Sendable {
         var carriesItsSceneSet: Bool {
             var named: String?
             if case .string(let s) = wire["scene_layers"] { named = s }
+            var paper: String?
+            if case .string(let s) = wire["enlarger_layers"] { paper = s }
+            guard SceneLayerWire.carries(named: paper, ask: piece == nil && digital == nil ? enlargerLayers : nil,
+                                         throughEngine: true) else { return false }
             return SceneLayerWire.carries(named: named, ask: piece == nil ? sceneLayers : nil, throughEngine: digital == nil)
         }
 
@@ -897,6 +902,11 @@ final class EngineHost: FrameSource, @unchecked Sendable {
     func sceneLayers(_ job: RenderJob) -> SceneLayerWire.Ask? {
         guard let r = request(job.id), r.digital == nil, r.piece == nil else { return nil }
         return r.sceneLayers
+    }
+
+    func enlargerLayers(_ job: RenderJob) -> SceneLayerWire.Ask? {
+        guard let r = request(job.id), r.digital == nil, r.piece == nil else { return nil }
+        return r.enlargerLayers
     }
 
     func hdrCurveRequest(_ job: RenderJob) -> String? {

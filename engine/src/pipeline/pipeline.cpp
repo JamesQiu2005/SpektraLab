@@ -1884,18 +1884,26 @@ bool Pipeline::node_enlarger_spectral(const Image& in, Image& out, std::string& 
                     /*log_out=*/true, print_rows_.n, out, error);
 }
 
-bool Pipeline::node_print_exposure(const Image& in, Image& out, std::string& error) {
+bool Pipeline::node_print_exposure(const Image& in, const Image& gain, Image& out, std::string& error) {
     Timer t(this, "printing.expose.print_exposure");
     const float k[3] = {float(print_exposure_gain_[0]), float(print_exposure_gain_[1]),
                         float(print_exposure_gain_[2])};
     gpu::BufferRef k_buf = gpu_->upload(k, sizeof k, error);
     if (!k_buf) return false;
     if (!alloc_like(in, out, error)) return false;
+#ifdef __APPLE__
+    const uint32_t n[2] = {uint32_t(in.elements()), gain.valid() ? 1u : 0u};
+    return gpu_->dispatch("spk_print_exposure",
+                          {gpu::Arg::buf(in.buf), gpu::Arg::buf(k_buf), gpu::Arg::inline_bytes(n, 2),
+                           gpu::Arg::buf(out.buf), gpu::Arg::buf(gain.valid() ? gain.buf : in.buf)},
+                          in.elements(), error);
+#else
     const uint32_t n[1] = {uint32_t(in.elements())};
     return gpu_->dispatch("spk_print_exposure",
                           {gpu::Arg::buf(in.buf), gpu::Arg::buf(k_buf), gpu::Arg::inline_bytes(n, 1),
                            gpu::Arg::buf(out.buf)},
                           in.elements(), error);
+#endif
 }
 
 bool Pipeline::node_print_curves(const Image& in, Image& out, std::string& error) {
@@ -2092,11 +2100,11 @@ bool Pipeline::minilab_enlarger(float ep[6], std::string& error) {
     return true;
 }
 
-bool Pipeline::node_minilab(const Image& in, Image& out, std::string& error) {
+bool Pipeline::node_minilab(const Image& in, const Image& gain, Image& out, std::string& error) {
     Timer t(this, "printing.minilab");
     if (!alloc_like(in, out, error)) return false;
-    const uint32_t meta[6] = {uint32_t(in.pixels()), di_rows_.n, uint32_t(di_.curve.k), minilab_side_,
-                              print_rows_.n, uint32_t(baked_.print_curve_k)};
+    const uint32_t meta[7] = {uint32_t(in.pixels()), di_rows_.n, uint32_t(di_.curve.k), minilab_side_,
+                              print_rows_.n, uint32_t(baked_.print_curve_k), gain.valid() ? 1u : 0u};
     float pe[9];
     for (int c = 0; c < 3; ++c) {
         pe[c] = float(print_gain_[c]);
@@ -2126,13 +2134,14 @@ bool Pipeline::node_minilab(const Image& in, Image& out, std::string& error) {
 #else
     return gpu_->dispatch("spk_minilab", {
         gpu::Arg::buf(in.buf), gpu::Arg::buf(di_rows_.chd), gpu::Arg::buf(di_rows_.base),
-        gpu::Arg::buf(di_rows_.ixs), gpu::Arg::inline_bytes(ep, 6), gpu::Arg::inline_bytes(meta, 6),
+        gpu::Arg::buf(di_rows_.ixs), gpu::Arg::inline_bytes(ep, 6), gpu::Arg::inline_bytes(meta, 7),
         gpu::Arg::buf(baked_.di_curve_x), gpu::Arg::buf(baked_.di_curve_inv), gpu::Arg::buf(baked_.di_curve_y),
         gpu::Arg::buf(minilab_table_), gpu::Arg::inline_bytes(lo_guard, 5),
         gpu::Arg::inline_bytes(minilab_inv_, 3), gpu::Arg::buf(out.buf),
         gpu::Arg::buf(print_rows_.chd), gpu::Arg::buf(print_rows_.base), gpu::Arg::buf(print_rows_.ixs),
         gpu::Arg::inline_bytes(pe, 9), gpu::Arg::buf(baked_.print_curve_x),
-        gpu::Arg::buf(baked_.print_curve_inv), gpu::Arg::buf(baked_.print_curve_y)
+        gpu::Arg::buf(baked_.print_curve_inv), gpu::Arg::buf(baked_.print_curve_y),
+        gpu::Arg::buf(gain.valid() ? gain.buf : in.buf)
     }, in.pixels(), error);
 #endif
 }
@@ -2243,7 +2252,7 @@ bool Pipeline::print_fused_wanted() const {
 #endif
 }
 
-bool Pipeline::node_print_fused(const Image& in, Image& out, std::string& error) {
+bool Pipeline::node_print_fused(const Image& in, const Image& gain, Image& out, std::string& error) {
     Timer t(this, "printing.fused");
     const bool hue = negative_hue_active_;
     float p[60] = {};
@@ -2260,9 +2269,9 @@ bool Pipeline::node_print_fused(const Image& in, Image& out, std::string& error)
     if (!alloc_like(in, out, error)) return false;
     // Without the hue its tables are never read; any buffer stands in for them.
     const gpu::BufferRef& any = baked_.print_curve_x;
-    const uint32_t meta[9] = {uint32_t(in.pixels()), print_rows_.n, uint32_t(baked_.print_curve_k),
+    const uint32_t meta[10] = {uint32_t(in.pixels()), print_rows_.n, uint32_t(baked_.print_curve_k),
                               kNegativeHueLayerSamples, hue ? 1u : 0u, kNegativeHueGamutHues,
-                              kNegativeHueGamutLevels, kNegativeHueMapSide, scan_rows_.n};
+                              kNegativeHueGamutLevels, kNegativeHueMapSide, scan_rows_.n, gain.valid() ? 1u : 0u};
     return gpu_->dispatch("spk_print_fused",
                           {gpu::Arg::buf(in.buf), gpu::Arg::buf(print_rows_.chd), gpu::Arg::buf(print_rows_.base),
                            gpu::Arg::buf(print_rows_.ixs), gpu::Arg::buf(e_buf),
@@ -2273,7 +2282,8 @@ bool Pipeline::node_print_fused(const Image& in, Image& out, std::string& error)
                            gpu::Arg::buf(hue ? negative_hue_layers_ : any),
                            gpu::Arg::buf(p_buf), gpu::Arg::buf(hue ? negative_hue_gamut_ : any),
                            gpu::Arg::buf(hue ? negative_hue_map_ : any),
-                           gpu::Arg::inline_bytes(meta, 9), gpu::Arg::buf(out.buf)},
+                           gpu::Arg::inline_bytes(meta, 10), gpu::Arg::buf(out.buf),
+                           gpu::Arg::buf(gain.valid() ? gain.buf : any)},
                           in.pixels(), error);
 }
 
@@ -2675,20 +2685,31 @@ bool Pipeline::print_spectral(const Chain& in, Chain& out, std::string& error) {
         out.cur = cur;
         return true;
     }
+    // The enlarger acts on light, not on the developed paper or the scan.
+    Image gain;
+    const auto& stamp = params_.enlarger.enlarger_layers;
+    if (!stamp.empty() && !params_.io.scan_film && !params_.debug.lut_mode) {
+        if (!enlarger_layers_ || enlarger_layers_->stamp != stamp) {
+            error = "enlarger_layers: no matching planes for print";
+            return false;
+        }
+        if (!enlarger_layers_->layers.empty() && !map_layers(*enlarger_layers_, true, cur, gain, error))
+            return false;
+    }
     const Image negative = cur;   // what `node_negative_hue` reads; the caller holds it anyway
     if (print_fused_wanted()) {
-        SPK_NODE(node_print_fused(cur, next, error)); cur = next;
+        SPK_NODE(node_print_fused(cur, gain, next, error)); cur = next;
         SPK_NODE(node_bw_correction(cur, next, error)); cur = next;
         out = in;
         out.cur = cur;
         return true;
     }
     if (minilab_active_) {
-        SPK_NODE(node_minilab(cur, next, error)); cur = next;
+        SPK_NODE(node_minilab(cur, gain, next, error)); cur = next;
     } else if (!params_.io.scan_film) {
         if (mask_on_) { SPK_NODE(node_contrast_mask_epilogue(cur, next, error)); cur = next; }
         else { SPK_NODE(node_enlarger_spectral(cur, next, error)); cur = next; }
-        SPK_NODE(node_print_exposure(cur, next, error)); cur = next;
+        SPK_NODE(node_print_exposure(cur, gain, next, error)); cur = next;
         SPK_NODE(node_print_curves(cur, next, error)); cur = next;
     }
     SPK_NODE(node_scan_spectral(cur, next, error)); cur = next;

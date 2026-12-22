@@ -1054,7 +1054,8 @@ struct FilmParams: Codable, Equatable, Sendable {
                                                        "leak_edge": .double(0),
                                                        // PRD-E (RFC-052 §6.4): sent only while a 场景 layer acts; its
                                                        // rest takes the set away from an open session.
-                                                       "scene_layers": .string("")]
+                                                       "scene_layers": .string(""),
+                                                       "enlarger_layers": .string("")]
 
     static func step(from applied: inout [String: ParamValue], to now: [String: ParamValue]) -> [String: ParamValue] {
         var delta = now.filter { applied[$0.key] != $0.value }

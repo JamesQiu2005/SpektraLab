@@ -47,6 +47,10 @@ bool Pipeline::node_scene_layers(const Image& in, Image& out, std::string& error
     for (const SceneLayerSet::Layer& l : set.layers) any = any || l.coverage > 0.0;
     if (!any) { out = in; return true; }
 
+    return map_layers(set, false, in, out, error);
+}
+
+bool Pipeline::map_layers(const SceneLayerSet& set, bool paper, const Image& in, Image& out, std::string& error) {
     // The cut, as `node_geometry` made it of the frame it was handed, and the
     // frame this image is (a band of): the two must agree, or the mask would
     // be laid on a picture the cut did not make.
@@ -81,7 +85,12 @@ bool Pipeline::node_scene_layers(const Image& in, Image& out, std::string& error
     }
 #endif
     const uint32_t frame_h = strip_plane_h_ ? strip_plane_h_ : in.h;
-    if (gm[2] != frame_h || gm[3] != in.w || band_row0_ + in.h > frame_h) {
+    const bool canvas = paper && overscan_wanted() && overscan_.valid;
+    const auto& o = overscan_;
+    const bool shape = canvas ? (o.canvas_w == in.w && o.canvas_h == frame_h &&
+                                 o.frame_h == gm[2] && o.frame_w == gm[3])
+                              : (gm[2] == frame_h && gm[3] == in.w);
+    if (!shape || band_row0_ + in.h > frame_h) {
         error = "scene_layers: the image (" + std::to_string(in.w) + " x " + std::to_string(frame_h) +
                 ") is not the frame the cut made (" + std::to_string(gm[3]) + " x " + std::to_string(gm[2]) + ")";
         return false;
@@ -89,7 +98,18 @@ bool Pipeline::node_scene_layers(const Image& in, Image& out, std::string& error
 
     float p[27 + 8 * SceneLayerSet::kMaxLayers] = {};
     for (int k = 0; k < 9; ++k) p[k] = float(set.frame_to_source[k]);
-    if (set.colour) {
+    if (canvas) {
+        // Paper is scalar. Use the two otherwise unused matrix slots for
+        // the actual scan registration (spk_overscan_canvas), in millimetres.
+        p[9] = float(o.px);
+        for (int k = 0; k < 4; ++k) p[10 + k] = float(o.A[k]);
+        p[14] = float(o.cu); p[15] = float(o.cv);
+        p[16] = float(o.cs); p[17] = float(o.ct);
+        p[18] = float(o.gate_s0); p[19] = float(o.gate_t0);
+        p[20] = float(o.gate_along); p[21] = float(o.gate_across);
+        p[22] = o.vertical ? 1.f : 0.f;
+        p[23] = float(o.nb_prev); p[24] = float(o.nb_next);
+    } else if (set.colour) {
         Mat3 c;
         if (!scene_layer_cone_matrix(*colour_, params_.io.input_color_space, c, error)) return false;
         double cm[9], ci[9];
@@ -107,10 +127,14 @@ bool Pipeline::node_scene_layers(const Image& in, Image& out, std::string& error
         q[5] = float(L.width); q[6] = float(L.height);
     }
     const uint32_t meta[11] = {uint32_t(in.pixels()), in.w, band_row0_, gm[0], gm[1], gm[2], gm[3],
-                               gm[4], gm[5], count, set.colour ? 1u : 0u};
+                               gm[4], gm[5], count, paper ? 2u : set.colour ? 1u : 0u};
     gpu::BufferRef g_buf = gpu_->upload(g, sizeof g, error);
     gpu::BufferRef p_buf = gpu_->upload(p, sizeof p, error);
-    if (!g_buf || !p_buf || !alloc_like(in, out, error)) return false;
+    if (!g_buf || !p_buf) return false;
+    if (paper) {
+        out = Image{gpu_->alloc(in.pixels() * sizeof(float), error), in.h, in.w, 1};
+        if (!out.valid()) return false;
+    } else if (!alloc_like(in, out, error)) return false;
     std::vector<gpu::Arg> args = {gpu::Arg::buf(in.buf), gpu::Arg::buf(g_buf),
                                   gpu::Arg::inline_bytes(meta, 11), gpu::Arg::buf(p_buf)};
     // Eight plane slots; the ones past `count` name the first plane, which the

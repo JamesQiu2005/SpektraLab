@@ -91,6 +91,7 @@ OVERRIDES: dict[str, object] = {
     "overscan_perforation": "ks65",
     # RFC-052 §6.4: a stamp, which this walk cannot back with a set (the planes
     # are MTLBuffers, `spk_set_scene_layers`); refused below, by name.
+    "enlarger_layers": "walk",
     "scene_layers": "walk",
 }
 
@@ -114,7 +115,7 @@ REVERT_AFTER = {"striped"}
 # is `overscan_checks.py`'s to show.)
 REFUSED_HERE = {"overscan_pair": "pair",
                 # A stamp with no set held: the session refuses to develop on masks it does not have.
-                "scene_layers": "holds no set"}
+                "enlarger_layers": "holds no set", "scene_layers": "holds no set"}
 
 
 def value_for(field: dict):

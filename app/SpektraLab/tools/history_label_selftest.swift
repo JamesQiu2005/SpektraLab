@@ -102,6 +102,7 @@ import Foundation
         var fin = FinishedDeltas()
         fin.exposure = 0.1; fin.contrast = 1; fin.brightness = 2; fin.highlights = 3; fin.shadows = 4; fin.blackPoint = 5
         fin.whitePoint = 6; fin.saturation = 7; fin.vibrance = 8; fin.temperature = 9; fin.tint = 10
+        layer.printBrightnessStops = -0.4
         layer.finished = fin
         e.layers = LocalLayers(items: [layer])
         // 水印 (PRD-8): one placement, every field set, its eye off so the Mac's `on` is written too.

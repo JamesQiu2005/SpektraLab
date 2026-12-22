@@ -392,6 +392,9 @@ final class EngineRouter {
         if !frame.isComposite, let ask = sceneAsk(frame, edit: edit, longEdge: longEdge, cut: edit.hostCut(source: frame.originalSize)) {
             wire["scene_layers"] = .string(ask.stamp)
         }
+        if let ask = sceneAsk(frame, edit: edit, longEdge: longEdge, cut: edit.hostCut(source: frame.originalSize), stage: .enlarger) {
+            wire["enlarger_layers"] = .string(ask.stamp)
+        }
         return wire
     }
 
@@ -400,10 +403,13 @@ final class EngineRouter {
     /// acts. The decode's size is the original's at that long edge, as `FrameDecoder` makes it.
     /// With 应用胶片模拟 off the same ask is the host's (`EngineHost.digital`): its layers and planes, its matrix unused
     /// there (the host maps the cut frame to S itself, `MaskFrame.finished`).
-    func sceneAsk(_ frame: LibraryFrame, edit: FrameEdit, longEdge: Int?, cut: Geometry?) -> SceneLayerWire.Ask? {
+    func sceneAsk(_ frame: LibraryFrame, edit: FrameEdit, longEdge: Int?, cut: Geometry?, stage: LayerStage = .scene) -> SceneLayerWire.Ask? {
         guard !frame.isComposite, edit.layers != nil else { return nil }
         let decode = longEdge.map { frame.originalSize.scaled(toLongEdge: $0) } ?? frame.originalSize
-        return SceneLayerWire.ask(edit.layers, source: frame.originalSize, hostCut: cut, decode: decode)
+        if stage == .enlarger && (!edit.appliesFilm || edit.params.digitalIntermediate || StockCatalog.shared.isScanned(edit.params)) {
+            return nil
+        }
+        return SceneLayerWire.ask(edit.layers, source: frame.originalSize, hostCut: cut, decode: decode, stage: stage)
     }
 
     /// **A photograph's repairs for a develop** whose decode is `longEdge` long (nil: the original's size) and which the
@@ -528,6 +534,7 @@ final class EngineRouter {
         request.keepsBaseSource = purpose == .canvas && keepsBaseSource
         // The 场景 layers the wire names, captured with the rest (`wire` put their stamp in it).
         request.sceneLayers = sceneAsk(frame, edit: edit, longEdge: longEdge, cut: cut)
+        request.enlargerLayers = sceneAsk(frame, edit: edit, longEdge: longEdge, cut: cut, stage: .enlarger)
         if !edit.appliesFilm { request.digital = cut ?? edit.geometry }
         // The page's canvas asks for Enable HDR's curve with a develop where its HDR is drawn (`curveWithDevelop`);
         // otherwise the page asks once the edit settles (`OpenFrameSession.askCurve`), not with every develop.
@@ -1171,6 +1178,7 @@ final class EngineRouter {
                                          turnsAfter: plan.turnsAfter, stamp: "", purpose: .export(order))
         request.lens = isRAW ? LensResolver.current(source, fileName: frame.fileName, decode: edit.decode) : nil
         request.sceneLayers = sceneAsk(frame, edit: edit, longEdge: plan.decodeLongEdge, cut: plan.cut)
+        request.enlargerLayers = sceneAsk(frame, edit: edit, longEdge: plan.decodeLongEdge, cut: plan.cut, stage: .enlarger)
         // Enable HDR (the export round, D8): the file's map is of the curve this render's own session gives
         // (`HDRSessionCurve`, asked after the render as the canvas asks), and a slide's of its second rendition.
         if order.gainMap, edit.appliesFilm {
@@ -1218,6 +1226,8 @@ final class EngineRouter {
         } else {
             wire["scene_layers"] = nil
         }
+        let paper = sceneAsk(frame, edit: edit, longEdge: plan.decodeLongEdge, cut: plan.cut, stage: .enlarger)
+        wire["enlarger_layers"] = paper.map { .string($0.stamp) }
         return wire
     }
 
@@ -1256,6 +1266,7 @@ final class EngineRouter {
         // them the engine refused every full render of a frame with a 场景 layer (2026-11-16, "Full size unavailable"),
         // and Apple's decode made it with none.
         request.sceneLayers = sceneAsk(frame, edit: frame.edit, longEdge: plan.decodeLongEdge, cut: plan.cut)
+        request.enlargerLayers = sceneAsk(frame, edit: frame.edit, longEdge: plan.decodeLongEdge, cut: plan.cut, stage: .enlarger)
         if !frame.edit.appliesFilm { request.digital = plan.cut ?? (plan.engineCuts ? frame.edit.geometry : .default) }
         request.base = WatermarkComposite.Base(frame.edit, isComposite: false)
         request.repair = repairAsk(frame, edit: frame.edit, longEdge: plan.decodeLongEdge, cut: plan.cut)

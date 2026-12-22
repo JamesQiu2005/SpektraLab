@@ -1903,6 +1903,24 @@ engine/resources gates`: 100 checks, 0 failed, 18 s, on the device's own `MTLBuf
   the walk holding no set); `parity_grain` 9 levels, 0 failed; `parity_lut` 3 stocks, 0 failed; `gpu_smoke` and
   `check_math_guard.sh` green.
 
+### Local enlarger exposure on Metal
+
+`enlarger_layers` is a native, non-live PRINT string, default `""` (off).
+`spk_set_enlarger_layers` takes the same arguments, plane format, ownership,
+frame-to-source transform, eight-layer limit and reply as `spk_set_scene_layers`.
+The two sets and their stamps are independent. Each paper layer requires three
+equal natural log gains, `-brightness_stops * ln(2)` for −3 through +3 stops.
+A positive brightness adjustment reduces the exposure on the paper. Other
+backends return `SPK_ERR_UNSUPPORTED` from the setter.
+
+For a nonempty stamp, hand the matching set before rendering or reprinting.
+A missing or stale set returns `SPK_ERR_USER`. Replacing the set retains the
+developed negative. The renderer sums each layer's stops times coverage and
+bilinearly sampled mask, then applies the resulting gain before paper curves
+(or before the Minilab table, including its optical toe). Registration on a
+film canvas maps the mask back into the image before the normal crop transform.
+Direct film scans and digital intermediates bypass paper exposure.
+
 ## 24. The cine gauges: `8_super`, `16_super`, `35_4perf`, `65_5perf`, `65_15perf` (2026-11-15, branch `mac/cine-formats-2026-11-15`)
 
 Motion-picture camera negatives as a lab's overscan scan shows them. Five new **values** of `overscan_format`; **no

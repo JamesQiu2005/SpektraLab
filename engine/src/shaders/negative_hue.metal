@@ -177,9 +177,11 @@ kernel void spk_print_fused(device const float* cmy [[buffer(0)]],
                             device const float* map [[buffer(14)]],
                             device const uint* meta [[buffer(15)]],
                             device float* out [[buffer(16)]],
+                            device const float* paper_gain [[buffer(17)]],
                             uint3 pos [[thread_position_in_grid]]) {
     uint i = pos.x, n = meta[0], nl = meta[1], CK = meta[2], sl = meta[8];
     if (i >= n) return;
+    const float gain = meta[9] ? paper_gain[i] : 1.0f;
     float c0 = cmy[3u * i], c1 = cmy[3u * i + 1u], c2 = cmy[3u * i + 2u];
     float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f;
     for (uint l = 0u; l < nl; ++l) {
@@ -191,9 +193,9 @@ kernel void spk_print_fused(device const float* cmy [[buffer(0)]],
     float v1 = log10(max(a1 * e[1] + e[4], 0.0f) + 1e-10f);
     float v2 = log10(max(a2 * e[2] + e[5], 0.0f) + 1e-10f);
     // print exposure
-    v0 = log10(max(exp2(v0 * 3.321928094887362f) * e[6], 0.0f) + 1e-10f);
-    v1 = log10(max(exp2(v1 * 3.321928094887362f) * e[7], 0.0f) + 1e-10f);
-    v2 = log10(max(exp2(v2 * 3.321928094887362f) * e[8], 0.0f) + 1e-10f);
+    v0 = log10(max(exp2(v0 * 3.321928094887362f) * (e[6] * gain), 0.0f) + 1e-10f);
+    v1 = log10(max(exp2(v1 * 3.321928094887362f) * (e[7] * gain), 0.0f) + 1e-10f);
+    v2 = log10(max(exp2(v2 * 3.321928094887362f) * (e[8] * gain), 0.0f) + 1e-10f);
     // the paper's curves
     float q0 = interp_channel(cxa, cinv, cy, CK, 0u, v0);
     float q1 = interp_channel(cxa, cinv, cy, CK, 1u, v1);

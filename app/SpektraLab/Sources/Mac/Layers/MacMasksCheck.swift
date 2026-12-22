@@ -66,10 +66,10 @@ enum MacMasksCheck {
     /// made and read back, and no request of the run turned away for a 场景 set it names and does not carry
     /// (`EngineRouter.hand`). Before the fix the engine refused both: `scene_layers: the render's wire names 'sl1.…' but
     /// the session holds no set`.
-    static func fullSize(_ m: AppServices, _ r: Report, _ s: OpenFrameSession, a: UUID) async {
-        guard let frame = m.library.frame(a), frame.edit.layers?.active(.scene).isEmpty == false,
+    static func fullSize(_ m: AppServices, _ r: Report, _ s: OpenFrameSession, a: UUID, stage: LayerStage = .scene) async {
+        guard let frame = m.library.frame(a), frame.edit.layers?.active(stage).isEmpty == false,
               let made = FullRenderJobs.made(frame, darkroom: m.darkroom) else {
-            return r.check(false, "full size: a frame with a 场景 layer has a full render to make")
+            return r.check(false, "full size: a frame with a mask on \(stage.rawValue) has a full render to make")
         }
         await settle(m)
         try? FileManager.default.removeItem(at: made.ask.url)
@@ -79,7 +79,7 @@ enum MacMasksCheck {
         s.fullView.unwant()
         let pageWords = m.scheduler.records.last { $0.kind == JobKind.fullView.rawValue }?.outcome ?? ""
         r.check(page == .ready && FullRender.Reader(made.ask.url, stamp: made.ask.stamp) != nil,
-                "full size: the page's zoom makes the full render of a frame with a 场景 layer", "\(page) \(pageWords)")
+                "full size: the page's zoom makes the full render of a frame with a mask on \(stage.rawValue)", "\(page) \(pageWords)")
         await settle(m)
         try? FileManager.default.removeItem(at: made.ask.url)
         guard let id = FullRenderJobs.submit(frame, made, kind: .importDevelop, asker: .prefetch, scheduler: m.scheduler, darkroom: m.darkroom) else {
@@ -89,8 +89,8 @@ enum MacMasksCheck {
         var said = ""
         if case .failed(let message) = outcome { said = message }
         r.check(said.isEmpty && FullRender.Reader(made.ask.url, stamp: made.ask.stamp) != nil,
-                "full size: a prefetch makes the full render of a frame with a 场景 layer", said)
-        r.check(EngineRouter.unhandedSceneSets == 0, "full size: no request names a 场景 set it does not carry (EngineRouter.hand)",
+                "full size: a prefetch makes the full render of a frame with a mask on \(stage.rawValue)", said)
+        r.check(EngineRouter.unhandedSceneSets == 0, "full size: no request names a mask set it does not carry (EngineRouter.hand)",
                 "\(EngineRouter.unhandedSceneSets) turned away")
     }
 
@@ -231,6 +231,78 @@ enum MacMasksCheck {
     /// A full-frame mask: no part, 反相 (how identity is driven before the tools exist).
     static func wholeFrame(_ l: inout LocalLayer) { l.parts = []; l.invert = true }
 
+    /// Drive the same print first globally and then through a mask on the same negative.
+    static func paper(_ m: AppServices, _ r: Report, a: LibraryFrame, out: URL) async {
+        guard let s = await develop(m, a.id), let base = s.developedCGImage else {
+            return r.check(false, "paper: open in Develop")
+        }
+        let original = s.edit.params.printBrightnessStops
+        let before = s.developed?.stamp
+        s.change { $0.params.printBrightnessStops = original + 1 }
+        guard let global = await developed(s, m, from: before), s.developed?.stamp != before else {
+            return r.check(false, "paper: global reference developed")
+        }
+        let ref = s.developed?.stamp
+        s.change { $0.params.printBrightnessStops = original }
+        _ = await developed(s, m, from: ref)
+        s.makeLayer(stage: .enlarger)
+        guard let id = s.layerPick.maskID else { return r.check(false, "paper: new layer") }
+        let empty = s.developed?.stamp
+        s.changeLayer(id) { $0.printBrightnessStops = 1 }
+        await settle(m)
+        r.check(empty == s.developed?.stamp && s.edit.layers?[id]?.acts == false, "paper: an empty mask retains the preview")
+        s.setLayerInverted(id, true)
+        guard let local = await developed(s, m, from: empty), s.developed?.stamp != empty else {
+            return r.check(false, "paper: local exposure developed")
+        }
+        let delta = difference(local, global), lift = difference(local, base)
+        r.check(delta.mean <= 1.5 && lift.mean > 5, "paper: full mask matches global +1 stop",
+                "mean \(delta.mean), worst \(delta.worst), lift \(lift.mean)")
+        write(local, out.appendingPathComponent("paper-full.png"))
+        write(global, out.appendingPathComponent("paper-reference.png"))
+        let stamp = s.developed?.stamp
+        s.changeLayer(id) {
+            $0.invert = false
+            $0.parts = [.linear(MaskLinear(a: MaskPoint(0.4, 0.5), b: MaskPoint(0.6, 0.5)))]
+            $0.feather = 0.015
+        }
+        guard let gradient = await developed(s, m, from: stamp), s.developed?.stamp != stamp else {
+            return r.check(false, "paper: feathered gradient developed")
+        }
+        r.check(difference(gradient, base).mean > 1 && difference(gradient, global).mean > 1,
+                "paper: feathered gradient differs from both endpoints")
+        write(gradient, out.appendingPathComponent("paper-gradient.png"))
+        await captured("paper")
+        let painted = s.developed?.stamp
+        let stroke = BrushStroke(radius: 0.13, hardness: 0.6, flow: 1,
+                                 points: [MaskPoint(0.8, 0.25), MaskPoint(0.8, 0.75)])
+        s.changeLayer(id) { $0.parts.append(.brush(BrushStrokes(strokes: [stroke]))) }
+        guard let combined = await developed(s, m, from: painted), s.developed?.stamp != painted else {
+            return r.check(false, "paper: brush developed")
+        }
+        r.check(difference(combined, gradient).mean > 0.2, "paper: adding a brush stroke moves the gradient's clear side")
+        let saved = s.edit.layers?[id]
+        s.switchStage(id, to: .finished)
+        await pause(0.3)
+        r.check(s.stageNotice == id && s.edit.layers?[id]?.printBrightnessStops == nil, "paper: stage switch clears exposure")
+        _ = s.undo()
+        await settle(m)
+        r.check(s.edit.layers?[id] == saved && saved?.paperStops == 1, "paper: undo restores exposure, mask and feather")
+        await fullSize(m, r, s, a: a.id, stage: .enlarger)
+        await m.history.drained()
+        guard let saved, let data = try? JSONEncoder().encode(saved) else {
+            return r.check(false, "paper: serialize mask for relaunch")
+        }
+        try? data.write(to: out.appendingPathComponent("paper.json"))
+        guard let image = await MacMaskToolsCheck.export(m, a.id, longEdge: a.originalSize.longEdge,
+                                                         to: out.appendingPathComponent("paper-export.png")) else {
+            return r.check(false, "paper: export PNG")
+        }
+        let drift = difference(image, combined)
+        r.check(max(image.width, image.height) == a.originalSize.longEdge && drift.mean < 3,
+                "paper: full PNG readback agrees with the preview", "\(image.width)×\(image.height), block mean \(drift.mean)")
+    }
+
     // MARK: run 1
 
     static func walk(_ m: AppServices, _ r: Report, out: URL, broken: String?) async {
@@ -244,10 +316,16 @@ enum MacMasksCheck {
         guard photos.count >= 3, let a = raws.first ?? photos.first else {
             return r.check(false, "three photographs imported", "\(photos.count)")
         }
+        if ProcessInfo.processInfo.environment["MASKS_CHECK_ONLY"] == "paper" {
+            _ = await until(5) { m.macLibrary.move.showsPage }
+            if m.macLibrary.move.showsPage { m.macLibrary.move.notNow(); await pause(1) }
+            return await paper(m, r, a: a, out: out)
+        }
         let b24 = raws.dropFirst().first
         // The flat grey frame (M1c step 0b), where the shell gave one: its own case, and none of the others'.
         let flat = photos.first { $0.fileName.contains("flat") }
         let others = photos.filter { $0.id != a.id && $0.id != b24?.id && $0.id != flat?.id }
+        guard others.count >= 2 else { return r.check(false, "two supporting photos besides the RAW fixtures") }
         let (b, c) = (others[0], others[1])
         // The library's one-time offer to become a catalog would cover the window: Not Now, as a person answers it.
         _ = await until(5) { m.macLibrary.move.showsPage }
@@ -718,6 +796,21 @@ enum MacMasksCheck {
     // MARK: run 2
 
     static func kept(_ m: AppServices, _ r: Report, run1: URL) async {
+        if ProcessInfo.processInfo.environment["MASKS_CHECK_ONLY"] == "paper" {
+            let photos = await MacHistoryCheck.photographs(m, atLeast: 3)
+            guard let data = try? Data(contentsOf: run1.appendingPathComponent("paper.json")),
+                  let layer = try? JSONDecoder().decode(LocalLayer.self, from: data),
+                  let frame = photos.first(where: { $0.edit.layers?[layer.id] == layer }),
+                  let s = await develop(m, frame.id), let image = s.developedCGImage,
+                  let file = UIImage(contentsOfFile: run1.appendingPathComponent("paper-export.png").path)?.cgImage else {
+                return r.check(false, "paper: restore saved layer and exported reference")
+            }
+            let drift = difference(file, image)
+            r.check(layer.stage == .enlarger && layer.parts.count == 2 && layer.paperStops == 1 && layer.feather == 0.015,
+                    "paper: relaunch restores exposure, gradient, brush and feather")
+            r.check(drift.mean < 3, "paper: reopened preview matches exported print", "block mean \(drift.mean)")
+            return
+        }
         // A run of the finding's cases alone (`MASKS_CHECK_ONLY=find`) keeps only theirs.
         if ProcessInfo.processInfo.environment["MASKS_CHECK_ONLY"] == "find" {
             _ = await MacHistoryCheck.photographs(m, atLeast: 3)

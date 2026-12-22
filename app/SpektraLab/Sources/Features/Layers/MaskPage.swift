@@ -1,7 +1,7 @@
 //  MaskPage.swift — a mask layer's own page: the column under the 图层 panel while a mask layer is picked, the same in
 //  冲洗 and 编辑 (design/masks/MASKS-SPEC.md §5; drawings 02, 03, 11, 18). No band.
 //
-//  Three parts and a foot. **作用于**: 场景 | 成片 with one line of what the stage means; a switch acts at once (the mask,
+//  Three parts and a foot. **作用于**: 场景 | 放大机 | 成片 with one line of what the stage means; a switch acts at once (the mask,
 //  the name, the opacity and the eye stay, the other stage's adjustments start from zero), and where the old ones
 //  were not zero a line says so with 撤销, gone with the next change (`OpenFrameSession.stageNotice`). **蒙版**: the
 //  parts in order, each with its join, its eye and ×; the empty mask's line; 反相; 羽化's value in its pill, which opens
@@ -59,14 +59,18 @@ struct MaskPage: View {
             HStack(spacing: 8) {
                 Text(L("Works on")).font(Theme.Font.ui(13, .semibold)).foregroundStyle(Theme.text).lineLimit(1)
                 Spacer(minLength: 8)
-                SegmentedSwitch(options: [LayerStage.scene, .finished],
+                SegmentedSwitch(options: MaskRules.stages,
                                 selection: Binding(get: { layer.stage }, set: { session.switchStage(layer.id, to: $0) }),
                                 title: MaskRules.word, segmentWidth: 76, track: Theme.card)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(L("Works on"))
                     .accessibilityValue(MaskRules.word(layer.stage))
                     .accessibilityHint(MaskRules.note(layer.stage))
-                    .accessibilityAdjustableAction { _ in session.switchStage(layer.id, to: layer.stage == .scene ? .finished : .scene) }
+                    .accessibilityAdjustableAction { direction in
+                        guard let i = MaskRules.stages.firstIndex(of: layer.stage) else { return }
+                        let next = i + (direction == .increment ? 1 : -1)
+                        if MaskRules.stages.indices.contains(next) { session.switchStage(layer.id, to: MaskRules.stages[next]) }
+                    }
                     .accessibilityIdentifier("layers.page.stage")
             }
             .frame(height: 44)
@@ -289,7 +293,7 @@ struct MaskPage: View {
             FoldHeader(open: state.adjustOpen, toggle: { withAnimation(.easeOut(duration: 0.18)) { state.adjustOpen.toggle() } }) {
                 FoldTitle(L("Adjust"), open: state.adjustOpen)
             } accessory: {
-                let zero = layer.stage == .scene ? (layer.scene?.isZero ?? true) : (layer.finished?.isZero ?? true)
+                let zero = !MaskRules.restarts(layer)
                 Button { session.resetLayerAdjustments(layer.id) } label: {
                     Image(systemName: "arrow.counterclockwise").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.text)
                         .frame(width: 22, height: 22).background(Theme.card, in: Circle()).contentShape(Circle())
@@ -303,9 +307,39 @@ struct MaskPage: View {
             }
             .accessibilityIdentifier("layers.page.adjust")
             if state.adjustOpen {
-                if layer.stage == .finished { finishedTools } else { sceneSliders }
+                switch layer.stage {
+                case .scene: sceneSliders
+                case .enlarger: enlargerSlider
+                case .finished: finishedTools
+                }
             }
         }
+    }
+
+    private var paperUnavailable: String? {
+        let edit = session.edit
+        if !edit.appliesFilm { return L("Off with film emulation off") }
+        if edit.params.digitalIntermediate { return L("A Digital Intermediate is not printed") }
+        if StockCatalog.shared.isScanned(edit.params) { return L("A scanned film is not printed") }
+        return nil
+    }
+
+    private var enlargerSlider: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let reason = paperUnavailable {
+                Text(reason).font(Theme.Font.ui(11.5, .regular)).foregroundStyle(Theme.secondaryText)
+            }
+            ValueSlider(title: L("Brightness"), value: Binding(
+                get: { layer.paperStops },
+                set: { v in session.moveLayer(layer.id) { $0.printBrightnessStops = v == 0 ? nil : v } }),
+                range: -3...3, rest: 0, text: { Fmt.signed($0, decimals: 2) + " EV" },
+                track: Layer2Control.exposure.track, detentAtRest: true,
+                onEditingChanged: { $0 ? session.beganLayer() : session.endedLayer() })
+                .disabled(paperUnavailable != nil)
+                .accessibilityIdentifier("layers.page.enlarger.brightness")
+        }
+        .padding(.horizontal, 16).padding(.bottom, 10)
+        .onDisappear { session.endedLayer() }
     }
 
     /// 场景: 曝光 (−4…+4 EV, the grey track), 色温, 色调 (the tinted tracks).

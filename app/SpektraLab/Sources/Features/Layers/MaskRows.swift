@@ -292,8 +292,10 @@ struct MaskLayerRowView: View {
         .accessibilityAction(named: L("Rename")) { startRenaming() }
         .accessibilityAction(named: L("Duplicate Layer")) { session.duplicateLayer(layer.id) }
         .accessibilityAction(named: L("Invert")) { session.setLayerInverted(layer.id, !layer.invert) }
-        .accessibilityAction(named: MaskRules.switchTitle(to: layer.stage == .scene ? .finished : .scene)) {
-            session.switchStage(layer.id, to: layer.stage == .scene ? .finished : .scene)
+        .accessibilityActions {
+            ForEach(MaskRules.stages.filter { $0 != layer.stage }, id: \.self) { stage in
+                Button(MaskRules.switchTitle(to: stage)) { session.switchStage(layer.id, to: stage) }
+            }
         }
         .accessibilityAction(named: L("Delete Layer")) { session.removeLayer(layer.id) }
         .accessibilityIdentifier("layers.row." + row.key)
@@ -402,7 +404,6 @@ struct MaskLayerMenu: View {
     let rename: () -> Void
 
     var body: some View {
-        let other: LayerStage = layer.stage == .scene ? .finished : .scene
         Button(action: rename) { Label(L("Rename"), systemImage: "pencil") }
         Button { session.duplicateLayer(layer.id) } label: { Label(L("Duplicate Layer"), systemImage: "plus.square.on.square") }
         Divider()
@@ -418,9 +419,11 @@ struct MaskLayerMenu: View {
             Label(L("Invert"), systemImage: layer.invert ? "checkmark" : "circle.righthalf.filled")
         }
         Divider()
-        Button { session.switchStage(layer.id, to: other) } label: {
-            Label(MaskRules.switchTitle(to: other), systemImage: "arrow.left.arrow.right")
-            Text(L("its adjustments start again"))
+        ForEach(MaskRules.stages.filter { $0 != layer.stage }, id: \.self) { other in
+            Button { session.switchStage(layer.id, to: other) } label: {
+                Label(MaskRules.switchTitle(to: other), systemImage: "arrow.left.arrow.right")
+                Text(L("its adjustments start again"))
+            }
         }
         Divider()
         Button(role: .destructive) { session.removeLayer(layer.id) } label: { Label(L("Delete Layer"), systemImage: "trash") }

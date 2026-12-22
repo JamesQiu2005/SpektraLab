@@ -225,6 +225,92 @@ std::string neutral_extra(const NeutralCase& n) { return std::string(n.extra) ==
 
 // --- gate 1: the full-mask identity ---------------------------------------
 
+// Local print brightness is measured in UI stops. Positive stops reduce the
+// light on the paper. Compare through the actual scan, including the toe.
+void enlarger_checks() {
+    constexpr uint32_t W = 1800, H = 1200;
+    auto frame = ramp_frame(W, H);
+    auto* full = full_plane();
+    auto* empty = plane(4, 4, [](double, double) { return 0.0; });
+    auto* grad = plane(64, 4, [](double x, double) { return std::clamp(2 * x - 0.5, 0., 1.); });
+    auto* s = open(frame, W, H, base_delta(R"("enlarger_layers":"paper")"));
+    Frame f;
+    check(s && render(s, f) == SPK_ERR_USER, "missing print planes refused");
+    if (!s) return;
+    auto apply = [&](MTL::Buffer* mask, double stops, double opacity = 1.) {
+        auto l = layer(mask, mask == grad ? 64 : 4, 4, -stops, opacity);
+        return spk_set_enlarger_layers(s, &l, 1, nullptr, "paper", nullptr) == SPK_OK;
+    };
+    auto reference = [&](double stops, Frame& out, const char* tier) {
+        auto* r = open(frame, W, H, base_delta(fmt("\"print_exposure\": %.17g", std::exp2(-stops))));
+        const bool ok = r && render(r, out, tier) == SPK_OK;
+        if (r) spk_session_release(r);
+        return ok;
+    };
+    for (const char* tier : {"live", "full"}) {
+        Frame old, bright, dim;
+        bool ok = reference(0, old, tier) && reference(1, bright, tier) && reference(-0.5, dim, tier);
+        check(ok && apply(empty, 1) && render(s, f, tier) == SPK_OK && f.px == old.px,
+              fmt("%s empty print mask is exact", tier));
+        check(ok && apply(full, -1, 0.5) && render(s, f, tier, true) == SPK_OK && diff(f, dim).max <= 2,
+              fmt("%s half coverage is half a stop on reprint", tier));
+        check(ok && apply(full, 1) && render(s, f, tier, true) == SPK_OK && diff(f, bright).max <= 2,
+              fmt("%s full mask is global print brightness", tier));
+        ok = ok && apply(grad, 1) && render(s, f, tier, true) == SPK_OK && f.px != old.px && f.px != bright.px;
+        for (uint32_t y = 0; ok && y < f.h; ++y)
+            for (uint32_t x = 0; x < f.w; ++x)
+                for (int c = 0; c < 3; ++c) {
+                    if (x < f.w / 5 && f.at(x,y,c) != old.at(x,y,c)) ok = false;
+                    if (x >= 4 * f.w / 5 && std::abs(f.at(x,y,c) - bright.at(x,y,c)) > 2) ok = false;
+                }
+        check(ok, fmt("%s gradient plateaus agree with both references", tier));
+    }
+    check(apply(grad, 1) && render(s, f, "live", true) == SPK_OK && f.w < W,
+          "return to the smaller live tier after full");
+    check(set_params(s, R"({"enlarger_layers":"changed"})") && render(s, f, "live", true) == SPK_ERR_USER,
+          "reprint refuses stale planes after a print edit");
+    auto replacement = layer(full, 4, 4, -1);
+    Frame fresh;
+    check(spk_set_enlarger_layers(s, &replacement, 1, nullptr, "changed", nullptr) == SPK_OK &&
+          render(s, f, "live", true) == SPK_OK && reference(1, fresh, "live") && f.px == fresh.px,
+          "new stamp retains the negative and restores the tier geometry");
+    const std::string cut = R"("geometry_crop_x":0.1,"geometry_crop_y":0.05,"geometry_crop_w":0.8,"geometry_crop_h":0.85,"geometry_rotation_deg":3.5,"geometry_quarter_turns":1,"scene_layers":"scene","enlarger_layers":"paper")";
+    auto combined = [&](bool striped, Frame& out) {
+        auto* r = open(frame, W, H, base_delta(cut + (striped ? R"(,"striped":true,"strip_rows":97)" : "")));
+        spk_scene_layer ls[] = {layer(grad, 64, 4, -1), layer(full, 4, 4, 0.5)};
+        const bool ok = r && hand(r, {layer(grad, 64, 4, 0.5)}, "scene") == SPK_OK &&
+            spk_set_enlarger_layers(r, ls, 2, nullptr, "paper", nullptr) == SPK_OK && render(r, out) == SPK_OK;
+        if (r) spk_session_release(r);
+        return ok;
+    };
+    Frame whole, bands;
+    check(combined(false, whole) && combined(true, bands) && whole.px == bands.px,
+          "scene and paper masks after crop, rotation and turn agree across 97-row strips");
+    const std::string border = R"("overscan_active":true,"overscan_format":"135","overscan_frame_seed":3,"overscan_camera_seed":5)";
+    auto* edge = open(frame, W, H, base_delta(border + R"(,"enlarger_layers":"edge")"));
+    auto* plain = open(frame, W, H, base_delta(border));
+    auto* global = open(frame, W, H, base_delta(border + R"(,"print_exposure":0.5)"));
+    Frame a, b, c;
+    auto l = layer(grad, 64, 4, -1);
+    bool aligned = edge && plain && global && spk_set_enlarger_layers(edge, &l, 1, nullptr, "edge", nullptr) == SPK_OK &&
+        render(edge, a) == SPK_OK && render(plain, b) == SPK_OK && render(global, c) == SPK_OK &&
+        a.h > H && a.w == b.w && a.h == b.h && a.w == c.w && a.h == c.h && a.px != b.px;
+    if (aligned) {
+        for (uint32_t x = 0; x < a.w; ++x)
+            for (int ch = 0; ch < 3; ++ch) {
+                if (a.at(x, a.h / 16, ch) != b.at(x, a.h / 16, ch)) aligned = false;
+                if (x > 4 * a.w / 5 && x < 17 * a.w / 20 &&
+                    std::abs(a.at(x, a.h / 2, ch) - c.at(x, a.h / 2, ch)) > 2) aligned = false;
+            }
+    }
+    check(aligned, "paper mask follows the registered image and leaves the rebate alone");
+    if (edge) spk_session_release(edge);
+    if (plain) spk_session_release(plain);
+    if (global) spk_session_release(global);
+    spk_session_release(s);
+    full->release(); empty->release(); grad->release();
+}
+
 void gate1() {
     std::printf("\n== gate 1: a full-mask layer of e stops is Film Exposure + e ==\n");
     const uint32_t W = 1200, H = 800;
@@ -995,6 +1081,7 @@ int main(int argc, char** argv) {
 #ifndef SPK_BASELINE
     else if (mode == "gates") {
         const std::string only = argc > 3 ? argv[3] : "";
+        if (only.empty() || only == "paper") enlarger_checks();
         if (only.empty() || only == "1") gate1();
         if (only.empty() || only == "2") gate2();
         if (only.empty() || only == "3") gate3();
