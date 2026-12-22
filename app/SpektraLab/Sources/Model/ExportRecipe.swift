@@ -29,7 +29,7 @@ struct ExportRecipe: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// The keys as they are written: renaming a property must not move its key.
     enum CodingKeys: String, CodingKey {
         case id = "id", title = "title", format = "format", size = "size", colour = "colour", quality = "quality",
-            destination = "destination", naming = "naming", ppi = "ppi", tagsResolution = "resolution"
+            jpegByteLimit = "jpegByteLimit", destination = "destination", naming = "naming", ppi = "ppi", tagsResolution = "resolution"
     }
     enum Format: String, Codable, CaseIterable, Sendable {
         case jpeg = "JPEG", heif = "HEIF", png = "PNG", tiff = "TIFF"
@@ -155,6 +155,9 @@ struct ExportRecipe: Codable, Equatable, Hashable, Sendable, Identifiable {
     var colour: Colour = .displayP3
     /// 1…100, for JPEG and HEIF.
     var quality = 95
+    /// With a JPEG cap, quality is the lowest acceptable setting.
+    var jpegByteLimit: Int64? = nil
+    var byteLimitInEffect: Int64? { format == .jpeg ? jpegByteLimit : nil }
     var destination: Destination = .files
     /// The file's name (issue #111). The original name alone unless chosen otherwise, so a recipe kept
     /// before 2026-11-11, which has none, names its files as it always did.
@@ -202,6 +205,7 @@ struct ExportRecipe: Codable, Equatable, Hashable, Sendable, Identifiable {
     func sameSettings(as other: ExportRecipe) -> Bool {
         format == other.format && size == other.size && colour == other.colour
             && (!format.takesQuality || quality == other.quality) && destination == other.destination
+            && byteLimitInEffect == other.byteLimitInEffect
             && naming.chosen == other.naming.chosen && naming.separator == other.naming.separator
             && resolutionInEffect == other.resolutionInEffect
     }
@@ -497,6 +501,7 @@ extension ExportRecipe {
         format = (try? c.decode(Format.self, forKey: .format)) ?? format
         size = (try? c.decode(Size.self, forKey: .size)) ?? size
         colour = (try? c.decode(Colour.self, forKey: .colour)) ?? colour
+        jpegByteLimit = try? c.decodeIfPresent(Int64.self, forKey: .jpegByteLimit)
         quality = ((try? c.decode(Int.self, forKey: .quality)) ?? quality).clamped(to: 1...100)
         destination = (try? c.decode(Destination.self, forKey: .destination)) ?? destination
         naming = (try? c.decode(Naming.self, forKey: .naming)) ?? naming
@@ -518,6 +523,7 @@ extension ExportRecipe {
         try c.encode(format, forKey: .format)
         try c.encode(size, forKey: .size)
         try c.encode(colour, forKey: .colour)
+        try c.encodeIfPresent(jpegByteLimit, forKey: .jpegByteLimit)
         try c.encode(quality, forKey: .quality)
         try c.encode(destination, forKey: .destination)
         if naming != Naming() { try c.encode(naming, forKey: .naming) }

@@ -7569,6 +7569,28 @@
         }
       }
     },
+    "Byte limit per file" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1枚の上限（バイト）"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "单张上限（字节）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "單張上限（位元組）"
+          }
+        }
+      }
+    },
     "Camera" : {
       "localizations" : {
         "ja" : {
@@ -19471,6 +19493,28 @@
         }
       }
     },
+    "JPEG exceeds the limit at minimum quality" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最低画質でもJPEGが上限を超えます"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JPEG 已降至最低质量，仍超出字节上限"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JPEG 已降至最低品質，仍超出位元組上限"
+          }
+        }
+      }
+    },
     "Keep As Is" : {
       "localizations" : {
         "ja" : {
@@ -19577,6 +19621,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "四邊頁邊距保持相等"
+          }
+        }
+      }
+    },
+    "Keeps dimensions. Skips files that exceed the limit at minimum quality." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像サイズを維持し、最低画質でも上限を超える写真はスキップします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保持像素尺寸。降至最低质量仍超限时，跳过该照片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留像素尺寸。降至最低品質仍超出上限時，略過該照片。"
           }
         }
       }
@@ -22547,6 +22613,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "中性"
+          }
+        }
+      }
+    },
+    "Minimum quality" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最低画質"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最低质量"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最低品質"
           }
         }
       }
