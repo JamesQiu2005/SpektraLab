@@ -64,6 +64,24 @@ struct DoubleExposure: Codable, Equatable, Sendable {
     /// together in Select (RFC-049 §3: `beginsWithFirst: false`).
     var origin: UUID?
 
+    /// Optional so older files and unmasked doubles keep their original representation.
+    var silhouette: Silhouette?
+
+    struct Silhouette: Codable, Equatable, Sendable {
+        var threshold: Double = 0.18
+        var softness: Double = 0.20
+        var inverted = false
+
+        /// Clamp slope * Y + bias to 0…1. Y is the bottom picture before metering
+        /// and Balance, so moving or brightening the upper exposure cannot move the mask.
+        var ramp: (slope: Double, bias: Double) {
+            let slope = (inverted ? 1.0 : -1.0) / softness.clamped(to: 0.01...1)
+            return (slope, 0.5 - threshold.clamped(to: 0...1) * slope)
+        }
+
+        var key: String { "silhouette|\(threshold)|\(softness)|\(inverted)" }
+    }
+
     /// One exposure: a photograph of the library, as it lies on the frame, and its own light.
     struct Exposure: Codable, Equatable, Sendable {
         /// The library photograph, referenced, not owned.
@@ -172,7 +190,7 @@ struct DoubleExposure: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case schemaVersion, folder, exposures, origin
+        case schemaVersion, folder, exposures, origin, silhouette
     }
 
     /// Every key optional, as the pair's: a file from before a field existed still opens.
@@ -184,6 +202,11 @@ struct DoubleExposure: Codable, Equatable, Sendable {
         if read.count < Self.maxExposures { read += Array(repeating: nil, count: Self.maxExposures - read.count) }
         exposures = read
         origin = try? c.decodeIfPresent(UUID.self, forKey: .origin)
+        if var mask = try c.decodeIfPresent(Silhouette.self, forKey: .silhouette) {
+            mask.threshold = mask.threshold.clamped(to: 0...1)
+            mask.softness = mask.softness.clamped(to: 0.01...1)
+            silhouette = mask
+        }
     }
 
     subscript(position: Position) -> Exposure? {
@@ -692,7 +715,7 @@ extension DoubleExposure {
     /// had the decode in its key, and every tick of a Temperature ruler read both files again until the system's
     /// watchdog ended the app (2026-10-15, 0x8BADF00D, `HalfFramePair.guideKey`).
     var guideKey: String {
-        Position.allCases.map { position in
+        let layers = Position.allCases.map { position in
             guard let e = self[position] else { return "-" }
             let p = e.placement.held, g = e.cut
             return [e.frame.uuidString, "\(p.base.scale)", "\(p.base.x)", "\(p.base.y)", "\(p.base.quarterTurns)", "\(p.flipped)",
@@ -700,6 +723,7 @@ extension DoubleExposure {
                     "\(e.exposureEV)"]
                 .joined(separator: "|")
         }.joined(separator: ";")
+        return layers + (silhouette.map { "|" + $0.key } ?? "")
     }
 
     /// **The double exposure as a develop of it sees it**: everything but the meter's kept readings. A

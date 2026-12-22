@@ -135,7 +135,8 @@ import Foundation
         lensMoved(&b.decode); lensMoved(&t.decode)
         b.meterReadings = ["balanced": 0.2]
         t.meterReadings = ["balanced": 0.1]
-        let x = DoubleExposure(bottom: b, top: t, origin: UUID())
+        var x = DoubleExposure(bottom: b, top: t, origin: UUID())
+        x.silhouette = .init()
         var d = DecodeSettings()
         d.whiteBalance = .custom
         lensMoved(&d)
@@ -436,6 +437,9 @@ import Foundation
         var q = p
         q.pair?.left?.exposureEV = 0.7
         expect(HistoryLabels.develop(from: p, to: q).key == "Film Exposure", "a pair's hole exposure is Film Exposure")
+        q = p
+        q.double?.silhouette?.inverted.toggle()
+        expect(HistoryLabels.develop(from: p, to: q) == HistoryLabel("Silhouette fill"), "a mask change belongs to the double")
         q = p
         q.double?.exposures[0]?.placement.flipped.toggle()
         expect(HistoryLabels.develop(from: p, to: q).key == "Arrange", "a double's placement is Arrange (\(HistoryLabels.develop(from: p, to: q).key))")

@@ -43,6 +43,8 @@ enum DoubleGuide {
         let frame = CGRect(origin: .zero, size: size)
         // Unexposed film: no light, opaque.
         var sum = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1)).cropped(to: frame)
+        let black = sum
+        var mask: CIImage?
         var any = false
         for layer in double.guideLayers(framed) {
             guard let e = double[layer.position], let picture = pictures[layer.position] else { continue }
@@ -50,14 +52,29 @@ enum DoubleGuide {
             // The flip mirrors the window's content, not the window (`DoubleExposure.Placement`): the
             // window was mirrored, so the picture cut by it is mirrored back about the frame's middle.
             if layer.flipped { placed = placed.transformed(by: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: size.width, ty: 0)) }
+            if layer.position == .bottom, let fill = double.silhouette {
+                // The guide works in linear sRGB, before the bottom's gain.
+                let ramp = fill.ramp
+                let s = CGFloat(ramp.slope), b = CGFloat(ramp.bias)
+                let y = CIVector(x: 0.2126 * s, y: 0.7152 * s, z: 0.0722 * s, w: 0)
+                mask = placed.applyingFilter("CIColorMatrix", parameters: [
+                    "inputRVector": y, "inputGVector": y, "inputBVector": y,
+                    "inputBiasVector": CIVector(x: b, y: b, z: b, w: 0),
+                ]).applyingFilter("CIColorClamp")
+            }
             let g = CGFloat(layer.gain)
-            let lit = placed.applyingFilter("CIColorMatrix", parameters: [
+            var lit = placed.applyingFilter("CIColorMatrix", parameters: [
                 "inputRVector": CIVector(x: g, y: 0, z: 0, w: 0),
                 "inputGVector": CIVector(x: 0, y: g, z: 0, w: 0),
                 "inputBVector": CIVector(x: 0, y: 0, z: g, w: 0),
                 "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
                 "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 0),
             ])
+            if layer.position == .top, let mask {
+                lit = lit.applyingFilter("CIBlendWithMask", parameters: [
+                    kCIInputBackgroundImageKey: black, kCIInputMaskImageKey: mask,
+                ])
+            }
             sum = lit.applyingFilter(addition, parameters: [kCIInputBackgroundImageKey: sum]).cropped(to: frame)
             any = true
         }

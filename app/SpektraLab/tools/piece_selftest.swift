@@ -297,6 +297,38 @@ func run(_ rules: Rules, quiet: Bool) -> (passed: Int, failed: [String]) {
         if ok { passed += 1 } else { failed.append(what()); if !quiet { print("  FAIL  \(what())") } }
     }
 
+    // Linear ProPhoto grey steps. The bottom has already received its gain.
+    func fill(_ mask: DoubleExposure.Silhouette?, bottomGain: Float, texture: [Float]) -> [Float] {
+        let steps: [Float] = [0, 0.25, 0.375, 0.5, 0.625, 0.75, 1]
+        var film = steps.flatMap { v -> [Float] in
+            let x = v * bottomGain
+            return [x, x, x, 1]
+        }
+        var band = texture.flatMap { v -> [Float] in [v, v, v, 1] }
+        film.withUnsafeMutableBytes { p in
+            band.withUnsafeMutableBytes { b in
+                PieceAdder.add(b.baseAddress!, gain: 0.5, into: p.baseAddress!, pixels: steps.count,
+                               silhouette: mask, bottomGain: bottomGain)
+            }
+        }
+        expect(steps.indices.allSatisfy { film[4 * $0 + 3] == 1 }, "silhouette preserves opaque film")
+        return steps.indices.map { film[4 * $0] - steps[$0] * bottomGain }
+    }
+    var mask = DoubleExposure.Silhouette(threshold: 0.5, softness: 0.5)
+    let weights: [Float] = [1, 1, 0.75, 0.5, 0.25, 0, 0]
+    let texture = [Float](repeating: 1, count: 7)
+    for gain: Float in [0.25, 1, 2] {
+        let light = fill(mask, bottomGain: gain, texture: texture)
+        expect(zip(light, weights).allSatisfy { abs($0 - 0.5 * $1) < 1e-6 }, "threshold stays on the bottom before Balance")
+    }
+    let moved: [Float] = [0.5, 1, 2, 0, 0.25, 1, 0.5]
+    let shifted = fill(mask, bottomGain: 1, texture: moved)
+    expect(weights.indices.allSatisfy { abs(shifted[$0] - 0.5 * moved[$0] * weights[$0]) < 1e-6 }, "moving texture sees the same bottom mask")
+    mask.inverted = true
+    let inverse = fill(mask, bottomGain: 1, texture: texture)
+    expect(zip(inverse, weights).allSatisfy { abs($0 - 0.5 * (1 - $1)) < 1e-6 }, "invert fills highlights")
+    expect(fill(nil, bottomGain: 1, texture: moved) == moved.map { 0.5 * $0 }, "off is the original addition")
+
     /// One picture under one hole, every pixel of the hole.
     /// `enlarge` is how many of the hole's pixels a pixel of the window is given: 1 is a pixel for a pixel.
     /// `flipped` and `after` are a double exposure's (RFC-048 §2): the turned picture mirrored across

@@ -32473,6 +32473,28 @@
         }
       }
     },
+    "Silhouette fill" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "シルエット塗り"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剪影填充"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剪影填充"
+          }
+        }
+      }
+    },
     "Simulated: this build develops no picture" : {
       "localizations" : {
         "ja" : {
@@ -32755,6 +32777,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "降低硬度"
+          }
+        }
+      }
+    },
+    "Softness" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ぼかし幅"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "柔度"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "柔度"
           }
         }
       }
@@ -38959,6 +39003,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這個浮水印的 PNG 已不在「設定 › 浮水印」中，照片上不會畫出它。"
+          }
+        }
+      }
+    },
+    "Threshold" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "しきい値"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "阈值"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "閾值"
           }
         }
       }

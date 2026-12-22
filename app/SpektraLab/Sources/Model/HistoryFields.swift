@@ -349,6 +349,7 @@ enum HistoryFields {
             HistoryLabel("Half-Frame Pair")
         },
         // A double exposure's piece: its exposures, and where each is laid (摆放).
+        f("double.silhouette", .double, { $0.double?.silhouette }) { _ in HistoryLabel("Silhouette fill") },
         f("double.exposures[].frame", .double, { exposures($0, \.frame) }) { _ in HistoryLabel("Double Exposure") },
         f("double.exposures[].placement", .double, { exposures($0, \.placement) }) { _ in HistoryLabel("Arrange") },
         // Edit (编辑): Light, Curve, Colour, the layer's switch, Edit's crop, a pair's frames' own grade.
