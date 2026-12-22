@@ -9263,6 +9263,50 @@
         }
       }
     },
+    "Client Proofs" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クライアント用校正紙"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客户印样"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客戶印樣"
+          }
+        }
+      }
+    },
+    "Client codes" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返信された番号"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客户回传编号"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客戶回傳編號"
+          }
+        }
+      }
+    },
     "Clipboard: " : {
       "localizations" : {
         "ja" : {
@@ -12937,6 +12981,28 @@
         }
       }
     },
+    "Duplicates" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重複"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重复"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重複"
+          }
+        }
+      }
+    },
     "Dust" : {
       "localizations" : {
         "ja" : {
@@ -14275,6 +14341,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "輸出日誌壓縮檔"
+          }
+        }
+      }
+    },
+    "Export Proofs…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "校正紙を書き出す…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导出印样…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輸出印樣…"
           }
         }
       }
@@ -18943,6 +19031,28 @@
         }
       }
     },
+    "Invalid or different batch" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無効または別のバッチ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无效或其他批次"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無效或其他批次"
+          }
+        }
+      }
+    },
     "Invert" : {
       "localizations" : {
         "ja" : {
@@ -22507,6 +22617,28 @@
         }
       }
     },
+    "Missing or filtered out" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "見つからないか絞り込み対象外"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缺失或已被筛选隐藏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遺失或已被篩選隱藏"
+          }
+        }
+      }
+    },
     "Missing originals are being relinked. Develop with Defaults can start when that has finished." : {
       "localizations" : {
         "ja" : {
@@ -25323,6 +25455,28 @@
         }
       }
     },
+    "Numbered PDF" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "番号付きPDF"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编号 PDF"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編號 PDF"
+          }
+        }
+      }
+    },
     "OK" : {
       "localizations" : {
         "ja" : {
@@ -26815,6 +26969,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "貼上並符合樣式"
+          }
+        }
+      }
+    },
+    "Paste complete codes, separated by spaces or commas." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "番号全体をスペースまたはコンマで区切って貼り付けます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "粘贴完整编号，用空格或逗号分隔。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "貼上完整編號，用空格或逗號分隔。"
           }
         }
       }
@@ -28355,6 +28531,72 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "設定檔"
+          }
+        }
+      }
+    },
+    "Proof batch" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "校正紙のバッチ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "印样批次"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "印樣批次"
+          }
+        }
+      }
+    },
+    "Proof batches could not be read." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "校正紙のバッチを読み込めません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取印样批次。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法讀取印樣批次。"
+          }
+        }
+      }
+    },
+    "Proof export failed. Check the originals, LUTs and destination." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "校正紙を書き出せません。オリジナル、LUT、保存先を確認してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法完整导出印样，请检查原片、LUT 和目标文件夹。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法完整輸出印樣，請檢查原片、LUT 和目的地資料夾。"
           }
         }
       }
@@ -30911,6 +31153,28 @@
         }
       }
     },
+    "Saved" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存済み"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已保存"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已儲存"
+          }
+        }
+      }
+    },
     "Saved to %@." : {
       "localizations" : {
         "ja" : {
@@ -31325,6 +31589,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選擇底片"
+          }
+        }
+      }
+    },
+    "Select Matches" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一致した写真を選択"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选中匹配照片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選取符合的照片"
           }
         }
       }
@@ -34625,6 +34911,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "LibRaw 輔助程式在完成前停止了。"
+          }
+        }
+      }
+    },
+    "The PDF shows photos and codes only. The matching batch stays on this Mac." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ライブラリで写真を選びます。PDFには写真と番号だけが載ります。対応するバッチはこのMacに保存してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在图库中选片。PDF 只显示照片和编号，批次对应关系保存在这台 Mac 上。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在圖庫中選片。PDF 只顯示照片和編號，批次對應關係儲存在這台 Mac 上。"
           }
         }
       }
@@ -40499,6 +40807,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用者彙集"
+          }
+        }
+      }
+    },
+    "Valid codes" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一致"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匹配"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "符合"
           }
         }
       }
