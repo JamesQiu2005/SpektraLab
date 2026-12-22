@@ -12629,6 +12629,28 @@
         }
       }
     },
+    "Drag over a detail, then choose a print to apply it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "細部をドラッグで囲み、下の見本を選んで適用します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖动框选细节，点击下方试样即可采用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖移框選細節，點選下方試樣即可套用。"
+          }
+        }
+      }
+    },
     "Drag the picture to move it. It develops on film when you stop." : {
       "localizations" : {
         "ja" : {
@@ -34409,6 +34431,28 @@
         }
       }
     },
+    "Test strip" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テストプリント"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "印放试条"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放相試條"
+          }
+        }
+      }
+    },
     "That placement cannot be solved on this frame." : {
       "localizations" : {
         "ja" : {
@@ -36297,6 +36341,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "套用預設之前照片已切換，沒有做任何更改。"
+          }
+        }
+      }
+    },
+    "The photo changed. Reopen the test strip." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真が変更されました。テストプリントを開き直してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "照片已更改，请重新打开印放试条。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "照片已變更，請重新開啟放相試條。"
           }
         }
       }

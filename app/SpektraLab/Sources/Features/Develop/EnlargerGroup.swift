@@ -20,6 +20,7 @@ import SwiftUI
 
 struct EnlargerGroup: View {
     let session: OpenFrameSession
+    @State private var testStrip: PrintStrip?
     @Environment(AppServices.self) private var model
     private var prefs: DevelopPanelPrefs { .shared }
 
@@ -73,10 +74,23 @@ struct EnlargerGroup: View {
                         sub: nil, text: { String(format: "%.2f", $0) }, id: "preflash", scale: FilmParams.preflashMax)
                 }
                 .rowEnabled(reason == nil)
+                if reason == nil, let strip = PrintStrip(session: session) {
+                    Button { testStrip = strip } label: {
+                        Label(L("Test strip"), systemImage: "rectangle.split.3x1")
+                            .font(Theme.Font.ui(12, .semibold)).foregroundStyle(Theme.accent)
+                            .frame(maxWidth: .infinity, minHeight: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("enlarger.testStrip")
+                }
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("v5.develop.enlarger-group")
+        .fullScreenCover(item: $testStrip) { strip in
+            PrintStripPage(session: session, strip: strip, close: { testStrip = nil }).environment(model)
+        }
     }
 
     private func row(_ name: String, field: PrintField, path: WritableKeyPath<FrameEdit, Double>, range: ClosedRange<Double>,

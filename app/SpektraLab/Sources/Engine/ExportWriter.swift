@@ -50,8 +50,8 @@ struct ExportOrder: Equatable, Sendable {
     var format: ExportRecipe.Format
     var colour: ExportRecipe.Colour
     var quality: Int
-    /// The file to write, in a folder of the export's own.
-    var url: URL
+    /// Nil for an in-memory test print. Files live in the export's own folder.
+    var url: URL?
     /// The file whose camera metadata travels with it: the frame's original.
     var metadataFrom: URL?
     /// Edit's Light, Curve and Colour (Layer 2), baked into the file by the
