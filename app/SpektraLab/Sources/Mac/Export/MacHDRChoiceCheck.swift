@@ -104,11 +104,21 @@ enum MacHDRChoiceCheck {
         (model.settings.edrByDefault, FilmParams.edrByDefault, model.defaults.bool(forKey: "settings.edrByDefault"))
     }
 
+    // The previous session stays held for two display frames after a switch.
+    // On a quick step back it can be held before the page actually changes.
+    private static func activePage(_ model: AppServices, _ id: UUID) async -> OpenFrameSession? {
+        guard await until(30, {
+            guard let page = model.openSession(id), let bar = MacShellBar.shared.develop else { return false }
+            return model.library.selectedID == id && bar.frameID == id && bar.owner == ObjectIdentifier(page)
+        }) else { return nil }
+        return model.openSession(id)
+    }
+
     /// One step along Develop's strip, and the page of `to` open.
     private static func step(_ model: AppServices, _ by: Int, to id: UUID) async -> OpenFrameSession? {
         NotificationCenter.default.post(name: .spkCheckStep, object: by)
-        _ = await until(30) { model.openSession(id) != nil }
-        return model.openSession(id)
+        let page = await activePage(model, id)
+        return page
     }
 
     // MARK: - the first run
@@ -126,7 +136,7 @@ enum MacHDRChoiceCheck {
         MacDevelopCarry.shared.frames = [a, b, c, d]
         model.router.toLibrary()
         model.router.open(.develop(a))
-        guard await until(30, { model.openSession(a) != nil }), let pageA = model.openSession(a) else {
+        guard let pageA = await activePage(model, a) else {
             r.check(false, "Develop opens on A"); return
         }
         // A: switched on, as the row switches it.
@@ -246,7 +256,7 @@ enum MacHDRChoiceCheck {
         MacDevelopCarry.shared.frames = [kept.b]
         model.router.toLibrary()
         model.router.open(.develop(kept.b))
-        if await until(30, { model.openSession(kept.b) != nil }), let page = model.openSession(kept.b) {
+        if let page = await activePage(model, kept.b) {
             r.check(page.edit.hdr, "Develop on B: its Enable HDR row shows on (\(state(model, kept.b)))")
         } else { r.check(false, "Develop opens on B") }
         model.router.toLibrary()
