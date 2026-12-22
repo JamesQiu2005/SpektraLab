@@ -166,7 +166,7 @@ struct MainWindowLayout: View {
 
     var body: some View {
         let store = MacLibraryUI.store(model)
-        let rows = store.images
+        let rows = browser.visibleCaptures(store.images)
         let develop = MacShellPath.develop(router.path)
         let f = (InterfaceScale(rawValue: scaleChoice) ?? .standard).factor(.macPoints)
         VStack(spacing: 0) {

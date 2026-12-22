@@ -47,6 +47,22 @@
    "run": "\"$out/library_browser_selftest\""
   },
   {
+   "id": "capture_follow_selftest",
+   "build": [
+    "-O",
+    "-parse-as-library",
+    "$src/Engine/LensProfile.swift",
+    "$src/Engine/LensProfileReader.swift",
+    "$src/Mac/Library/CaptureFeed.swift",
+    "$here/tools/capture_follow_selftest.swift",
+    "-o",
+    "$out/capture_follow_selftest"
+   ],
+   "run": "\"$out/capture_follow_selftest\"",
+   "reads": ["SampleSources/overscan/plain_bund.jpg"],
+   "component": "library"
+  },
+  {
    "id": "relink_selftest",
    "build": [
     "-O",
@@ -57,6 +73,19 @@
     "$out/relink_selftest"
    ],
    "run": "\"$out/relink_selftest\"",
+   "component": "library"
+  },
+  {
+   "id": "camera_clock_selftest",
+   "build": [
+    "-O",
+    "-parse-as-library",
+    "$src/Mac/Library/MacCameraClock.swift",
+    "$here/tools/camera_clock_selftest.swift",
+    "-o",
+    "$out/camera_clock_selftest"
+   ],
+   "run": "\"$out/camera_clock_selftest\"",
    "component": "library"
   },
   {

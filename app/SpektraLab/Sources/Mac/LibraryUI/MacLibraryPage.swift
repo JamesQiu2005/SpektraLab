@@ -34,8 +34,61 @@ struct MacLibraryPage: View {
 
     var body: some View {
         let store = MacLibraryUI.store(model)
-        let rows = store.images
+        let rows = browser.visibleCaptures(store.images)
+        let follow = browser.followID
         return presentations(window(store, rows), store)
+            .task(id: follow) {
+                if let follow { await followCaptures(store, id: follow) }
+            }
+            .onChange(of: browser.selection) { _, selection in
+                if browser.followID != nil && selection != browser.followedSelection { browser.followID = nil }
+            }
+            .onChange(of: browsing) { _, active in if !active { browser.followID = nil } }
+    }
+
+    private var browsing: Bool {
+        inFront && MacShellPath.split(router.path).stacked.isEmpty && !browser.modal
+    }
+
+    private func followCaptures(_ store: any MacLibraryData, id: UUID) async {
+        guard let folder = store.captureFolder, let source = store.selectedSourceID else { return }
+        let collection = store.selectedCollectionID
+        let monitor = CaptureMonitor()
+        func active() -> Bool {
+            !Task.isCancelled && browser.followID == id && browser.selection == browser.followedSelection && browsing &&
+                store.selectedSourceID == source && store.selectedCollectionID == collection
+        }
+        defer { if browser.followID == id { browser.followID = nil } }
+        // A header refresh can supersede the sync's own reload. Keep the
+        // newest target until its row lands, unless the user takes over.
+        var pending: String?
+        do {
+            while active() {
+                let batch = try await monitor.next(in: folder)
+                guard active() else { return }
+                if browser.incompleteCaptures != batch.incomplete { browser.incompleteCaptures = batch.incomplete }
+                if let url = batch.target { pending = CatalogSourcesStore.key(url.path) }
+                if batch.sync {
+                    await store.synchronize(source)
+                    guard active() else { return }
+                }
+                if let path = pending, active() {
+                    func match() -> MacImage? {
+                        store.images.first { CatalogSourcesStore.key($0.url.path) == path }
+                    }
+                    while match() == nil && store.hasMore && active() {
+                        let count = store.images.count
+                        await store.loadMore()
+                        if store.images.count == count { break }
+                    }
+                    if active(), let image = match() {
+                        browser.follow(image)
+                        pending = nil
+                    }
+                }
+                try await Task.sleep(for: .seconds(1))
+            }
+        } catch { return }
     }
 
     /// The page's part of the window (`MainWindowLayout`, 2026-10-27): the column and the viewer. The bar,

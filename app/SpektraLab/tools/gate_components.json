@@ -233,7 +233,8 @@
   {
    "id": "library",
    "depends": [
-    "render"
+    "render",
+    "lens"
    ],
    "paths": [
     "Sources/Mac/Library/",

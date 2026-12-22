@@ -33,6 +33,7 @@ struct MacLibrarySidebar: View {
     @Environment(AppServices.self) private var model
     @FocusState private var filtering: Bool
     @State private var picking = false
+    @State private var clockSource: MacSource?
     @State private var refusal: String?
 
     var body: some View {
@@ -61,6 +62,10 @@ struct MacLibrarySidebar: View {
             bottomBar
         }
         .background(Theme.panel.ignoresSafeArea())
+        .sheet(item: $clockSource) { source in
+            MacClockSheet(store: model.macLibrary, source: source.id, rows: browser.picked(in: rows)) { clockSource = nil }
+                .interfaceScaled(.macPoints)
+        }
         .onChange(of: filtering) { _, on in browser.typing = on }
         #if DEBUG
         // `--settings-check` presses the "+" menu's Settings and Sources as the items do.
@@ -156,11 +161,29 @@ struct MacLibrarySidebar: View {
         VStack(spacing: 0) {
             HStack(spacing: MacMetric.pt(4)) {
                 sourcePicker
+                if let source = store.selectedSource, !source.isReadOnly && source.isHelperBacked {
+                    barButton(L("Sync Camera Clocks…"), "clock.arrow.2.circlepath", id: "mac.library.clock") {
+                        clockSource = source
+                    }
+                    .disabled(picking || store.activity.working != nil)
+                }
                 barButton(L("Open Catalog or Folder…"), "plus", id: "mac.library.add-source", action: openSource)
                     .disabled(picking || store.activity.working != nil)
             }
                 .padding(.horizontal, MacMetric.pt(8))
                 .padding(.vertical, MacMetric.pt(6))
+            if let folder = store.captureFolder {
+                Toggle(isOn: Binding(get: { browser.followID != nil }, set: { on in
+                    browser.followID = on ? UUID() : nil
+                })) {
+                    Label(L("Follow New Photos"), systemImage: "camera")
+                        .font(MacMetric.font(12))
+                }
+                .toggleStyle(.switch).controlSize(.small)
+                .padding(.horizontal, MacMetric.pt(10)).padding(.bottom, MacMetric.pt(6))
+                .help(folder.path)
+                .accessibilityIdentifier("mac.library.follow")
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     // The Light Table is entered from the grid's header (its loupe, beside the viewer), with the

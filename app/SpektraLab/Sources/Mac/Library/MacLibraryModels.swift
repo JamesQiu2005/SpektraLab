@@ -613,3 +613,19 @@ protocol MacLibraryData: AnyObject, Observable {
     /// SpektraLab's changes winning; its counts said in the activity line; the tree and rows read again.
     func updateFromCaptureOne(_ source: MacSource.ID?) async throws -> MacUpdateReport
 }
+
+
+extension MacLibraryData {
+    /// Follow only the current physical folder, or Capture in a session's All Images.
+    var captureFolder: URL? {
+        guard let source = selectedSource, let row = tree.find(selectedCollectionID) else { return nil }
+        if row.kind == .folder, source.kind != .captureOneCatalog { return row.folder }
+        guard row.kind == .allImages, let path = source.path else { return nil }
+        let root = URL(fileURLWithPath: path, isDirectory: true)
+        switch source.kind {
+        case .folder: return root
+        case .session, .captureOneSession: return root.appendingPathComponent("Capture", isDirectory: true)
+        default: return nil
+        }
+    }
+}
