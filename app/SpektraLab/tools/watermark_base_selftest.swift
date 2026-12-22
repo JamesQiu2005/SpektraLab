@@ -160,6 +160,10 @@ struct Scene {
 /// (2.5.0) at 0, which 2.4.0's had not, and which today's stamp leaves out at 0 (`tools/grain_softness_selftest.swift`).
 func stamp240(_ w: [String: ParamValue], _ c: Geometry?, _ t: Int, _ d: DecodeSettings, _ r: Bool, _ e: Int, _ p: String?, _ l: String) -> String {
     var then = w
+    // The older engine had neither a hue switch nor independent flash filters.
+    then["negative_hue"] = nil
+    then["preflash_y_filter_shift"] = nil
+    then["preflash_m_filter_shift"] = nil
     if then["grain_softness_um"] == .double(0) { then["grain_softness_um"] = nil }
     return DevelopStamp240.of(wire: then, cut: c, turns: t, decode: d, isRAW: r, longEdge: e, engine: "engine 1|abc", piece: p, lens: l)
 }

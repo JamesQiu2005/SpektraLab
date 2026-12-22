@@ -75,6 +75,10 @@ struct Rules {
 /// which today's stamp leaves out at 0 (`tools/grain_softness_selftest.swift`).
 func stamp242(_ w: [String: ParamValue], _ c: Geometry?, _ t: Int, _ d: DecodeSettings, _ r: Bool, _ e: Int, _ p: String?, _ l: String) -> String {
     var then = w
+    // The older engine had neither a hue switch nor independent flash filters.
+    then["negative_hue"] = nil
+    then["preflash_y_filter_shift"] = nil
+    then["preflash_m_filter_shift"] = nil
     if then["grain_softness_um"] == .double(0) { then["grain_softness_um"] = nil }
     return DevelopStamp242.of(wire: then, cut: c, turns: t, decode: d, isRAW: r, longEdge: e, engine: "engine 1|abc", piece: p, lens: l)
 }
@@ -108,6 +112,14 @@ func stampChecks(_ c: Checks, _ rules: Rules) {
     c.expect(same == total, "every edit without an acting repair is stamped as 2.4.2 stamped it: \(same) of \(total)")
     // A pair's or a double's piece heals none: stamped as 2.4.2.
     let w = wires[0]
+    let neutral = stamp242(w, nil, 0, DecodeSettings(), false, 2400, nil, "")
+    for (key, value) in [("negative_hue", ParamValue.bool(false)), ("preflash_y_filter_shift", .double(1)),
+                         ("preflash_m_filter_shift", .double(-1))] {
+        var changed = w
+        changed[key] = value
+        c.expect(rules.stamp(changed, nil, 0, DecodeSettings(), false, 2400, nil, "", "") != neutral,
+                 "a non-default \(key) changes the picture stamp")
+    }
     c.expect(rules.stamp(w, nil, 0, DecodeSettings(), false, 2400, "piece", "", rules.word(acting, true))
              == stamp242(w, nil, 0, DecodeSettings(), false, 2400, "piece", ""), "a piece's stamp is 2.4.2's whatever its look holds")
     let st: (FrameEdit) -> String = { rules.stamp(w, nil, 0, DecodeSettings(), false, 2400, nil, "", rules.word($0, false)) }

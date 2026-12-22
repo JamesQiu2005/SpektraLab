@@ -76,10 +76,7 @@ func wires() -> [(name: String, at: (Double) -> Wire)] {
     func make(_ change: @escaping (inout FilmParams) -> Void) -> (Double) -> Wire {
         { softness in
             var p = FilmParams.default; change(&p); p.effects.grainSoftnessUM = softness
-            var wire = p.fullDelta
-            // Mirror the stock wire at the grain change, before per-frame hue control.
-            wire["negative_hue"] = nil
-            return wire
+            return p.fullDelta
         }
     }
     return [
@@ -89,9 +86,23 @@ func wires() -> [(name: String, at: (Double) -> Wire)] {
     ]
 }
 
-func before(_ w: Wire) -> Wire { var w = w; w["grain_softness_um"] = nil; return w }
+// The historical renderer predates all four fields. Keep today's full wire on the other side.
+func before(_ w: Wire) -> Wire {
+    var w = w
+    for key in ["grain_softness_um", "negative_hue", "preflash_y_filter_shift", "preflash_m_filter_shift"] {
+        w[key] = nil
+    }
+    return w
+}
 
 func keyChecks(_ c: Checks, _ r: Rules) {
+    let neutral = FilmParams.default.fullDelta
+    for (key, value) in [("negative_hue", ParamValue.bool(false)), ("preflash_y_filter_shift", .double(1)),
+                         ("preflash_m_filter_shift", .double(-1))] {
+        var changed = neutral
+        changed[key] = value
+        c.expect(r.card(changed, nil) != r.card(neutral, nil), "a non-default \(key) changes the card")
+    }
     var cut = Geometry.default
     cut.crop = CropRect(x: 0.1, y: 0.1, width: 0.6, height: 0.7); cut.quarterTurns = 1
     var same = 0, total = 0
