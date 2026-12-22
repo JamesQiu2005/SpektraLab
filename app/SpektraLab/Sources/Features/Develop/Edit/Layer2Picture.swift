@@ -40,7 +40,8 @@ struct Layer2Picture<Base: View>: View {
             if let shown {
                 // In HDR where the page gives a look (`HDRImage`): Edit's layer on the develop,
                 // lifted by the same gain a pixel as the develop under it.
-                HDRImage(image: GamutProof.shared.proofed(shown, gamutProof), contentMode: contentMode)
+                HDRImage(image: GamutProof.shared.proofed(shown, gamutProof), contentMode: contentMode,
+                         live: isSnapshot ? nil : live, liveGamut: isSnapshot ? nil : gamutProof)
                     .accessibilityHidden(true)
             }
         }

@@ -19,7 +19,7 @@
 //    picture given). The HDR path must be live, or the check refuses: on an SDR screen the defect cannot show.
 //
 //  The steps:
-//  D. **Drags**: twelve slider drags (Brightness, Exposure, Contrast), each twenty steps at the display's rate and a
+//  D. **Drags**: twelve slider drags (120 with --stress) (Brightness, Exposure, Contrast), each twenty steps at the display's rate and a
 //     release. Then ten taps (`changeEdit`) 30 ms apart. Each must be current within 3 s.
 //  C. **The finished crop** opened and closed (`router.show(.printCrop)`, the inline crop over the canvas), then a
 //     drag: current.
@@ -142,7 +142,9 @@ enum MacEditRefreshCheck {
 
         // D. drags, then taps.
         var times: [Int] = [], behind: [String] = []
-        for k in 0..<12 {
+        let stress = CommandLine.arguments.contains("--edit-refresh-stress")
+        let drags = stress ? 120 : 12
+        for k in 0..<drags {
             await drag(page, k)
             if let ms = await settled(page) { times.append(ms) } else { behind.append("drag \(k + 1): \(state(page))") }
         }
@@ -152,7 +154,35 @@ enum MacEditRefreshCheck {
         }
         if let ms = await settled(page) { times.append(ms) } else { behind.append("taps: \(state(page))") }
         r.note("D: settled", ["ms": times, "median_ms": times.sorted().dropFirst(times.count / 2).first ?? -1])
-        r.check(behind.isEmpty, "D: each of 12 drags and a run of 10 taps is drawn as it stands within 3 s" + (behind.isEmpty ? "" : " — " + behind.joined(separator: "; ")))
+        r.check(behind.isEmpty, "D: each of \(drags) drags and a run of 10 taps is drawn as it stands within 3 s" + (behind.isEmpty ? "" : " — " + behind.joined(separator: "; ")))
+
+        if stress {
+            // A prepared proof must replace the unproofed rendition, including on a gamut switch.
+            let original = model.settings.canvasGamut
+            for gamut in [CanvasGamut.sRGB, .adobeRGB] {
+                model.settings.canvasGamut = gamut
+                await drag(page, gamut == .sRGB ? 1 : 2)
+                let proof = await MacHistoryCheck.until(3, every: 10) {
+                    guard let shown = page.layer2.shown, page.layer2.shownAdjustments == page.shownAdjustments else { return false }
+                    let expected = GamutProof.shared.proofed(shown, gamut)
+                    return expected !== shown && HDRImageProbe.drawn.values.contains {
+                        $0.given === expected && $0.hdr && $0.renditionOf === expected
+                    }
+                }
+                r.check(proof, "the canvas shows its HDR proof in \(gamut.rawValue)")
+            }
+            model.settings.canvasGamut = original
+            page.switchHDR(false)
+            await drag(page, 3)
+            let off = await MacHistoryCheck.until(3, every: 10) {
+                guard let e = canvasEntry(page.layer2) else { return false }
+                return page.layer2.shownAdjustments == page.shownAdjustments && !e.hdr && !e.look
+            }
+            r.check(off, "a drag after turning HDR off shows the current SDR picture")
+            page.switchHDR(true)
+            let on = await settled(page)
+            r.check(on != nil, "turning HDR back on shows the current edit")
+        }
 
         // C. the finished crop over the canvas, opened and closed, then a drag.
         model.router.show(.printCrop(a))
