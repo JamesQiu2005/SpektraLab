@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Black and white: the product's films (Tri-X 400, T-Max 100, Neopan 100 Acros II,
-HP5 Plus) on Multigrade IV RC, and the lens's colour filter.
+HP5 Plus, Neopan 400 and 1600 with their experimental development variants)
+on Multigrade IV RC, and the lens's colour filter.
 Needs only `build.sh dylib`.
 
     python3 engine/tests/bw_checks.py [--dylib path]
@@ -22,7 +23,11 @@ ENGINE = Path(__file__).resolve().parents[1]
 PAPER = "ilford_multigrade_iv_rc"
 # stock -> the host's edge text
 FILMS = {"kodak_tri_x_400": "KODAK 400TX", "kodak_tmax_100": "KODAK 100TMX",
-         "fujifilm_neopan_acros_100_ii": "FUJI 100 ACROS II", "ilford_hp5_plus_400": "ILFORD HP5 PLUS"}
+         "fujifilm_neopan_acros_100_ii": "FUJI 100 ACROS II", "ilford_hp5_plus_400": "ILFORD HP5 PLUS",
+         "fujifilm_neopan_400": "FUJIFILM NEOPAN 400",
+         "fujifilm_neopan_400_push1": "FUJIFILM NEOPAN 400 +1 (EXPERIMENTAL)",
+         "fujifilm_neopan_1600": "FUJIFILM NEOPAN 1600",
+         "fujifilm_neopan_1600_pull1": "FUJIFILM NEOPAN 1600 −1 (EXPERIMENTAL)"}
 QUIET = {"grain_active": False, "glare_active": False, "halation_active": False, "dir_couplers_active": False,
          "auto_exposure": False, "input_cctf_decoding": False, "input_color_space": "sRGB",
          "output_color_space": "sRGB", "output_cctf_encoding": True}
@@ -94,6 +99,7 @@ def main():
         fails += 0 if ok else 1
 
     with tempfile.TemporaryDirectory() as tmp, spk.Engine(dylib=a.dylib, resources=overlay(tmp)) as e:
+        grade_two = {}
         for film in FILMS:
             names = list(PATCHES)
             base = cells(render(e, chart(), pack("2", film)), len(names))
@@ -115,6 +121,7 @@ def main():
             for k in ("00", "2", "5"):
                 r = cells(render(e, ramp(np.arange(-3, 3.01, 1.0)), pack(k, film)), 7)[:, 1]
                 spans[k] = float(density(r[0]) - density(r[-1]))
+            grade_two[film] = spans["2"]
             check(spans["00"] < spans["2"] < spans["5"] and spans["5"] > 1.3 * spans["00"],
                   f"{film}: a harder Multigrade filter prints more contrast", str({k: round(v, 3) for k, v in spans.items()}))
 
@@ -150,6 +157,17 @@ def main():
                   f"rebate max {rebate:.4f}, picture mean {middle:.4f}, edge print std {inked:.3f}")
             check(np.abs(a0 - a0[..., 1:2]).max() < 0.01, f"{film}: the negative and its rebate are grey",
                   f"largest channel spread {np.abs(a0 - a0[..., 1:2]).max():.4f}")
+
+        # A variant accidentally using the standard curve can pass every
+        # per-stock check above. Compare the same exposure ramp and paper.
+        # These are print regressions, not measurements of the emulsion.
+        for stock, variant, direction in [("fujifilm_neopan_400", "_push1", 1),
+                                          ("fujifilm_neopan_1600", "_pull1", -1)]:
+            standard, changed = grade_two[stock], grade_two[stock + variant]
+            check(direction * (changed - standard) > 0,
+                  f"{stock + variant}: grade 2 contrast moves in the development direction",
+                  f"standard {standard:.3f}, variant {changed:.3f}")
+
         try:
             render(e, chart(), {**pack("2", "kodak_tri_x_400"), "camera_filter": "w99"})
             check(False, "an unknown filter is refused")

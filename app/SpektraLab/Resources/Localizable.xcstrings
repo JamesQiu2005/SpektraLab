@@ -14147,6 +14147,50 @@
         }
       }
     },
+    "Experimental one-stop pull to EI 800. Uses an interpolated D-76 development curve. Exposure compensation stays unchanged." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "試験的なシミュレーションです。EI 800 で 1 段減感した D-76 の現像曲線を補間して使います。露出補正は変わりません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "实验模拟。减冲一档至 EI 800，采用插值得到的 D-76 显影曲线。曝光补偿保持不变。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "實驗模擬。減感一級至 EI 800，採用插值推算的 D-76 顯影曲線。曝光補償維持不變。"
+          }
+        }
+      }
+    },
+    "Experimental one-stop push to EI 800. Uses the D-76 development curve. Exposure compensation stays unchanged." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "試験的なシミュレーションです。EI 800 で 1 段増感した D-76 の現像曲線を使います。露出補正は変わりません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "实验模拟。迫冲一档至 EI 800，采用 D-76 显影曲线。曝光补偿保持不变。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "實驗模擬。增感一級至 EI 800，採用 D-76 顯影曲線。曝光補償維持不變。"
+          }
+        }
+      }
+    },
     "Experimental simulation for all stocks" : {
       "localizations" : {
         "ja" : {
@@ -22987,6 +23031,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "兩端都收不進來：都超出太多。"
+          }
+        }
+      }
+    },
+    "Neopan 1600 −1 (Exp.)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neopan 1600 −1（試験）"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neopan 1600 −1（实验）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neopan 1600 −1（實驗）"
+          }
+        }
+      }
+    },
+    "Neopan 400 +1 (Exp.)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neopan 400 +1（試験）"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neopan 400 +1（实验）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neopan 400 +1（實驗）"
           }
         }
       }

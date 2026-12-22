@@ -44,11 +44,11 @@ extension Stock {
 }
 
 extension StockCatalog {
-    /// How far a push card is pushed, and the film it is a card of (`favouriteID`'s rule): 0 and itself for a film.
-    func push(of id: String) -> (base: String, level: Int) {
+    /// Signed development change, in stops, and the original film. A standard stock is its own base.
+    func development(of id: String) -> (base: String, level: Int) {
         let base = favouriteID(of: id)
         guard base != id, let level = Int(id.dropFirst(base.count).drop { !$0.isNumber }) else { return (id, 0) }
-        return (base, level)
+        return (base, id.dropFirst(base.count).hasPrefix("_pull") ? -level : level)
     }
 }
 
@@ -68,7 +68,7 @@ extension StockPreviewRules {
         a.compare(b, options: [.caseInsensitive, .numeric], range: nil, locale: Locale(identifier: "en_US_POSIX"))
     }
 
-    /// `stocks` by maker, then by the name on the card; a push card straight after the film it pushes. Sorted once
+    /// `stocks` by maker, then by the name on the card; development variants immediately after their film. Sorted once
     /// for a list of a catalogue (`Filed`): the strips read their order at every draw of the panel, a slider's
     /// every step among them.
     static func brandOrder(_ stocks: [Stock], _ catalog: StockCatalog = .shared) -> [Stock] {
@@ -78,13 +78,14 @@ extension StockPreviewRules {
     private static func sorted(_ stocks: [Stock], _ catalog: StockCatalog) -> [Stock] {
         struct Card { let stock: Stock; let base: String; let level: Int }
         let cards = stocks.map { stock -> Card in
-            let push = catalog.push(of: stock.id)
-            return Card(stock: stock, base: catalog.stock(push.base)?.shortName ?? stock.shortName, level: push.level)
+            let variant = catalog.development(of: stock.id)
+            return Card(stock: stock, base: catalog.stock(variant.base)?.shortName ?? stock.shortName, level: variant.level)
         }
         return cards.sorted { a, b in
             for step in [filing(a.stock.brand, b.stock.brand), filing(a.base, b.base)] where step != .orderedSame {
                 return step == .orderedAscending
             }
+            if abs(a.level) != abs(b.level) { return abs(a.level) < abs(b.level) }
             if a.level != b.level { return a.level < b.level }
             let names = filing(a.stock.shortName, b.stock.shortName)
             return names == .orderedSame ? a.stock.id < b.stock.id : names == .orderedAscending

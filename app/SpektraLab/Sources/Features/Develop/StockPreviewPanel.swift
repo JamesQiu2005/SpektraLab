@@ -542,10 +542,22 @@ struct StockPreviewRow: View {
 }
 
 extension StockPreviewCard {
-    /// The name on the card: the stock's short name, or the words of a card that is no stock's (the Digital
-    /// Intermediate's, No Paper's).
+    // Development changes the curve independently of the photograph's exposure correction.
+    var experimentalDevelopment: (name: String, note: String)? {
+        switch stock {
+        case "fujifilm_neopan_400_push1":
+            return (L("Neopan 400 +1 (Exp.)"),
+                    L("Experimental one-stop push to EI 800. Uses the D-76 development curve. Exposure compensation stays unchanged."))
+        case "fujifilm_neopan_1600_pull1":
+            return (L("Neopan 1600 −1 (Exp.)"),
+                    L("Experimental one-stop pull to EI 800. Uses an interpolated D-76 development curve. Exposure compensation stays unchanged."))
+        default: return nil
+        }
+    }
+
     var shownName: String {
-        StockCatalog.shared.stock(stock)?.shortName
+        if let development = experimentalDevelopment { return development.name }
+        return StockCatalog.shared.stock(stock)?.shortName
             ?? (isDigitalIntermediate ? L("Digital Intermediate") : isNoPaper ? L("No Paper") : stock)
     }
 }
@@ -573,6 +585,8 @@ struct StockCardButton<Face: View>: View {
         return Button(action: pick) { face(live ? state : nil, starred) }
             .buttonStyle(.plain)
             .accessibilityLabel(accessibilityName(starred: starred))
+            .accessibilityHint(card.experimentalDevelopment?.note ?? "")
+            .help(card.experimentalDevelopment?.note ?? card.shownName)
             .accessibilityIdentifier("stock-preview." + card.slot)
             .accessibilityValue(live && state.isRendering ? L("Developing") : "")
             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -621,7 +635,7 @@ struct StockCardButton<Face: View>: View {
 
     /// The card's name; a cine stock says so, on a paper card the film's recommended paper says so, and a star.
     private func accessibilityName(starred: Bool) -> String {
-        var name: String = catalog.stock(card.stock)?.name ?? card.shownName
+        var name = card.experimentalDevelopment?.name ?? catalog.stock(card.stock)?.name ?? card.shownName
         if StockPreviewRules.wearsCinePill(card) { name += L(", cine") }
         if card.strip == .paper, catalog.isRecommendedPairing(film: card.film, paper: card.stock) { name += L(", the film's own paper") }
         return name + (starred ? L(", favourite") : "")

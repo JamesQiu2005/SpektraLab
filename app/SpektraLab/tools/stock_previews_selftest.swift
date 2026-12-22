@@ -309,19 +309,36 @@ func run(_ broken: Broken, catalog: StockCatalog, quiet: Bool) -> Checker {
                                 "Tri-X 400", "Ultramax 400", "Verita 200D", "Vision3 50D", "Vision3 200T", "Vision3 250D", "Vision3 500T"]),
              "film strip: Kodak's films by name, a number by its value, a push after its film -- \(kodak)")
     for group in filmGroups {
-        for (a, b) in zip(group.cards, group.cards.dropFirst()) where catalog.push(of: b.film).level == 0 {
+        for (a, b) in zip(group.cards, group.cards.dropFirst()) where catalog.development(of: b.film).level == 0 {
             let x = names([a])[0], y = names([b])[0]
             c.expect(x.compare(y, options: [.caseInsensitive, .numeric], range: nil, locale: Locale(identifier: "en_US_POSIX")) != .orderedDescending,
                      "film strip: \(group.brand)'s \(x) before \(y), by name")
         }
     }
     for film in catalog.films {
-        let push = catalog.push(of: film.id)
-        guard push.level > 0, let at = films.firstIndex(where: { $0.film == film.id }), let base = films.firstIndex(where: { $0.film == push.base }) else { continue }
-        c.expect(at == base + push.level, "film strip: \(film.shortName) is \(push.level) after its film (\(at) and \(base))")
+        let variant = catalog.development(of: film.id)
+        guard variant.level != 0, let at = films.firstIndex(where: { $0.film == film.id }), let base = films.firstIndex(where: { $0.film == variant.base }) else { continue }
+        c.expect(at == base + abs(variant.level), "film strip: \(film.shortName) is \(abs(variant.level)) after its film (\(at) and \(base))")
     }
-    c.expect(catalog.films.filter { catalog.push(of: $0.id).level > 0 }.count == 2 && catalog.push(of: "kodak_portra_800").level == 0
-             && catalog.push(of: "kodak_portra_800_push2") == ("kodak_portra_800", 2), "push: Portra 800's two push cards, and no other")
+    let pushed = catalog.films.filter { catalog.development(of: $0.id).level > 0 }.map(\.id)
+    let neopan = "fujifilm_neopan_400_push1"
+    c.expect(Set(pushed) == ["kodak_portra_800_push1", "kodak_portra_800_push2", neopan]
+             && catalog.development(of: "kodak_portra_800").level == 0
+             && catalog.development(of: "kodak_portra_800_push2") == ("kodak_portra_800", 2),
+             "push: Portra 800 +1 and +2, Neopan 400 +1")
+    c.expect(catalog.development(of: neopan) == ("fujifilm_neopan_400", 1)
+             && catalog.stock(neopan)?.iso == 400 && catalog.isMonochrome(neopan)
+             && catalog.stock(neopan)?.targetPrint == "ilford_multigrade_iv_rc",
+             "push: Neopan keeps its speed, silver paper and shared favourite")
+    let pull = "fujifilm_neopan_1600_pull1"
+    var pulled = FilmParams.default
+    pulled.exposureCompensationEV = 0.65
+    pulled.load(film: pull, catalog: catalog)
+    let reopened = try? JSONDecoder().decode(FilmParams.self, from: JSONEncoder().encode(pulled))
+    c.expect(catalog.development(of: pull) == ("fujifilm_neopan_1600", -1)
+             && catalog.stock(pull)?.iso == 1600 && catalog.isMonochrome(pull)
+             && reopened?.filmStock == pull && reopened?.printStock == "ilford_multigrade_iv_rc"
+             && reopened?.exposureCompensationEV == 0.65, "pull: Neopan 1600 reopens with independent exposure")
     for stock in catalog.stocks {
         c.expect(stock.id.hasPrefix(stock.brand.lowercased() + "_"), "brand: \(stock.id) is \(stock.brand)'s")
     }
@@ -350,7 +367,7 @@ func run(_ broken: Broken, catalog: StockCatalog, quiet: Bool) -> Checker {
         c.expect(card.strip == .film && card.stock == card.film && card.slot == "film:" + card.film, "film strip: \(film.shortName)'s card is the film's")
     }
     let silver = catalog.films.filter(\.isMonochrome)
-    c.expect(silver.count == 18, "film strip: the 18 black-and-white films are in the catalogue (4 before PR #143) -- \(silver.count)")
+    c.expect(silver.count == 20, "film strip: 20 black-and-white cards including Neopan 400 +1 and 1600 −1 -- \(silver.count)")
     for film in silver {
         let card = films.first { $0.film == film.id }
         c.expect(card?.paper.map(catalog.isMonochrome) ?? false, "film strip: \(film.shortName) is on the silver paper")

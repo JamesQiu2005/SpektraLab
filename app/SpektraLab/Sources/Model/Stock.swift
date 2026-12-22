@@ -142,11 +142,11 @@ final class StockPersonal: Observable, @unchecked Sendable {
 }
 
 extension StockCatalog {
-    /// The id a star is kept under: **a push card follows its film** (`kodak_portra_800_push1` is Portra 800's
+    /// The id a star is kept under: **a push or pull card follows its film** (`kodak_portra_800_push1` is Portra 800's
     /// second card, not a film of its own, so the two are never starred apart). Any other id
     /// is its own.
     func favouriteID(of id: String) -> String {
-        guard let range = id.range(of: #"_push[0-9]+$"#, options: .regularExpression) else { return id }
+        guard let range = id.range(of: #"_(push|pull)[0-9]+$"#, options: .regularExpression) else { return id }
         let base = String(id[..<range.lowerBound])
         return stock(base) != nil ? base : id
     }
