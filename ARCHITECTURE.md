@@ -619,14 +619,22 @@ SpektraLab mcp                    a Model Context Protocol server, newline-delim
   paper) is checked before the first change. `list_sources`, `open_source`, `create_catalog`,
   `create_session`, `list_collections`, `list_images`, `import_images`, `trash_images`,
   `restore_images`, `set_rating`, `set_color_label`, `list_recipes`, `export_images`, `list_stocks`,
-  `get_develop`, `set_develop`. A picture is `"<source id>/<image id>"`. A listing selects what it
-  lists in the window. A film is loaded and a paper printed on as the strips do (`PAGES.md` §4 rules
-  8–9). No Light Table tools.
+  `list_luts`, `get_develop`, `set_decode`, `set_develop`, `set_edit`, `set_geometry`, `render_preview`.
+  A picture is `"<source id>/<image id>"`. A listing selects what it lists in the window. A film is
+  loaded and a paper printed on as the strips do (`PAGES.md` §4 rules 8–9). No Light Table tools.
+- **Edits use `AppServices.change`** for history and Undo. `set_geometry` follows the crop pages:
+  perspective is RAW Develop only, an active film edge holds Develop's aspect and stores the cut
+  as film framing, and Print crops the finished picture including the edge.
+- **Preview is not an export destination.** `render_preview` uses the same rendering pipeline as
+  export in a separate, temporary batch, without replacing the last export result. It accepts no
+  output path. It returns JPEG data and dimensions by default (an image block in MCP); with
+  `include_base64: false` it returns metadata only. The temporary file is discarded in either case.
 - **Deletion is the catalog's Trash only.** `trash_images` and `restore_images` are `setTrashed`: no
   file moves. No tool moves a file to the system's Trash, empties a Trash, or removes a file or a
   source; a Capture One source takes ratings and labels only (§7.13).
 - `tools/agent_selftest.swift` holds the table, the socket end to end over a stand-in app, and MCP's
-  framing, without the app.
+  framing, without the app. `--export-check` exercises the real executor, including the preview's
+  file safety, the last export result, and the crop rendered in the JPEG.
 
 ### 7.17 Updates
 

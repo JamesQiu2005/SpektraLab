@@ -755,7 +755,7 @@ final class AppServices {
     /// Why a step of this frame's history cannot be gone to now, or nil: an export is reading it (AGENTS.md trap 34 —
     /// the frame's edit must not move under the file being written). A batch's frames are held for the whole batch.
     func historyRefusal(_ frameID: LibraryFrame.ID) -> String? {
-        guard exporter.isExporting, exporter.batch?.items.contains(where: { $0.id == frameID }) == true else { return nil }
+        guard exporter.activeFrameIDs.contains(frameID) else { return nil }
         return L("This picture is being exported. Go to This Step waits until the export is done.")
     }
 

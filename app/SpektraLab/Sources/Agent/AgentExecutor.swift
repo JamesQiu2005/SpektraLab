@@ -23,7 +23,6 @@
 
 import CoreGraphics
 import Foundation
-import ImageIO
 
 @MainActor
 struct AgentExecutor {
@@ -616,6 +615,7 @@ struct AgentExecutor {
                 "develop": developDetail,
                 "adjustments": Self.adjustmentsJSON(e.adjustments),
                 "geometry": Self.geometryJSON(e.geometry),
+                "film_framing": e.filmEdge.framing.map(Self.geometryJSON) ?? .null,
                 "print_crop": Self.geometryJSON(e.printCrop)]
     }
 
@@ -822,9 +822,9 @@ struct AgentExecutor {
         if paper != nil, di == true { throw AgentError.refused("Choose a paper or the Digital Intermediate, not both.") }
         let p = try await pictures([a["image"]!.string!])[0]
         if p.kind == .pair { throw AgentError.refused("\(p.fileName) is a half-frame pair: change it on its Develop page.") }
-        let existing = frameID(of: p)
+        let existingEdit = frameID(of: p).flatMap { edit($0) }
         // The film the rules are held to: the one asked for, else the frame's, else a new frame's.
-        let held = film ?? existing.flatMap { edit($0)?.params.filmStock } ?? model.settings.newFrameStocks.film
+        let held = film ?? existingEdit?.params.filmStock ?? model.settings.newFrameStocks.film
         let heldName = catalog.stock(held)?.name ?? held
         if let paper {
             if catalog.isSlide(held) { throw AgentError.refused("\(heldName) is a slide film: it is scanned, never printed.") }
@@ -847,6 +847,9 @@ struct AgentExecutor {
         }
         if let chosenFrame, chosenFrame.id != FilmFrame.custom.id, sideLengthArg != nil {
             throw AgentError.refused("set_develop: side_length_mm is only for film_frame \"Custom\" (omit film_frame or pass \"Custom\").")
+        }
+        if filmSideArg != nil, chosenFrame == nil, sideLengthArg == nil, existingEdit?.params.filmFrame != FilmFrame.custom.id {
+            throw AgentError.refused("set_develop: film_side alone requires an existing Custom frame; pass film_frame or side_length_mm.")
         }
         // Everything checked: the frame (made now where the picture has none, read in place), then the change.
         let (id, f) = try await ensuredFrame(for: p)
@@ -974,9 +977,11 @@ struct AgentExecutor {
         guard a.keys.contains(where: { $0 != "image" && $0 != "target" }) else {
             throw AgentError.refused("set_geometry needs at least one setting besides image and target.")
         }
-        let target = a["target"]?.string ?? "print"
-        if target == "print", a["vertical"] != nil || a["horizontal"] != nil {
-            throw AgentError.refused("Perspective (vertical/horizontal) is only supported on target \"develop\".")
+        let isDevelop = a["target"]?.string == "develop"
+        let changesPerspective = a["vertical"] != nil || a["horizontal"] != nil
+        let perspectiveRefusal = AgentError.refused("Perspective (vertical/horizontal) is only supported on RAW pictures with target \"develop\".")
+        if changesPerspective, !isDevelop {
+            throw perspectiveRefusal
         }
         var cropRect: CropRect? = nil
         if case .object(let c)? = a["crop"],
@@ -988,142 +993,112 @@ struct AgentExecutor {
         }
         let aspectArg = a["aspect"]?.string.flatMap(CropAspect.init(rawValue:))
         let p = try await pictures([a["image"]!.string!])[0]
+        if changesPerspective, p.kind != .raw { throw perspectiveRefusal }
         let (id, f) = try await ensuredFrame(for: p)
-        let sourceSize = Self.pixelSize(of: f).map { CGSize(width: CGFloat($0.width), height: CGFloat($0.height)) } ?? .zero
-        let hasSize = sourceSize.width > 0 && sourceSize.height > 0
+        if changesPerspective, !f.isRAW { throw perspectiveRefusal }
+        let current = edit(id) ?? f.edit
+        let heldByFilm = isDevelop && current.filmEdge.effective
+        if heldByFilm, aspectArg != nil {
+            throw AgentError.refused("set_geometry: a film edge fixes Develop's aspect. Use crop to position the picture under the gate, or target \"print\" to change the finished crop's aspect.")
+        }
+        let refSize = isDevelop
+            ? Self.pixelSize(of: f).map { CGSize(width: $0.width, height: $0.height) } ?? .zero
+            : DevelopedFrameView.finishedSize(frame: f, edit: current, model: model, developed: model.openSession(id)?.developed)
+        let canFit = refSize.width > 0 && refSize.height > 0
+        if !canFit, cropRect != nil || aspectArg != nil {
+            throw AgentError.refused("set_geometry: the picture's dimensions are not available to fit a crop.")
+        }
         let reset = a["reset"]?.bool == true
         return commitEdit(for: p, frame: id) { e in
-            var g = reset ? Geometry.default : (target == "develop" ? e.geometry : e.printCrop)
-            let refSize = target == "develop" ? sourceSize : (hasSize ? e.geometry.outputSize(for: sourceSize) : .zero)
-            let canFit = refSize.width > 0 && refSize.height > 0
+            var g = reset ? Geometry.default : (isDevelop ? e.geometry : e.printCrop.onFinished(refSize))
             if let turns = a["quarter_turns"]?.number { g.quarterTurns = ((Int(turns) % 4) + 4) % 4 }
             if let v = a["flip_h"]?.bool { g.flipH = v }
             if let v = a["flip_v"]?.bool { g.flipV = v }
-            if target == "develop" {
-                if let v = a["vertical"]?.number { g.vertical = v }
-                if let v = a["horizontal"]?.number { g.horizontal = v }
+            if changesPerspective {
+                g = g.perspective(vertical: a["vertical"]?.number ?? g.vertical,
+                                  horizontal: a["horizontal"]?.number ?? g.horizontal)
             }
-            if let aspectArg { g.aspect = aspectArg }
-            if let cropRect {
-                g.crop = cropRect
-                g.intendedSize = CGSize(width: cropRect.width, height: cropRect.height)
-            } else if aspectArg != nil, canFit {
-                g = g.constrained(in: refSize)
+            if !heldByFilm {
+                if let aspectArg { g.aspect = aspectArg }
+                if let cropRect {
+                    g = g.redrawn(as: cropRect, in: refSize)
+                } else if aspectArg != nil {
+                    g = g.constrained(in: refSize)
+                }
             }
             if let angle = a["angle"]?.number {
                 if canFit { g = g.straightened(to: angle, in: refSize) } else { g.angle = angle }
             }
-            if (cropRect != nil || a["angle"] != nil), canFit {
-                g = g.fitted(in: refSize)
+            if isDevelop {
+                e.geometry = g
+                if heldByFilm {
+                    if reset { e.filmEdge.framing = nil }
+                    if let cropRect {
+                        e.filmEdge.framing = Self.filmFraming(cropRect, edge: e.filmEdge, photo: g, source: refSize)
+                    }
+                }
+            } else {
+                e.printCrop = g
             }
-            if target == "develop" { e.geometry = g } else { e.printCrop = g }
         }
     }
 
-    private func renderPreview(_ a: [String: JSONValue]) async throws -> JSONValue {
-        let maxEdge = Int(a["max_edge"]?.number ?? 1024)
-        let quality = Int(a["quality"]?.number ?? 82)
-        let includeBase64 = a["include_base64"]?.bool ?? true
-        let fm = FileManager.default
-        let destURL: URL?
-        if let rawPath = a["path"]?.string {
-            let url = try Self.absolute(rawPath, "path")
-            var isDir: ObjCBool = false
-            if fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
-                throw AgentError.refused("\(url.path) is a folder, not a file path.")
-            }
-            let parent = url.deletingLastPathComponent()
-            if !fm.fileExists(atPath: parent.path) {
-                do { try fm.createDirectory(at: parent, withIntermediateDirectories: true) } catch {
-                    throw AgentError.failed("The folder could not be made: \(error.localizedDescription)")
-                }
-            }
-            destURL = url
-        } else {
-            destURL = nil
-        }
+    private static func filmFraming(_ crop: CropRect, edge: FilmEdgeSettings, photo: Geometry, source: CGSize) -> Geometry {
+        var framing = FilmFraming.largest(format: edge.format, turn: edge.turn, source: source, photo: photo)
+        let scale = min(crop.width / framing.crop.width, crop.height / framing.crop.height)
+        let width = framing.crop.width * scale
+        let height = framing.crop.height * scale
+        framing.crop = CropRect(x: crop.x + (crop.width - width) / 2, y: crop.y + (crop.height - height) / 2,
+                                width: width, height: height)
+        framing = framing.fitted(in: source)
+        framing.intendedSize = CGSize(width: framing.crop.width, height: framing.crop.height)
+        return framing
+    }
 
+    private func renderPreview(_ a: [String: JSONValue]) async throws -> JSONValue {
         let p = try await pictures([a["image"]!.string!])[0]
         let (id, _) = try await ensuredFrame(for: p, allowPair: true)
-
-        var recipe = ExportRecipe()
-        recipe.format = .jpeg
-        recipe.size = .longEdge(maxEdge)
-        recipe.colour = .sRGB
-        recipe.quality = quality
-        recipe.destination = .files
-
-        let workFolder = fm.temporaryDirectory
-            .appendingPathComponent("SpektraLab-AgentPreviews/\(UUID().uuidString)", isDirectory: true)
-        do { try fm.createDirectory(at: workFolder, withIntermediateDirectories: true) } catch {
-            throw AgentError.failed("The preview folder could not be made: \(error.localizedDescription)")
+        if MacExportRun.shared.isRunning || model.exporter.isExporting || MacBatchDevelop.shared.isRunning {
+            throw AgentError.refused("An export or batch develop is under way in SpektraLab. Try again when it has finished.")
         }
-        let shouldCleanWork = destURL != nil || includeBase64
-        defer { if shouldCleanWork { try? fm.removeItem(at: workFolder) } }
-
-        let run = MacExportRun.shared
-        guard run.start([id], recipe: recipe, folder: workFolder, exporter: model.exporter) else {
-            throw AgentError.failed("The preview render could not begin.")
-        }
-        while run.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
-        let state = run.lines.first?.state
-        run.reset()
-        guard case .saved(let savedURL)? = state else {
-            let why: String
-            switch state {
-            case .failed(let w)?: why = w
-            case .leftOut(let w)?: why = w
-            case .stopped?: why = "stopped"
-            default: why = "unfinished"
+        let maxEdge = Int(a["max_edge"]?.number ?? 1024)
+        let includeBase64 = a["include_base64"]?.bool ?? true
+        var recipe = ExportRecipe(format: .jpeg, size: .longEdge(maxEdge), colour: .sRGB, destination: .share)
+        recipe.quality = Int(a["quality"]?.number ?? 82)
+        guard let result = try await model.exporter.withPreview(id, recipe: recipe, read: { item -> JSONValue in
+            guard item.state == .done, let file = item.file else {
+                let why: String
+                switch item.state {
+                case .failed(let message), .notSaved(let message): why = message.isEmpty ? "not saved" : message
+                case .stopped: why = "stopped"
+                default: why = "unfinished"
+                }
+                throw AgentError.failed("Preview render failed: \(why).")
             }
-            throw AgentError.failed("Preview render failed: \(why).")
-        }
 
-        let finalURL: URL
-        if let destURL {
+            var out: [String: JSONValue] = [
+                "image": .string(Self.idText(p.id)),
+                "mime_type": "image/jpeg",
+                "width": .number(Double(item.size.width)),
+                "height": .number(Double(item.size.height)),
+            ]
             do {
-                if fm.fileExists(atPath: destURL.path) { try fm.removeItem(at: destURL) }
-                try fm.copyItem(at: savedURL, to: destURL)
-                finalURL = destURL
-            } catch {
-                throw AgentError.failed("The preview could not be saved to \(destURL.path): \(error.localizedDescription)")
-            }
-        } else {
-            finalURL = savedURL
-        }
-
-        let bytes: Int
-        let base64: String?
-        if includeBase64 {
-            do {
-                let data = try Data(contentsOf: finalURL)
-                bytes = data.count
-                base64 = data.base64EncodedString()
+                if includeBase64 {
+                    let data = try Data(contentsOf: file)
+                    out["bytes"] = .number(Double(data.count))
+                    out["image_base64"] = .string(data.base64EncodedString())
+                } else {
+                    let bytes = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    out["bytes"] = .number(Double(bytes))
+                }
             } catch {
                 throw AgentError.failed("The preview could not be read: \(error.localizedDescription)")
             }
-        } else {
-            bytes = (try? finalURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            base64 = nil
+            return .object(out)
+        }) else {
+            throw AgentError.failed("The preview render could not begin.")
         }
-        var width: Int? = nil, height: Int? = nil
-        if let src = CGImageSourceCreateWithURL(finalURL as CFURL, nil),
-           let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] {
-            width = props[kCGImagePropertyPixelWidth] as? Int
-            height = props[kCGImagePropertyPixelHeight] as? Int
-        }
-        var out: [String: JSONValue] = [
-            "image": .string(Self.idText(p.id)),
-            "mime_type": "image/jpeg",
-            "bytes": .number(Double(bytes)),
-            "width": width.map { .number(Double($0)) } ?? .null,
-            "height": height.map { .number(Double($0)) } ?? .null,
-        ]
-        if !shouldCleanWork || destURL != nil {
-            out["file"] = .string(finalURL.path)
-        }
-        if let base64 { out["image_base64"] = .string(base64) }
-        return .object(out)
+        return result
     }
 
     // MARK: - small things
