@@ -45,7 +45,7 @@ extension OpenFrameSession {
         let onDevelop = edit.printCrop.isIdentity ? n : edit.printCrop.sourcePoint(forOutput: n, imageSize: size)
         switch target {
         case .print:
-            guard let c = NeutralPick.sample(image, at: onDevelop),
+            guard let c = NeutralPick.inspect(image, at: onDevelop)?.mean,
                   let balance = NeutralPick.printBalance(r: c.x, g: c.y, b: c.z) else {
                 neutralNote = L("Too dark to have a colour: choose a lighter grey")
                 return
@@ -85,7 +85,7 @@ extension OpenFrameSession {
     }
 
     /// The frame's kept develop, read from its file: the picture the canvas shows before the page's own lands.
-    private static func keptDevelop(_ frame: LibraryFrame) -> CGImage? {
+    fileprivate static func keptDevelop(_ frame: LibraryFrame) -> CGImage? {
         guard let url = frame.shownDevelop?.picture.fileURL ?? frame.picture.fileURL,
               let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
@@ -117,5 +117,109 @@ struct NeutralPickButton: View {
         .accessibilityHint(refusal ?? L("Click a neutral grey in the picture"))
         .accessibilityAddTraits(out ? .isSelected : [])
         .accessibilityIdentifier("neutral.\(target.rawValue)")
+    }
+}
+
+/// Keep pointer motion local. Only the tap may change an edit.
+struct NeutralPickCanvas: View {
+    let session: OpenFrameSession
+    let shown: CGRect
+    @State private var pointer: CGPoint?
+    @State private var kept: CGImage?
+
+    private func normalised(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: (point.x - shown.minX) / shown.width, y: (point.y - shown.minY) / shown.height)
+    }
+
+    var body: some View {
+        Color.clear.contentShape(Rectangle())
+            .gesture(SpatialTapGesture().onEnded { tap in
+                guard shown.width > 1, shown.height > 1 else { return }
+                session.pickNeutral(at: normalised(tap.location))
+            })
+            .onContinuousHover { phase in
+                if case .active(let p) = phase, shown.contains(p) {
+                    MacCursor.eyedropper()
+                    if session.neutralPick == .print {
+                        pointer = p
+                        if session.developedCGImage == nil, kept == nil, let frame = session.frame {
+                            kept = OpenFrameSession.keptDevelop(frame)
+                        }
+                    }
+                } else {
+                    pointer = nil
+                    MacCursor.arrow()
+                }
+            }
+            .onDisappear { MacCursor.arrow() }
+            .accessibilityIdentifier("neutral.canvas")
+            .overlay {
+                if session.neutralPick == .print, let pointer, shown.contains(pointer),
+                   shown.width > 1, shown.height > 1, let image = session.developedCGImage ?? kept {
+                    preview(image, at: pointer).allowsHitTesting(false)
+                }
+            }
+    }
+
+    @ViewBuilder private func preview(_ image: CGImage, at point: CGPoint) -> some View {
+        let size = CGSize(width: image.width, height: image.height)
+        let crop = session.edit.printCrop
+        let n = normalised(point)
+        let source = crop.isIdentity ? n : crop.sourcePoint(forOutput: n, imageSize: size)
+        if let patch = NeutralPick.inspect(image, at: source) {
+            let r = patch.bounds
+            let box = Path { path in
+                for corner in [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY),
+                               CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)] {
+                    let p = CGPoint(x: corner.x / size.width, y: corner.y / size.height)
+                    let q = crop.isIdentity ? p : crop.outputPoint(forSource: p, imageSize: size)
+                    let screen = CGPoint(x: shown.minX + q.x * shown.width, y: shown.minY + q.y * shown.height)
+                    if path.isEmpty { path.move(to: screen) } else { path.addLine(to: screen) }
+                }
+                path.closeSubpath()
+            }
+            GeometryReader { proxy in
+                box.stroke(.black.opacity(0.8), lineWidth: 3)
+                box.stroke(.white, lineWidth: 1)
+                readout(patch)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity,
+                           alignment: point.x < proxy.size.width / 2 ? .topTrailing : .topLeading)
+            }
+            .clipped()
+        }
+    }
+
+    private func readout(_ patch: NeutralPick.Patch) -> some View {
+        let e = patch.endpoints
+        let limits = e != .zero
+        let scale = 100 / Double(patch.count)
+        let rgb = String(format: "R %.0f%%   G %.0f%%   B %.0f%%", Double(e.x) * scale, Double(e.y) * scale, Double(e.z) * scale)
+        let spread = patch.spread.map { String(format: "%.1f%%", 100 * $0) } ?? "—"
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Image(systemName: "viewfinder")
+                Text(verbatim: "\(Int(patch.bounds.width)) × \(Int(patch.bounds.height)) px")
+                Spacer()
+                Text(L("Colour spread"))
+                Text(verbatim: spread)
+            }
+            HStack {
+                Text(L("Channel limits"))
+                Spacer()
+                Text(verbatim: rgb)
+            }
+            Divider().overlay(.white.opacity(0.25))
+            if limits { Label(L("Check for glare or deep shadows"), systemImage: "exclamationmark.triangle") }
+            if patch.varied { Label(L("Check for a colour edge"), systemImage: "exclamationmark.triangle") }
+            if !limits && !patch.varied { Text(L("Even colour can still have a tint")) }
+        }
+        .font(Theme.Font.ui(12, .medium)).monospacedDigit()
+        .foregroundStyle(Color.white)
+        .frame(maxWidth: 246)
+        .padding(10)
+        .background(.black.opacity(0.83), in: RoundedRectangle(cornerRadius: 9))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("neutral.sample")
     }
 }

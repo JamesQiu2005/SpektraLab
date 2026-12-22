@@ -250,19 +250,7 @@ struct DevelopCanvas: View {
             // line under the picture says what to do, then what it found.
             .overlay {
                 if let session = model.openSession(frame.id), session.neutralPick != nil, !showsSplit {
-                    Color.clear.contentShape(Rectangle())
-                        .gesture(SpatialTapGesture().onEnded { tap in
-                            guard shown.width > 1, shown.height > 1 else { return }
-                            session.pickNeutral(at: CGPoint(x: (tap.location.x - shown.minX) / shown.width,
-                                                            y: (tap.location.y - shown.minY) / shown.height))
-                        })
-                        // The pointer is the eyedropper over the picture (the owner, 2026-11-11), set again at
-                        // every move since UIKit sets its own; the arrow back when it leaves or is put away.
-                        .onContinuousHover { phase in
-                            if case .active(let p) = phase, shown.contains(p) { MacCursor.eyedropper() } else { MacCursor.arrow() }
-                        }
-                        .onDisappear { MacCursor.arrow() }
-                        .accessibilityIdentifier("neutral.canvas")
+                    NeutralPickCanvas(session: session, shown: shown)
                 }
             }
             // The mask tools over the picture (MASKS-SPEC §6; `MaskStage`): the overlay, the mask alone, a gradient's
