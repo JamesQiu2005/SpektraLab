@@ -274,6 +274,20 @@ final class MacExportRun {
         let part = folder.appendingPathComponent(".\(UUID().uuidString).spkpart")
         try fm.copyItem(at: file, to: part)
         defer { try? fm.removeItem(at: part) }
+        return try publish(part, named: name, in: folder)
+    }
+
+    nonisolated static func exportPositive(_ session: RawNegativeSession, source: URL, in folder: URL) throws -> URL {
+        let scoped = folder.startAccessingSecurityScopedResource()
+        defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+        let part = try session.stagePositiveTIFF(in: folder)
+        defer { try? FileManager.default.removeItem(at: part) }
+        let name = source.deletingPathExtension().lastPathComponent + "-positive.tif"
+        return try publish(part, named: name, in: folder)
+    }
+
+    private nonisolated static func publish(_ part: URL, named name: String, in folder: URL) throws -> URL {
+        let fm = FileManager.default
         let stem = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
         for n in 1...9_999 {
             let candidate = n == 1 ? name : "\(stem)-\(n)" + (ext.isEmpty ? "" : "." + ext)

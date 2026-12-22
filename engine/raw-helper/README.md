@@ -37,12 +37,13 @@ nor this script; the app's build phase copies it into `Contents/Helpers` and sig
 
 Every command prints exactly one JSON object on stdout and exits 0 on success; on failure it prints
 `{"ok": false, "error": <code>, "message": <text>}` and exits 2. Codes: `bad_request`, `unsupported`
-(LibRaw cannot open this file or this white balance), `decode_failed`, `io`, `internal`. Any other exit
+(LibRaw cannot open this file or this white balance), `outside` (selection beyond the visible sensor), `decode_failed`, `io`, `internal`. Any other exit
 (a signal) is a crash, and the app reports it as a failed decode.
 
 | command | reply |
 |---|---|
-| `version` | `protocol`, `libraw` (version string), `cameras` (LibRaw's camera count) |
+| `version` | `protocol`, `libraw` (version string), `cameras` (LibRaw's camera count), optional `sample_bayer_max_sites` |
+| `sample-bayer <raw> <x> <y> <width> <height>` | `rect`, `order`, `black`, `white`, `samples` |
 | `probe <raw>` | `width`, `height` (oriented), `camera`, `sizes` (`raw`, `visible`, `margins`, `inset_crops`) |
 | `decode <raw> <out.f32> [--mode compatible16\|headroom] [--temperature K --tint T] [--rgba] [--scale s] [--crop camera]` | `width`, `height`, `mode`, `channels`, `scale`, `crop`, `libraw`, `decoder`, `camera`, `white_level`, `black_level`, `calibration`, `timings` |
 | `neutral` (stdin: `{"calibration": <a decode's>, "rgb": [r, g, b]}`) | `temperature`, `tint` for that linear ProPhoto pixel |
@@ -73,3 +74,16 @@ every row fails), its exposure within ±0.5 EV of Core Image's (the app applies 
 LibRaw does not: measured −0.44…+0.03 EV, most within 0.15), a custom white balance that warms, the neutral
 pick in one decode; Apple's keys unchanged; and with no helper, Core Image's decode. 2026-11-18: 22 of 23 files
 (the iPhone's JPEG XL DNG is Core Image's: LibRaw has no JPEG XL).
+
+### Measuring a film border
+
+Check `version.sample_bayer_max_sites` before calling `sample-bayer`. Older helpers lack this command.
+Pass an even-aligned rectangle in `probe.sizes.visible`, origin at top left, before orientation and
+camera cropping. Width and height are positive even numbers. The limit is 65,536 individual sites.
+The helper still unpacks the RAW in its own process. It returns only this rectangle and writes no file.
+
+`rect` echoes the request. `samples` contains unsigned sensor codes in row-major order, unaffected
+by white balance, demosaic or colour conversion. The repeating 2×2 `order` gives channel indices
+in raster order. Index `black` and `white` by that channel (0 red, 1 green, 2 blue, 3 second green).
+Keep the two green levels separate. Check each value before averaging, including values above the
+reported linear maximum. Unsupported layouts or unknown per-channel white levels are refused.

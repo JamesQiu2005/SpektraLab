@@ -165,4 +165,53 @@ enum MaskFrame {
             : MaskMatrix.through { crop.sourcePoint(forOutput: $0, imageSize: finishedSize) }
         return finished.after(cut).after(zoom)
     }
+
+    /// Whole source pixels inside a drag on DevelopCanvas. Supply the shown picture's
+    /// rect (including zoom and pan) and the normalised view → source matrix. Use on
+    /// a single unframed photograph without nonlinear lens warping. The dimensions
+    /// are those of the oriented camera crop, before Develop edits.
+    static func sourcePixels(drag: CGRect, shown: CGRect, viewport: CGRect, toSource: MaskMatrix,
+                             width: Int, height: Int) -> CGRect? {
+        let box = drag.standardized
+        guard (1...65535).contains(width), (1...65535).contains(height),
+              [drag, shown, viewport].allSatisfy({ r in
+                  [r.minX, r.minY, r.maxX, r.maxY, r.width, r.height].allSatisfy { $0.isFinite }
+              }), !box.isEmpty, shown.width > 1, shown.height > 1,
+              shown.contains(box), viewport.contains(box) else { return nil }
+        let m = toSource.m
+        let points = [CGPoint(x: box.minX, y: box.minY), CGPoint(x: box.maxX, y: box.minY),
+                      CGPoint(x: box.maxX, y: box.maxY), CGPoint(x: box.minX, y: box.maxY)]
+        var polygon = [CGPoint]()
+        var sign: FloatingPointSign?
+        for p in points {
+            let q = CGPoint(x: (p.x - shown.minX) / shown.width, y: (p.y - shown.minY) / shown.height)
+            // A pole between two corners would make their connecting edge unbounded.
+            let divisor = m[6] * q.x + m[7] * q.y + m[8]
+            guard divisor.isFinite, abs(divisor) > 1e-10, sign == nil || sign == divisor.sign else { return nil }
+            sign = divisor.sign
+            let s = toSource.apply(q)
+            guard (0...1).contains(s.x), (0...1).contains(s.y) else { return nil }
+            polygon.append(CGPoint(x: s.x * CGFloat(width), y: s.y * CGFloat(height)))
+        }
+
+        // The mean of the four corners lies inside the convex quadrilateral.
+        // Shrink a centred rectangle against each edge's inward half-plane.
+        // This avoids including adjacent film, sprockets or a frame outside the drag.
+        let x = polygon.map { $0.x }, y = polygon.map { $0.y }
+        let cx = x.reduce(0, +) / 4, cy = y.reduce(0, +) / 4
+        let rx = (x.max()! - x.min()!) / 2, ry = (y.max()! - y.min()!) / 2
+        var scale: CGFloat = 1
+        for i in 0..<4 {
+            let j = (i + 1) % 4
+            let dx = x[j] - x[i], dy = y[j] - y[i]
+            let distance = abs(dx * (cy - y[i]) - dy * (cx - x[i]))
+            let extent = abs(dx) * ry + abs(dy) * rx
+            guard distance > 0, extent > 0 else { return nil }
+            scale = min(scale, distance / extent)
+        }
+        let left = ceil(cx - scale * rx), top = ceil(cy - scale * ry)
+        let right = floor(cx + scale * rx), bottom = floor(cy + scale * ry)
+        guard right > left, bottom > top else { return nil }
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
+    }
 }

@@ -23,6 +23,7 @@ enum RemovalWords {
         var said: [String] = []
         if !frames.isEmpty {
             said.append(message(of: frames))
+            if let warning = negativeDraftWarning(for: frames) { said.append(warning) }
             let going = Set(frames.map(\.id))
             let leavesHole = library.frames.contains { item in
                 guard let pair = item.pair, !ids.contains(item.id) else { return false }
@@ -32,6 +33,18 @@ enum RemovalWords {
         }
         if pairs > 0 { said.append(PairWords.removalNote(pairs: pairs)) }
         return said.joined(separator: " ")
+    }
+
+    // A missing original can still have a draft. Avoid probing the disk as the selection changes.
+    static func negativeDraftWarning(for frames: [LibraryFrame]) -> String? {
+        #if targetEnvironment(macCatalyst)
+        if frames.contains(where: { frame in
+            !frame.isComposite && (frame.isRAW || RawNegative.isTIFF(frame.developSource ?? URL(fileURLWithPath: frame.fileName)))
+        }) {
+            return L("Any saved negative drafts for the selected photos will also be removed.")
+        }
+        #endif
+        return nil
     }
 
     private static func message(of frames: [LibraryFrame]) -> String {

@@ -223,6 +223,7 @@
 		297B1BA0A549F116C0DF90B9 /* ExportSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportSheet.swift; sourceTree = "<group>"; };
 		29A50F109CE9CACCB80D2ED7 /* DevelopEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevelopEngine.swift; sourceTree = "<group>"; };
 		29B324599BA5B3E6294F0068 /* SchedulerTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchedulerTypes.swift; sourceTree = "<group>"; };
+		2A0A3D2168C9F39A95F7A64A /* RawNegative.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RawNegative.swift; sourceTree = "<group>"; };
 		2A41FF721D3AE50188B77B53 /* HelperProcess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelperProcess.swift; sourceTree = "<group>"; };
 		2A92A805B7AD61731ED631E7 /* FrameEdit.swift in Sources */ = {isa = PBXBuildFile; fileRef = B292FAFA67C152F24AAFC992 /* FrameEdit.swift */; };
 		2AA929E18A10E0DA6D52691E /* LensProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LensProfile.swift; sourceTree = "<group>"; };
@@ -728,6 +729,8 @@
 				B9DBCE2D65F90D2BBE7F03EF /* PrintSheetComposer.swift */,
 				F9E11AE867B58EF93E162646 /* RawBlack.swift */,
 				68464DABB341A44D7730D274 /* RawExposure.swift */,
+				805B7B2B5272F682A315FE58 /* RawNegative.swift */,
+				8FC32EDD7DF17CC4330F68D7 /* RawNegativeSession.swift */,
 				6A7DE718C2AF7A05C67F7EFB /* RawProxy.swift */,
 				42583B669E5955807394DE7A /* RawProxyName.swift */,
 				75ABA2572C3B093CF9626E88 /* RepairDetect.swift */,
@@ -784,6 +787,7 @@
 				909280D8F6F80DD1B075485E /* PairPanels.swift */,
 				8A4D4C6C2EBA2EFA5C2876EC /* PaneDividers.swift */,
 				0D182527EA5E1EC07086FA0E /* PresetSheet.swift */,
+				A5429A1379A890DF56E2BE5E /* RawNegativeEditor.swift */,
 				1A984E7C42D88E7A9C2E05B8 /* Review250Snapshots.swift */,
 				38D84B32A6872C0671B75E42 /* StockCards.swift */,
 				53B3241373AB4016E8C0D18E /* StockGridPanel.swift */,
@@ -1320,6 +1324,7 @@
 		7F46C53FD25D4F097CD0E9A9 /* PrintRecipeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrintRecipeStore.swift; sourceTree = "<group>"; };
 		7F53927C8F6F6FBF206049EC /* MacDoubleRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15DE3B069FD0B9EA53483D76 /* MacDoubleRows.swift */; };
 		7FBCE1C61100E28132893BA3 /* DevicePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicePolicy.swift; sourceTree = "<group>"; };
+		805B7B2B5272F682A315FE58 /* RawNegative.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A0A3D2168C9F39A95F7A64A /* RawNegative.swift */; };
 		806CA75FACB855E02484D2E0 /* MacRenderCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacRenderCache.swift; sourceTree = "<group>"; };
 		80B8FCB241B760C31B19D437 /* CineonView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CineonView.swift; sourceTree = "<group>"; };
 		80F6A6597797456F679ED6F6 /* LibraryHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryHost.swift; sourceTree = "<group>"; };
@@ -1341,6 +1346,7 @@
 		85871CDF06A93EC639715F79 /* MaskStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaskStore.swift; sourceTree = "<group>"; };
 		86668A6A636992A786357B85 /* CurvePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CurvePanel.swift; sourceTree = "<group>"; };
 		86B9759EC4C1ED31DA47C5AD /* MacBatchDevelopCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56B5F60CE68ABF9653701865 /* MacBatchDevelopCheck.swift */; };
+		86E6546A2BA8CEA6BD80D11D /* RawNegativeSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RawNegativeSession.swift; sourceTree = "<group>"; };
 		86F0048ACF8DBD8EBE70899E /* MacCombineMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacCombineMenu.swift; sourceTree = "<group>"; };
 		87520CEDDC9B20D0BC2F20CF /* RecipeChips.swift in Sources */ = {isa = PBXBuildFile; fileRef = 548B4BA44F76C00C49192494 /* RecipeChips.swift */; };
 		878FC0EE300F2ABA05D2360E /* WatermarkShelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5667F524E62B2741299C5AF2 /* WatermarkShelf.swift */; };
@@ -1402,8 +1408,10 @@
 		8E8A77E55D52918BC5778B05 /* Format.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Format.swift; sourceTree = "<group>"; };
 		8EC59C235B45943D46211365 /* MacWatermarkHandCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7165086F9BFB0E066DEB29BD /* MacWatermarkHandCheck.swift */; };
 		8F7D9781A4CD00E26D4D55CD /* StockPreviewRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StockPreviewRules.swift; sourceTree = "<group>"; };
+		8FC32EDD7DF17CC4330F68D7 /* RawNegativeSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86E6546A2BA8CEA6BD80D11D /* RawNegativeSession.swift */; };
 		902EC57EF384C3F937548EEE /* PairOriginalPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AEF1053C986EBC89A174A4A /* PairOriginalPreview.swift */; };
 		9036911B81CC1B40F2E6B7CC /* HistoryLabel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryLabel.swift; sourceTree = "<group>"; };
+		905A03B8A1D14DF480E9B674 /* RawNegativeEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RawNegativeEditor.swift; sourceTree = "<group>"; };
 		909280D8F6F80DD1B075485E /* PairPanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BEAB01098E89E57E5BAA040 /* PairPanels.swift */; };
 		90B25C99B8EC912182463593 /* OpenFrameSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenFrameSession.swift; sourceTree = "<group>"; };
 		90DC59BD4506263FB7B0DD57 /* MacSettingsSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8D48FF37D111C9D5A4101EA /* MacSettingsSources.swift */; };
@@ -1503,6 +1511,7 @@
 				5BEAB01098E89E57E5BAA040 /* PairPanels.swift */,
 				A1D1DA80476563F2C9E68A0F /* PaneDividers.swift */,
 				AE07A959C09525C683183F58 /* PresetSheet.swift */,
+				905A03B8A1D14DF480E9B674 /* RawNegativeEditor.swift */,
 				A2A198927E6D13A3E6A2D0CF /* Review250Snapshots.swift */,
 				FA61A4EC609AB88F353095D4 /* StockCards.swift */,
 				C576F98A4B95B41F1E912C27 /* StockGridPanel.swift */,
@@ -1690,6 +1699,7 @@
 			sourceTree = "<group>";
 		};
 		A52F1BB5C82D330698B63CA5 /* MacDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFCA06923A9114B91B3F76D7 /* MacDisplay.swift */; };
+		A5429A1379A890DF56E2BE5E /* RawNegativeEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905A03B8A1D14DF480E9B674 /* RawNegativeEditor.swift */; };
 		A5431DC1F200C603D7039710 /* NeutralPickSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeutralPickSession.swift; sourceTree = "<group>"; };
 		A55625B7671690023A8A19B0 /* AgentServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0680150D30C4304643CEBC /* AgentServer.swift */; };
 		A5B4441C6C89D05D521F91D4 /* HelperProcess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A41FF721D3AE50188B77B53 /* HelperProcess.swift */; };
@@ -2133,6 +2143,8 @@
 				4BEA70FBD668CC2A4F1AE96D /* PrintSheetComposer.swift */,
 				3B896AB6571DA424CC845447 /* RawBlack.swift */,
 				475AE2475D5A4B3B5A0C5D5F /* RawExposure.swift */,
+				2A0A3D2168C9F39A95F7A64A /* RawNegative.swift */,
+				86E6546A2BA8CEA6BD80D11D /* RawNegativeSession.swift */,
 				E23AAFD9BE0F7A57D346DB49 /* RawProxy.swift */,
 				98F3932FB274DA2F0BAA4BC2 /* RawProxyName.swift */,
 				83BA2DE92CE25E5EE3B4A64D /* RepairDetect.swift */,

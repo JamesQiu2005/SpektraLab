@@ -6227,6 +6227,28 @@
         }
       }
     },
+    "Any saved negative drafts for the selected photos will also be removed." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択した写真に保存済みのネガの下書きがあれば、それも削除されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所选照片如有已保存的负片草稿，也会一并移除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所選照片如有已儲存的負片草稿，也會一併移除。"
+          }
+        }
+      }
+    },
     "Appearance" : {
       "localizations" : {
         "ja" : {
@@ -7701,6 +7723,28 @@
         }
       }
     },
+    "Cannot Open Negative" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネガを開けません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法打开负片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法開啟負片"
+          }
+        }
+      }
+    },
     "Canvas Colour Space" : {
       "localizations" : {
         "ja" : {
@@ -8625,6 +8669,50 @@
         }
       }
     },
+    "Choose a single opaque 16-bit RGB TIFF with an embedded sRGB or linear sRGB profile." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sRGB またはリニア sRGB プロファイルを埋め込んだ、不透明な単一ページの 16 ビット RGB TIFF を選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择单页、不透明的 16 位 RGB TIFF，并确保已嵌入 sRGB 或线性 sRGB 色彩配置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選擇單頁、不透明的 16 位 RGB TIFF，並確認已嵌入 sRGB 或線性 sRGB 色彩描述檔。"
+          }
+        }
+      }
+    },
+    "Choose a small strip of clear film and try again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "透明なフィルム端を小さく選び直してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请重新框选一小段透明片边。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請重新框選一小段透明片邊。"
+          }
+        }
+      }
+    },
     "Choose one or two photographs" : {
       "localizations" : {
         "ja" : {
@@ -9435,6 +9523,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "色輪"
+          }
+        }
+      }
+    },
+    "Colour negative" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カラーネガ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "彩色负片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "彩色負片"
           }
         }
       }
@@ -10473,6 +10583,28 @@
         }
       }
     },
+    "Could not apply negative adjustments." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネガの調整を適用できませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法应用负片调整。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法套用負片調整。"
+          }
+        }
+      }
+    },
     "Could not check: %@" : {
       "localizations" : {
         "ja" : {
@@ -10513,6 +10645,94 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法沖洗"
+          }
+        }
+      }
+    },
+    "Could not export the positive TIFF. Check the destination and available space." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ポジ画像の TIFF を書き出せませんでした。保存先と空き容量を確認してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法导出正像 TIFF。请检查目标文件夹和可用空间。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法輸出正像 TIFF。請檢查目標檔案夾和可用空間。"
+          }
+        }
+      }
+    },
+    "Could not open this RAW or its negative draft." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この RAW またはネガの下書きを開けませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法打开这份 RAW 或其负片草稿。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法開啟這份 RAW 或其負片草稿。"
+          }
+        }
+      }
+    },
+    "Could not open this scan or its negative draft." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このスキャン画像またはネガの下書きを開けませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法打开此扫描图像或其负片草稿。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法打開此掃描影像或其負片草稿。"
+          }
+        }
+      }
+    },
+    "Could not save the negative draft." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネガの下書きを保存できませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法保存负片草稿。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法儲存負片草稿。"
           }
         }
       }
@@ -12299,6 +12519,50 @@
         }
       }
     },
+    "Discard" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "破棄"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放弃"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放棄"
+          }
+        }
+      }
+    },
+    "Discard negative changes?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネガの変更を破棄しますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放弃对负片的修改？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放棄對負片的修改？"
+          }
+        }
+      }
+    },
     "Dismiss" : {
       "localizations" : {
         "ja" : {
@@ -12559,6 +12823,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拖移底片以移動"
+          }
+        }
+      }
+    },
+    "Drag across clear film beside the picture. Double-click to zoom." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像の横の透明なフィルム端をドラッグして選択します。ダブルクリックで拡大・縮小できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖动框选画面旁的透明片边。双击缩放。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖曳框選畫面旁的透明片邊。按兩下縮放。"
           }
         }
       }
@@ -14279,6 +14565,28 @@
         }
       }
     },
+    "Export 16-bit TIFF" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "16 ビット TIFF を書き出す"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导出 16 位 TIFF"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輸出 16 位 TIFF"
+          }
+        }
+      }
+    },
     "Export Log Zip" : {
       "localizations" : {
         "ja" : {
@@ -14319,6 +14627,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "輸出列印頁"
+          }
+        }
+      }
+    },
+    "Exported %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を書き出しました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已导出 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已輸出 %@"
           }
         }
       }
@@ -15331,6 +15661,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "底片模擬已開"
+          }
+        }
+      }
+    },
+    "Film gamma" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フィルムガンマ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "胶片伽马"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "膠片伽瑪"
           }
         }
       }
@@ -19577,6 +19929,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "四邊頁邊距保持相等"
+          }
+        }
+      }
+    },
+    "Keep the selection inside the photograph." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真の範囲内を選択してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在照片范围内框选。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請在照片範圍內框選。"
           }
         }
       }
@@ -25983,6 +26357,28 @@
         }
       }
     },
+    "Open colour negative" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カラーネガを開く"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开彩色负片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟彩色負片"
+          }
+        }
+      }
+    },
     "Open in Develop" : {
       "localizations" : {
         "ja" : {
@@ -26529,6 +26925,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "疊加於"
+          }
+        }
+      }
+    },
+    "Overexposed film. Select another border." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択したフィルム端は露出過多です。別の場所を選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所选片边过曝，请换一处取样。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所選片邊過曝，請換一處取樣。"
           }
         }
       }
@@ -30449,6 +30867,28 @@
         }
       }
     },
+    "Restore the original scan, then try again. This draft belongs to a different file and has been kept unchanged." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "元のスキャンファイルを復元してから、もう一度お試しください。下書きは現在のファイルと一致しないため、変更せずに保持しています。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请恢复原扫描文件后重试。这份草稿与当前文件不匹配，已原样保留。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請還原原始掃描檔案後再試一次。這份草稿與目前的檔案不符，已原樣保留。"
+          }
+        }
+      }
+    },
     "Retry" : {
       "localizations" : {
         "ja" : {
@@ -30621,6 +31061,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "向右旋轉"
+          }
+        }
+      }
+    },
+    "Rotate clockwise" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "右に回転"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顺时针旋转"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "順時針旋轉"
           }
         }
       }
@@ -30911,6 +31373,28 @@
         }
       }
     },
+    "Save draft" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下書きを保存"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存草稿"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "儲存草稿"
+          }
+        }
+      }
+    },
     "Save to" : {
       "localizations" : {
         "ja" : {
@@ -30929,6 +31413,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "儲存到"
+          }
+        }
+      }
+    },
+    "Saved separately from Develop. Your original and other edits stay unchanged." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現像設定とは別に保存されます。元の写真やほかの編集は変更されません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "草稿与显影设置分开保存，原片和其他编辑保持不变。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "草稿與顯影設定分開儲存，原片和其他編輯保持不變。"
           }
         }
       }
@@ -37643,6 +38149,28 @@
         }
       }
     },
+    "This TIFF has no embedded colour profile. Export a new 16-bit copy from the scanner software with sRGB or linear sRGB embedded." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このTIFFにはカラープロファイルが埋め込まれていません。スキャナーソフトでsRGBまたはリニアsRGBを埋め込んだ16ビットのコピーを書き出してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这张 TIFF 未嵌入色彩配置文件。请用扫描软件另存一份 16 位副本，并嵌入 sRGB 或线性 sRGB 配置文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這張 TIFF 未嵌入色彩描述檔。請用掃描軟體另存一份 16 位元副本，並嵌入 sRGB 或線性 sRGB 描述檔。"
+          }
+        }
+      }
+    },
     "This app" : {
       "localizations" : {
         "ja" : {
@@ -37881,6 +38409,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法建立此多重曝光。"
+          }
+        }
+      }
+    },
+    "This draft changed in another window. Reopen it before saving." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別のウインドウで下書きが変更されました。開き直してから保存してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此草稿已在另一窗口修改，请重新打开后再保存。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此草稿已在另一個視窗修改，請重新開啟後再儲存。"
           }
         }
       }
@@ -38585,6 +39135,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這個半格組正在輸出"
+          }
+        }
+      }
+    },
+    "This photo has moved or left the library. Close this window and reopen the photo from the library." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真が移動したか、ライブラリから削除されました。このウインドウを閉じて、ライブラリから写真を開き直してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这张照片已移动或移出图库。请关闭此窗口，从图库重新打开照片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這張照片已移動或移出圖庫。請關閉此視窗，從圖庫重新開啟照片。"
+          }
+        }
+      }
+    },
+    "This photo has moved or left the library. Reopen it before saving." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真が移動されたかライブラリから削除されました。もう一度開いてから保存してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "照片已移动或已从照片库移除。请重新打开照片后再保存。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "照片已移動或已從圖庫移除。請重新打開照片再儲存。"
           }
         }
       }
@@ -40103,6 +40697,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已復原"
+          }
+        }
+      }
+    },
+    "Uneven film. Avoid the picture and sprocket holes." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フィルム端にムラがあります。画像とパーフォレーションを避けてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "片边不均匀，请避开画面和齿孔。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "片邊不均勻，請避開畫面和齒孔。"
           }
         }
       }
