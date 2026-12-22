@@ -363,13 +363,14 @@ struct MacImageQuery: Equatable, Sendable {
     var keywords: Set<String> = []
     /// Only pictures SpektraLab has made a frame of (opened in Develop).
     var developedOnly = false
+    var rejectedOnly = false
     /// A folder's images and its subfolders' (Capture One shows a folder's own).
     var includeSubfolders = false
 
     var isFiltered: Bool {
         !text.isEmpty || !ratings.isEmpty || minimumRating != nil || !colorLabels.isEmpty || !kinds.isEmpty
             || capturedFrom != nil || capturedTo != nil || !cameras.isEmpty || !lenses.isEmpty || !keywords.isEmpty
-            || developedOnly
+            || developedOnly || rejectedOnly
     }
 
     /// Every tick off, the order kept.
@@ -417,6 +418,7 @@ struct MacFacets: Equatable, Sendable {
     var keywords: [Value<String>] = []
     /// Pictures SpektraLab has made a frame of, in this collection.
     var developed = 0
+    var rejected = 0
     /// Files a folder sync found whose headers are still being read: their date, camera and lens fill in.
     var undescribed = 0
 

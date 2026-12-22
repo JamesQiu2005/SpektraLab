@@ -14,6 +14,31 @@ import SwiftUI
 final class MacLibraryActions {
     static let shared = MacLibraryActions()
 
+    func changeRejection(_ store: CatalogSourcesStore, _ change: @escaping () throws -> Void) {
+        do {
+            try change()
+        } catch let error as POSIXError where error.code == .EAGAIN {
+            // Another instance is replacing its flags. Give it one frame without blocking the UI.
+            let revision = store.rejectionRevision
+            let source = store.selectedSourceID
+            Task {
+                try? await Task.sleep(for: .milliseconds(25))
+                do {
+                    guard source == store.selectedSourceID, revision == store.rejectionRevision else { throw error }
+                    try change()
+                } catch { rejectChangeFailed(error) }
+                await store.refreshRejections()
+            }
+            return
+        } catch { rejectChangeFailed(error) }
+        Task { await store.refreshRejections() }
+    }
+
+    private func rejectChangeFailed(_ error: Error) {
+        refusalTitle = L("Cannot Change Rejection")
+        refusal = error.localizedDescription
+    }
+
     /// Why something was refused: a pair that cannot be made, a picture that cannot be opened.
     var refusal: String?
     /// The refusal's title, where it is not "This picture cannot be opened" (a paste's); cleared with it.

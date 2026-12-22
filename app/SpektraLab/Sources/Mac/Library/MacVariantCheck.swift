@@ -34,6 +34,7 @@
 
 #if DEBUG
 import Foundation
+import UIKit
 
 @MainActor
 enum MacVariantCheck {
@@ -187,6 +188,73 @@ enum MacVariantCheck {
             r.check(exposures == [0.3, -0.4], "6.1 each variant has its own edit (\(exposures))")
             let perVariant = cells.map { c in library.frames.filter { readsFile($0, fileURL) && $0.variant == (c.isPrimaryVariant ? nil : c.variant) }.count }
             r.check(perVariant == [1, 1], "6.1 one frame per (file, variant) (\(perVariant))")
+            // Rejection belongs to a photograph in this source, independent of its variants' metadata.
+            let firstID = cells[0].id, secondID = cells[1].id
+            let originalQuery = store.query
+            var rejects = originalQuery
+            rejects.rejectedOnly = true
+            await store.apply(rejects)
+            r.check(store.total == 0 && store.images.isEmpty, "no rejected pictures means an empty grid")
+            await store.apply(originalQuery)
+            if CommandLine.arguments.contains("--variant-check-x") {
+                let browser = MacLibraryBrowser.shared
+                browser.click(firstID, command: false, shift: false, in: store.images)
+                let registry = MacShortcutRegistry.shared
+                let key = UIKeyCommand(input: "x", modifierFlags: [], action: #selector(MacKeyAnchor.spkShortcut(_:)))
+                let offered = await wait(5) { registry.canPerform(key) }
+                r.check(offered, "the Library offers X on a selected picture")
+                browser.typing = true
+                registry.perform(key)
+                r.check(!registry.canPerform(key) && !store.isRejected(firstID), "typing X cannot reject")
+                browser.typing = false
+                _ = await wait(5) { registry.canPerform(key) }
+                registry.perform(key)
+                _ = await wait(5) { store.facets.rejected == 1 }
+                r.check(store.isRejected(firstID) && store.facets.rejected == 1, "X rejects and updates the count")
+            } else {
+                try store.toggleRejection([firstID])
+            }
+            r.check(store.isRejected(secondID), "a rejection covers the picture's other variant")
+            r.check(!store.isRejected(.init(source: UUID(), image: firstID.image)), "another source does not share it")
+            // Another instance saved after this one loaded its flags. An undo must
+            // preserve unrelated pictures, and must not invert a stale selection.
+            if let other = store.images.first(where: { $0.id.image != firstID.image }) {
+                let url = CatalogSourcesStore.registryURL.deletingLastPathComponent()
+                    .appendingPathComponent("rejected-\(firstID.source.uuidString).json")
+                try JSONEncoder().encode([firstID.image, other.id.image]).write(to: url, options: .atomic)
+                try store.undoRejection()
+                let persisted = try JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: url))
+                r.check(persisted == [other.id.image], "undo preserves a rejection saved elsewhere")
+                try JSONEncoder().encode([String]()).write(to: url, options: .atomic)
+                var refused = false
+                do { try store.toggleRejection([other.id]) } catch { refused = true }
+                r.check(refused && !store.isRejected(other.id) && !store.hasRejectionHistory,
+                        "stale rejection refreshes flags without toggling or leaving stale history")
+                let fd = Darwin.open(url.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY)
+                guard fd >= 0 else { throw POSIXError(.EIO) }
+                let locked = flock(fd, LOCK_EX | LOCK_NB) == 0
+                MacLibraryActions.shared.changeRejection(store) { try store.toggleRejection([firstID]) }
+                let deferred = !store.isRejected(firstID)
+                Darwin.close(fd)
+                let retried = await wait(5) { store.isRejected(firstID) }
+                r.check(locked && deferred && retried, "a busy rejection file is retried after the other writer releases it")
+            }
+            if let other = store.images.first(where: { $0.id.image != firstID.image }) {
+                try store.toggleRejection([firstID, secondID, other.id])
+                r.check(store.isRejected(firstID) && store.isRejected(other.id), "mixed selection rejects only the unmarked photo")
+                try store.undoRejection()
+                r.check(store.isRejected(firstID) && !store.isRejected(other.id), "undo keeps earlier flags")
+            } else { r.check(false, "mixed selection needs a second picture") }
+            try store.undoRejection()
+            r.check(!store.isRejected(firstID), "undo removes the rejection")
+            try store.redoRejection()
+            r.check(store.isRejected(firstID), "redo restores the rejection")
+            await store.apply(rejects)
+            r.check(store.total == 1 && cellsOf(store, name).count == 2 && store.images.count == 2,
+                    "the filter counts one picture and keeps both variants")
+            await store.apply(originalQuery)
+            cells = cellsOf(store, name)
+
             // Develop opens each on its own.
             for (cell, want, ev) in [(cells[1], f2, -0.4), (cells[0], f1, 0.3)] {
                 try await store.openInDevelop([cell.id], focus: cell.id)
@@ -228,6 +296,18 @@ enum MacVariantCheck {
                     "6.5 each cell shows its own variant's rating")
             var q = store.query.cleared
             q.minimumRating = 4
+            var both = q
+            both.rejectedOnly = true
+            both.developedOnly = true
+            var developedOnly = originalQuery
+            developedOnly.developedOnly = true
+            await store.apply(developedOnly)
+            r.check(store.images.map(\.id) == [firstID, secondID], "developed lookup includes both variants at the catalog path")
+            await store.apply(both)
+            r.note("B. rejection plus 4 stars and developed", ["rows": store.images.count, "match": store.images.map(\.id) == [secondID],
+                    "rejected": store.facets.rejected, "developed": store.facets.developed, "total": store.facets.total])
+            r.check(store.images.map(\.id) == [secondID] && store.facets.rejected == 1 && store.facets.developed == 1,
+                    "rating, rejection and developed filters intersect")
             await store.apply(q)
             let four = store.facets.ratings.first { $0.value == 4 }?.count
             r.note("B. filter 4 stars", ["total": store.total, "cells": store.images.map { "\($0.fileName) \($0.variantNumber)" },
@@ -317,7 +397,7 @@ enum MacVariantCheck {
 
             // F. Deleting a primary variant whose frame is the file's own (no variant: joined by path) must not take
             // another catalog's edit of that file; where no other catalog lists the file, the frame goes as before.
-            try await sharedPrimary(model, r, work: work, picture: picture, first: cat, fresh: freshEdit)
+            try await sharedPrimary(model, r, work: work, picture: picture, first: cat, fresh: freshEdit, flagged: firstID)
             await store.select(source: cat.id)
             await store.select(collection: store.tree.defaultSelection)
 
@@ -332,6 +412,16 @@ enum MacVariantCheck {
                 r.check(s.kind == .captureOneCatalog && store.total == 3 && store.images.count == 4, "6.4 three images in four cells")
                 r.check(a.count == 2 && a.map(\.id.variant) == ["VAR-A1", "VAR-A2"] && a.map(\.rating) == [0, 4],
                         "6.4 the mirror's two-variant image shows two cells, each with its own Capture One rating")
+                if let id = a.first?.id {
+                    r.check(!store.isRejected(id), "the mirror starts unmarked")
+                    try store.toggleRejection([id])
+                    await store.refreshRejections()
+                    r.check(a.allSatisfy { store.isRejected($0.id) } && store.facets.rejected == 1,
+                            "a local rejection covers both mirror variants")
+                    try store.toggleRejection(a.map(\.id))
+                    await store.refreshRejections()
+                    r.check(!store.isRejected(id) && store.facets.rejected == 0, "clearing both variants clears the picture once")
+                }
                 let af = try await store.frames(for: a.map(\.id), focus: nil).frames
                 let frames = a.compactMap { af[$0.id] }
                 r.check(frames.count == 2 && Set(frames).count == 2, "6.4 each opens a frame of its own (\(Set(frames).count))")
@@ -409,9 +499,39 @@ enum MacVariantCheck {
         }
     }
 
+    // A backup can restore the flags after a catalog opens. Never overwrite
+    // damaged or missing data, or toggle a restored flag the user hasn't seen.
+    private static func checkFlagRestore(_ store: CatalogSourcesStore, _ r: Report, _ id: MacImage.ID) async throws {
+        let flags = CatalogSourcesStore.registryURL.deletingLastPathComponent()
+            .appendingPathComponent("rejected-\(id.source.uuidString).json")
+        let saved = try Data(contentsOf: flags)
+        let damaged = Data("[".utf8)
+        try damaged.write(to: flags, options: .atomic)
+        defer { try? saved.write(to: flags, options: .atomic) }
+        await store.select(source: id.source)
+        func refused() -> Bool {
+            do { try store.toggleRejection([id]); return false } catch { return true }
+        }
+        let protected = refused()
+        let unchanged = try Data(contentsOf: flags) == damaged
+        r.check(protected && unchanged, "unreadable rejection flags are preserved")
+        try FileManager.default.removeItem(at: flags)
+        r.check(refused() && !FileManager.default.fileExists(atPath: flags.path), "a pending restore cannot create empty flags")
+        try saved.write(to: flags, options: .atomic)
+        let refreshed = refused()
+        let intact = try Data(contentsOf: flags) == saved
+        r.check(refreshed && intact && store.isRejected(id) && !store.hasRejectionHistory,
+                "restored flags refresh before toggling a stale selection")
+        try store.toggleRejection([id])
+        r.check(!store.isRejected(id), "a fresh rejection edit succeeds without reopening")
+        try store.undoRejection()
+        let restored = try JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: flags))
+        r.check(store.isRejected(id) && restored.contains(id.image), "undo recovers the restored rejection")
+    }
+
     /// F: two catalogs on one file (`Shared/s.jpg` in both), and a file in the first only (`Solo/o.jpg`). Each given a
     /// second variant in the first catalog, its primary's frame pasted onto, then that primary deleted there.
-    private static func sharedPrimary(_ model: AppServices, _ r: Report, work: URL, picture: URL, first cat: MacSource, fresh: FrameEdit?) async throws {
+    private static func sharedPrimary(_ model: AppServices, _ r: Report, work: URL, picture: URL, first cat: MacSource, fresh: FrameEdit?, flagged: MacImage.ID) async throws {
         let store = model.macLibrary
         let library = model.library
         let fm = FileManager.default
@@ -424,7 +544,7 @@ enum MacVariantCheck {
         let other = try await store.newCatalog(named: "Other", in: work)
         try await store.addFolder(shared, to: other.id)
         _ = await wait(30) { store.total == 2 }
-        await store.select(source: cat.id)
+        try await checkFlagRestore(store, r, flagged)
         try await store.addFolder(shared, to: cat.id)
         try await store.addFolder(solo, to: cat.id)
         _ = await wait(30) { store.total == 5 }
@@ -529,6 +649,8 @@ enum MacVariantCheck {
                 "6.7 after a relaunch the catalog's cells join to the same frames, one each")
         // The primary is still the primary: the image's first cell joins the frame run 1 made for it (no variant), not a
         // former variant's that lost its uuid.
+        r.check(!cells.isEmpty && cells.allSatisfy { store.isRejected($0.id) },
+                "a relaunch keeps the rejection on every variant")
         let primary = made.frames.first { $0.file == made.fileName && $0.variant == nil }?.id
         r.check(primary != nil && cells.first.flatMap { joined[$0.id] } == primary && cells.first.flatMap { joined[$0.id] }.flatMap { library.frame($0)?.variant } == nil,
                 "6.7 the image's first cell still joins its primary's frame (\(cells.first.flatMap { joined[$0.id] }?.uuidString ?? "none"))")

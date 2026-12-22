@@ -26,6 +26,7 @@ struct MacLibraryPage: View {
     /// The host's import banner, with its fade: `LibraryScreen.bottom`.
     let importBanner: AnyView
 
+    @State private var proofSource: MacSource?
     @State private var dragStart: CGFloat?
     /// The library's two questions and the pair just made live in `MacLibraryActions` (2026-10-26), so the
     /// develop page's browser asks them the same way.
@@ -48,7 +49,7 @@ struct MacLibraryPage: View {
             if !browser.fullGrid { centrePane(rows) }
         }
         .background(Theme.background.ignoresSafeArea())
-        .background { if inFront && MacShellPath.split(router.path).stacked.isEmpty { keys(rows) } }
+        .background { if proofSource == nil && inFront && MacShellPath.split(router.path).stacked.isEmpty { keys(rows) } }
         .overlay(alignment: .bottom) {
             if library.importBanner != nil { importBanner.frame(maxWidth: 560) }
         }
@@ -64,6 +65,27 @@ struct MacLibraryPage: View {
     /// type checker keeps its head.
     @ViewBuilder private func presentations<V: View>(_ content: V, _ store: any MacLibraryData) -> some View {
         content
+            .disabled(proofSource != nil)
+            .accessibilityHidden(proofSource != nil)
+            .overlay {
+                if let source = proofSource {
+                    Color.black.opacity(0.35).ignoresSafeArea()
+                    ClientProofSheet(store: store, browser: browser, exporter: model.exporter, source: source.id) { ids in
+                        proofSource = nil
+                        guard let first = ids.first else { return }
+                        browser.selection = Set(ids)
+                        browser.focus = first
+                        browser.anchor = first
+                        browser.scrollTarget = first
+                    }
+                    .frame(maxWidth: 570, maxHeight: 580)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .shadow(color: .black.opacity(0.25), radius: 20)
+                    .padding(12)
+                }
+            }
+            .onChange(of: store.selectedSourceID) { _, _ in proofSource = nil }
+            .onChange(of: inFront) { _, shown in if !shown { proofSource = nil } }
             // One page per request (`MacLibraryBrowser.importRequest`), presented once the last page is off
             // the screen (`importPresented`): a new one is a new flow, never the page a Cancel is still
             // taking down, and a page closes only its own request.
@@ -117,7 +139,7 @@ struct MacLibraryPage: View {
     /// The library's column: the catalog's tree (the mode row is the window's bar's since 2026-10-27).
     @ViewBuilder private func columnPane(_ store: any MacLibraryData, _ rows: [MacImage]) -> some View {
         MacLibrarySidebar(store: store, browser: browser, rows: rows, openSettings: openSettings, open: open,
-                          openCollection: open(collection:))
+                          openCollection: open(collection:), proofSource: $proofSource)
             .frame(width: MacMetric.pt(browser.sidebarWidth))
             .overlay(alignment: .trailing) { wall }
     }
@@ -159,7 +181,18 @@ struct MacLibraryPage: View {
     private func keys(_ rows: [MacImage]) -> some View {
         let typing = browser.typing || browser.modal || router.cover != nil || !router.sheets.isEmpty || actions.confirmingRemoval || actions.refusal != nil   // a field has the keys, or the import or export page is up
         let step = max(browser.columns, 1)
+        let store = model.macLibrary
+        let choosing = !typing && !actions.confirmingDiscard
+        let history = choosing && store.hasRejectionHistory ? UndoRedoActions(
+            undo: { actions.changeRejection(store) { try store.undoRejection() } },
+            redo: { actions.changeRejection(store) { try store.redoRejection() } }
+        ) : nil
         return Group {
+            HiddenKeyEquivalent(title: L("Reject"), key: "x", enabled: choosing && !browser.selection.isEmpty) {
+                guard MacKeyFocus.editingField == nil else { return }
+                let ids = rows.filter { browser.selection.contains($0.id) }.map(\.id)
+                actions.changeRejection(store) { try store.toggleRejection(ids) }
+            }
             HiddenKeyEquivalent(title: L("Previous"), key: .leftArrow, enabled: !typing) { browser.move(-1, extend: false, in: rows) }
             HiddenKeyEquivalent(title: L("Next"), key: .rightArrow, enabled: !typing) { browser.move(1, extend: false, in: rows) }
             HiddenKeyEquivalent(title: L("Up"), key: .upArrow, enabled: !typing) { browser.move(-step, extend: false, in: rows) }
@@ -191,5 +224,6 @@ struct MacLibraryPage: View {
             // The digits (ratings) are the window's (`MainWindowLayout.ratingKeys`): 冲洗 and 编辑 rate too.
         }
         .accessibilityHidden(true)
+        .focusedSceneValue(\.padEditActions, history)
     }
 }
