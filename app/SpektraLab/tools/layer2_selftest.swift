@@ -227,7 +227,173 @@ func run(_ m: Mutation) -> Checks {
     gpu(c)
     gpuNewSteps(c)
     neutralPick(c)
+    printerProof(c)
+    proofDifferenceChecks(c)
+    gamutWarningChecks(c)
     return c
+}
+
+/// The first Sharma, Wu & Dalal CIEDE2000 pair and a zero-chroma case.
+func gamutWarningChecks(_ c: Checks) {
+    let locale = Locale(identifier: "en_US")
+    for total in [2000, 43776, 65536] {
+        let step = 1.0 / Double(total)
+        c.expect(GamutWarningMap.areaLabel(step, locale: locale) == "<0.1%", "one marked cell of \(total)")
+        c.expect(GamutWarningMap.areaLabel(1 - step, locale: locale) == ">99.9%", "one unmarked cell of \(total)")
+    }
+    c.expect(GamutWarningMap.areaLabel(0, locale: locale) == "0.0%", "empty grid stays zero")
+    c.expect(GamutWarningMap.areaLabel(1, locale: locale) == "100.0%", "full grid stays one hundred")
+    c.expect(GamutWarningMap.areaLabel(0.014, locale: Locale(identifier: "de_DE")).contains("1,4"), "localized decimal separator")
+
+    // At row 28 the exact centre is pixel 432, not 431. Exercise every
+    // boundary with an integer reference independent of the affine inverse.
+    if let grid = GamutSampleGrid(width: 3872, height: 2592, turnsAfter: 0, crop: Geometry()) {
+        c.expect(grid.width == 256 && grid.height == 171, "warning sample dimensions")
+        let matches = grid.offsets.enumerated().allSatisfy { index, value in
+            let x = (2 * (index % 256) + 1) * 3872 / 512
+            let y = (2 * (index / 256) + 1) * 2592 / 342
+            return value == y * 3872 + x
+        }
+        c.expect(matches, "integer centres stay in the correct source pixel")
+    } else { c.expect(false, "a valid frame has a warning grid") }
+    // The same visible rectangle, turned either by the crop or by the host before cropping.
+    var turned = Geometry()
+    turned.crop = CropRect(x: 0.125, y: 0.25, width: 0.5, height: 0.5)
+    turned.quarterTurns = 1
+    var upright = Geometry()
+    upright.crop = CropRect(x: 0.25, y: 0.125, width: 0.5, height: 0.5)
+    for (host, crop) in [(0, turned), (1, upright)] {
+        let grid = GamutSampleGrid(width: 8, height: 4, turnsAfter: host, crop: crop)
+        c.expect(grid?.width == 2 && grid?.height == 4 && grid?.offsets == [17, 9, 18, 10, 19, 11, 20, 12],
+                 "gamut samples follow the visible crop and quarter turn (host \(host))")
+    }
+    var geometry = Geometry()
+    geometry.vertical = 0.2
+    c.expect(GamutSampleGrid(width: 12, height: 10, turnsAfter: 0, crop: geometry) == nil, "unsupported perspective has no warning")
+    let samples: [SIMD4<Float>] = [.zero, .one, [-0.01, 0, 0, 1], [0, 1.01, 0, 1]]
+    let map = GamutWarningMap(width: 2, height: 2, linear: samples[...], white: .one)
+    c.expect(map?.flags == [0, 0, 255, 255] && map?.fraction == 0.5, "out-of-range channels, not neutral endpoints")
+    c.expect(map?.hatching()?.width == 8, "the hatch covers the sample grid")
+    c.expect(GamutWarningMap(width: 1, height: 1, linear: [[0, .nan, 0, 1]], white: .one) == nil, "invalid signal cannot mean zero")
+}
+
+func proofDifferenceChecks(_ c: Checks) {
+    let a = SIMD3(50.0, 2.6772, -79.7751), b = SIMD3(50.0, 0, -82.7485)
+    c.expect(abs(ProofDifference.delta(a, b) - 2.0425) < 0.00005, "CIEDE2000 blue rotation")
+    c.expect(ProofDifference.delta(a, b) == ProofDifference.delta(b, a), "the proof distance is symmetric")
+    c.expect(ProofDifference.delta(.zero, .zero) == 0, "neutral black compared to itself")
+    func solid(_ space: CFString) -> CGImage {
+        let ctx = CGContext(data: nil, width: 4, height: 2, bitsPerComponent: 8, bytesPerRow: 16,
+                            space: CGColorSpace(name: space)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(colorSpace: CGColorSpace(name: space)!, components: [1, 0, 0, 1])!)
+        ctx.fill(CGRect(x: 0, y: 0, width: 4, height: 2))
+        return ctx.makeImage()!
+    }
+    let p3 = solid(CGColorSpace.displayP3)
+    c.expect(ProofDifference.measure(p3, proof: nil) == nil, "an unavailable transform has no statistics")
+    guard let same = ProofDifference.measure(p3, proof: solid(CGColorSpace.displayP3)),
+          let red = ProofDifference.measure(p3, proof: solid(CGColorSpace.sRGB)) else {
+        c.expect(false, "tagged SDR proof samples can be measured"); return
+    }
+    c.expect(same.width == 4 && same.height == 2 && same.values == Array(repeating: 0, count: 8),
+             "independent identical frames compare at zero")
+    c.expect(red.values.allSatisfy { $0 > 6 && $0 < 8 } && red.fraction(above: 2) == 1 && same.fraction(above: 0) == 0,
+             "P3 red and sRGB red differ despite equal codes, and the threshold is strict")
+    let ctx = CGContext(data: nil, width: 4, height: 2, bitsPerComponent: 8, bytesPerRow: 16,
+                        space: CGColorSpace(name: CGColorSpace.displayP3)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.draw(p3, in: CGRect(x: 0, y: 0, width: 4, height: 2))
+    ctx.setFillColor(gray: 0, alpha: 1)
+    ctx.fill(CGRect(x: 0, y: 1, width: 4, height: 1))
+    let changed = ctx.makeImage()!
+    var crop = Geometry()
+    crop.crop = CropRect(x: 0, y: 0, width: 1, height: 0.5)
+    let top = ProofDifference.measure(p3, proof: changed, crop: crop)
+    crop.crop.y = 0.5
+    let bottom = ProofDifference.measure(p3, proof: changed, crop: crop)
+    c.expect(top?.fraction(above: 2) == 1 && bottom?.fraction(above: 2) == 0,
+             "only the visible crop counts, with its origin at the top")
+    crop.quarterTurns = 1
+    let turned = ProofDifference.measure(p3, proof: changed, crop: crop)
+    c.expect(turned?.width == 1 && turned?.height == 4 && turned?.fraction(above: 2) == 0,
+             "a quarter turn rotates the sampled crop")
+    // A crop and a clockwise turn put the changed top row on the right of the canvas.
+    crop.crop = CropRect(x: 0.25, y: 0, width: 0.75, height: 1)
+    if let image = ProofDifference.measure(p3, proof: changed, crop: crop)?.overlay(),
+       let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) {
+        var alpha: [Bool] = []
+        for row in 0..<image.height {
+            for col in 0..<image.width {
+                alpha.append(bytes[row * image.bytesPerRow + 4 * col + 3] != 0)
+            }
+        }
+        c.expect(image.width == 2 && image.height == 3 && alpha == [false, true, false, true, false, true],
+                 "the heatmap paints the canvas's right column after the crop and clockwise turn")
+    } else {
+        c.expect(false, "the cropped proof overlay is readable")
+    }
+    let reference = CGSize(width: 8, height: 4)
+    let enlarged = ProofDifference.measure(p3, proof: changed, crop: crop, referenceSize: reference)
+    let grid = GamutSampleGrid(width: 8, height: 4, turnsAfter: 0, crop: crop)
+    c.expect(enlarged != nil && enlarged?.width == grid?.width && enlarged?.height == grid?.height,
+             "a smaller preview keeps the warning grid after crop and turn")
+    c.expect(ProofDifference.measure(p3, proof: changed, referenceSize: .zero) == nil,
+             "invalid reference dimensions cannot produce a measurement")
+    let full = ProofDifference.measure(p3, proof: changed)
+    c.expect(full?.fraction(above: 2) == 0.5 && full?.overlay()?.width == 4,
+             "half the frame exceeds the threshold")
+    let areaCases = [(0,"0.0%"), (1,"<0.1%"), (21,"<0.1%"), (22,"0.1%"),
+                     (43754,"99.9%"), (43755,">99.9%"), (43775,">99.9%"), (43776,"100.0%")]
+    for (above, label) in areaCases {
+        let samples = Array(repeating: 3.0, count: above) + Array(repeating: 2.0, count: 43776 - above)
+        let map = ProofDifference(width: 256, height: 171, values: samples)
+        c.expect(map.areaLabel(above: 2) == label, "proof area for \(above) of 43776 samples")
+    }
+}
+
+/// A real output profile from macOS. The red and cyan patches must change without
+/// changing the original pixels, the image dimensions or the source colour space.
+func printerProof(_ c: Checks) {
+    let bytes: [UInt8] = [255, 0, 0, 255, 0, 255, 255, 255, 0, 0, 255, 255, 128, 128, 128, 255]
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    let image = CGImage(width: 2, height: 2, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 8,
+                        space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                        provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil,
+                        shouldInterpolate: false, intent: .defaultIntent)!
+    let file = URL(fileURLWithPath: "/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc")
+    do {
+        let profile = try Data(contentsOf: file)
+        for intent in PrinterProof.Intent.allCases {
+            let made = try PrinterProof.render(image, profile: profile, intent: intent)
+            c.expect(made.width == 2 && made.height == 2 && made.colorSpace == space, "proof keeps geometry and RGB profile")
+            let top = NeutralPick.sample(made, at: CGPoint(x: 0.25, y: 0.25), radius: 0)!
+            let right = NeutralPick.sample(made, at: CGPoint(x: 0.75, y: 0.25), radius: 0)!
+            c.expect(top.x > 0.5 && top.x < 0.99 && top.x > top.z, "printable red in the same corner")
+            c.expect(right.y > right.x && right.z > right.x && right.y < 0.99, "cyan mapped into the print gamut")
+        }
+        c.expect((image.dataProvider!.data! as Data) == Data(bytes), "proof does not alter input pixels")
+        // The system printer shares its intent tables. Hide just the relative entry in
+        // memory to check that a perceptual-only profile cannot silently stand in for it.
+        var partial = profile
+        if let tag = partial.range(of: Data("B2A1".utf8), in: 132..<partial.count) {
+            partial[tag.lowerBound] = 120
+            do {
+                _ = try PrinterProof.render(image, profile: partial, intent: .relative)
+                c.expect(false, "relative proof requires the selected table")
+            } catch PrinterProof.Failure.missingTransform {
+                c.expect(true, "missing relative intent reported")
+            }
+            c.expect((try? PrinterProof.render(image, profile: partial, intent: .perceptual)) != nil,
+                     "perceptual proof uses its own table")
+        } else { c.expect(false, "expected a relative printer table") }
+        var broken = profile
+        broken[136] = 0xff
+        for bad in [Data(), Data(profile.dropLast()), broken, space.copyICCData()! as Data] {
+            c.expect((try? PrinterProof.render(image, profile: bad, intent: .relative)) == nil,
+                     "invalid, truncated or display profiles are rejected")
+        }
+    } catch {
+        c.expect(false, "macOS Generic CMYK soft proof failed: \(error)")
+    }
 }
 
 /// Edit › Temperature's neutral-grey eyedropper (2026-11-11, `NeutralPick.printBalance`): the temperature and
