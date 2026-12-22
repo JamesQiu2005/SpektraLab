@@ -478,6 +478,17 @@ struct MacLibraryGrid: View {
             Label(running ? L("Developing…") : L("Develop with Defaults…"), systemImage: "wand.and.stars")
         }
         .disabled(running)
+        let offset = MacRelativeExposure.shared
+        if chosen.count > 1 {
+            Button { offset.asking = .init(images: chosen, store: store) } label: {
+                Label(L("Exposure Offset…"), systemImage: "plusminus.circle")
+            }
+        }
+        if offset.canUndo(in: store.selectedSourceID) {
+            Button { offset.undo(model) } label: {
+                Label(L("Undo Batch Exposure Offset"), systemImage: "arrow.uturn.backward")
+            }
+        }
     }
 
     /// 粘贴设置 beside 拷贝设置 (the owner, 2026-11-05: the menu had Copy and never Paste): onto every chosen
