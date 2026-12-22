@@ -29657,6 +29657,28 @@
         }
       }
     },
+    "Rejection flags changed in another window. Check the selection and try again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別のウインドウで却下の状態が変更されました。選択を確認してから、もう一度お試しください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "另一窗口更改了拒片标记。请确认所选照片后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "另一個視窗更改了拒片標記。請確認所選照片後重試。"
+          }
+        }
+      }
+    },
     "Release Notes" : {
       "localizations" : {
         "ja" : {

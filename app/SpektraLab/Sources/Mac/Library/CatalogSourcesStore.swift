@@ -295,7 +295,11 @@ final class CatalogSourcesStore: MacLibraryData {
         Self.registryURL.deletingLastPathComponent().appendingPathComponent("rejected-\(source.uuidString).json")
     }
 
+    // A delayed shortcut must not replay on another source or a newer undo stack.
+    @ObservationIgnored private(set) var rejectionRevision = 0
+
     private func loadRejections(_ source: UUID) {
+        rejectionRevision += 1
         rejectionUndo = []
         rejectionRedo = []
         rejectionReadError = nil
@@ -313,13 +317,44 @@ final class CatalogSourcesStore: MacLibraryData {
         id.source == selectedSourceID && rejected.contains(id.image)
     }
 
-    private func flipRejections(_ delta: Set<String>) throws {
+    private func flipRejections(_ delta: Set<String>, selection: Set<String>? = nil) throws {
         guard let source = selectedSourceID else { return }
-        if let rejectionReadError { throw rejectionReadError }
-        let next = rejected.symmetricDifference(delta)
         let url = rejectionURL(source)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let directory = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // The flags file may not exist yet and atomic replacement changes its inode.
+        // Never wait on another process on the main actor.
+        let fd = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+
+        let current: Set<String>
+        do {
+            current = try JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: url))
+            rejectionReadError = nil
+        } catch CocoaError.fileReadNoSuchFile {
+            // A failed initial read may be followed by a restore. Wait for a valid
+            // file before treating this source as safe to write again.
+            if let rejectionReadError { throw rejectionReadError }
+            current = []
+        }
+        let changed = current.symmetricDifference(rejected)
+        if !changed.isEmpty && (!changed.isDisjoint(with: selection ?? delta)
+            || rejectionUndo.contains(where: { !$0.isDisjoint(with: changed) })
+            || rejectionRedo.contains(where: { !$0.isDisjoint(with: changed) })) {
+            rejectionRevision += 1
+            rejected = current
+            rejectionUndo.removeAll()
+            rejectionRedo.removeAll()
+            metadataRevision += 1
+            throw NSError(domain: "SpektraLab.Rejection", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: L("Rejection flags changed in another window. Check the selection and try again.")
+            ])
+        }
+        let next = current.symmetricDifference(delta)
         try JSONEncoder().encode(next.sorted()).write(to: url, options: .atomic)
+        rejectionRevision += 1
         rejected = next
         metadataRevision += 1
     }
@@ -329,7 +364,7 @@ final class CatalogSourcesStore: MacLibraryData {
         guard !chosen.isEmpty else { return }
         let fresh = chosen.subtracting(rejected)
         let delta = fresh.isEmpty ? chosen : fresh
-        try flipRejections(delta)
+        try flipRejections(delta, selection: chosen)
         rejectionUndo.append(delta)
         if rejectionUndo.count > 100 { rejectionUndo.removeFirst() }
         rejectionRedo = []

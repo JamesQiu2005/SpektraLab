@@ -216,6 +216,29 @@ enum MacVariantCheck {
             }
             r.check(store.isRejected(secondID), "a rejection covers the picture's other variant")
             r.check(!store.isRejected(.init(source: UUID(), image: firstID.image)), "another source does not share it")
+            // Another instance saved after this one loaded its flags. An undo must
+            // preserve unrelated pictures, and must not invert a stale selection.
+            if let other = store.images.first(where: { $0.id.image != firstID.image }) {
+                let url = CatalogSourcesStore.registryURL.deletingLastPathComponent()
+                    .appendingPathComponent("rejected-\(firstID.source.uuidString).json")
+                try JSONEncoder().encode([firstID.image, other.id.image]).write(to: url, options: .atomic)
+                try store.undoRejection()
+                let persisted = try JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: url))
+                r.check(persisted == [other.id.image], "undo preserves a rejection saved elsewhere")
+                try JSONEncoder().encode([String]()).write(to: url, options: .atomic)
+                var refused = false
+                do { try store.toggleRejection([other.id]) } catch { refused = true }
+                r.check(refused && !store.isRejected(other.id) && !store.hasRejectionHistory,
+                        "stale rejection refreshes flags without toggling or leaving stale history")
+                let fd = Darwin.open(url.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY)
+                guard fd >= 0 else { throw POSIXError(.EIO) }
+                let locked = flock(fd, LOCK_EX | LOCK_NB) == 0
+                MacLibraryActions.shared.changeRejection(store) { try store.toggleRejection([firstID]) }
+                let deferred = !store.isRejected(firstID)
+                Darwin.close(fd)
+                let retried = await wait(5) { store.isRejected(firstID) }
+                r.check(locked && deferred && retried, "a busy rejection file is retried after the other writer releases it")
+            }
             if let other = store.images.first(where: { $0.id.image != firstID.image }) {
                 try store.toggleRejection([firstID, secondID, other.id])
                 r.check(store.isRejected(firstID) && store.isRejected(other.id), "mixed selection rejects only the unmarked photo")
@@ -343,7 +366,7 @@ enum MacVariantCheck {
 
             // F. Deleting a primary variant whose frame is the file's own (no variant: joined by path) must not take
             // another catalog's edit of that file; where no other catalog lists the file, the frame goes as before.
-            try await sharedPrimary(model, r, work: work, picture: picture, first: cat, fresh: freshEdit)
+            try await sharedPrimary(model, r, work: work, picture: picture, first: cat, fresh: freshEdit, flagged: firstID)
             await store.select(source: cat.id)
             await store.select(collection: store.tree.defaultSelection)
 
@@ -445,9 +468,39 @@ enum MacVariantCheck {
         }
     }
 
+    // A backup can restore the flags after a catalog opens. Never overwrite
+    // damaged or missing data, or toggle a restored flag the user hasn't seen.
+    private static func checkFlagRestore(_ store: CatalogSourcesStore, _ r: Report, _ id: MacImage.ID) async throws {
+        let flags = CatalogSourcesStore.registryURL.deletingLastPathComponent()
+            .appendingPathComponent("rejected-\(id.source.uuidString).json")
+        let saved = try Data(contentsOf: flags)
+        let damaged = Data("[".utf8)
+        try damaged.write(to: flags, options: .atomic)
+        defer { try? saved.write(to: flags, options: .atomic) }
+        await store.select(source: id.source)
+        func refused() -> Bool {
+            do { try store.toggleRejection([id]); return false } catch { return true }
+        }
+        let protected = refused()
+        let unchanged = try Data(contentsOf: flags) == damaged
+        r.check(protected && unchanged, "unreadable rejection flags are preserved")
+        try FileManager.default.removeItem(at: flags)
+        r.check(refused() && !FileManager.default.fileExists(atPath: flags.path), "a pending restore cannot create empty flags")
+        try saved.write(to: flags, options: .atomic)
+        let refreshed = refused()
+        let intact = try Data(contentsOf: flags) == saved
+        r.check(refreshed && intact && store.isRejected(id) && !store.hasRejectionHistory,
+                "restored flags refresh before toggling a stale selection")
+        try store.toggleRejection([id])
+        r.check(!store.isRejected(id), "a fresh rejection edit succeeds without reopening")
+        try store.undoRejection()
+        let restored = try JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: flags))
+        r.check(store.isRejected(id) && restored.contains(id.image), "undo recovers the restored rejection")
+    }
+
     /// F: two catalogs on one file (`Shared/s.jpg` in both), and a file in the first only (`Solo/o.jpg`). Each given a
     /// second variant in the first catalog, its primary's frame pasted onto, then that primary deleted there.
-    private static func sharedPrimary(_ model: AppServices, _ r: Report, work: URL, picture: URL, first cat: MacSource, fresh: FrameEdit?) async throws {
+    private static func sharedPrimary(_ model: AppServices, _ r: Report, work: URL, picture: URL, first cat: MacSource, fresh: FrameEdit?, flagged: MacImage.ID) async throws {
         let store = model.macLibrary
         let library = model.library
         let fm = FileManager.default
@@ -460,7 +513,7 @@ enum MacVariantCheck {
         let other = try await store.newCatalog(named: "Other", in: work)
         try await store.addFolder(shared, to: other.id)
         _ = await wait(30) { store.total == 2 }
-        await store.select(source: cat.id)
+        try await checkFlagRestore(store, r, flagged)
         try await store.addFolder(shared, to: cat.id)
         try await store.addFolder(solo, to: cat.id)
         _ = await wait(30) { store.total == 5 }
