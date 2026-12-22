@@ -32,6 +32,9 @@ struct StockPreviewPanel: View {
     /// one, Decode under the strips. Nil: the rows, as before.
     var room: CGFloat? = nil
     var width: CGFloat = 0
+    var listKeys = false
+    @AppStorage("develop.filmList") private var filmList = false
+    @AppStorage("develop.paperList") private var paperList = false
     private var heights: StockGridHeights { .shared }
     private var prefs: DevelopPanelPrefs { .shared }
     private var filmFolded: Bool { foldable && prefs.filmRowCollapsed }
@@ -132,10 +135,13 @@ struct StockPreviewPanel: View {
     /// strips nobody dragged — Decode's header and its shortest part (its header alone when folded), the switch.
     private var gridRoom: StripSplit.Room {
         let w = Double(width)
-        func section(_ cards: [StockPreviewCard], folded: Bool, dragged: Double?, standard: Double) -> StripSplit.Section {
+        func section(_ cards: [StockPreviewCard], list: Bool, folded: Bool, dragged: Double?, standard: Double) -> StripSplit.Section {
             let groups = StockPreviewRules.groups(cards).map { (headed: !$0.brand.isEmpty, count: $0.cards.count) }
+            // Keep the same minimum when switching styles. A single text row would hide the
+            // alternatives and move the Paper header under the pointer in a short window.
             return .init(open: !folded, min: StockGridRule.minHeight(width: w),
-                         content: StockGridRule.contentHeight(groups: groups, width: w), dragged: dragged, standard: standard)
+                         content: StockGridRule.contentHeight(groups: groups, width: w, list: list),
+                         dragged: dragged, standard: standard)
         }
         let header = ColumnSectionHeader<EmptyView>.height
         let grips = (filmFolded ? 0 : StripSplitGrip.height) + (paperFolded ? 0 : StripSplitGrip.height)
@@ -143,8 +149,8 @@ struct StockPreviewPanel: View {
         let foot = (session.pair == nil ? Self.switchHeight : 0) + (status == nil ? 0 : StatusFoot.height)
         return StripSplit.Room(room: Double(room ?? 0), chrome: Double(2 * header + grips), lead: Double(header + StripSplitGrip.height),
                                restMin: Double(decodeLeast + foot),
-                               film: section(filmCards, folded: filmFolded, dragged: heights.film, standard: StockGridRule.defaultFilm(width: w)),
-                               paper: section(paperCards, folded: paperFolded, dragged: heights.paper, standard: StockGridRule.defaultPaper(width: w)))
+                               film: section(filmCards, list: filmList, folded: filmFolded, dragged: heights.film, standard: StockGridRule.defaultFilm(width: w)),
+                               paper: section(paperCards, list: paperList, folded: paperFolded, dragged: heights.paper, standard: StockGridRule.defaultPaper(width: w)))
     }
 
     private var gridColumn: some View {
@@ -153,33 +159,72 @@ struct StockPreviewPanel: View {
         return VStack(spacing: 0) {
             ColumnSectionHeader(title: L("Film"), folded: filmFolded, id: "film",
                                 toggleFold: { prefs.filmRowCollapsed.toggle() }) {
+                presentation($filmList, name: "film")
+                meterButton
                 filmPill(small: true).rowEnabled(appliesFilm)
                 if let crop { cropButton(crop).rowEnabled(appliesFilm) }
             }
             if !filmFolded {
                 filmGrid.frame(height: split.film).rowEnabled(appliesFilm)
+                    .background { if filmList { listCommands(film: true) } }
                 grip(.film, layout, shown: split.film)
             }
             ColumnSectionHeader(title: L("Paper"), folded: paperFolded, id: "paper",
                                 toggleFold: { prefs.paperRowCollapsed.toggle() }) {
+                presentation($paperList, name: "paper")
                 paperPill(small: true).rowEnabled(appliesFilm)
             }
             if !paperFolded {
                 paperGrid.frame(height: split.paper).rowEnabled(appliesFilm)
+                    .background { if paperList { listCommands(film: false) } }
                 grip(.paper, layout, shown: split.paper)
             }
             rest
         }
     }
 
+    // The page owns plain arrows (photos and layers). The list keys follow the same
+    // registry and text-entry guards as those commands, only for an open, live list.
+    private func listCommands(film: Bool) -> some View {
+        let modifiers: EventModifiers = film ? .option : [.shift, .option]
+        let title = film ? L("Film") : L("Paper")
+        func move(down: Bool) {
+            let shelf = film ? filmCards : paperCards
+            let selected = film ? session.edit.params.filmStock : chosenPaper
+            if let next = StockPreviewRules.adjacent(in: shelf, to: selected, down: down,
+                                                     live: { strip.isLive($0) && serves($0) }) {
+                session.chooseStock(next)
+            }
+        }
+        return Group {
+            HiddenKeyEquivalent(title: title + " ↑", key: .upArrow, modifiers: modifiers, enabled: listKeys && appliesFilm) { move(down: false) }
+            HiddenKeyEquivalent(title: title + " ↓", key: .downArrow, modifiers: modifiers, enabled: listKeys && appliesFilm) { move(down: true) }
+        }
+    }
+
+    private func presentation(_ list: Binding<Bool>, name: String) -> some View {
+        let label = list.wrappedValue ? L("Grid") : L("Compact list")
+        let action = (name == "film" ? L("Film") : L("Paper")) + " · " + label
+        return Button { list.wrappedValue.toggle() } label: {
+            Image(systemName: list.wrappedValue ? "square.grid.2x2" : "list.bullet")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Theme.secondaryText)
+                .frame(width: 26, height: 26).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(action + (name == "film" ? "  ·  ⌥↑ ↓" : "  ·  ⇧⌥↑ ↓"))
+        .accessibilityLabel(action)
+        .accessibilityIdentifier("v5.develop.presentation." + name)
+    }
+
     // A new shelf is a new grid: it starts at its chosen card, or at its first.
     private var filmGrid: some View {
         StockGrid(session: session, strip: strip, cards: filmCards, selected: session.edit.params.filmStock,
-                  width: width, name: "film", visible: $visible, active: appliesFilm).id(filmShelf)
+                  width: width, name: "film", list: filmList, visible: $visible, active: appliesFilm).id(filmShelf).id(filmList)
     }
     private var paperGrid: some View {
         StockGrid(session: session, strip: strip, cards: paperCards, selected: chosenPaper,
-                  width: width, name: "paper", visible: $visible, serves: serves, active: appliesFilm).id(paperShelf)
+                  width: width, name: "paper", list: paperList, visible: $visible, serves: serves, active: appliesFilm).id(paperShelf).id(paperList)
     }
 
     /// A strip's grip, under its cards: it sizes the strip above it and nothing else (`StripSplit.drag`). Each step
@@ -194,6 +239,26 @@ struct StockPreviewPanel: View {
                        },
                        ended: { heights.save() })
             .accessibilityIdentifier("v5.develop.grip." + (which == .film ? "film" : "paper"))
+    }
+
+    @ViewBuilder private var meterButton: some View {
+        if session.canMeterNegative {
+            Button {
+                session.neutralPick = nil
+                session.neutralNote = nil
+                session.densityMeter.toggle()
+            } label: {
+                Image(systemName: "scope")
+                    .foregroundStyle(session.densityMeter ? Theme.selectionFrame : Theme.secondaryText)
+                    .frame(width: 26, height: 26).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L("Negative density meter"))
+            .accessibilityLabel(L("Negative density meter"))
+            .accessibilityAddTraits(session.densityMeter ? .isSelected : [])
+            .accessibilityIdentifier("negative.meter")
+            .onDisappear { session.densityMeter = false }
+        }
     }
 
     /// The owner, 2026-10-21: "a on / off switch under film exposure called 'apply film emulation'".
@@ -233,6 +298,7 @@ struct StockPreviewPanel: View {
                 // shelf's small pill at the right. The pill greys with the film off; the fold still works.
                 ColumnSectionHeader(title: L("Film"), folded: filmFolded, id: "film",
                                     toggleFold: { prefs.filmRowCollapsed.toggle() }) {
+                    meterButton
                     filmPill(small: true).rowEnabled(appliesFilm)
                     if let crop { cropButton(crop).rowEnabled(appliesFilm) }
                 }
@@ -244,6 +310,7 @@ struct StockPreviewPanel: View {
                 if !paperFolded { paperRow.rowEnabled(appliesFilm).padding(.bottom, Self.stripGap) }
             } else if rows > 1 {
                 HStack(spacing: 8) {
+                    meterButton
                     filmPill
                     Spacer(minLength: 0)
                     if let crop { cropButton(crop) }
@@ -294,6 +361,7 @@ struct StockPreviewPanel: View {
 
     private func pillsRow(cropInWords: Bool) -> some View {
         HStack(spacing: 8) {
+            meterButton
             filmPill
             paperPill
             Spacer(minLength: 0)
@@ -550,6 +618,21 @@ extension StockPreviewCard {
     }
 }
 
+extension OpenFrameSession {
+    func chooseStock(_ card: StockPreviewCard) {
+        // The chosen card again changes nothing (`StockPreviewRules.pick`).
+        let p = edit.params
+        switch StockPreviewRules.pick(card, film: p.filmStock, paper: StockPreviewRules.chosenPaper(p)) {
+        case .film(let film): change { $0.params.load(film: film) }
+        case .paper(let paper): change { $0.params.print(on: paper) }
+        case .digitalIntermediate: change { $0.params.scanFilm = false; $0.params.digitalIntermediate = true }
+        // The paper stays as it was: "which paper" and "is there a paper" are two questions, as for the DI.
+        case .noPaper: change { $0.params.scanFilm = true; $0.params.digitalIntermediate = false }
+        case nil: break
+        }
+    }
+}
+
 /// A stock card's button, whatever face it wears: a strip's row (`StockPreviewRow`) and the desktop's grid
 /// (`StockGrid`) have the one tap, right-click menu and VoiceOver element (out of `StockPreviewRow`, 2026-11-16).
 struct StockCardButton<Face: View>: View {
@@ -562,25 +645,34 @@ struct StockCardButton<Face: View>: View {
     /// Told as a live card is tapped, before what the tap chooses: the grid tells a card chosen under the pointer
     /// from one chosen elsewhere (`StockGridLayout.reveal`).
     var tapped: () -> Void = {}
+    var preview = true
     /// The card drawn, from what it shows (nil while greyed: nothing is asked for) and whether it is starred.
     @ViewBuilder let face: (StockPreviewState?, Bool) -> Face
+    @Environment(AppRouter.self) private var router
 
     var body: some View {
         StockPerf.tally.cardBodies += 1
         // Each asked once a body: the star is a catalogue lookup and a pattern match on the id (`favouriteID`), which
         // the face, the menu and the VoiceOver name each asked again (a Release `sample`, 2026-11-24).
-        let starred = isStarred, state = strip.state(card), stockable = card.canBeStarred()
-        return Button(action: pick) { face(live ? state : nil, starred) }
+        let starred = isStarred, state = preview && live ? strip.state(card) : nil, stockable = card.canBeStarred()
+        return Button(action: pick) { face(state, starred) }
             .buttonStyle(.plain)
             .accessibilityLabel(accessibilityName(starred: starred))
             .accessibilityIdentifier("stock-preview." + card.slot)
-            .accessibilityValue(live && state.isRendering ? L("Developing") : "")
+            .accessibilityValue(state?.isRendering == true ? L("Developing") : "")
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityActions {
-                if stockable { Button(favouriteWord(starred)) { toggleFavourite() } }
-                if live { Button(L("Retry")) { strip.refresh() } }
+                if stockable {
+                    Button(favouriteWord(starred)) { toggleFavourite() }
+                    Button(L("Characteristic curves")) { inspect() }
+                }
+                if preview && live { Button(L("Retry")) { strip.refresh() } }
             }
             .contextMenu { menu(starred: starred, stockable: stockable) }
+    }
+
+    private func inspect() {
+        if let stock = catalog.stock(card.stock) { router.present(.stockCurve(stock)) }
     }
 
     private func pick() {
@@ -588,16 +680,7 @@ struct StockCardButton<Face: View>: View {
         // with it, and a greyed card keeps its Favourite (the rule: "a greyed card still has its menu").
         guard live else { return }
         tapped()
-        // The chosen card again changes nothing (`StockPreviewRules.pick`).
-        let p = session.edit.params
-        switch StockPreviewRules.pick(card, film: p.filmStock, paper: StockPreviewRules.chosenPaper(p)) {
-        case .film(let film): session.change { $0.params.load(film: film) }
-        case .paper(let paper): session.change { $0.params.print(on: paper) }
-        case .digitalIntermediate: session.change { $0.params.scanFilm = false; $0.params.digitalIntermediate = true }
-        // The paper stays as it was: "which paper" and "is there a paper" are two questions, as for the DI.
-        case .noPaper: session.change { $0.params.scanFilm = true; $0.params.digitalIntermediate = false }
-        case nil: break
-        }
+        session.chooseStock(card)
     }
 
     private var catalog: StockCatalog { .shared }
@@ -612,11 +695,14 @@ struct StockCardButton<Face: View>: View {
     /// where the card is live. The Digital Intermediate's and No Paper's cards are no stock's: Retry alone, or none.
     @ViewBuilder private func menu(starred: Bool, stockable: Bool) -> some View {
         if stockable {
+            Button { inspect() } label: {
+                Label(L("Characteristic curves"), systemImage: "chart.xyaxis.line")
+            }
             Button { toggleFavourite() } label: {
                 Label(favouriteWord(starred), systemImage: starred ? "star.slash" : "star")
             }
         }
-        if live { Button(L("Retry")) { strip.refresh() } }
+        if preview && live { Button(L("Retry")) { strip.refresh() } }
     }
 
     /// The card's name; a cine stock says so, on a paper card the film's recommended paper says so, and a star.
@@ -745,4 +831,163 @@ struct StripCardCaption<Leading: View>: View {
 
 extension StripCardCaption where Leading == EmptyView {
     init(title: String, size: CGFloat) { self.init(title: title, size: size) { EmptyView() } }
+}
+
+/// Profile data only. Inspecting another card never asks for a render or changes the open photo.
+struct StockCurveCard: View {
+    let stock: Stock
+    let close: () -> Void
+    @State private var curve: StockCurve?
+    @State private var loaded = false
+    @State private var index = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(stock.name).font(Theme.Font.ui(17, .semibold))
+                Spacer()
+                Button(action: close) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.body)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L("Close"))
+            }
+            if let curve {
+                if let base = curve.base {
+                    Text(L("Shared profile") + " · " + (StockCatalog.shared.stock(base)?.name ?? L("Unknown")))
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                StockCurvePlot(curve: curve, index: $index)
+                Divider()
+                HStack(alignment: .top, spacing: 16) {
+                    detail(L("Densitometer"), curve.meter)
+                    detail(L("Reference illuminant"), curve.reference)
+                    detail(L("Viewing illuminant"), curve.viewing)
+                }
+            } else if loaded {
+                Text(L("No density curve available")).foregroundStyle(Theme.secondaryText)
+            } else {
+                ProgressView()
+            }
+        }
+        .font(Theme.Font.ui(12, .medium))
+        .foregroundStyle(Theme.text)
+        .padding(18)
+        .frame(idealWidth: 466)
+        .background(Theme.panel)
+        .accessibilityIdentifier("stock.curve.detail")
+        .task(id: stock.id) {
+            loaded = false
+            curve = nil
+            let id = stock.id
+            let value = await Task.detached(priority: .userInitiated) {
+                StockCurve.read(id) { key in
+                    guard let root = Bundle.main.resourceURL else { return nil }
+                    return try? Data(contentsOf: root.appendingPathComponent("EngineResources/profiles/\(key).json"))
+                }
+            }.value
+            guard !Task.isCancelled else { return }
+            index = (value?.samples.count ?? 0) / 2
+            curve = value
+            loaded = true
+        }
+    }
+
+    private func detail(_ title: String, _ value: String?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).foregroundStyle(Theme.secondaryText)
+            Text(value == "diffuse_visual" ? L("Diffuse visual") : (value?.replacingOccurrences(of: "status_", with: "Status ") ?? L("Unknown")))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct StockCurvePlot: View {
+    let curve: StockCurve
+    @Binding var index: Int
+
+    private func number(_ value: Double) -> String { String(format: "%.3f", value) }
+
+    var body: some View {
+        let samples = curve.samples
+        let current = samples[index]
+        let labels = curve.single ? [L("Silver density")] : curve.silver
+            ? [L("Emulsion 1"), L("Emulsion 2"), L("Emulsion 3")]
+            : [L("Red"), L("Green"), L("Blue")]
+        let colors: [Color] = curve.single ? [Theme.text] : curve.silver
+            ? [Theme.accent, .teal, .purple] : [.red, .green, .blue]
+        let low = floor(samples.map { $0.density.min() }.min()! * 5) / 5
+        let high = max(low + 1, ceil(samples.map { $0.density.max() }.max()!))
+        let start = samples[0].exposure, end = samples[samples.count - 1].exposure
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(L("Profile density"))
+                Spacer()
+                Text(L("Log exposure") + "  " + number(current.exposure)).monospacedDigit()
+            }
+            GeometryReader { bounds in
+                let left: CGFloat = 42
+                let width = max(1, bounds.size.width - left - 14)
+                let height = max(1, bounds.size.height - 24)
+                Canvas { context, _ in
+                    func x(_ sample: StockCurve.Sample) -> CGFloat {
+                        left + width * (sample.exposure - start) / (end - start)
+                    }
+                    func y(_ d: Double) -> CGFloat { 5 + height * (high - d) / (high - low) }
+                    func line(_ a: CGPoint, _ b: CGPoint, _ opacity: Double) {
+                        var path = Path()
+                        path.move(to: a)
+                        path.addLine(to: b)
+                        context.stroke(path, with: .color(Theme.text.opacity(opacity)), lineWidth: 1)
+                    }
+                    for n in 0...4 {
+                        let d = low + (high - low) * Double(n) / 4
+                        let v = y(d)
+                        line(CGPoint(x: left, y: v), CGPoint(x: left + width, y: v), 0.13)
+                        context.draw(Text(String(format: "%g", d)).font(.caption2), at: CGPoint(x: left - 6, y: v), anchor: .trailing)
+                        let h = left + width * CGFloat(n) / 4
+                        line(CGPoint(x: h, y: 5), CGPoint(x: h, y: height + 5), 0.09)
+                        context.draw(Text(String(format: "%g", start + (end - start) * Double(n) / 4)).font(.caption2),
+                                     at: CGPoint(x: h, y: height + 17))
+                    }
+                    line(CGPoint(x: x(current), y: 5), CGPoint(x: x(current), y: height + 5), 0.55)
+                    for channel in labels.indices {
+                        var path = Path()
+                        for (i, sample) in samples.enumerated() {
+                            let p = CGPoint(x: x(sample), y: y(sample.density[channel]))
+                            if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+                        }
+                        context.stroke(path, with: .color(colors[channel]), lineWidth: 1.8)
+                        let dot = CGRect(x: x(current) - 3, y: y(current.density[channel]) - 3, width: 6, height: 6)
+                        context.fill(Path(ellipseIn: dot), with: .color(colors[channel]))
+                    }
+                }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { event in
+                    let target = start + (event.location.x - left) / width * (end - start)
+                    index = samples.indices.min { abs(samples[$0].exposure - target) < abs(samples[$1].exposure - target) } ?? index
+                })
+                .accessibilityElement()
+                .accessibilityLabel(L("Log exposure"))
+                .accessibilityValue(number(current.exposure))
+                .accessibilityAdjustableAction { direction in
+                    index = min(samples.count - 1, max(0, index + (direction == .increment ? 1 : -1)))
+                }
+            }
+            .frame(height: 184)
+            HStack {
+                ForEach(labels.indices, id: \.self) { channel in
+                    HStack(spacing: 5) {
+                        Circle().fill(colors[channel]).frame(width: 7, height: 7)
+                        Text(labels[channel])
+                        Text(number(current.density[channel])).monospacedDigit()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
 }

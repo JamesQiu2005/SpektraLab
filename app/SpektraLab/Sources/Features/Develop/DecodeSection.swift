@@ -202,6 +202,19 @@ struct DecodeSection: View {
             ScenePanel(session: session, frame: frame, tool: .constant(.whiteBalance),
                        cameraWhiteBalance: cameraWhiteBalance, embedded: true)
         case .curve:
+            // The two ends of Decode's luma curve, before the point curves. Changing the
+            // graph's channel must not move either control to an individual colour.
+            if stacked {
+                VStack(spacing: 0) {
+                    EditSlider(title: L("Highlights"), value: session.binding(\.params.sceneCurve.decodeHighlights),
+                               range: ParametricCurve.amountRange, detentAtRest: true, editing: session.editing(.shoot))
+                        .accessibilityIdentifier("decode.curve.highlights")
+                    EditSlider(title: L("Shadows"), value: session.binding(\.params.sceneCurve.decodeShadows),
+                               range: ParametricCurve.amountRange, detentAtRest: true, editing: session.editing(.shoot))
+                        .accessibilityIdentifier("decode.curve.shadows")
+                }
+                .padding(.horizontal, 16)
+            }
             // A wide window's is Capture One's (RFC-035 §3.9): a plot about square, 300 pt at most.
             CurveTool(session: session, height: stacked ? CurveTool.wideHeight : Self.curveHeight, channel: $channel, target: .decode)
                 .padding(.horizontal, 8)

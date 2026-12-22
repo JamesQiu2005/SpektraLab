@@ -30,6 +30,7 @@ extension OpenFrameSession {
 
     /// The eyedropper's button: out, or put away when it is out already.
     func toggleNeutralPick(_ target: NeutralPick.Target) {
+        densityMeter = false
         neutralNote = nil
         neutralPick = neutralPick == target ? nil : target
     }

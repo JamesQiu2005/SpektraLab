@@ -21,6 +21,7 @@ struct RouteContent: View {
 }
 
 struct SheetContent: View {
+    @Environment(AppRouter.self) private var router
     let route: SheetRoute
     var body: some View {
         switch route {
@@ -31,6 +32,8 @@ struct SheetContent: View {
         case .export, .exporting: EmptyView()     // the Export page, over the window (SheetHost)
         case .pairWith(let first, let keepFilmEdge): PairWithSheet(first: first, keepFilmEdge: keepFilmEdge)
         case .history(let id): MacHistoryPage(frameID: id)
+        case .stockCurve(let stock):
+            StockCurveCard(stock: stock) { router.dismissSheet() }
         }
     }
 }

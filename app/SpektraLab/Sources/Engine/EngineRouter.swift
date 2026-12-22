@@ -144,6 +144,7 @@ final class EngineRouter {
     #if SPK_ENGINE
     private let host: EngineHost?
     private let spk: SpkEngine?
+    private var densityCanvas: (job: UUID, frame: UUID, stamp: String)?
     #endif
 
     /// `wantsEngine`: the library is the user's own, so its frames are to be
@@ -1471,10 +1472,21 @@ final class EngineRouter {
         #endif
     }
 
+    func negativeDensity(frame: UUID, stamp: String, a: CGPoint, b: CGPoint) async -> (Double, Double)? {
+        #if SPK_ENGINE
+        guard let spk, let canvas = densityCanvas, canvas.frame == frame, canvas.stamp == stamp else { return nil }
+        let values = await spk.negativeDensity(frame: frame, job: canvas.job, a: a, b: b)
+        return densityCanvas?.job == canvas.job ? values : nil
+        #else
+        return nil
+        #endif
+    }
+
     #if SPK_ENGINE
     private func landed(_ delivery: EngineHost.Delivery) {
         switch delivery {
-        case .canvas(_, let frame, let image, let stamp):
+        case .canvas(let job, let frame, let image, let stamp):
+            densityCanvas = (job, frame, stamp)
             onCanvas?(frame, UIImage(cgImage: image), stamp)
         case .kept(_, let frame, let picture):
             onKept?(frame, picture)

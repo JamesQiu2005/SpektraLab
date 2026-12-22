@@ -482,3 +482,66 @@ final class StockShelfMemory {
         if on { defaults.set(true, forKey: Self.key(row)) } else { defaults.removeObject(forKey: Self.key(row)) }
     }
 }
+
+// MARK: - Profile curves
+
+/// The profile as supplied, before the engine normalizes film density or applies an edit.
+/// Only read on request, never while scrolling or asking for card previews.
+struct StockCurve: Sendable {
+    struct Sample: Equatable, Sendable {
+        let exposure: Double
+        let density: SIMD3<Double>
+    }
+    let samples: [Sample]
+    let base: String?
+    let meter: String?
+    let reference: String?
+    let viewing: String?
+    let silver: Bool
+    var single: Bool {
+        silver && samples.allSatisfy { $0.density.x == $0.density.y && $0.density.y == $0.density.z }
+    }
+
+    private struct Profile: Decodable {
+        struct Info: Decodable {
+            let channel_model, densitometer, reference_illuminant, viewing_illuminant: String?
+        }
+        struct Curves: Decodable {
+            let log_exposure: [Double]
+            let density_curves: [[Double]]
+        }
+        let derived_from: String?
+        let info: Info?
+        let data: Curves?
+    }
+
+    static func read(_ id: String, load: (String) -> Data?) -> StockCurve? {
+        func profile(_ key: String) -> Profile? {
+            guard !key.isEmpty, key.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 95 }),
+                  let bytes = load(key) else { return nil }
+            return try? JSONDecoder().decode(Profile.self, from: bytes)
+        }
+        // Match load_profile: one alias may override info, never the base's data.
+        guard let entry = profile(id) else { return nil }
+        let source: Profile
+        if let key = entry.derived_from {
+            guard let base = profile(key), base.derived_from == nil else { return nil }
+            source = base
+        } else {
+            source = entry
+        }
+        guard let data = source.data, data.log_exposure.count >= 2,
+              data.log_exposure.count == data.density_curves.count else { return nil }
+        var samples: [Sample] = []
+        for (x, row) in zip(data.log_exposure, data.density_curves) {
+            guard x.isFinite, x > (samples.last?.exposure ?? -.infinity),
+                  row.count == 3, row.allSatisfy(\.isFinite) else { return nil }
+            samples.append(Sample(exposure: x, density: SIMD3(row[0], row[1], row[2])))
+        }
+        return StockCurve(samples: samples, base: entry.derived_from,
+                          meter: entry.info?.densitometer ?? source.info?.densitometer,
+                          reference: entry.info?.reference_illuminant ?? source.info?.reference_illuminant,
+                          viewing: entry.info?.viewing_illuminant ?? source.info?.viewing_illuminant,
+                          silver: (entry.info?.channel_model ?? source.info?.channel_model) == "bw")
+    }
+}

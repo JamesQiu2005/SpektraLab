@@ -473,7 +473,8 @@ extension DevelopWorkspace {
                     // Film simulation off: the one line, with Turn On, above the strips it dims (DESIGN 2.5.0 §9).
                     if FilmOffNotice.shows(session) { FilmOffNotice(session: session).padding(.vertical, 6) }
                     StockPreviewPanel(session: session, strip: stockStrip, compact: compact, crop: nil,
-                                      decode: decodeSection, status: nil, foldable: true, room: room, width: width)
+                                      decode: decodeSection, status: nil, foldable: true, room: room, width: width,
+                                      listKeys: macPhotoKeysFree && columnShown && !watermarkKeysOn)
                 }
                 .frame(maxWidth: .infinity, alignment: .top)
             }

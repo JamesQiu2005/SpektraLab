@@ -226,6 +226,8 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
         var applied: [String: ParamValue]
         /// The stamp of the 场景 layers the session holds (`spk_set_scene_layers`); "" none.
         var sceneStamp = ""
+        var canvasJob: UUID?
+        var canvasTier: RenderTier = .live
     }
     private var editing: Editing?
     /// The Digital Intermediate's view (`CineonView`), made the first time a DI is rendered. Touched on `work`.
@@ -367,6 +369,23 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
             }
         }
         return await trim()
+    }
+
+    /// Only the negative of the job that delivered the visible canvas. A
+    /// kept preview, another frame or an intervening render cannot stand in.
+    func negativeDensity(frame: UUID, job: UUID, a: CGPoint, b: CGPoint) async -> (Double, Double)? {
+        await withCheckedContinuation { done in
+            work.async {
+                guard let e = self.editing, e.frame == frame, e.canvasJob == job else {
+                    done.resume(returning: nil)
+                    return
+                }
+                var first = 0.0, second = 0.0
+                let status = spk_negative_density(e.session, e.canvasTier.rawValue,
+                                                  a.x, a.y, b.x, b.y, 4, &first, &second)
+                done.resume(returning: Int(status) == Int(SPK_OK) ? (first, second) : nil)
+            }
+        }
     }
 
     /// RFC-023's Scene Latitude on the frame being edited (`spk_scene_latitude`,
@@ -607,6 +626,8 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
         let sourceKey = source.sourceKey(job)
         if !oneShot, var e = editing, e.frame == job.frameID, e.source == sourceKey {
             session = e.session
+            e.canvasJob = nil
+            editing = e
             let now = source.params(job)
             // Only what changed — and what a stock change handed back to the
             // engine is forgotten, so that it is sent when it returns
@@ -716,6 +737,10 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
             if let view = cineonView { pixels = try view.decode(pixels) }
         }
         let deliverStarted = Self.now()
+        if !oneShot && job.kind.isCanvas {
+            editing?.canvasJob = job.id
+            editing?.canvasTier = job.tier
+        }
         source.deliver(job, pixels)
         let deliverSeconds = Self.since(deliverStarted)
         // The zoom's render stopped while it was being written (an edit): it ends as cancelled, not done.
