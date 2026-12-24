@@ -536,6 +536,7 @@ enum MacExportCheck {
                 let removed = await until(2) { !fm.fileExists(atPath: file.path) }
                 r.check(!removed && (readBack(file)["complete"] as? Bool == true),
                         "E: starting another export service leaves the first share readable")
+                await checkAgentPreview(model, r, picture: rows[0], share: file, work: work)
                 model.exporter.clear()
                 let cleared = await until(2) { !fm.fileExists(atPath: folder.path) }
                 r.check(cleared, "E: dismissing the share removes its own temporary directory")
@@ -576,9 +577,92 @@ enum MacExportCheck {
             model.exporter.clear()
         }
 
+        await checkAgentGeometry(model, r, work: work)
         r.step("pages", 0, ["shown": pagesShown])
         return ["steps": r.steps, "failures": r.failures, "passed": r.failures.isEmpty,
                 "written": ISO8601DateFormatter().string(from: Date())]
+    }
+
+    private static func checkAgentPreview(_ model: AppServices, _ report: Report, picture: MacImage, share: URL, work: URL) async {
+        let access = model.settings.agentAccess
+        model.settings.agentAccess = true
+        defer { model.settings.agentAccess = access }
+
+        let executor = AgentExecutor(model: model)
+        let image = JSONValue.string(AgentExecutor.idText(picture.id))
+        let refusedFolder = work.appending(path: "refused-preview")
+        let refused = await executor.reply("render_preview", [
+            "image": "unknown", "path": .string(refusedFolder.appending(path: "preview.jpg").path),
+        ])
+        report.check(refused["refused"] == true && !FileManager.default.fileExists(atPath: refusedFolder.path),
+                     "E: an agent preview rejects a destination before making its folder")
+
+        let batch = model.exporter.batch
+        let lines = MacExportRun.shared.lines
+        let preview = await executor.reply("render_preview", ["image": image, "max_edge": 512, "include_base64": false])
+        let result = preview["result"]
+        report.check(preview["ok"] == true && (result?["bytes"]?.number ?? 0) > 0
+                     && result?["file"] == nil && result?["image_base64"] == nil,
+                     "E: a metadata-only agent preview returns bytes without a file or image data")
+        report.check(model.exporter.batch == batch && MacExportRun.shared.lines == lines && readBack(share)["complete"] as? Bool == true,
+                     "E: the agent preview leaves the previous export result and share file intact")
+    }
+
+    private static func checkAgentGeometry(_ model: AppServices, _ report: Report, work: URL) async {
+        let folder = work.appending(path: "AgentGeometry")
+        let url = folder.appending(path: "raster.jpg")
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 480, height: 320))
+        let jpeg = renderer.jpegData(withCompressionQuality: 0.9) { context in
+            context.cgContext.setFillColor(UIColor.gray.cgColor)
+            context.cgContext.fill(CGRect(x: 0, y: 0, width: 480, height: 320))
+        }
+        let store = model.macLibrary
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try jpeg.write(to: url)
+            _ = try await store.open(folder)
+            await store.loadAll()
+        } catch {
+            report.check(false, "G: open the agent geometry fixture: \(error)")
+            return
+        }
+        guard let raster = store.images.first(where: { $0.fileName == url.lastPathComponent && $0.kind == .raster }) else {
+            report.check(false, "G: the generated JPEG is listed as a raster")
+            return
+        }
+        let access = model.settings.agentAccess
+        model.settings.agentAccess = true
+        defer { model.settings.agentAccess = access }
+        let executor = AgentExecutor(model: model)
+        let image = JSONValue.string(AgentExecutor.idText(raster.id))
+        let refused = await executor.reply("set_geometry", ["image": image, "target": "develop", "vertical": 3])
+        report.check(refused["refused"] == true && refused["error"]?.string?.contains("RAW") == true,
+                     "G: AgentExecutor refuses perspective on JPEG")
+
+        let crop: JSONValue = ["x": 0.1, "y": 0.1, "width": 0.8, "height": 0.5]
+        let changed = await executor.reply("set_geometry", [
+            "image": image, "crop": crop, "aspect": "square", "quarter_turns": 1,
+        ])
+        report.check(changed["ok"] == true, "G: the agent applies a constrained crop and quarter turn")
+        let preview = await executor.reply("render_preview", ["image": image, "max_edge": 256])
+        let data = preview["result"]?["image_base64"]?.string.flatMap { Data(base64Encoded: $0) }
+        let jpegSource = data.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+        let decoded = jpegSource.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+        report.check(decoded.map { abs($0.width - $0.height) <= 2 && max($0.width, $0.height) <= 256 } == true,
+                     "G: the actual preview JPEG shows the constrained print crop at the requested size")
+
+        guard let frameID = store.images.first(where: { $0.id == raster.id })?.develop?.frameID else {
+            report.check(false, "G: the edited raster has a frame for the film-edge check")
+            return
+        }
+        model.change(frameID, as: .elsewhere, .agent) { $0.filmEdge.active = true }
+        let framed = await executor.reply("set_geometry", ["image": image, "target": "develop", "crop": crop])
+        let framing = framed["result"]?["film_framing"]?["crop"]
+        report.check(framed["ok"] == true && framing?.object != nil
+                     && framed["result"]?["geometry"] == changed["result"]?["geometry"],
+                     "G: a Develop crop under a film edge changes the gate framing, not the source crop")
+        let ratio = await executor.reply("set_geometry", ["image": image, "target": "develop", "aspect": "square"])
+        report.check(ratio["refused"] == true, "G: the agent cannot change the aspect of a fixed film gate")
     }
 
     // MARK: reading back

@@ -116,7 +116,7 @@ final class MacVariantActions {
             return L("Every variant of a picture is chosen. One must stay: Move to Trash removes the picture.")
         }
         let frames = Set(cells.compactMap { $0.develop?.frameID })
-        if model.exporter.isExporting, model.exporter.batch?.items.contains(where: { frames.contains($0.id) }) == true {
+        if model.exporter.activeFrameIDs.contains(where: { frames.contains($0) }) {
             return L("This variant is being exported. Delete it when the export is done.")
         }
         return nil

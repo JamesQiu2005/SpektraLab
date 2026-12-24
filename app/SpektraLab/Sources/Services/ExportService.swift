@@ -124,6 +124,7 @@ final class ExportService {
     @ObservationIgnored private let log = Logger(subsystem: "com.spektralab.mac", category: "export")
 
     private(set) var batch: Batch?
+    private var preview: ExportService?
     /// Whether an export here ends in a file: where the engine makes pictures.
     var wroteFiles: Bool { scheduler.engine.makesPictures }
 
@@ -135,7 +136,13 @@ final class ExportService {
         Task.detached(priority: .utility) { Self.discardAbandonedBatches() }
     }
 
-    var isExporting: Bool { batch.map { !$0.finished } ?? false }
+    var isExporting: Bool { preview != nil || batch?.finished == false }
+
+    var activeFrameIDs: [LibraryFrame.ID] {
+        if let preview { return preview.activeFrameIDs }
+        guard let batch, !batch.finished else { return [] }
+        return batch.items.map(\.id)
+    }
 
     /// The older shared Exports directory can be cleared by an older copy of the app at launch.
     private nonisolated static var scratchRoot: URL {
@@ -177,7 +184,7 @@ final class ExportService {
 
     /// The frame whose original an export is reading now: its working copy is
     /// not cleared from under it (`WorkingCopies.inUse`).
-    var reading: LibraryFrame.ID? { isExporting ? batch?.current?.id : nil }
+    var reading: LibraryFrame.ID? { preview?.reading ?? (batch?.finished == false ? batch?.current?.id : nil) }
 
     /// What `recipe` makes of `frame` on this device, worked out before
     /// anything is decoded.
@@ -252,11 +259,30 @@ final class ExportService {
 
     // MARK: running
 
+    func withPreview<Result>(_ frameID: LibraryFrame.ID, recipe: ExportRecipe,
+                             read: (Item) throws -> Result) async rethrows -> Result? {
+        guard !isExporting else { return nil }
+        let service = ExportService(library: library, scheduler: scheduler, darkroom: darkroom)
+        service.film = film
+        service.finishedLayers = finishedLayers
+        service.cropIsFrame = cropIsFrame
+        service.variantNumber = variantNumber
+        preview = service
+        defer {
+            service.stop()
+            service.clear()
+            preview = nil
+        }
+        service.start([frameID], recipe: recipe)
+        await service.worker?.value
+        return try service.batch?.items.first.map(read)
+    }
+
     /// `layout` lays each picture on a sheet of its own (Print Layout); nil writes the picture alone, as before 2.5.0.
     func start(_ frameIDs: [LibraryFrame.ID], recipe: ExportRecipe, sheet layout: PrintLayout? = nil) {
         // A print size with neither measure makes nothing (the Size page says why): refused here too. A sheet's picture
         // is sized by the sheet, so the recipe's own size is not asked.
-        guard !frameIDs.isEmpty, layout != nil || !recipe.isRefused else { return }
+        guard preview == nil, !frameIDs.isEmpty, layout != nil || !recipe.isRefused else { return }
         stop()
         discardFiles()
         var taken = Set<String>()
@@ -313,7 +339,7 @@ final class ExportService {
     /// The sheet is done with the batch: its files, wherever they have not
     /// been taken, go with it.
     func clear() {
-        guard !isExporting else { return }
+        guard batch?.finished != false else { return }
         discardFiles()
         batch = nil
     }
