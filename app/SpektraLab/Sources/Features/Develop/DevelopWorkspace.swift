@@ -91,6 +91,12 @@ struct DevelopWorkspace: View {
                         guard let edit, edit != session.edit else { return }
                         session.acceptKeptEdit(edit)
                     }
+                    // One dropped (`Follows`) and the page's next edit would write over what the library was given. The two as
+                    // they stand then, never the value that changed: a turn later that may be the older of them.
+                    .follows(session.frame?.edit) { _ in
+                        guard let edit = session.frame?.edit, edit != session.edit else { return }
+                        session.acceptKeptEdit(edit)
+                    }
             }
         }
         .resetAlert(resetTitle, isPresented: $asksReset) { performReset() }
@@ -232,12 +238,17 @@ struct DevelopWorkspace: View {
                 // rest (DESIGN 2.5.0 §9). The iPad's page is as it was.
                 if pad != nil, FilmOffNotice.shows(session) { FilmOffNotice(session: session).padding(.vertical, 6) }
                 VStack(spacing: 0) {
+                    // The film's size is the film's; with Apply Film Emulation off it is dimmed. What prints on the film —
+                    // the film edge, the date back, the leak — answers either way (`FilmPlate`).
                     // 胶片 picked (a picture's row has its own page, `LayerPictureColumn`): a pair's piece, a
                     // double's own section over the format, or a photograph's format.
                     if let pair { PairPiecePanel(session: session, frame: frame, pair: pair) }
                     else {
-                        if let double = session.double { DoublePieceSection(session: session, frame: frame, double: double) }
-                        FramePanel(session: session, frame: frame, v5: true, wide: true)
+                        Group {
+                            if let double = session.double { DoublePieceSection(session: session, frame: frame, double: double) }
+                            FramePanel(session: session, frame: frame, v5: true, wide: true)
+                        }
+                        .rowEnabled(session.appliesFilm)
                     }
                     // 片边 and 日期后背 under the
                     // film's sizes, in the old rows' place, each folding (`FilmEdgeColumn`).
@@ -246,8 +257,6 @@ struct DevelopWorkspace: View {
                     // folding header (`wideFormatTail`, `wideEffects`).
                     wideFormatTail
                 }
-                // The film edge, the date back, the grain and the halation are the film's (Apply Film Emulation).
-                .rowEnabled(session.edit.appliesFilm)
                 .padding(.bottom, 12)
             }
         } else if navigation.tool == .crop {
@@ -307,7 +316,7 @@ struct DevelopWorkspace: View {
                          showsPlacement: false, collapsed: $latitudeFolded)
                 .frame(height: latitudeFolded ? 30 : 76)
                 .padding(.horizontal, 12).padding(.vertical, 8)
-                .rowEnabled(session.edit.appliesFilm)
+                .rowEnabled(session.appliesFilm)
             darkroomTiles
                 .padding(.top, 4).padding(.bottom, 12)
         }
@@ -322,7 +331,7 @@ struct DevelopWorkspace: View {
                          value: summary(page)) {
                     session.pageNavigation.open(page)
                 }
-                .rowEnabled(session.edit.appliesFilm)
+                .rowEnabled(session.appliesFilm)
             }
         }
         .padding(.horizontal, 16)
@@ -351,7 +360,7 @@ struct DevelopWorkspace: View {
     /// The open tile's controls, in the strip's place.
     func darkroomControls(_ page: DarkroomPage) -> some View {
         detailControls(page)
-            .rowEnabled(session.edit.appliesFilm)
+            .rowEnabled(session.appliesFilm)
     }
 
     @ViewBuilder func detailControls(_ page: DarkroomPage) -> some View {
@@ -618,7 +627,7 @@ struct DevelopWorkspace: View {
     }
 
     func share() {
-        if exporter.isExporting { router.present(.exporting); return }
+        if exporter.hasBatchUnderWay { router.present(.exporting); return }
         var recipe = settings.recipe
         recipe.destination = .share
         exporter.start([frame.id], recipe: recipe)

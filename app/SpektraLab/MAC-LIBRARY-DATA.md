@@ -198,7 +198,7 @@ right; Esc closes, Return exports, ← → step through the pictures.
 - Stop leaves the finished files whole. A picture with no frame (file gone, disk away) or an
   unreadable original is said on its line and the rest go on.
 - Share hands the batch's files to the system sheet at the end.
-- Proof: `--export-check <dir>` (report.json). Measured 2026-10-24: 3 of 5 saved with 2 reported, at
+- Proof: `--export-check <dir>` (report.json), run by `tools/export_check.sh` in the gate. Measured 2026-10-24: 3 of 5 saved with 2 reported, at
   most 1 job at once (sampled every 10 ms), Stop leaving 1 whole TIFF, Develop's file byte-identical
   to the old path's (0 of 47,985,504 values differ). A build broken on purpose (overwrite, a Stop that
   does nothing) gave 5 failures.
@@ -741,7 +741,7 @@ should be good."
   catalog's pictures and shown beside them. It is not an import, and it is removed as below.
 - **Remove from SpektraLab in a Capture One source** (`setTrashed`, `MacLibraryActions.removeFromSpektraLab`):
   - SpektraLab's own rows in a mirror (2.4.0's imports, a pair's, a double's) go to the catalog's Trash, and *Put
-    Back* brings them back, as in a SpektraLab catalog. *Move to Trash* stays refused there (`moveToSystemTrash`): a
+    Back* brings them back, as in a SpektraLab catalog. *Delete…* and *Empty Trash…* (*Move to Trash* until 2026-12-24) are greyed there (`MacSource.deletesFiles`): a
     referenced file may be one Capture One also lists.
   - Capture One's own pictures (`MacSource.isCaptureOnes`: every picture of a Capture One session, and Capture One's
     rows of a mirror) lose only SpektraLab's frame of them. With none, the item is greyed with the reason under it;

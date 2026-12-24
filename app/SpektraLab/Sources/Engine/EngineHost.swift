@@ -90,7 +90,8 @@ final class EngineHost: FrameSource, @unchecked Sendable {
     /// `alone`: one exposure of a double exposure by itself (`EngineRouter.prepareAlone`, PRD 2 D12): the
     /// page's picture, kept in memory for the page to take when the job has ended (`takeCard`), never
     /// the page's canvas nor the frame's develop.
-    enum Purpose: Sendable { case canvas, keep, export(ExportOrder), card(String), fullView(FullRender.Ask), alone }
+    /// `region`: the zoom's part of the frame (`SpkEngine.renderRegion`), kept in memory for the page to take (`takeRegion`).
+    enum Purpose: Sendable { case canvas, keep, export(ExportOrder), card(String), fullView(FullRender.Ask), alone, region(RegionAsk) }
 
     /// A strip's picture, decoded once and handed to each of its cards' opens
     /// (`StripSource`). The engine borrows the buffer for the open and keeps
@@ -175,6 +176,13 @@ final class EngineHost: FrameSource, @unchecked Sendable {
         /// Apply Film Emulation off: the cut Apple's decode is given (`DigitalDecode`) — the whole of the
         /// frame's geometry, the engine taking none of it. Nil: the film, through the engine.
         var digital: Geometry? = nil
+        /// How large that cut comes out of the job's decode, for a job below the full tier's plan: the page's canvas is
+        /// priced at the preview's shape, and a cropped picture scaled to it was stretched (2026-12-23). Nil: the job's
+        /// canvas, which an export's plan has made the cut's.
+        var digitalFrame: PixelSize? = nil
+        /// What prints on the film all the same (`FilmPlate`): the film edge, the date, the leak, laid round and over
+        /// Apple's decode. Nil with the film applied, or where nothing prints.
+        var plate: FilmPlate.Ask? = nil
         /// Enable HDR's curve: the request `spk_session_hdr_curve` is asked with after the render
         /// (`HDRSessionCurve.request`), its answer delivered before the picture (`.hdrCurve`), or for an export
         /// its file's map's curve (`ExportOrder.gainMap`). The develop
@@ -294,6 +302,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
     private var requests: [UUID: Request] = [:]
     private var exports: [UUID: ExportOutcome] = [:]
     private var cards: [UUID: CGImage] = [:]
+    private var regions: [UUID: RenderedPixels] = [:]
     private var feeds: [UUID: Feed] = [:]
     /// A slide's export's map, made of its two renditions (`takeHDRRendition`), until the export takes it.
     enum SlideMap: @unchecked Sendable {
@@ -308,6 +317,8 @@ final class EngineHost: FrameSource, @unchecked Sendable {
     /// 修复's decode made ahead (`keepPageSource`), off the engine's queue: a decoder of its own, and one at a time.
     private let aheadDecoder: FrameDecoder
     private let aheadLock = NSLock()
+    private let proxyDecoder: FrameDecoder
+    private let proxyLock = NSLock()
     private var transformer: OutputTransformer?
     /// The export's Layer 2 pass, made when an export first carries an edit.
     private var layer2: Layer2Export?
@@ -321,6 +332,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
         self.device = device
         decoder = FrameDecoder(device: device)
         aheadDecoder = FrameDecoder(device: device)
+        proxyDecoder = FrameDecoder(device: device)
     }
 
     // MARK: the requests (any thread)
@@ -367,12 +379,12 @@ final class EngineHost: FrameSource, @unchecked Sendable {
             return copies ? UInt64(job.pricedOpen.width) * UInt64(job.pricedOpen.height) * 16 : 0
         }
         return WatermarkComposite.held(base.marks.placements, meters: WatermarkComposite.meters(r.wire), canvas: job.pricedOpen,
-                                       copies: copies ? job.pricedOpen : nil)
+                                       copies: copies && r.digital == nil ? job.pricedOpen : nil)     // Apple's decode is written in place
     }
 
     /// The job has ended, however: its answers are no longer needed.
     func forget(_ jobID: UUID) {
-        lock.lock(); requests[jobID] = nil; slideMaps[jobID] = nil; lock.unlock()
+        lock.lock(); requests[jobID] = nil; slideMaps[jobID] = nil; regions[jobID] = nil; lock.unlock()
     }
 
     private func request(_ jobID: UUID) -> Request? {
@@ -399,6 +411,52 @@ final class EngineHost: FrameSource, @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         return cards.removeValue(forKey: jobID)
     }
+
+    /// A part of a frame's pixels, once, as `takeCard`.
+    func takeRegion(_ jobID: UUID) -> RenderedPixels? {
+        lock.lock(); defer { lock.unlock() }
+        return regions.removeValue(forKey: jobID)
+    }
+
+    /// A frame's proxy made before it is opened (`EngineRouter.makeProxy`), off the engine's queue and with a decoder of its
+    /// own: 修复's (`aheadDecoder`) is waited on. Between bands `cancelled` is asked, and what was made so far goes.
+    func makeProxy(_ ask: DecodeAsk, frame: UUID, cancelled: @escaping () -> Bool) -> Bool {
+        proxyLock.lock(); defer { proxyLock.unlock() }
+        guard !cancelled() else { return false }
+        let event = autoreleasepool { (try? proxyDecoder.makeProxy(ask, cancelled: cancelled)) ?? nil }
+        guard let event else { return false }
+        onDelivery?(.proxy(frame: frame, event: event))
+        return true
+    }
+
+    func region(_ job: RenderJob) -> RegionAsk? {
+        guard let r = request(job.id), case .region(let ask) = r.purpose else { return nil }
+        return ask
+    }
+
+    func decodeRegion(_ job: RenderJob, part: @escaping (PixelSize) throws -> PixelRect) throws -> DecodedFrame {
+        guard let r = request(job.id) else { throw EngineError.failed("no frame was handed over for this job") }
+        let started = DispatchTime.now().uptimeNanoseconds
+        var ask = DecodeAsk(url: r.source, isRAW: r.isRAW, settings: r.decode, longEdge: r.longEdge,
+                            cut: r.cut, lens: r.lens, decoder: r.decodesWith)
+        if let repair = r.repair, case .region(let region) = r.purpose {
+            // 修复's repairs, healed on the part as on the frame (`PartHealer`).
+            let at = try part(region.frame)
+            let (frame, stats) = try PartHealer.frame(repair, part: at, frame: region.frame, device: device) { rect, plane in
+                _ = try decoder.decode(ask, part: rect, onto: plane, frame: region.frame, cancelled: cancelled(job))
+            }
+            let ms = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6
+            log.info("decoded a part of \(r.source.lastPathComponent, privacy: .public), \(at.width) x \(at.height), \(stats.healed) of \(repair.repairs.count) repair(s) healed on it, in \(ms, format: .fixed(precision: 0)) ms")
+            return frame
+        }
+        ask.part = part
+        let (frame, report) = try decoder.decode(ask, cancelled: cancelled(job))
+        let ms = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6
+        log.info("decoded a part of \(r.source.lastPathComponent, privacy: .public) by \(report.how, privacy: .public): \(frame.size.width) x \(frame.size.height) in \(ms, format: .fixed(precision: 0)) ms")
+        return frame
+    }
+
+    func partsOver() { decoder.letGo() }
 
     /// The strip of a frame that takes the page's decode (`Feed`); nil: none does.
     func feed(_ feed: Feed?, for frame: UUID) {
@@ -435,6 +493,13 @@ final class EngineHost: FrameSource, @unchecked Sendable {
 
     // MARK: FrameSource (the engine's queue)
 
+    /// Whether the job was cancelled, for its decode to ask between bands: a RAW's first is 0.4-0.9 s, and a job stopped in it
+    /// held the queue to its end.
+    private func cancelled(_ job: RenderJob) -> () -> Bool {
+        let engine = self.engine
+        return { engine?.isCancelled(job.id) == true }
+    }
+
     /// `r`'s frame decoded; where LibRaw refuses the file and the request has its Apple twin, the job becomes the twin
     /// (registered in its place, so its delivery carries Apple's stamp) and the frame is Apple's decode.
     private func decodeFrame(_ job: RenderJob, _ r: inout Request) throws -> (DecodedFrame, DecodeReport) {
@@ -443,7 +508,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
                       lens: q.lens, decoder: q.decodesWith)
         }
         do {
-            return try decoder.decode(ask(r))
+            return try decoder.decode(ask(r), cancelled: cancelled(job))
         } catch EngineError.failed(let message) where LibRawFailure.of(message) == .refused && r.ifRefused != nil {
             guard let twin = r.ifRefused?.request, !Self.noTwin else { throw EngineError.failed(message) }
             lock.lock()
@@ -457,7 +522,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
             #if DEBUG
             Self.twinsTaken.withLock { $0 += 1 }
             #endif
-            return try decoder.decode(ask(r))
+            return try decoder.decode(ask(r), cancelled: cancelled(job))
         }
     }
     /// How many jobs went on as their Apple twin (a check's count).
@@ -479,7 +544,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
             let (frame, report) = try decoder.decode(piece, meter: { picture, asked in
                 guard let engine = self.engine else { throw EngineError.failed("the engine has gone") }
                 return try engine.meterOnQueue(picture, wire: asked.meterWire)
-            })
+            }, cancelled: cancelled(job))
             for reading in report.readings {
                 onDelivery?(.metered(pair: r.frameID, index: reading.index, ev: reading.ev, key: reading.key))
             }
@@ -645,6 +710,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
         if closing, let n = openPages[frame] { openPages[frame] = n > 1 ? n - 1 : nil }
         // Another page still on the frame (a second window) keeps it.
         if closing, openPages[frame] != nil, !ownerless { return }
+        if keptPlates?.owner == frame { keptPlates = nil }
         guard ownerless || baseSource?.owner == frame else { return }
         baseSource = nil; baseReadings = [:]
     }
@@ -810,6 +876,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
         case .card: "card"
         case .fullView: "fullView"
         case .alone: "alone"
+        case .region: "region"
         }
         rawDecodes.withLock { $0.append(RAWDecode(file: r.source.lastPathComponent, keyIsLibRaw: r.decoder == .libraw, how: how,
                                                   purpose: purpose, size: size, path: r.source.path)) }
@@ -854,11 +921,53 @@ final class EngineHost: FrameSource, @unchecked Sendable {
                 try then?(buffer, w, h)
             }
         }
-        let pixels = try DigitalDecode.render(r.source, isRAW: r.isRAW, decode: r.decode, geometry: geometry,
-                                              canvas: job.canvas, device: device, layers: layers, lens: r.lens)
+        // What prints on the film, before the decode: at full size the engine's session and pool are gone by then.
+        let frame = r.plate?.hasEdge == true ? r.plate!.frame : r.digitalFrame ?? job.canvas
+        let plates = try r.plate.map { try self.plates(job, r, $0, frame: frame) }
+        if r.plate == nil, case .canvas = r.purpose { keepPlates(r, nil) }
+        let platesMs = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6
+        var pixels = try DigitalDecode.render(r.source, isRAW: r.isRAW, decode: r.decode, geometry: geometry,
+                                              canvas: frame, device: device,
+                                              layers: layers, lens: r.lens)
+        // 水印's 底片 marks, on the picture before it goes into its gate: under the leak's light and the gate's own edge.
+        // (`WatermarkRules.base` is empty without a film edge: they are 成片's then.)
+        if let base = r.base, r.plate?.hasEdge == true {
+            let n = WatermarkComposite.baseOnDigital(base.marks, into: UnsafeMutableRawPointer(mutating: pixels.rgba16),
+                                                     width: pixels.size.width, height: pixels.size.height, bytesPerRow: pixels.rowStridePixels * 8,
+                                                     placing: WatermarkComposite.basePlacing(decoded: CGSize(width: pixels.size.width, height: pixels.size.height),
+                                                                                             engineCut: .default, turnsAfter: r.turnsAfter))
+            log.info("水印 底片: \(n) mark(s) on Apple's decode, in its film edge")
+        }
+        if let ask = r.plate, let plates {
+            if plateComposer == nil { plateComposer = try FilmPlate.Composer(device: device) }
+            pixels = try plateComposer!.lay(pixels, under: plates, ask: ask)
+        }
         let ms = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6
-        log.info("Apple's decode of \(r.source.lastPathComponent, privacy: .public), no film: \(pixels.size.width) x \(pixels.size.height) in \(ms, format: .fixed(precision: 0)) ms")
+        log.info("Apple's decode of \(r.source.lastPathComponent, privacy: .public), no film\(r.plate == nil ? "" : ", in its film's print", privacy: .public): \(pixels.size.width) x \(pixels.size.height) in \(ms, format: .fixed(precision: 0)) ms (the print \(platesMs, format: .fixed(precision: 0)))")
         return pixels
+    }
+
+    // MARK: what prints on the film with the film off (`FilmPlate`)
+
+    private var plateComposer: FilmPlate.Composer?
+    /// The page's last plates, so a white balance or a repair on a digital picture in its film edge renders no film: one
+    /// slot, its page's (as `baseSource`), at the page's size only.
+    private var keptPlates: (owner: UUID, key: String, plates: FilmPlate.Plates)?
+
+    private func plates(_ job: RenderJob, _ r: Request, _ ask: FilmPlate.Ask, frame: PixelSize) throws -> FilmPlate.Plates {
+        let key = ask.word + "|\(job.tier.rawValue) \(frame.width)x\(frame.height)"
+        lock.lock(); let kept = keptPlates; lock.unlock()
+        if let kept, kept.key == key { return kept.plates }
+        guard let engine else { throw EngineError.failed("the engine has gone") }
+        let made = try engine.platesOnQueue(job, ask: ask, frame: frame)
+        if case .canvas = r.purpose, job.tier != .full { keepPlates(r, (key, made)) }
+        return made
+    }
+
+    private func keepPlates(_ r: Request, _ made: (key: String, plates: FilmPlate.Plates)?) {
+        lock.lock(); defer { lock.unlock() }
+        if let made, openPages[r.frameID] != nil { keptPlates = (r.frameID, made.key, made.plates) }
+        else if made == nil, keptPlates?.owner == r.frameID { keptPlates = nil }
     }
 
     private static let hostLock = NSLock()
@@ -1043,6 +1152,11 @@ final class EngineHost: FrameSource, @unchecked Sendable {
                 onDelivery?(.fullView(job: job.id, frame: r.frameID, ask: ask, bytes: bytes))
                 return
             }
+            // The zoom's part, in the engine's working space: the detail's own pass takes it to the glass (`FullDetail`).
+            if case .region = r.purpose {
+                lock.lock(); regions[job.id] = pixels; lock.unlock()
+                return
+            }
             if transformer == nil { transformer = try OutputTransformer(device: device) }
             guard let transformer, let engine else { throw EngineError.failed("the engine has gone") }
             // A page's picture is Display P3 at 16 bits; a file is in its recipe's space, at its own depth.
@@ -1070,7 +1184,9 @@ final class EngineHost: FrameSource, @unchecked Sendable {
                 }
                 made = try layer2.image(pixels, to: target, depth: depth, adjustments: edit, local: local, fetch: fetch)
             } else {
-                made = try transformer.image(pixels, to: target, depth: depth, fetch: fetch)
+                var onGlass = false
+                if case .canvas = r.purpose { onGlass = r.turnsAfter % 4 == 0 }
+                made = try transformer.image(pixels, to: target, depth: depth, onGlass: onGlass, fetch: fetch)
             }
             var image = try Self.turned(made, quarterTurns: r.turnsAfter)
             // Edit's crop: a cut of the finished picture, made last (`FinishedCut`) — and over it the photograph's 成片
@@ -1141,7 +1257,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
                 // Kept for the service to take when the job has ended (`takeCard`), as an export's file is.
                 let made = try Self.card(image, size: StockPreviewSize.cover(PixelSize(width: image.width, height: image.height)))
                 lock.lock(); cards[job.id] = made; lock.unlock()
-            case .fullView:
+            case .fullView, .region:
                 break                                        // kept above, before any picture is made
             case .alone:
                 // One exposure alone, at the page's size: kept for the page to take (`EngineRouter.takeAlone`).

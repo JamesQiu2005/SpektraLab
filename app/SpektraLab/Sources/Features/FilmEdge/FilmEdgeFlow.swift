@@ -128,10 +128,12 @@ private struct FilmEdgeFlowPage: View {
     @State private var dragBase: (framing: Geometry, travelled: CGSize)?
     /// The framing when a pinch began.
     @State private var pinchBase: Geometry?
+    /// A pinch's magnification as it took hold: more than 1 where it waited for two fingers' pan to end.
+    @State private var pinchFrom: CGFloat = 1
     /// Mac: the framing when a scroll zoom began.
     @State private var scrollBase: Geometry?
     /// The scroll's travel already applied: each step enlarges the framing as it is now (`scrollPlace`).
-    @State private var scrollApplied: CGFloat = 0
+    @State private var scrollApplied = CGSize.zero
     /// The picture carried past the end of its cut's travel, in points.
     @State private var nudge = CGSize.zero
     @State private var asksReset = false
@@ -319,7 +321,7 @@ private struct FilmEdgeFlowPage: View {
                 .contentShape(Rectangle())
                 // Mac: a wheel or a two-finger scroll enlarges the picture in the gate about the
                 // pointer, as a pinch does about the fingers (Sources/Mac/MacScrollZoom.swift).
-                .macScrollZoom { phase, dy, at in scrollPlace(phase, travel: dy, at: at, film: film, place: place) }
+                .macScrollZoom { phase, scroll, at in scrollPlace(phase, scroll, at: at, film: film, place: place) }
                 .gesture(snapshot == nil ? placeGesture(film, place: place) : nil)
             GuideTag().offset(x: max(12, place.origin.x), y: 6)
             if step == .frame {
@@ -396,26 +398,29 @@ private struct FilmEdgeFlowPage: View {
         return g
     }
 
-    /// Mac: a scroll enlarges the picture as the pinch does, about the pointer; 100 pt is ×1.8.
-    private func scrollPlace(_ phase: MacScrollZoom.Phase, travel: CGFloat, at: CGPoint,
+    /// Mac: a mouse's wheel enlarges the picture as the pinch does, about the pointer; 100 pt is ×1.8. Two fingers side by
+    /// side move it under the gate, as a drag does.
+    private func scrollPlace(_ phase: MacScrollZoom.Phase, _ scroll: MacScrollZoom.Scroll, at: CGPoint,
                              film: ResolvedFilmEdge, place: FilmCanvasView.Placement) {
         guard snapshot == nil else { return }
         switch phase {
         case .began, .changed:
-            if scrollBase == nil {
+            if phase == .began {
                 guard dragBase == nil, pinchBase == nil else { return }
                 scrollBase = film.framing
-                scrollApplied = 0
+                scrollApplied = .zero
                 nudge = .zero
             }
             guard scrollBase != nil else { return }
             // Step by step from the framing as it is (2026-11-05): travel spun past the largest or the
             // smallest had to be paid back before a turn the other way did anything.
-            let step = travel - scrollApplied
-            scrollApplied = travel
-            guard step != 0 else { return }
+            let step = CGSize(width: scroll.travel.width - scrollApplied.width, height: scroll.travel.height - scrollApplied.height)
+            scrollApplied = scroll.travel
+            guard step != .zero else { return }
             // The draft's own framing, which the last step set; the resolved one before the first.
-            draft.filmEdge.framing = enlarged(draft.filmEdge.framing ?? film.framing, by: exp(step * 0.006), at: at, shown: shownBox(film, place: place))
+            let now = draft.filmEdge.framing ?? film.framing, shown = shownBox(film, place: place)
+            draft.filmEdge.framing = scroll.kind == .pan ? FilmFraming.dragged(now, by: step, shown: shown, source: source).framing
+                                                         : enlarged(now, by: exp(step.height * ScrollSorter.perPoint), at: at, shown: shown)
             #if DEBUG
             if MacScrollZoom.logs, let f = draft.filmEdge.framing {
                 NSLog("macscroll framing width %.4f centre %.4f,%.4f", f.crop.width, f.centre.x, f.centre.y)
@@ -430,7 +435,7 @@ private struct FilmEdgeFlowPage: View {
         let shown = shownBox(film, place: place)
         let drag = DragGesture(minimumDistance: 2)
             .onChanged { v in
-                guard pinchBase == nil else { return }
+                guard pinchBase == nil, scrollBase == nil else { return }
                 if dragBase == nil { dragBase = (film.framing, v.translation) }
                 guard let base = dragBase else { return }
                 let t = CGSize(width: v.translation.width - base.travelled.width,
@@ -448,18 +453,20 @@ private struct FilmEdgeFlowPage: View {
             }
             .onEnded { _ in
                 dragBase = nil
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { nudge = .zero }
+                withAnimation(CanvasMotion.back) { nudge = .zero }
             }
         let pinch = MagnifyGesture()
             .onChanged { v in
                 if pinchBase == nil {
+                    guard !MacScrollMonitor.shared.hearsPinch else { return }      // `scrollPlace` has it
+                    pinchFrom = v.magnification
                     pinchBase = film.framing
                     dragBase = nil
                     nudge = .zero
                 }
                 guard let base = pinchBase else { return }
                 // About the fingers: the point of the picture under them stays under them.
-                draft.filmEdge.framing = enlarged(base, by: v.magnification, at: v.startLocation, shown: shown)
+                draft.filmEdge.framing = enlarged(base, by: v.magnification / max(pinchFrom, 0.01), at: v.startLocation, shown: shown)
             }
             .onEnded { _ in pinchBase = nil }
         return drag.simultaneously(with: pinch)

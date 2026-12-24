@@ -330,10 +330,12 @@ def structural(base_dylib):
             s = e.open(img, dict(BASE, **off)); a, _ = s.render("full"); prog = s.progress(); s.close()
             s = e.open(img, BASE); b, _ = s.render("full"); s.close()
             check(np.array_equal(a, b), f"[{'banded' if device else 'whole'}] filter off with its fields set = not sent, byte for byte")
+            os.environ["SPK_FILM_NODES"] = "1"   # the plan is the strip executor's, which runs what the direct pass does not take
             s = e.open(img, dict(BASE, striped=True, strip_rows=100, **off)); s.render("full"); st = s.progress(); s.close()
             names = [x["name"] for seg in st.get("strip_segments", []) for x in seg["stages"]]
             s = e.open(img, dict(BASE, striped=True, strip_rows=100, diffusion_filter_active=True)); s.render("full")
             on = [x["name"] for seg in s.progress().get("strip_segments", []) for x in seg["stages"]]; s.close()
+            os.environ.pop("SPK_FILM_NODES")
             check(names == on and "film_boost" in names and not any("lens" in n for n in on),
                   "the film plan is the same with the filter on: the lens is a pass on the source", str(on))
         finally:

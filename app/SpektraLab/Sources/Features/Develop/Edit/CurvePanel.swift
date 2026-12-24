@@ -99,21 +99,21 @@ struct CurveTool: View {
     /// The HDR line on Edit's wide plot (header): where SDR white falls for this frame's Enable HDR at the canvas's
     /// weight, and the share of the picture past it. Nil on Decode's, with Enable HDR off, or nothing reaching white.
     private var hdrLine: (x: Double, share: Double?)? {
-        guard target == .adjust, let look = HDRLook.of(session.edit, session.hdr),
+        guard target == .adjust, let look = HDRLook.of(session.filmedEdit, session.hdr),
               let x = look.sdrWhiteCrossing(weight: HDRZoneFeed.weight(look)) else { return nil }
         return (x, session.hdrZone.zone?.share)
     }
 
     /// The curves this tool edits, as they stand.
     private var curves: CurveSet {
-        target == .adjust ? session.shownAdjustments.curves : session.edit.params.sceneCurve
+        target == .adjust ? session.shownAdjustments.curves : session.shownEdit.params.sceneCurve
     }
 
     /// An edit of them: Layer 2's at once, never a develop; Decode's a change of the develop.
     private func changeCurves(_ mutate: (inout CurveSet) -> Void) {
         switch target {
         case .adjust: session.moveEdit { mutate(&$0.curves) }
-        case .decode: session.change { mutate(&$0.params.sceneCurve) }
+        case .decode: session.move { mutate(&$0.params.sceneCurve) }
         }
     }
 

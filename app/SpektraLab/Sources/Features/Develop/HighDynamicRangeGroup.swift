@@ -40,7 +40,7 @@ struct HighDynamicRangeGroup: View {
 
     /// Why EDR stands down, or nil where it applies (a print profile renders).
     private var edrReason: String? {
-        if !edit.appliesFilm { return L("Off with film emulation off") }
+        if !session.appliesFilm { return L("Off with film emulation off") }
         if params.digitalIntermediate { return L("A Digital Intermediate is not printed") }
         if params.scanFilm { return L("A scanned film is not printed") }
         return nil
@@ -53,7 +53,7 @@ struct HighDynamicRangeGroup: View {
         if params.effectiveExtendedDynamicRange { return L("Off while EDR is on") }
         return nil
     }
-    private var hdrEnabled: Bool { hdrReason == nil && edit.hdrAvailable(session.hdr) }
+    private var hdrEnabled: Bool { hdrReason == nil && session.filmedEdit.hdrAvailable(session.hdr) }
 
     var body: some View {
         VStack(spacing: 0) {

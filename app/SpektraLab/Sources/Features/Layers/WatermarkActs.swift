@@ -74,9 +74,9 @@ extension OpenFrameSession {
     }
 
     /// The canvas `p` is measured on, as the page's canvas shows it (`WatermarkCanvases`): the 成片 one in the canvas's
-    /// points, or — a 底片 mark with the film on — the 底片 one in its own units.
+    /// points, or — a 底片 mark laid in the photograph (`FrameEdit.holdsBase`) — the 底片 one in its own units.
     func markCanvas(_ p: WatermarkPlacement) -> CGSize {
-        if !WatermarkRules.drawnAsFull(p, appliesFilm: edit.appliesFilm), let c = watermarkCanvases, c.base.width > 0 { return c.base }
+        if !WatermarkRules.drawnAsFull(p, holdsBase: edit.holdsBase), let c = watermarkCanvases, c.base.width > 0 { return c.base }
         return watermarkCanvas.width > 0 ? watermarkCanvas : CGSize(width: 3, height: 2)
     }
 
@@ -86,7 +86,7 @@ extension OpenFrameSession {
         guard let p = edit.watermarks.first(where: { $0.id == id }) else { return }
         let aspect = WatermarkComposite.library?.info(p.mark).map { Double($0.w) / Double(max($0.h, 1)) } ?? 1
         var by = points
-        if !WatermarkRules.drawnAsFull(p, appliesFilm: edit.appliesFilm), let c = watermarkCanvases, c.base.width > 0,
+        if !WatermarkRules.drawnAsFull(p, holdsBase: edit.holdsBase), let c = watermarkCanvases, c.base.width > 0,
            watermarkCanvas.width > 0 {
             let back = c.baseToShown(watermarkCanvas).inverted()
             by = CGSize(width: points.width * back.a + points.height * back.c, height: points.width * back.b + points.height * back.d)
@@ -98,11 +98,11 @@ extension OpenFrameSession {
 
     /// **叠加于 成片 · 底片**: one step, the numbers converted between the two canvases so the mark keeps its place and size
     /// on screen where both cover it, and is held in where they do not (`WatermarkGeometry.switched`). With the film off
-    /// a 底片 mark is drawn on the 成片 canvas anyway (N9): the stage changes and the numbers stay.
+    /// and no film edge a 底片 mark is drawn on the 成片 canvas anyway (N9): the stage changes and the numbers stay.
     func switchWatermarkStage(_ id: UUID, to stage: WatermarkStage) {
         guard let p = edit.watermarks.first(where: { $0.id == id }), p.stage != stage else { return }
         let aspect = WatermarkComposite.library?.info(p.mark).map { Double($0.w) / Double(max($0.h, 1)) } ?? 1
-        guard edit.appliesFilm, let c = watermarkCanvases, c.full.width > 0, c.base.width > 0 else {
+        guard edit.holdsBase, let c = watermarkCanvases, c.full.width > 0, c.base.width > 0 else {
             changeWatermark(id) { $0.stage = stage }
             return
         }

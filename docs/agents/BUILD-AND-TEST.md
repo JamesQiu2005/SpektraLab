@@ -109,7 +109,13 @@ seconds; with no `--size` it uses the 1 MP frame RFC-014 §3 prescribes.
 `ARCHITECTURE.md` §8.6 says what each holds and why the bars are where they
 are. There are **six** now; `parity_lut.py` is the newest and holds the print
 tables bit-exact, plus the LUT apply and the DI normalisation at
-`parity_render`'s bars.
+`parity_render`'s old bars.
+
+**The bars since 2026-12-23** (the owner's decision; reasons and measurements in `ARCHITECTURE.md` §8.6):
+`parity_render` 1/2550 = 3.9e-4 absolute, a tenth of an 8-bit step, and at most 0.5 % of the values more
+than one 16-bit code away (3e-5 and 1e-5 before); its last line is an error of about 1/255 that must be red.
+`parity_lut` as before, 3e-5, but for one row (6e-5). A stale `engine/build` measures the engine it was built
+from: the harness prints its build date.
 
 To run a harness against the resources **inside a built `.app`** rather than
 the checkout's — the only way to check that what shipped is what was tested,
@@ -189,6 +195,9 @@ for the rest: Xcode, the Metal toolchain, numpy (put in `build/tests-venv`).
 cameras not in the folder. `change` and `full` pass with them listed; **`release` does not** (exit 3, incomplete). A
 commit that records a summary line records those too (trap 26). On the owner's Macs, a run with nothing left out is
 `SPEKTRALAB_RAW_TESTS=<the larger set> SPEKTRALAB_REFERENCE_ROOT=<spektrafilm> python3 tools/gate.py full`.
+
+**The Export page and the agents: `tools/export_check.sh`** (`--export-check`, about 80 s; in the gate since 2026-12-23, by
+the owner's decision). It runs in `full`, and in `change` where the export component or `Sources/Agent/` is touched.
 
 The in-app checks run the Debug app at `build/DerivedData` (build it first: a stale build tests stale code), in a
 logged-in GUI session.

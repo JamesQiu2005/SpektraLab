@@ -829,8 +829,7 @@ enum MacImportCheck {
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows).filter { !$0.isHidden && $0.bounds.width > 0 }
         guard let w = windows.first(where: \.isKeyWindow) ?? windows.first else { return "no window" }
-        w.setNeedsLayout()
-        w.layoutIfNeeded()
+        MacWindowCapture.layOut([w])
         let image = UIGraphicsImageRenderer(bounds: w.bounds).image { _ in
             w.drawHierarchy(in: w.bounds, afterScreenUpdates: true)
         }

@@ -102,30 +102,32 @@ final class OutputTransformer {
     /// The picture in `target`, as a `CGImage` over the bytes the kernel
     /// wrote: 16 bits a channel, or 8 for a file that holds 8. `fetch` asks
     /// the engine for a destination's numbers, once per destination.
-    func image(_ pixels: RenderedPixels, to target: Target, depth: Depth = .sixteen,
+    /// `onGlass`: a page's picture, written into a surface its layer is handed (`PictureSurface`).
+    func image(_ pixels: RenderedPixels, to target: Target, depth: Depth = .sixteen, onGlass: Bool = false,
                fetch: (String, String, String?) throws -> SpkEngine.OutputTransformData) throws -> CGImage {
         if setups[target] == nil {
             setups[target] = try setup(fetch(Self.workingSpace, target.rawValue, Self.withoutLightness))
         }
         guard let setup = setups[target] else { throw EngineError.failed("no output transform for \(target.rawValue)") }
         return try image(texture: pixels.texture, width: pixels.size.width, height: pixels.size.height,
-                         setup: setup, space: target.colorSpace, depth: depth)
+                         setup: setup, space: target.colorSpace, depth: depth, onGlass: onGlass)
     }
 
     /// The kernel on any 16-bit picture with any pair of spaces' numbers (`setup`): a page's own picture
     /// from the working space, or a page's Display P3 picture proofed into a smaller space (`GamutProof`).
     func image(texture: MTLTexture, width w: Int, height h: Int, setup: Setup, space: CGColorSpace,
-               depth: Depth = .sixteen) throws -> CGImage {
+               depth: Depth = .sixteen, onGlass: Bool = false) throws -> CGImage {
         guard w > 0, h > 0 else { throw EngineError.failed("an empty picture") }
         let pipeline = try state(depth)
         let bytes = w * h * depth.bytesPerPixel
-        guard bytes <= device.maxBufferLength, let out = device.makeBuffer(length: bytes, options: .storageModeShared),
+        let glass = onGlass && depth == .sixteen ? PictureSurface(device, width: w, height: h) : nil
+        guard bytes <= device.maxBufferLength, let out = glass?.buffer ?? device.makeBuffer(length: bytes, options: .storageModeShared),
               let commands = queue.makeCommandBuffer(), let encoder = commands.makeComputeCommandEncoder() else {
             throw EngineError.resource("no \(bytes >> 20) MB buffer for the picture")
         }
         var uniforms = setup.uniforms
-        // The last two words of the block: the picture's width, and a spare.
-        withUnsafeBytes(of: UInt32(w)) { uniforms.replaceSubrange((uniforms.count - 8)..<(uniforms.count - 4), with: $0) }
+        // The last two words of the block: the output's row, and a spare.
+        withUnsafeBytes(of: UInt32(glass?.rowPixels ?? w)) { uniforms.replaceSubrange((uniforms.count - 8)..<(uniforms.count - 4), with: $0) }
         encoder.setComputePipelineState(pipeline)
         encoder.setTexture(texture, index: 0)
         encoder.setBytes(uniforms, length: uniforms.count, index: 0)
@@ -138,6 +140,12 @@ final class OutputTransformer {
         commands.commit()
         commands.waitUntilCompleted()
         if let error = commands.error { throw EngineError.failed("the output transform failed: \(error.localizedDescription)") }
+
+        if let glass, let image = glass.image(space: space) {
+            PictureMemory.owns(image, bytes: out.contents())
+            return image
+        }
+        guard glass == nil else { throw EngineError.failed("the picture could not be made") }
 
         // The image holds the buffer for as long as it lives; nothing is copied.
         let held = Unmanaged.passRetained(out as AnyObject)

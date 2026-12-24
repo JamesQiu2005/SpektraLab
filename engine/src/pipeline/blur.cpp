@@ -279,6 +279,8 @@ void Blur::exponential_components(const double decay[3], const double weight[3],
 
 bool Blur::mixture(const Image& img, const std::vector<Component>& components, Image& out,
                    std::string& error, double truncate, const Mix* mix) {
+    if (pyramid_wanted(img, components)) return pyramid(img, components, out, error, truncate, mix);
+    if (small_wanted(img, components)) return finish(img, components, nullptr, out, error, truncate, mix);
     bool have_acc = false;
     Image acc;
     for (size_t i = 0; i < components.size(); ++i) {

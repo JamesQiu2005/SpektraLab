@@ -63,6 +63,15 @@ enum MaskRules {
         return "\(stem) \(n)"
     }
 
+    /// **An untouched empty layer**: what + just made and nobody has used — no mask, no adjustment, shown at 100 %, and
+    /// still called as it was made (图层 n). The one layer 修复 or 仿制 may turn into a repair layer (DESIGN 2.5.0 §15):
+    /// there is nothing in it to lose. A layer a person renamed is theirs.
+    static func isUntouched(_ layer: LocalLayer) -> Bool {
+        guard layer.parts.isEmpty, layer.on, layer.opacity == 1, layer.feather == 0, !layer.invert,
+              layer.scene?.isZero ?? true, layer.finished?.isZero ?? true else { return false }
+        return (1...99).contains { layer.name == Made.empty.name($0) }
+    }
+
     // MARK: how many
 
     /// PRD-E §9 decision 8: 8 a stage (`LocalLayers.perStage`, which the engine's node takes).

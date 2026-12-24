@@ -41,6 +41,11 @@ value. **A stage switch asks nothing**: a line under the switch says the adjustm
 
 ## 2. Anatomy and measurements
 
+> **2026-12-23:** the head (now + − alone), the tool row (one track: 画笔 · 修复 · 仿制 · 线性渐变 · 径向渐变 ┊ 橡皮), the
+> selection style (the white capsule for the lit tool too) and where ⋯ and the watermark's disc stand were redrawn in
+> `design/2.5.0/DESIGN.md` §15, which holds where it differs from this section. The measures of the rows, 不透明度 and
+> the list are still these.
+
 Drawings `15-anatomy`, `16-states`.
 
 The card, the head's chevron and title, a row's height and capsule, the eye's slot, the thumbnail's slot and

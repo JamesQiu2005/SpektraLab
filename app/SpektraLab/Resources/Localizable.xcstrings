@@ -441,6 +441,28 @@
         }
       }
     },
+    "%@ clones" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピー %@ か所"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 处仿制"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 處仿製"
+          }
+        }
+      }
+    },
     "%@ could not be developed now: they keep their earlier preview." : {
       "localizations" : {
         "ja" : {
@@ -2399,6 +2421,28 @@
         }
       }
     },
+    "%@ · Add Clone" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · コピーを追加"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 添加仿制"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 加入仿製"
+          }
+        }
+      }
+    },
     "%@ · Add Dust Spot" : {
       "localizations" : {
         "ja" : {
@@ -2505,6 +2549,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ · 對比度"
+          }
+        }
+      }
+    },
+    "%@ · Delete Clone" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · コピーを削除"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 删除仿制"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 刪除仿製"
           }
         }
       }
@@ -2751,6 +2817,28 @@
         }
       }
     },
+    "%@ · Kind of Repair" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 修復の種類"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 修复方式"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 修復方式"
+          }
+        }
+      }
+    },
     "%@ · Mask" : {
       "localizations" : {
         "ja" : {
@@ -2795,6 +2883,50 @@
         }
       }
     },
+    "%@ · Move Repair" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 修復を移動"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 移动修复"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 移動修復"
+          }
+        }
+      }
+    },
+    "%@ · Move Source" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 取得元を移動"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 移动来源"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 移動來源"
+          }
+        }
+      }
+    },
     "%@ · Opacity" : {
       "localizations" : {
         "ja" : {
@@ -2813,6 +2945,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ · 不透明度"
+          }
+        }
+      }
+    },
+    "%@ · Repair Size" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 修復のサイズ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 修复尺寸"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 修復尺寸"
           }
         }
       }
@@ -3803,6 +3957,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "1 張已編輯：保持原樣"
+          }
+        }
+      }
+    },
+    "1 clone" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピー 1 か所"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 处仿制"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 處仿製"
           }
         }
       }
@@ -5809,6 +5985,28 @@
         }
       }
     },
+    "All films" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてのフィルム"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部胶片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部底片"
+          }
+        }
+      }
+    },
     "All {formats}" : {
       "localizations" : {
         "ja" : {
@@ -6905,6 +7103,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "底圖浮水印只在畫面內，不進入片邊。要把浮水印放在片邊上，請選擇成片。"
+          }
+        }
+      }
+    },
+    "Base: in the photograph, under the film edge. Apply Film Emulation is off, so no grain, halation or colour goes over it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ベース：写真の中、フィルムの縁の下に入ります。「フィルムを再現」がオフのため、粒状感・ハレーション・色は重なりません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "底片：放进照片里，在片边之下。应用胶片模拟已关，没有颗粒、光晕与色彩经过它。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "底圖：放進照片裡，在片邊之下。套用底片模擬已關，沒有顆粒、光暈與色彩經過它。"
           }
         }
       }
@@ -8515,6 +8735,28 @@
         }
       }
     },
+    "Choose Source Automatically" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取得元を自動で選択"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动选择来源"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動選擇來源"
+          }
+        }
+      }
+    },
     "Choose a Folder…" : {
       "localizations" : {
         "ja" : {
@@ -9241,6 +9483,28 @@
         }
       }
     },
+    "Click where the copy goes, then drag its source to what it copies." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピー先をクリックし、取得元をコピーしたい場所へドラッグします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在画面上点按要覆盖的位置，再把来源拖到要复制的地方。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在畫面上點按要覆蓋的位置，再把來源拖到要複製的地方。"
+          }
+        }
+      }
+    },
     "Clipboard: " : {
       "localizations" : {
         "ja" : {
@@ -9259,6 +9523,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "剪貼板："
+          }
+        }
+      }
+    },
+    "Clone" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仿制"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仿製"
           }
         }
       }
@@ -11441,6 +11727,28 @@
         }
       }
     },
+    "Delete %@ pictures?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 枚の写真を削除しますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除 %@ 张照片？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除 %@ 張照片？"
+          }
+        }
+      }
+    },
     "Delete %@ variants?" : {
       "localizations" : {
         "ja" : {
@@ -11481,6 +11789,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "刪除 %@？"
+          }
+        }
+      }
+    },
+    "Delete all %@ pictures in the Trash?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゴミ箱の写真 %@ 枚をすべて削除しますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "倾倒废纸篓里的全部 %@ 张照片？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "傾倒垃圾桶裡的全部 %@ 張照片？"
           }
         }
       }
@@ -11591,6 +11921,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "刪除修復"
+          }
+        }
+      }
+    },
+    "Delete the picture in the Trash?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゴミ箱の写真を削除しますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "倾倒废纸篓里的这张照片？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "傾倒垃圾桶裡的這張照片？"
+          }
+        }
+      }
+    },
+    "Delete this picture?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この写真を削除しますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除这张照片？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除這張照片？"
           }
         }
       }
@@ -12585,6 +12959,28 @@
         }
       }
     },
+    "Drag along what the copy covers, then drag its source to what it copies." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "覆う部分に沿ってドラッグし、取得元をコピーしたい場所へドラッグします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沿要覆盖的部分拖动，再把来源拖到要复制的地方。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沿要覆蓋的部分拖動，再把來源拖到要複製的地方。"
+          }
+        }
+      }
+    },
     "Drag and pinch the picture under its hole. The hole never moves." : {
       "localizations" : {
         "ja" : {
@@ -12625,6 +13021,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拖移、兩指開合來擺放畫面。↻ 轉動底片。"
+          }
+        }
+      }
+    },
+    "Drag the picked repair, or its source, to move it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択した修復またはその取得元をドラッグして移動します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖动选中的修复或其来源即可移动。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖動選取的修復或其來源即可移動。"
           }
         }
       }
@@ -13487,6 +13905,28 @@
         }
       }
     },
+    "Edge Print {a film filter}" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "印字"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "印字"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "印字"
+          }
+        }
+      }
+    },
     "Edge burn off" : {
       "localizations" : {
         "ja" : {
@@ -13747,6 +14187,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "空"
+          }
+        }
+      }
+    },
+    "Empty Trash" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゴミ箱を空にする"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "倾倒全部"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "傾倒全部"
+          }
+        }
+      }
+    },
+    "Empty Trash…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゴミ箱を空にする…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "倾倒全部…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "傾倒全部…"
           }
         }
       }
@@ -14103,24 +14587,24 @@
         }
       }
     },
-    "Every variant of a picture is chosen. One must stay: Move to Trash removes the picture." : {
+    "Every variant of a picture is chosen. One must stay: Remove from SpektraLab removes the picture." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ある写真のバリアントがすべて選ばれています。一つは残す必要があります。写真ごと削除するには「ゴミ箱に入れる」を使います。"
+            "value" : "ある写真のバリアントがすべて選ばれています。一つは残す必要があります。写真ごと削除するには「SpektraLab から削除」を使います。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "一张照片的所有变体都被选中了。至少要留下一个：移到废纸篓会移除整张照片。"
+            "value" : "一张照片的所有变体都被选中了。至少要留下一个：“从 SpektraLab 中移除”会移除整张照片。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "一張照片的所有變體都被選中了。至少要留下一個：移到垃圾桶會移除整張照片。"
+            "value" : "一張照片的所有變體都被選中了。至少要留下一個：「從 SpektraLab 中移除」會移除整張照片。"
           }
         }
       }
@@ -15335,24 +15819,24 @@
         }
       }
     },
-    "Film simulation is off. These need a film: they come back as you left them." : {
+    "Film simulation is off: no film colour, blur or grain. Film Edge, Date Back and Light Leak still print." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "フィルムシミュレーションはオフです。これらにはフィルムが必要です。オンに戻すと元のとおりに戻ります。"
+            "value" : "フィルムシミュレーションはオフです。フィルムの色、ぼけ、粒状感は付きません。フィルムの縁、日付写し込み、光漏れはそのまま残ります。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "胶片模拟已关闭。这些需要胶片，重新开启后会恢复原样。"
+            "value" : "胶片模拟已关闭：没有胶片的颜色、模糊和颗粒。片边、日期后背和漏光照常印出。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "底片模擬已關閉。這些需要底片，重新開啟後會恢復原樣。"
+            "value" : "底片模擬已關閉：沒有底片的色彩、模糊和顆粒。片邊、日期機背和漏光照常印出。"
           }
         }
       }
@@ -15419,6 +15903,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "台上的底片"
+          }
+        }
+      }
+    },
+    "Films with an edge print" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "縁に印字のあるフィルム"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有边缘印字的胶片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有邊緣印字的底片"
           }
         }
       }
@@ -17623,6 +18129,28 @@
         }
       }
     },
+    "Heal" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修復"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修复"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修復"
+          }
+        }
+      }
+    },
     "Hide" : {
       "localizations" : {
         "ja" : {
@@ -19775,6 +20303,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "外挑：兩個角向外挑出，如 6×6 片匣的片門。"
+          }
+        }
+      }
+    },
+    "Kind of repair" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修復の種類"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修复的方式"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修復的方式"
           }
         }
       }
@@ -22595,28 +23145,6 @@
         }
       }
     },
-    "Move %@ pictures to the Trash?" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 枚の写真をゴミ箱に入れますか？"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将 %@ 张照片移到废纸篓？"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "將 %@ 張照片移到垃圾桶？"
-          }
-        }
-      }
-    },
     "Move Down" : {
       "localizations" : {
         "ja" : {
@@ -22749,6 +23277,28 @@
         }
       }
     },
+    "Move down" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下へ移動"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下移"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下移"
+          }
+        }
+      }
+    },
     "Move into a Catalog…" : {
       "localizations" : {
         "ja" : {
@@ -22793,46 +23343,68 @@
         }
       }
     },
-    "Move this picture to the Trash?" : {
+    "Move left" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この写真をゴミ箱に入れますか？"
+            "value" : "左へ移動"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将这张照片移到废纸篓？"
+            "value" : "左移"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "將這張照片移到垃圾桶？"
+            "value" : "左移"
           }
         }
       }
     },
-    "Move to Trash" : {
+    "Move right" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ゴミ箱に入れる"
+            "value" : "右へ移動"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "移到废纸篓"
+            "value" : "右移"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "移到垃圾桶"
+            "value" : "右移"
+          }
+        }
+      }
+    },
+    "Move up" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上へ移動"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上移"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上移"
           }
         }
       }
@@ -26419,6 +26991,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "輸出："
+          }
+        }
+      }
+    },
+    "Outside the picture" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面の外です"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "超出画面"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "超出畫面"
           }
         }
       }
@@ -30053,6 +30647,28 @@
         }
       }
     },
+    "Repair source" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修復の取得元"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修复来源"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修復來源"
+          }
+        }
+      }
+    },
     "Repair {the layer kind}" : {
       "localizations" : {
         "ja" : {
@@ -31391,6 +32007,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "工作階段：%@"
+          }
+        }
+      }
+    },
+    "Set Source by Hand" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取得元を手動で指定"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "手动指定来源"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "手動指定來源"
           }
         }
       }
@@ -32759,6 +33397,28 @@
         }
       }
     },
+    "Some pictures could not be deleted" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除できなかった写真があります"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有些照片无法删除"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有些照片無法刪除"
+          }
+        }
+      }
+    },
     "Sort" : {
       "localizations" : {
         "ja" : {
@@ -33441,6 +34101,28 @@
         }
       }
     },
+    "Spot {a clone's shape}" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スポット"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "圆点"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "圓點"
+          }
+        }
+      }
+    },
     "Spot {a light leak}" : {
       "localizations" : {
         "ja" : {
@@ -33789,6 +34471,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "片條顯示底片的整個寬度：像素 ×%@。"
+          }
+        }
+      }
+    },
+    "Stroke {a clone's shape}" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ストローク"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "笔画"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "筆畫"
           }
         }
       }
@@ -37089,6 +37793,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "沒有可放到列印頁上的畫面。"
+          }
+        }
+      }
+    },
+    "There is no room in the picture for this clone’s source." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面内にこのコピーの取得元を置く場所がありません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面中没有位置放置此仿制的来源。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "畫面中沒有位置放置此仿製的來源。"
           }
         }
       }

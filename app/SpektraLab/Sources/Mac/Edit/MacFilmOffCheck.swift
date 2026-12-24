@@ -15,8 +15,13 @@
 //     film's and stay dimmed, as before: the digital path applies neither, and nothing new is rendered);
 //  O3 Turn On, through the line's own action: the edit is exactly what it was before the switch, and the line is gone;
 //     one Undo takes the film off again, one Redo on.
+//  E  what prints on the film stays (the owner, 2026-12-23; `FilmPlate`), on 135 and on 6x7, grain and glare off so two
+//     renders can be compared: E1 the switch leaves the film edge on, the canvas is the film's either way, and past the
+//     gate the two pictures are one; E2 inside the gate the picture is the plain film-off render of the same cut; E3 a
+//     date in the frame prints there, and nowhere else; E4 a leak lights the picture and never darkens it, with the film
+//     edge and without; E5 the export is the canvas. The film on and off are written beside the report, as PNGs.
 //  `--film-off-check-break forget` turns the film edge off again after Turn On (the switch had it not kept what the
-//  film edge was): the check must be red.
+//  film edge was), `--film-off-check-break edge` turns it off with the film, as before 2.5.0: each must be red.
 
 #if DEBUG
 import Foundation
@@ -38,7 +43,9 @@ enum MacFilmOffCheck {
             r.prefix = "film-off-check"
             r.note("start", ["broken": broken ?? "-"])
             if let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"], !home.isEmpty {
-                await run(model, r, broken: broken)
+                try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+                if broken != "edge" { await run(model, r, broken: broken) }
+                if broken != "forget" { await prints(model, r, out: out, broken: broken) }
             } else {
                 r.check(false, "CFFIXED_USER_HOME is set: refused to run")
             }
@@ -60,7 +67,7 @@ enum MacFilmOffCheck {
     /// The window drawn, as a capture draws it (the app is never active at the login window: its passes come late).
     static func drawn() -> Int {
         for w in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows) where !w.isHidden {
-            w.setNeedsLayout(); w.layoutIfNeeded()
+            MacWindowCapture.layOut([w])
             _ = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { _ in
                 w.drawHierarchy(in: w.bounds, afterScreenUpdates: true)
             }
@@ -161,6 +168,137 @@ enum MacFilmOffCheck {
         again.redo()
         let redone = await until(5) { again.edit.appliesFilm }
         r.check(undone && redone, "O3: one Undo takes the film off again, one Redo puts it back")
+    }
+
+    // MARK: E · what prints on the film stays
+
+    /// The page's develop of `change`, once it has landed.
+    static func develops(_ page: OpenFrameSession, _ change: (inout FrameEdit) -> Void) async -> CGImage? {
+        page.change(change)
+        await pause(0.3)
+        _ = await until(90) { !page.status.busy }
+        await pause(0.2)
+        return page.developedCGImage
+    }
+    static func save(_ image: CGImage?, _ url: URL) {
+        guard let image else { return }
+        try? UIImage(cgImage: image).pngData()?.write(to: url)
+    }
+    /// The mean and the 99th percentile of the difference of two pictures of one size, in sRGB codes, over the pixels
+    /// `takes` says (at the pixel's centre).
+    static func apart(_ a: CGImage, _ b: CGImage, _ takes: (CGPoint) -> Bool) -> (mean: Double, p99: Double, n: Int, brighter: Double)? {
+        guard a.width == b.width, a.height == b.height, let x = MacMaskFlatCheck.plane(a), let y = MacMaskFlatCheck.plane(b) else { return nil }
+        var d: [Double] = [], up = 0.0
+        for v in 0..<x.h { for u in 0..<x.w where takes(CGPoint(x: Double(u) + 0.5, y: Double(v) + 0.5)) {
+            let e = y.codes[v * x.w + u] - x.codes[v * x.w + u]
+            d.append(abs(e)); up = max(up, e)
+        } }
+        guard !d.isEmpty else { return nil }
+        d.sort()
+        return (d.reduce(0, +) / Double(d.count), d[Int(Double(d.count - 1) * 0.99)], d.count, up)
+    }
+
+    static func prints(_ m: AppServices, _ r: MacHistoryCheck.Report, out: URL, broken: String?) async {
+        let photos = await MacHistoryCheck.photographs(m, atLeast: 2)
+        guard photos.count >= 2 else { r.check(false, "E: two photographs"); return }
+        for (photo, format) in [(photos[0], FilmEdgeFormat.f135), (photos[1], .f6x7)] {
+            let name = format == .f135 ? "135" : "6x7"
+            guard let page = await open(m, photo.id, r, name) else { return }
+            let film = await develops(page) { e in
+                e = FrameEdit()
+                e.params.grainActive = false; e.params.glareActive = false
+                e.filmEdge.active = true; e.filmEdge.format = format; e.filmEdge.cameraSeed = 7
+                e.filmEdge.turn = format.defaultTurn(pictureAspect: photo.originalSize.aspect)
+            }
+            var broke = false
+            let digital = await develops(page) { e in
+                e.setAppliesFilm(false)
+                if broken == "edge" { e.filmEdge.active = false; broke = true }
+            }
+            _ = broke
+            save(film, out.appending(path: "\(name)-film-on.png")); save(digital, out.appending(path: "\(name)-film-off.png"))
+            guard let film, let digital, let frame = m.library.frame(photo.id) ?? page.frame,
+                  let g = m.filmEdge(for: frame, edit: page.edit, forcing: true)?.geometry else { r.check(false, "E \(name): the develops land"); continue }
+            r.check(!page.edit.appliesFilm && page.edit.filmEdge.active, "E1 \(name): the film edge stays on with the film off")
+            r.check(film.width == digital.width && film.height == digital.height,
+                    "E1 \(name): one canvas, film on and off (\(film.width)x\(film.height), \(digital.width)x\(digital.height))")
+            // A canvas pixel's place on the film, mm past the gate (negative inside).
+            let toFilm = g.filmToCanvas.inverted(), mm = g.canvasMM.width / Double(film.width)
+            func past(_ p: CGPoint) -> Double {
+                let q = CGPoint(x: p.x * mm, y: p.y * mm).applying(toFilm)
+                return max(g.gateS0 - q.x, q.x - g.gateS0 - g.gateAlong, g.gateT0 - q.y, q.y - g.gateT0 - g.gateAcross)
+            }
+            // 0.5 mm past the gate: nearer, the film's halation and the gate's bevel carry the picture's light over its edge.
+            let outside = apart(film, digital) { past($0) > 0.5 }, near = apart(film, digital) { let d = past($0); return d > 0.1 && d <= 0.5 }
+            r.note("E1 \(name)", ["past": outside.map { "\($0)" } ?? "-", "near": near.map { "\($0)" } ?? "-"])
+            r.check((outside?.mean ?? 99) < 0.5 && (outside?.p99 ?? 99) <= 2, "E1 \(name): past the gate the picture is the film's (\(outside.map { "\($0)" } ?? "-"))")
+
+            // E2 · the plain film-off render of the gate's own cut.
+            let cut = page.edit.pictureGeometry(source: frame.originalSize)
+            let plain = await develops(page) { $0.geometry = cut; $0.filmEdge.active = false }
+            save(plain, out.appending(path: "\(name)-plain.png"))
+            let shape = cut.outputSize(for: CGSize(width: frame.originalSize.width, height: frame.originalSize.height))
+            r.check(plain.map { abs(Double($0.width) / Double($0.height) / Double(shape.width / shape.height) - 1) < 0.01 } == true,
+                    "E2 \(name): a cropped digital picture keeps its shape (\(plain?.width ?? 0)x\(plain?.height ?? 0))")
+            if let plain, let a = MacMaskFlatCheck.plane(digital), let b = MacMaskFlatCheck.plane(plain) {
+                let box = g.pictureBox, k = CGFloat(b.w) / box.box.width, ky = CGFloat(b.h) / box.box.height
+                let t = CGAffineTransform(translationX: box.centre.x, y: box.centre.y).rotated(by: box.tilt * .pi / 180)
+                    .translatedBy(x: -box.centre.x, y: -box.centre.y).inverted()
+                // Means over cells of 40 x 40 places, so two scales of one picture can be held to each other.
+                var cells: [Double] = [], worst = 0.0
+                for cy in 0..<20 { for cx in 0..<30 {
+                    var sa = 0.0, sb = 0.0, n = 0.0
+                    for j in 0..<40 { for i in 0..<40 {
+                        let q = CGPoint(x: box.box.minX + box.box.width * (CGFloat(cx) + (CGFloat(i) + 0.5) / 40) / 30,
+                                        y: box.box.minY + box.box.height * (CGFloat(cy) + (CGFloat(j) + 0.5) / 40) / 20)
+                        let u = q.applying(t.inverted())
+                        let c = CGPoint(x: u.x / mm, y: u.y / mm)
+                        guard past(c) < -0.7 * Double(max(box.box.width, box.box.height)) / 36,
+                              let x = MacMaskFlatCheck.sample(a.codes, a.w, a.h, c.x, c.y),
+                              let y = MacMaskFlatCheck.sample(b.codes, b.w, b.h, (q.x - box.box.minX) * k, (q.y - box.box.minY) * ky) else { continue }
+                        sa += x; sb += y; n += 1
+                    } }
+                    if n > 800 { let d = abs(sa - sb) / n; cells.append(d); worst = max(worst, d) }
+                } }
+                let mean = cells.reduce(0, +) / Double(max(cells.count, 1))
+                r.note("E2 \(name)", ["cells": cells.count, "mean": mean, "worst": worst, "plain": "\(plain.width)x\(plain.height)"])
+                r.check(cells.count > 300 && mean < 0.4 && worst < 3, "E2 \(name): inside the gate it is the plain digital picture (mean \(mean), worst cell \(worst) of 255)")
+            } else { r.check(false, "E2 \(name): the plain render lands") }
+            // Back to the gate.
+            func framed(_ e: inout FrameEdit) { e.geometry = .default; e.filmEdge.active = broken != "edge" }
+
+            // E3 · a date in the frame (135's back; no 6x7 printed one).
+            if format == .f135 {
+                let dated = await develops(page) { framed(&$0); $0.dateBack.active = true; $0.dateBack.style = .lcd; $0.dateBack.placement = .frame; $0.dateBack.customText = "'26 12 23" }
+                save(dated, out.appending(path: "\(name)-film-off-date.png"))
+                if let dated, let all = apart(digital, dated, { _ in true }), let p = MacMaskFlatCheck.plane(dated), let q = MacMaskFlatCheck.plane(digital) {
+                    let moved = zip(p.codes, q.codes).filter { abs($0 - $1) > 8 }.count
+                    r.note("E3", ["all": "\(all)", "moved": moved])
+                    r.check(all.brighter > 20 && moved > 50 && Double(moved) < 0.02 * Double(p.codes.count), "E3: the date prints over the digital picture, and only there (\(moved) pixels, up to +\(all.brighter))")
+                } else { r.check(false, "E3: the dated develop lands") }
+            }
+            // E4 · a leak, with the film edge and on the bare picture.
+            for edge in [true, false] {
+                let bare = edge ? digital : await develops(page) { framed(&$0); $0.dateBack.active = false; $0.leak = LeakSettings(); $0.filmEdge.active = false }
+                let lit = await develops(page) { framed(&$0); $0.dateBack.active = false; $0.filmEdge.active = edge && broken != "edge"; $0.leak.kind = .band; $0.leak.amount = 1.5; $0.leak.seed = 11 }
+                save(lit, out.appending(path: "\(name)-film-off-leak\(edge ? "" : "-bare").png"))
+                if let bare, let lit, let up = apart(bare, lit, { edge ? past($0) < -0.3 : true }), let down = apart(lit, bare, { edge ? past($0) < -0.3 : true }) {
+                    r.note("E4 \(name) \(edge ? "edge" : "bare")", ["up": "\(up)", "darker": down.brighter])
+                    r.check(up.brighter > 20 && down.brighter <= 2, "E4 \(name)\(edge ? "" : ", no film edge"): the leak lights the picture and darkens none of it (up to +\(up.brighter), -\(down.brighter))")
+                } else { r.check(false, "E4 \(name): the leak's develops land") }
+            }
+            // E5 · the export is the canvas.
+            _ = await develops(page) { framed(&$0); $0.leak = LeakSettings() }
+            if let file = await MacMaskToolsCheck.export(m, photo.id, longEdge: max(film.width, film.height), to: out.appending(path: "\(name)-export.png")) {
+                let f = MacMaskToolsCheck.difference(file, digital, long: 1000)
+                let mean = f.map { $0.d.reduce(0, +) / Double($0.d.count) }
+                r.note("E5 \(name)", ["file": "\(file.width)x\(file.height)", "mean": mean ?? -1])
+                r.check((mean ?? 99) < 0.8, "E5 \(name): the export is the canvas (mean \(mean ?? -1) of 255)")
+            } else { r.check(false, "E5 \(name): the export is written") }
+        }
+        #if SPK_ENGINE
+        r.check(FilmPlate.drifted == 0, "E: every picture was laid in the engine's own gate, by its shape (\(FilmPlate.drifted) were not)")
+        #endif
     }
 }
 #endif

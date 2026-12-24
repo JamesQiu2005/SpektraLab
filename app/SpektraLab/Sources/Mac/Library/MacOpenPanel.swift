@@ -43,7 +43,7 @@ enum MacOpenPanel {
                 continuation.resume(returning: response == 1 ? panel.value(forKey: "URLs") as? [URL] : nil)
             }
             let sheet = NSSelectorFromString("beginSheetModalForWindow:completionHandler:")
-            if let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first?.keyWindow,
+            if let window = MacWindow.main?.keyWindow,
                let native = MacDisplay.nsWindow(for: window), panel.responds(to: sheet) {
                 typealias Begin = @convention(c) (NSObject, Selector, NSObject, @escaping Handler) -> Void
                 unsafeBitCast(panel.method(for: sheet), to: Begin.self)(panel, sheet, native, handler)
@@ -55,9 +55,9 @@ enum MacOpenPanel {
         }
     }
 
-    /// One folder, for Locate Missing Originals' Choose Folder… (`MacRelink.choose`): folders only, packages closed (a
-    /// catalog is never a folder of originals).
-    static func chooseFolder() async -> URL? {
+    /// One folder, for Locate Missing Originals' Choose Folder… (`MacRelink.choose`), over its window: folders only,
+    /// packages closed (a catalog is never a folder of originals).
+    static func chooseFolder(over window: UIWindow?) async -> URL? {
         guard let cls = NSClassFromString("NSOpenPanel") as? NSObject.Type,
               let panel = cls.perform(NSSelectorFromString("openPanel"))?.takeUnretainedValue() as? NSObject else { return nil }
         panel.setValue(false, forKey: "canChooseFiles")
@@ -65,7 +65,7 @@ enum MacOpenPanel {
         panel.setValue(false, forKey: "allowsMultipleSelection")
         panel.setValue(false, forKey: "treatsFilePackagesAsDirectories")
         panel.setValue(L("Choose"), forKey: "prompt")
-        return await present(panel)?.first
+        return await present(panel, over: window)?.first
     }
 
     /// One Adobe lens profile (`.lcp`) for 镜头校正's Add .lcp File… and Settings' Add .lcp…: files only, filtered to
@@ -95,14 +95,17 @@ enum MacOpenPanel {
         return await present(panel)
     }
 
-    private static func present(_ panel: NSObject) async -> [URL]? {
+    /// `panel` as a sheet of `window`'s, or of the main window's. AppKit shows a window one sheet at a time and queues the
+    /// next until the first has ended: a panel asked for from a SwiftUI sheet (an NSWindow attached to the main one) never
+    /// came (measured 2026-12-24, Choose Folder… of Locate Missing Originals, a sheet then).
+    private static func present(_ panel: NSObject, over window: UIWindow? = nil) async -> [URL]? {
         await withCheckedContinuation { (continuation: CheckedContinuation<[URL]?, Never>) in
             typealias Handler = @convention(block) (Int) -> Void
             let handler: Handler = { response in
                 continuation.resume(returning: response == 1 ? panel.value(forKey: "URLs") as? [URL] : nil)
             }
             let sheet = NSSelectorFromString("beginSheetModalForWindow:completionHandler:")
-            if let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first?.keyWindow,
+            if let window = window ?? MacWindow.main?.keyWindow,
                let native = MacDisplay.nsWindow(for: window), panel.responds(to: sheet) {
                 typealias Begin = @convention(c) (NSObject, Selector, NSObject, @escaping Handler) -> Void
                 unsafeBitCast(panel.method(for: sheet), to: Begin.self)(panel, sheet, native, handler)

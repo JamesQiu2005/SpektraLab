@@ -116,8 +116,8 @@ struct ArrangeOverlay: View {
         let area = CGSize(width: max(whole.width - inset * 2, 1), height: max(whole.height - inset * 2, 1))
         let a = max(aspect, 0.0001)
         let size = area.width / max(area.height, 1) > a
-            ? CGSize(width: (area.height * a).rounded(), height: area.height)
-            : CGSize(width: area.width, height: (area.width / a).rounded())
+            ? CGSize(width: area.height * a, height: area.height)
+            : CGSize(width: area.width, height: area.width / a)
         return CGRect(x: (whole.width - size.width) / 2, y: (whole.height - size.height) / 2, width: size.width, height: size.height)
     }
 

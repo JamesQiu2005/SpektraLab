@@ -5,7 +5,7 @@
 //  mark in this placement (its place, size, turn and opacity kept), and 管理水印… opens Settings › Watermarks. A mark the
 //  library no longer has says so here. **不透明度** 0–100 % (a drag is one step). **叠加于** 成片 · 底片, two cards:
 //  底片 lays the mark into the source before the film (`WatermarkBase.swift`), its numbers converted so it keeps its place
-//  on screen (`OpenFrameSession.switchWatermarkStage`); with Apply Film Emulation off a 底片 mark is drawn as 成片 (N9),
+//  on screen (`OpenFrameSession.switchWatermarkStage`); with Apply Film Emulation off and no film edge a 底片 mark is drawn as 成片 (N9),
 //  and the page says that. **Size** (of the short side, %) and
 //  **Rotation** (°), typed. **删除**. **填充** under 不透明度: 原样 or one colour (`WatermarkFill`). Every change is one step of Undo, named by the history.
 
@@ -141,7 +141,8 @@ struct WatermarkPage: View {
                     Text(L("Native", as: "a watermark's own colours")).font(Theme.Font.ui(12.5, placement.fill == nil ? .semibold : .medium))
                         .foregroundStyle(placement.fill == nil ? Theme.onSelection : Theme.text)
                         .padding(.horizontal, 10).frame(height: 26)
-                        .background(placement.fill == nil ? Theme.accent : Theme.card, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        // The one selection (DESIGN 2.5.0 §15): the white capsule. It was the accent on a rounded rectangle.
+                        .background(placement.fill == nil ? Theme.selection : Theme.card, in: Capsule())
                 }
                 .buttonStyle(PressStyle())
                 .accessibilityLabel(L("Native", as: "a watermark's own colours"))
@@ -203,16 +204,18 @@ struct WatermarkPage: View {
                 card(.full, enabled: true)
                 card(.base, enabled: true)
             }
+            // With the film off, 底片 is still in the photograph inside a film edge, with nothing of the film over it.
             note(placement.stage == .full ? L("Full image: over the finished picture, untouched by the film.")
-                                          : L("Base: under the film; grain, halation and colour go over it."))
-            if placement.stage == .base, !session.edit.appliesFilm {
+                 : session.edit.appliesFilm || !session.edit.holdsBase ? L("Base: under the film; grain, halation and colour go over it.")
+                 : L("Base: in the photograph, under the film edge. Apply Film Emulation is off, so no grain, halation or colour goes over it."))
+            if placement.stage == .base, !session.edit.holdsBase {
                 note(L("Apply Film Emulation is off: Base works as Full image."))
             }
             // A film edge (the owner, 2026-11-16: "printed on film edges, not limited to the image only"): 成片's canvas is
-            // the whole film, rebate and edge print included; 底片 is laid into the picture the engine is handed, inside it.
-            if placement.stage == .base, session.edit.appliesFilm, session.edit.filmEdge.effective {
+            // the whole film, rebate and edge print included; 底片 is laid into the photograph, inside it, the film on or off.
+            if placement.stage == .base, session.edit.filmEdge.effective {
                 note(L("Base stays on the picture, inside the film edge. To put the watermark on the film edge, choose Full image."))
-            } else if placement.stage == .full, session.edit.filmEdge.effective {
+            } else if session.edit.filmEdge.effective {      // 成片
                 note(L("Full image covers the whole film: the watermark can sit on the film edge."))
             }
         }
@@ -224,8 +227,8 @@ struct WatermarkPage: View {
         return Button { session.switchWatermarkStage(placement.id, to: s) } label: {
             Text(s.label).font(Theme.Font.ui(12.5, on ? .semibold : .medium))
                 .foregroundStyle(on ? Theme.onSelection : Theme.text)
-                .frame(maxWidth: .infinity).frame(height: 30)
-                .background(on ? Theme.accent : Theme.card, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .frame(maxWidth: .infinity).frame(height: LayerButton.height)
+                .background(on ? Theme.selection : Theme.card, in: Capsule())
         }
         .buttonStyle(PressStyle())
         .disabled(!enabled)
@@ -257,7 +260,7 @@ struct WatermarkPage: View {
         .padding(.horizontal, 16).padding(.vertical, 12)
     }
 
-    /// The canvas the placement is measured on (the 底片 one for a 底片 mark, the film on).
+    /// The canvas the placement is measured on (the 底片 one for a 底片 mark laid in the photograph).
     private var canvas: CGSize { session.markCanvas(placement) }
     private var aspect: Double {
         guard let i = store.info(placement.mark), i.w > 0, i.h > 0 else { return 1 }

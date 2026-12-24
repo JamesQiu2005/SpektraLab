@@ -709,7 +709,7 @@ struct PrintPanel: View {
     /// edit_v2's Print tab, every part at its drawn place.
     @ViewBuilder private var drawn: some View {
         let catalog = StockCatalog.shared
-        let p = session.edit.params
+        let p = session.shownEdit.params
         let film = catalog.stock(p.filmStock)
         let slide = catalog.isSlide(p.filmStock)
         // A slide, or a negative a desktop edit scans: nothing is printed.
@@ -799,7 +799,7 @@ struct PrintPanel: View {
     /// one of `EnlargerStack`'s, which are the design system's own measures.
     @ViewBuilder private func stacked(_ strip: StockStrip) -> some View {
         let catalog = StockCatalog.shared
-        let p = session.edit.params
+        let p = session.shownEdit.params
         let film = catalog.stock(p.filmStock)
         let scales = EnlargerScales.of(p, catalog: catalog)
         let trim = pair?.trim(on: session.layer, look: p) ?? HalfFramePair.PrintTrim(p)
@@ -1006,7 +1006,7 @@ struct ScenePanel: View {
                     scenePlacementRuler(session, .shadow, placement[.shadow]).baseline(PanelY.Scene.second)
                     scenePlacementNote(placement, plain: PanelNotes.placement(film: film, pro: true)).baseline(PanelY.Scene.note)
                 }
-                .rowEnabled(session.edit.appliesFilm)
+                .rowEnabled(session.appliesFilm)
             }
         }
         // The camera's own numbers for a pair's frame, kept from when the panel first shows it under As Shot.
@@ -1074,7 +1074,7 @@ struct EffectsPanel: View {
         flatHeader + PanelY.Effects.strengths[0] + 5 * flatPitch + PanelY.Part.rulerDrop + PanelY.Part.rulerHalf + 8
     }
 
-    private var params: FilmParams { session.edit.params }
+    private var params: FilmParams { session.shownEdit.params }
     private var film: String { StockCatalog.shared.stock(params.filmStock)?.shortName ?? L("the film") }
     private var paper: String { StockCatalog.shared.stock(params.printStock)?.shortName ?? L("the paper") }
     /// Nothing is printed: the paper's veil has no paper.

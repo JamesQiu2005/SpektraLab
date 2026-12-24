@@ -8,6 +8,10 @@
 //  kept across 冲洗 and 编辑. A double's rows carry the eye (one exposure alone: the page's state, nothing
 //  written) and its share, and Balance is the panel's own row under them — it is about both exposures, so it
 //  is on neither's page. Which rows, their names, the eye's states and the card's height are `LayerRules`.
+//
+//  **The card's order on a single photograph** (design/2.5.0/DESIGN.md §15, 2026-12-23): the head (+ −, nothing else),
+//  the makers (主体 · 背景 · 人, and the disc that adds a watermark), the tool row (`MaskToolRow`: what a layer is, is
+//  chosen there), the rows (each with its own ⋯ while picked), and under them the picked layer's own strip.
 
 import SwiftUI
 
@@ -76,7 +80,8 @@ extension OpenFrameSession {
             maskPick = row.maskID
             watermarkPick = row.watermarkID
             repairPick = row.repairID
-            if row.repairID != nil { prepareRepairs() }
+            // 修复 owns the canvas while its row is picked: a mask tool is put down with it (DESIGN 2.5.0 §15).
+            if row.repairID != nil { prepareRepairs(); MaskTools.shared.putDown() }
         case .pair: if let l = row.pairLayer { pick(l) }
         case .double:
             if let l = row.doubleLayer { pickLayer(l) }
@@ -107,7 +112,8 @@ struct LayersPanel: View {
         let foot = folded || foot(piece, session: session) == nil ? 0 : LayersStage.shared.footHeight
         let list = LayerRules.takesMasks(piece) && !folded && !LayerRules.isOneLine(piece)
             ? LayerRules.listHeight(masks: masks + marks) - LayerRules.listHeight(masks: masks) : 0
-        return LayerRules.height(piece, masks: masks, folded: folded) + list + foot + margin
+        let strip = LayerRules.strip(session.layerPick, in: piece)
+        return LayerRules.height(piece, masks: masks, strip: strip, folded: folded) + list + foot + margin
     }
 
     /// The line at the panel's foot: why a pair or a double has no mask layer (MASKS-SPEC §4.4), or why the last layer
@@ -148,9 +154,15 @@ struct LayersPanel: View {
                 }
                 list(rows)
                     .padding(.bottom, LayerRules.Metric.underRows)
-                if LayerRules.takesMasks(piece), maskCount > 0 {
+                // The picked layer's own strip (DESIGN 2.5.0 §15): nothing is drawn for a row that has none.
+                switch LayerRules.strip(session.layerPick, in: piece) {
+                case .mask:
                     MaskOpacityRow(session: session)
                     MaskButtonsRow(session: session)
+                case .repair:
+                    RepairShapeRow(session: session)
+                case .none:
+                    EmptyView()
                 }
                 if LayerRules.showsBalance(piece), case .double(let double) = piece {
                     LayerBalance(frameID: frame.id, double: double)
@@ -221,7 +233,9 @@ struct LayersPanel: View {
                                 session.pick(row: row.pick)
                                 stage.arranging = .init(frame: frame.id, pick: row.pick)
                             },
-                            eye: { eye(row) }, add: { stage.asking = .init(frame: frame.id, pick: row.pick) })
+                            eye: { eye(row) }, add: { stage.asking = .init(frame: frame.id, pick: row.pick) },
+                            // 胶片 on a single photograph has nothing to be asked; 摆放 open, no row has.
+                            menu: piece.isSingle || arranging ? nil : { AnyView(LayerMenu(session: session, frame: frame, row: row.pick)) })
             .opacity(arranging && !LayerRules.arrangeable(row) ? 0.4 : 1)
             .contextMenu { if !arranging { LayerMenu(session: session, frame: frame, row: row.pick) } }
     }
@@ -255,24 +269,20 @@ struct LayersPanel: View {
                                 ? L("\(rows.count) layers, \(rows.first { $0.pick == session.layerPick }?.name ?? "") picked") : summary)
             .accessibilityHint(single ? "" : folded ? L("Shows the layers") : L("Folds the layers away"))
             .accessibilityIdentifier("layers.fold")
-            if FeatureFlags.maskLayers, !folded {
-                // + − ⋯ (MASKS-SPEC §2): ⋯ is the picked mask layer's menu on a photograph, today's on a pair or a double.
-                // Folded, the head is its title and its words alone (drawing 12's inset): nothing to act on is shown.
-                WatermarkAddDisc(session: session)
-                    .padding(.leading, 8)
-                MaskHeadButtons(takesMasks: LayerRules.takesMasks(piece),
-                                picked: session.layerPick.maskID ?? session.layerPick.watermarkID ?? session.layerPick.repairID,
-                                add: { session.makeLayer() },
-                                repair: { session.newRepairLayerPressed() },
-                                remove: {
-                                    if let id = session.layerPick.maskID { session.removeLayer(id) }
-                                    else if let id = session.layerPick.watermarkID { session.removeWatermark(id) }
-                                    else if let id = session.layerPick.repairID { session.removeRepairLayer(id) }
-                                },
-                                menu: { headMenu },
-                                menuEnabled: !piece.isSingle || session.chromeMaskLayer != nil || session.pickedMark != nil
-                                    || session.pickedRepairLayer != nil)
-                    .padding(.leading, 6)
+            if FeatureFlags.maskLayers {
+                // + − (DESIGN 2.5.0 §15), where a layer can be made: + an empty layer, − the picked row. Folded, the head
+                // is its title and its words alone (drawing 12's inset): nothing to act on is shown.
+                if !folded, LayerRules.takesMasks(piece) {
+                    let removable = session.layerPick.maskID ?? session.layerPick.watermarkID ?? session.layerPick.repairID
+                    MaskHeadButtons(picked: removable != nil,
+                                    add: { session.addLayerPressed() },
+                                    remove: {
+                                        if let id = session.layerPick.maskID { session.removeLayer(id) }
+                                        else if let id = session.layerPick.watermarkID { session.removeWatermark(id) }
+                                        else if let id = session.layerPick.repairID { session.removeRepairLayer(id) }
+                                    })
+                        .padding(.leading, 8)
+                }
             } else if !single {
                 Menu { LayerMenu(session: session, frame: frame, row: session.layerPick) } label: {
                     Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.secondaryText)
@@ -284,20 +294,8 @@ struct LayersPanel: View {
                 .accessibilityIdentifier("layers.menu")
             }
         }
-        .padding(.leading, 14).padding(.trailing, FeatureFlags.maskLayers ? (folded ? 14 : 10) : single ? 14 : 8)
+        .padding(.leading, 14).padding(.trailing, FeatureFlags.maskLayers || single ? 14 : 8)
         .frame(height: LayerRules.Metric.head)
-    }
-
-    @ViewBuilder private var headMenu: some View {
-        if let mark = session.pickedMark {
-            WatermarkLayerMenu(session: session, placement: mark)
-        } else if let repair = session.pickedRepairLayer {
-            RepairLayerMenu(session: session, layer: repair)
-        } else if let layer = session.chromeMaskLayer {
-            MaskLayerMenu(session: session, layer: layer, rename: { LayersStage.shared.renaming = layer.id })
-        } else {
-            LayerMenu(session: session, frame: frame, row: session.layerPick)
-        }
     }
 
     private func picture(_ row: LayerRow) -> PictureRef? {
@@ -318,6 +316,8 @@ struct LayerRowView: View {
     let pick: () -> Void
     let eye: () -> Void
     let add: () -> Void
+    /// The row's own menu, at its end while it is picked (`LayerRowMenu`); nil: the row has none.
+    var menu: (() -> AnyView)? = nil
     @State private var hovering = false
 
     var body: some View {
@@ -333,13 +333,12 @@ struct LayerRowView: View {
                 .padding(.leading, 10)
             Spacer(minLength: 8)
             trailing
+            LayerRowMenu(picked: picked && menu != nil && FeatureFlags.maskLayers) { menu?() }
+                .padding(.leading, 4)
         }
-        .padding(.leading, 6).padding(.trailing, 10)
+        .padding(.leading, 6).padding(.trailing, 4)
         .frame(height: 28)
-        .background {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(picked ? Theme.selection : hovering ? Theme.card : .clear)
-        }
+        .background { LayerRowGround(picked: picked, hovering: hovering) }
         .contentShape(Rectangle())
         .onTapGesture(perform: pick)
         .onHover { hovering = $0 }
@@ -400,7 +399,8 @@ struct LayerRowView: View {
             }
         case .empty:
             RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .strokeBorder(picked ? Theme.onSelection.opacity(0.5) : Theme.dim, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))        case .mask, .watermark, .repair:
+                .strokeBorder(picked ? Theme.onSelection.opacity(0.5) : Theme.dim, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+        case .mask, .watermark, .repair:
             // A mask layer's row is `MaskLayerRowView`'s, a watermark's `WatermarkLayerRowView`'s, a repair layer's
             // `RepairLayerRowView`'s, never this one's.
             Color.black

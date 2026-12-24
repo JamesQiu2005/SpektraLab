@@ -53,7 +53,8 @@ struct DevelopStatus: Equatable, Sendable {
         // A slide names no paper: "Developed · Ectochrome 100 · scanned".
         // With Apply Film Emulation off there is no film to name: Apple's decode, said where the pair's name stands
         // (DESIGN 2.5.0 §9: No Film Simulation).
-        let rest = !frame.edit.appliesFilm ? L("No Film Simulation")
+        // Its film edge still prints, and is said after it.
+        let rest = !frame.appliesFilm ? L("No Film Simulation") + (frame.edit.filmEdge.effective ? Fmt.dot + L("Film edge on") : "")
             : frame.edit.filmEdge.effective || (frame.pair?.wearsFilmEdge ?? false)
             ? L("Film edge on")
             : catalog.pairText(frame.edit.params).replacingOccurrences(of: " · ", with: Fmt.dot)

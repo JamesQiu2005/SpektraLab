@@ -65,6 +65,7 @@
 import CoreGraphics
 import Foundation
 import Observation
+import QuartzCore
 import UIKit
 import os
 
@@ -89,6 +90,10 @@ final class OpenFrameSession {
     /// The edit the page's picture was developed from (`landed`): its framing is the one the picture has, which an
     /// edit that moved the crop, the turns or the film edge is ahead of until its develop lands.
     @ObservationIgnored private var pictureOf: FrameEdit?
+    #if DEBUG
+    /// The edit the page's picture is of, for the performance check (`MacPerfCheck`: how old a shown value is).
+    var pictureEdit: FrameEdit? { pictureOf }
+    #endif
     /// The 底片 marks the page's picture was developed with (`pictureOf`'s), observed through the picture itself: the
     /// canvas's overlay draws a 底片 mark only while the picture is not of it (`WatermarkCanvasStage`).
     var developedBaseMarks: [WatermarkPlacement] {
@@ -250,6 +255,9 @@ final class OpenFrameSession {
     /// gave way may or may not have opened its frame first. A job is priced
     /// as opening unless both agree with it.
     @ObservationIgnored private var askedSource: String?
+    /// The last develops asked for, by the stamp their pictures come with (`landed`): which edit a picture is of, without
+    /// making every candidate's stamp again on the main actor at each landing.
+    @ObservationIgnored private var sentLately: [(stamp: String, target: FrameEdit)] = []
     @ObservationIgnored private var renderedSource: String?
     /// How long a finger must rest before a film-side edit develops (§3.5).
     static let filmSidePause = 0.15
@@ -369,6 +377,10 @@ final class OpenFrameSession {
     }
 
     var frame: LibraryFrame? { library.frame(frameID) }
+    /// The page's edit as its frame develops it, and whether that is with the film (`LibraryFrame.filmed`): on a double or
+    /// a pair always. What every control of the film's asks.
+    var filmedEdit: FrameEdit { edit.appliesFilm ? edit : frame?.filmed(edit) ?? edit }
+    var appliesFilm: Bool { edit.appliesFilm || frame?.isComposite == true }
     /// Whose lens correction this frame's decode is, with which distortion, as a word (`LensResolution.geometryWord`):
     /// "" but where the app corrects it itself. With `edit.decode.lensCorrection`, the decode geometry a mask is made on
     /// (`MaskMadeOn`). Read through `lensResolution`, so a view that shows it follows the resolution when it settles.
@@ -465,6 +477,7 @@ final class OpenFrameSession {
         holders -= 1
         guard holders == 0 else { return }
         visit?.settling?.cancel()
+        landMovingParams()
         endHistoryTransaction()
         // What was read rather than set while the page was open (a placement solved, the frame picked on a pair)
         // is the cursor's state as the page leaves it: the next page's guard sees no change that is none.
@@ -538,7 +551,7 @@ final class OpenFrameSession {
         if let notBrought { return DevelopStatus(text: L(shown: notBrought), busy: false, progress: nil) }
         // Among the jobs that are not cards: a strip's hundred cards do not draw the line again (`foregroundSnapshots`).
         let snapshot = scheduler.foregroundSnapshot(frameID: frameID) { $0.kind.isCanvas }
-        let base = DevelopStatus.of(snapshot, frame: frame, thermal: scheduler.frontend.thermal,
+        let base = DevelopStatus.of(snapshot, frame: frame, thermal: scheduler.thermal,
                                     engineIsSimulated: !scheduler.engine.makesPictures,
                                     hasDevelop: developed != nil || frame.shownDevelop != nil,
                                     engineFailure: darkroom?.failure)
@@ -667,7 +680,7 @@ final class OpenFrameSession {
     @ObservationIgnored private var curveAgain = false
 
     private func askCurve() {
-        guard let darkroom, opened, edit.appliesFilm else { return }
+        guard let darkroom, opened, appliesFilm else { return }
         guard !curveAsking else { curveAgain = true; return }
         curveAsking = true
         let taken = hdrTaken, frame = frameID, headroom = edit.hdrHeadroom
@@ -689,6 +702,54 @@ final class OpenFrameSession {
         // A late picture for a page that has closed (its frame left: `close`) is not this page's any more; laid on a
         // session that is taken up again later it would stand in for a newer develop.
         guard opened else { return }
+        if present(image, stamp: stamp) { return }
+        publish(image, stamp: stamp)
+    }
+
+    /// A held slider's picture goes to the canvas's layer and nowhere else, but to the histogram ten times a second.
+    /// HDR and a gamut proof are passes over the develop: with one of them the picture is published as ever. **With Edit's layer
+    /// on it** the canvas shows Edit's pass, not this: the pass is given the picture and the page is not told.
+    private func present(_ image: UIImage, stamp: String) -> Bool {
+        #if DEBUG
+        if Self.publishesAll { return false }
+        #endif
+        guard dragging != nil, movingParams != nil, developed != nil, hdrComing == nil, image.imageOrientation == .up,
+              let cg = image.cgImage else { return false }
+        if layer2.isActive {
+            guard layer2.shown != nil, layer2.wantsPicture, developedImage?.size == image.size else { return false }
+        } else {
+            guard canvasPictures?.present(cg) == true else { return false }
+        }
+        presented = (image, stamp)
+        #if DEBUG && SPK_ENGINE
+        TransitionMarks.mark("drag.on")
+        #endif
+        visit?.pictures += 1
+        if let sent = sentLately.last(where: { $0.stamp == stamp }) { pictureOf = sent.target }
+        let now = CACurrentMediaTime()
+        if layer2.isActive || (layer2.wantsHistogram && now - countedAt >= 0.1) {
+            countedAt = now
+            let next = RenderedPictures.shared.put(image)
+            counted.append(next)
+            layer2.show(picture: next)
+            // The one before stays: a pass under way reads it.
+            if counted.count > 2 { RenderedPictures.shared.remove(counted.removeFirst()) }
+        }
+        return true
+    }
+    #if DEBUG
+    /// `--perf-check-break published-drag`: every picture of a held slider published, as before 2026-12-23.
+    static var publishesAll = false
+    #endif
+
+    /// The slider is let go: what the canvas shows is the page's picture.
+    private func publishPresented() {
+        if let p = presented { publish(p.image, stamp: p.stamp) }
+    }
+
+    private func publish(_ image: UIImage, stamp: String) {
+        presented = nil
+        defer { dropCounted() }
         let old = developed
         developed = DevelopedPicture(picture: RenderedPictures.shared.put(image),
                                      size: PixelSize(width: Int(image.size.width * image.scale), height: Int(image.size.height * image.scale)),
@@ -703,7 +764,9 @@ final class OpenFrameSession {
         visit?.pictures += 1
         // The picture is of the edit whose develop has its stamp: the job in flight, the last one finished, or the edit
         // as it stands (a frame's kept develop); none of them known, the edit as it stands.
-        if let frame, let darkroom {
+        if let sent = sentLately.last(where: { $0.stamp == stamp }) {
+            pictureOf = sent.target
+        } else if let frame, let darkroom {
             pictureOf = [asked?.target, rendered, edit].compactMap { $0 }
                 .first { darkroom.stamp(frame, edit: $0, longEdge: frame.previewDevelopLongEdge($0)) == stamp } ?? edit
         } else {
@@ -715,7 +778,7 @@ final class OpenFrameSession {
 
     /// True while the edit on the page is ahead of the picture on it: something
     /// a render would show has changed since the last one landed.
-    var isCatchingUp: Bool { !owed(to: edit).isEmpty }
+    var isCatchingUp: Bool { !owed(to: shownEdit).isEmpty }
 
     /// What the picture on the page owes `target`: the layers its settings
     /// have moved on, and — for a half-frame pair — what its piece has
@@ -757,10 +820,142 @@ final class OpenFrameSession {
         adjusting = true
         dragging = layer
         scheduler.frontend.interaction = .dragging(layer)
+        // What reads the edit follows a tenth of a second after the slider, from its first write on (`sayMoving`).
+        movingSaid = CACurrentMediaTime()
+        // The GPU after a rest makes its first picture in 30-65 ms, and the next in 2-10: it is woken while the hand has
+        // pressed and not moved yet.
+        if follows, scheduler.isIdle, asked == nil, scheduler.thermal < .serious { darkroom?.wake(frameID, film: layer == .shoot) }
+    }
+
+    // A held slider (2.5.0 perf). Film-side edits used to be developed when the finger rested (`filmSidePause`): a phone's
+    // rule, whose negative takes a quarter of a second. On the Mac it is ~60 ms at the page's size, and the edit, published
+    // at every pointer event, redrew every view that reads it — the column, the page, the browser over the library's copy —
+    // so a held drag of Film Exposure showed no picture until the lift: 1.7 s, for a drag of 1.6 (45 MP, an M3 Max, Release,
+    // `tools/perf_check.sh`, 2026-12-22; now the first comes in 0.11-0.27 s and 14-17 while held). So a slider's value goes where Edit's goes (`moveEdit`): to the picture, not to
+    // the edit, until the lift — and the develop follows the hand, one at a time, the newest value next.
+
+    /// The develop settings under a held slider, not yet the edit's (`move`). Observed on its own: what reads `shownEdit` —
+    /// the sliders — is drawn again, and nothing that reads the edit is.
+    @ObservationIgnored private var movingParams: FilmParams?
+    /// One more each time what reads `shownEdit` is to be drawn again. A slider draws its own knob and number, so its
+    /// values are told at `movingSaidEvery` at most, the last one always; any other control's (a curve's point) at once.
+    /// Told at each write, the column was made again at each: 8 ms of every picture's time.
+    private var movingTurn = 0
+    @ObservationIgnored private var movingSaid = -1e9
+    @ObservationIgnored private var movingOwed: Task<Void, Never>?
+    static let movingSaidEvery = 0.1
+
+    private func sayMoving() {
+        let left = SliderWrites.writing ? Self.movingSaidEvery - (CACurrentMediaTime() - movingSaid) : 0
+        guard left > 0 else {
+            movingOwed?.cancel(); movingOwed = nil
+            movingSaid = CACurrentMediaTime()
+            movingTurn &+= 1
+            return
+        }
+        guard movingOwed == nil else { return }
+        movingOwed = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(left))
+            guard !Task.isCancelled, let self else { return }
+            self.movingOwed = nil
+            self.movingSaid = CACurrentMediaTime()
+            self.movingTurn &+= 1
+        }
+    }
+
+    /// The page's canvas (`DevelopCanvas`), whose layer takes a held slider's pictures.
+    @ObservationIgnored weak var canvasPictures: CanvasPictures?
+    /// The last picture the canvas's layer was handed under a held slider: on screen, and not published (`developed`) until
+    /// the lift.
+    @ObservationIgnored private var presented: (image: UIImage, stamp: String)?
+    /// That picture for the histogram, which follows ten times a second, or for Edit's pass; and the one before it.
+    @ObservationIgnored private var counted: [PictureRef] = []
+    private func dropCounted() { for p in counted { RenderedPictures.shared.remove(p) }; counted = [] }
+    @ObservationIgnored private var countedAt = -1e9
+    /// The stamp of the picture on the canvas.
+    var shownStamp: String? { presented?.stamp ?? developed?.stamp }
+
+    /// The edit as the page's controls show it: with the settings under a held slider, else the edit.
+    var shownEdit: FrameEdit {
+        _ = movingTurn
+        guard let p = movingParams else { return edit }
+        return edit.moved(p)
+    }
+
+    /// A control's value (`binding`): under a held slider, the develop follows it and the edit takes it at the lift
+    /// (`landMovingParams`: one change, inside the drag's Undo step); anything else is `change`.
+    func move(_ mutate: (inout FrameEdit) -> Void) {
+        guard follows else { change(mutate); return }
+        let now = shownEdit
+        var next = now
+        mutate(&next)
+        next = next.held(to: frame?.originalSize ?? PixelSize(width: 0, height: 0))
+        guard next != now else { return }
+        // The film's and the print's own settings alone: a crop, a film edge, a decode opens the frame again, and a Scene
+        // Placement is solved before it is developed.
+        var rest = edit
+        rest.params = next.params
+        guard rest == next, next.params.sceneLatitude == edit.params.sceneLatitude else { change(mutate); return }
+        #if SPK_ENGINE
+        // The zoom's detail is of the edit as it was: off, and not made again under the hand.
+        if movingParams == nil { fullView.editMoving() }
+        #endif
+        #if DEBUG && SPK_ENGINE
+        if movingParams == nil { TransitionMarks.mark("drag.move") }
+        #endif
+        movingParams = next.params
+        sayMoving()
+        if scheduler.frontend.thermal >= .serious, owed(to: developTarget).contains(.shoot) {
+            restThenRequest()               // a hot host keeps the pause: fewer develops, the same picture
+        } else if asked == nil {
+            request()                       // one at a time: the one that lands asks for the newest (`ask`)
+        }
+    }
+
+    /// Whether a held slider's develops follow it: a photograph's own page, with an engine. A pair's and a double's pieces
+    /// have their settings kept in the piece (`commit`), and Repair owning the canvas develops nothing meanwhile.
+    private var follows: Bool {
+        #if DEBUG
+        if Self.restOnly { return false }
+        #endif
+        return dragging != nil && opened && !replayingHistory && heldRepairs == nil && movingMarks == nil
+            && frame?.isComposite == false && darkroom?.makesPictures == true
+    }
+    #if DEBUG
+    /// `--perf-check-break rest-only`: a held slider as before 2.5.0's performance round, developed when it rests.
+    static var restOnly = false
+    /// `--perf-check-break stale-placement`: a held slider lands the placement it was begun with.
+    nonisolated(unsafe) static var landsPlacement = false
+    #endif
+
+    /// What a held slider left becomes the edit: one change, inside the drag's Undo step.
+    private func landMovingParams() {
+        guard let p = movingParams else { return }
+        movingParams = nil
+        movingOwed?.cancel(); movingOwed = nil
+        movingTurn &+= 1
+        let next = edit.moved(p)
+        if next == edit {
+            #if SPK_ENGINE
+            fullView.editChanged()          // back where it began: the zoom's detail is asked for again
+            #endif
+            return
+        }
+        commit(next, pieceMoved: false)
+    }
+
+    private func restThenRequest() {
+        pause?.cancel()
+        pause = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.filmSidePause * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.request()
+        }
     }
 
     /// A control moved, or was tapped.
     func change(_ mutate: (inout FrameEdit) -> Void) {
+        landMovingParams()
         let before = historySnapshot()
         var next = edit
         mutate(&next)
@@ -1131,12 +1326,7 @@ final class OpenFrameSession {
         } else if !layers.contains(.shoot) {
             request()                                   // print-side: follows the finger
         } else {
-            pause?.cancel()                             // film-side: when the finger rests
-            pause = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(Self.filmSidePause * 1_000_000_000))
-                guard !Task.isCancelled else { return }
-                self?.request()
-            }
+            restThenRequest()                           // film-side: when the finger rests (a slider's follows it: `move`)
         }
     }
 
@@ -1230,6 +1420,9 @@ final class OpenFrameSession {
         guard opened, let frame, darkroom?.makesPictures == true else { return }
         turns &+= 1
         measured = nil
+        #if SPK_ENGINE
+        fullView.sourceChanged()
+        #endif
         submit(frame, target: edit, layers: [.shoot], opening: true)
     }
 
@@ -1238,8 +1431,11 @@ final class OpenFrameSession {
     /// film, where the crop makes the wire's `film_format_mm` another number; a frame with no crop,
     /// under a film edge or a pair sends the same wire, and develops nothing.
     func filmSizeRuleChanged() {
-        guard opened, let frame, !frame.isPair, edit.appliesFilm, darkroom?.makesPictures == true else { return }
+        guard opened, let frame, !frame.isPair, appliesFilm, darkroom?.makesPictures == true else { return }
         guard edit.wireFilmFormatMM(photo: frame.originalSize, cropIsFrame: true) != edit.params.filmFormatMM else { return }
+        #if SPK_ENGINE
+        fullView.sourceChanged()
+        #endif
         submit(frame, target: edit, layers: [.shoot], opening: false)
     }
 
@@ -1269,6 +1465,8 @@ final class OpenFrameSession {
         dragging = nil
         if scheduler.frontend.interaction != .idle { scheduler.frontend.interaction = .idle }
         pause?.cancel(); pause = nil
+        landMovingParams()
+        publishPresented()
         request()
         endHistoryTransaction()
     }
@@ -1451,6 +1649,8 @@ final class OpenFrameSession {
         }
         RenderedPictures.shared.remove(developed?.picture)
         developed = nil
+        presented = nil
+        dropCounted()
         developedImage = nil
         opened = false
     }
@@ -1891,14 +2091,14 @@ final class OpenFrameSession {
 
     /// The edit as a gesture on the 底片 marks develops it: without them under the gesture.
     private var gestureTarget: FrameEdit {
-        guard movingMarks != nil, let frame, !frame.isComposite else { return edit }
+        guard movingMarks != nil, let frame, !frame.isComposite else { return shownEdit }
         return WatermarkRules.underGesture(edit, isComposite: false)
     }
 
     /// Whether the page's picture is being developed without the 底片 marks the edit has (`developTarget`): the zoom's
     /// full render, which carries them, is not laid over it meanwhile. Repair's held marks are not that: the zoom's render
     /// is of the held repairs too (`FullView.holdRepairs`), so it stays over the canvas while marks are placed.
-    var cleanUnderGesture: Bool { gestureTarget != edit }
+    var cleanUnderGesture: Bool { movingMarks != nil && gestureTarget != edit }
 
     /// A gesture on the marks moved them: under it, the picture without the 底片 marks is asked for (`developTarget`).
     func requestUnderGesture() { request() }
@@ -1960,7 +2160,7 @@ final class OpenFrameSession {
         let job = RenderJob(frameID: frameID,
                             kind: opens || layers.contains(.shoot) ? .canvasDevelop : .canvasReprint,
                             tier: .live, canvas: canvas, layers: layers,
-                            what: opening ? StockCatalog.shared.pairText(target)
+                            what: opening ? StockCatalog.shared.pairText(frame.filmed(target))
                                           : ChangeDescriber.what(from: rendered, to: target),
                             decodesOriginal: opens, original: opens ? (darkroom?.openSize(frame, edit: target) ?? frame.originalSize) : nil,
                             // A half-frame pair's frames that print as their own: each a reprint
@@ -1978,19 +2178,30 @@ final class OpenFrameSession {
         // from (a demo picture, an original that is away) is not submitted.
         if let darkroom, !darkroom.prepare(job, frame: frame, edit: target, purpose: .canvas,
                                            longEdge: frame.previewDevelopLongEdge(target),
-                                           keepsBaseSource: gestureTarget != edit || heldRepairs != nil) { return }
+                                           keepsBaseSource: cleanUnderGesture || heldRepairs != nil) { return }
+        #if DEBUG && SPK_ENGINE
+        TransitionMarks.mark("drag.ask")
+        #endif
         let id = scheduler.submit(job)
         let piece = frame.pair, double = frame.double?.developed
         asked = (id, target, piece, double)
+        if let stamp = darkroom?.stamp(of: job.id) {
+            sentLately.append((stamp, target))
+            if sentLately.count > 4 { sentLately.removeFirst() }
+        }
         askedSource = source
         if !opening {
-            settings.lastFilm = target.params.filmStock
-            settings.lastPaper = target.params.printStock
+            // Written when they change: each write is a save of the settings and an update of what reads them.
+            if settings.lastFilm != target.params.filmStock { settings.lastFilm = target.params.filmStock }
+            if settings.lastPaper != target.params.printStock { settings.lastPaper = target.params.printStock }
         }
         Task { [weak self] in
             guard let self else { return }
             var finished = false
             if case .finished = await self.scheduler.outcome(of: id) {
+                #if DEBUG && SPK_ENGINE
+                TransitionMarks.mark("job.ended")
+                #endif
                 finished = true
                 self.rendered = target
                 self.noteRepairsPending()
@@ -2041,7 +2252,7 @@ final class OpenFrameSession {
     /// way. Nil while the page is catching up with anything but a placement.
     private var settled: FrameEdit? {
         let base = rendered.withoutPlacement
-        guard ChangeDescriber.layers(from: base, to: edit.withoutPlacement).isEmpty, isCurrent(renderedPair),
+        guard ChangeDescriber.layers(from: base, to: shownEdit.withoutPlacement).isEmpty, isCurrent(renderedPair),
               isCurrent(double: renderedDouble) else { return nil }
         if let asked, !ChangeDescriber.layers(from: base, to: asked.target.withoutPlacement).isEmpty { return nil }
         return base
@@ -2064,7 +2275,7 @@ final class OpenFrameSession {
         request.region = region
         let answer = await darkroom.sceneLatitude(frameID, request: request)
         // Enable HDR's curve where the develops do not carry it: the medium was just probed, so a cache hit.
-        if opened, !Task.isCancelled, !EngineRouter.curveWithDevelop(edit) { askCurve() }
+        if opened, !Task.isCancelled, !EngineRouter.curveWithDevelop(filmedEdit) { askCurve() }
         guard let answer, opened, !Task.isCancelled else { return }
         switch answer {
         case .success(let reply):
@@ -2238,6 +2449,20 @@ final class OpenFrameSession {
 }
 
 private extension FrameEdit {
+    /// This edit with a held slider's settings. **The Scene Placement stays this edit's**: the engine solves a pasted one
+    /// when a develop lands, which under a held slider is while it is held (`take`), and the settings moving were copied
+    /// before it. Put back at the lift, the placement was the unsolved one for good, `placementNeedsFit` being answered.
+    /// It is the one setting of the film's and the print's that anything but a control writes.
+    func moved(_ params: FilmParams) -> FrameEdit {
+        var e = self
+        e.params = params
+        #if DEBUG
+        if OpenFrameSession.landsPlacement { return e }
+        #endif
+        e.params.sceneLatitude = self.params.sceneLatitude
+        return e
+    }
+
     /// This edit as a measurement sees it: the placement taken out — Scene
     /// Placement moves neither what the film and paper hold nor where the
     /// scene sits — and, under As Shot, the camera's own white balance left

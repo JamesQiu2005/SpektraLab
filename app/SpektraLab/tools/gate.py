@@ -595,7 +595,7 @@ def self_test(steps, table):
     expect({"masks", "layers"} <= k, f"--dependents: and the components that depend on masks ({sorted(k)})")
     c, k, _, up, scope = picks("Sources/Engine/Layer2Kernel.swift")
     kernel = {s["id"] for s in steps if "$src/Engine/Layer2Kernel.swift" in s.get("build", [])}
-    expect(scope == "component" and k == {"edit_refresh", "hdr_choice", "finished_layers", "stock_perf", "edit_presets", "film_off", "lut"} and kernel <= c and len(kernel) > 3,
+    expect(scope == "component" and k == {"canvas_motion", "edit_refresh", "hdr_choice", "finished_layers", "stock_perf", "edit_presets", "film_off", "lut"} and kernel <= c and len(kernel) > 3,
            f"Layer2Kernel.swift (develop): develop's checks, and all {len(kernel)} self-tests that compile it, wherever they are")
     c, k, _, up, scope = picks("Sources/Engine/EngineWire.swift")
     expect(scope == "cross", "EngineWire.swift (the wire) is cross-component")

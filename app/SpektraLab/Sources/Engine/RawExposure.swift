@@ -15,6 +15,9 @@ enum RawExposure {
         var sourcePixels: Double
         /// The black repair's pedestal as `how` names it (`RawBlack`): "" for every file it does not repair.
         var black = ""
+        /// A lens is corrected in it, by Core Image or by the app's step (`LensProfile`): it is resampled, and a sample's
+        /// fraction is counted from the tile being made, so its last bits are the tiles' (`FrameDecoder`, a part).
+        var resamples = false
         /// A LibRaw decode's camera calibration (`LibRawDecode`), which its neutral pick inverts; nil for Core Image's.
         var calibration: LibRawDecode.Calibration? = nil
         var how: String {
@@ -81,7 +84,7 @@ enum RawExposure {
         // The frame's lens correction as resolved (`LensResolver`): Core Image's where it really corrects (the flag set as
         // it always was, so those frames' pixels do not move); the app's step of the file's own or a database profile.
         let resolution = lens ?? LensResolver.current(url, decode: settings)
-        LensCorrection.prepare(filter, url: url, decode: settings, coreImageAlways: true, resolution: resolution)
+        let corrector = LensCorrection.prepare(filter, url: url, decode: settings, coreImageAlways: true, resolution: resolution)
         whiteBalance(filter, settings: settings)
         facts.appliedExposureEV = Double(filter.exposure)
         facts.appliedShadowBias = Double(filter.shadowBias)
@@ -101,6 +104,7 @@ enum RawExposure {
         var prepared = Prepared(image: scaled(image, toLongEdge: longEdge), asShot: asShot, facts: facts,
                                 sourcePixels: Double(whole.width) * Double(whole.height))
         prepared.black = how
+        prepared.resamples = corrector != .nobody
         return prepared
     }
 

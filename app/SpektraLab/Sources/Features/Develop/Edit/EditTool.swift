@@ -64,6 +64,10 @@ enum AdjustTool: String, CaseIterable, Codable, Sendable, Identifiable {
     /// The tiles of the host's narrow strip, which has no LUT (the iPad's pages are unchanged in 2.5.0).
     static var stripCases: [AdjustTool] { allCases.filter { $0 != .lut } }
 
+    /// Whether the column lists it: every tool, and the LUT only while LUTs are offered (`FeatureFlags.luts`, off in
+    /// 2.5.0: DESIGN §18). Its place in the kept order stays, so it is where it was when it comes back.
+    var isOffered: Bool { self != .lut || FeatureFlags.luts }
+
     /// A saved order read leniently: a word this build does not know (the retired `vignette`) is dropped, a repeat
     /// is dropped, and a tool the list does not name keeps its place at the end.
     static func order(from raw: [String]) -> [AdjustTool] {

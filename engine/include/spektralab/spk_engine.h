@@ -355,6 +355,31 @@ spk_status spk_overscan_formats(char** out_json);
 spk_status spk_reprint(spk_session* session, const char* tier, spk_result* out);
 spk_status spk_render(spk_session* session, const char* tier, spk_result* out);
 
+/* --- a region of the frame (API-SPEC §26) ------------------------------
+ * What is looked at, not the whole frame. A region session is opened on the pixels of a rectangle of the frame and
+ * told which (`spk_set_region`); its full tier is then `keep` alone, equal to the same rectangle of the whole frame's
+ * full render within the parity bar. The rectangle holds `keep` and the context the wire's blurs reach for round it.
+ *
+ * `spk_region_plan` answers the rectangle for a `keep` of a `frame_width` x `frame_height` frame under `session`'s wire
+ * -- any session with the frame's params, whatever its own tier; it renders nothing. It fills everything but `keep_*`
+ * and `seed` (0 becomes 1). `out_json` may be NULL; it receives `halo`, in the frame's pixels.
+ *
+ * Both a plan and a render refuse, with SPK_ERR_USER and "region: <why>", a wire that reads a statistic of the whole
+ * frame or lays the frame out again: `geometry`, `overscan`, `lens`, `auto_exposure`, `halation_boost_ev`,
+ * `halation_headroom`, `scene_latitude_split`, `contrast_mask`, `digital_intermediate`, `striped`.
+ * The host renders the whole frame then. `seed` stands for the draws a whole render takes afresh (the glare's field,
+ * the grain under a sampler other than "exact" with no `grain_seed`): one seed for every region of one picture.
+ * NULL makes the session an ordinary one again. The CMake targets (Windows, Linux) refuse the plan. */
+typedef struct {
+    uint32_t frame_width, frame_height;
+    uint32_t x, y, width, height;                       /* the session's source, in the frame */
+    uint32_t keep_x, keep_y, keep_width, keep_height;   /* the picture, in the frame          */
+    uint32_t seed;
+} spk_region;
+spk_status spk_region_plan(spk_session* session, uint32_t frame_width, uint32_t frame_height, spk_region* region,
+                           char** out_json);
+spk_status spk_set_region(spk_session* session, const spk_region* region);
+
 /* --- the baked print+scan LUTs ----------------------------------------
  *
  * Three methods that used to live in Python and be refused here by name

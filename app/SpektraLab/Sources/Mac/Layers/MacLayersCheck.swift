@@ -13,6 +13,7 @@
 //    2. the panel's rows, Balance's place and the pick, read from the page's session as the panel reads them;
 //    3. **the canvas against the export** (trap 33): the page's develop and the file Export writes, at one size;
 //    4. one exposure alone is another picture than the double, and the other's (R9, G3);
+//    5c. saved with Apply Film Emulation off it is the same develop, its controls live (`LibraryFrame.appliesFilm`);
 //    5. 摆放: a drag develops, Done is one step of Undo, Cancel is none (R5, G6, G7);
 //    6. an emptied layer: the panel's refusal and the Export service's are the same words (R10, G2).
 //  Exit 0 when every step did what it should. Trap 34's `batchExporting` is the 1.x app's; here an export reads
@@ -50,7 +51,7 @@ enum MacLayersDrive {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { model.balanceDrag(o.id, .ended, to: s) }
             })
         }
-        return [
+        let steps: [(String, @MainActor () -> Void)] = [
             ("double.make", { actions.makeDouble(browser.picked(in: store.images), store: store, model: model) }),
             ("pair.make.picked", { actions.makePair(browser.picked(in: store.images), store: store, model: model) }),
             // The second exposure's sheet: the first photograph that is not the one it began with, created.
@@ -116,6 +117,33 @@ enum MacLayersDrive {
                       "\(o.session.pageNavigation.surface)", o.session.canUndo ? 1 : 0)
             }),
         ]
+        return steps + card(model)
+    }
+
+    /// The single photograph's card (DESIGN 2.5.0 §15), each step as its control calls it: + and −, a tool's cell
+    /// (tool.brush · repair · clone · linear · radial · eraser), the nth row under 胶片 (row.1 …), a repair layer's
+    /// two-way, and a spot laid by hand at the picture's middle.
+    private static func card(_ model: AppServices) -> [(String, @MainActor () -> Void)] {
+        var steps: [(String, @MainActor () -> Void)] = [
+            ("layers.plus", { _ = open(model)?.session.addLayerPressed() }),
+            ("layers.minus", {
+                guard let s = open(model)?.session else { return }
+                if let id = s.layerPick.maskID { s.removeLayer(id) } else if let id = s.layerPick.watermarkID { s.removeWatermark(id) }
+                else if let id = s.layerPick.repairID { s.removeRepairLayer(id) }
+            }),
+            ("shape.dust", { RepairTools.shared.tool = .dust }),
+            ("shape.scratches", { RepairTools.shared.tool = .scratches }),
+            ("repair.spot", { open(model)?.session.addRepair(spot: MaskPoint(0.52, 0.46)) }),
+        ]
+        for tool in LayerTool.allCases { steps.append(("tool." + tool.rawValue, { open(model)?.session.press(tool) })) }
+        for n in 1...4 {
+            steps.append(("row.\(n)", {
+                guard let s = open(model)?.session else { return }
+                let rows = LayerRules.rows(s.layerPiece, layers: s.maskLayers, marks: s.shownMarks, repairs: s.edit.repairs, has: { _ in true })
+                if rows.indices.contains(n) { s.pick(row: rows[n].pick) }
+            }))
+        }
+        return steps
     }
 }
 
@@ -293,6 +321,28 @@ enum MacLayersCheck {
         await agrees("Edit's crop on a double (G12)", "crop", develops: false) { $0.printCrop.crop = CropRect(x: 0.25, y: 0.2, width: 0.5, height: 0.6) }
         session.change { $0.printCrop = .default; $0.filmEdge.active = false; $0.dateBack.active = false; $0.leak.kind = .off }
         try? await Task.sleep(for: .milliseconds(1500))
+
+        // 5c. A double saved with Apply Film Emulation off is the film double it was: the same develop, live, no notice.
+        let onFilm = session.developed?.stamp
+        session.change { $0.setAppliesFilm(false) }
+        try? await Task.sleep(for: .milliseconds(1500))
+        let line = DevelopStatus.of(nil, frame: model.library.frame(id) ?? first).text
+        step("a double with the switch off is the film's", session.developed?.stamp == onFilm && onFilm != nil && session.appliesFilm && !FilmOffNotice.shows(session)
+                && !line.contains(L("No Film Simulation")), "the same picture: \(session.developed?.stamp == onFilm); the line: \(line)")
+        // Its page, as a person has it: Film & Paper, then Format, with no notice at the top of either.
+        if let page = await MacMasksCheck.develop(model, id) {
+            page.show(.develop)
+            var notices = 0
+            for tab in [DevelopStep.filmAndPaper, .format] {
+                page.pageNavigation.step = tab
+                await MacMasksCheck.pause(0.8)
+                notices += MacFilmOffCheck.drawn()
+                await MacMasksCheck.capture("double-switch-off-\(tab)")
+            }
+            step("and its page has no notice", notices == 0, "\(notices) drawn")
+        } else { step("and its page has no notice", false, "the page did not open") }
+        session.change { $0.setAppliesFilm(true) }
+        try? await Task.sleep(for: .milliseconds(1000))
 
         // 6. An emptied layer: one refusal, the panel's and the exporter's.
         model.removeDouble(id, .top)

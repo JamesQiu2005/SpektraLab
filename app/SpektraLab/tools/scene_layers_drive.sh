@@ -24,7 +24,7 @@ files=("$src/Scheduler/CostModel.swift" "$src/Scheduler/DevelopEngine.swift" "$s
   "$src/Model/LocalLayers.swift" "$src/Model/Watermark.swift" "$src/Model/Adjustments.swift" "$src/Model/CurveMath.swift" "$src/Model/Geometry.swift" "$src/Model/FilmEdge.swift"
   "$src/Model/LensEdge.swift" "$src/Model/Stock.swift" "$src/Model/ExportRecipe.swift" "$src/Model/MaskFrame.swift"
   "$src/Engine/HDRSessionCurve.swift" "$src/Engine/HDRGain.swift" "$src/Engine/HDRGrainGain.swift" "$src/Engine/HDRMath.swift" "$src/Engine/HDRGainMap.swift"
-  "$src/Engine/HDRRendition.swift" "$src/Engine/HDRLook.swift" "$src/Engine/CineonView.swift" "$src/Engine/HostCut.swift"
+  "$src/Engine/PictureMemory.swift" "$src/Engine/HDRRendition.swift" "$src/Engine/HDRLook.swift" "$src/Engine/CineonView.swift" "$src/Engine/HostCut.swift"
   "$src/Engine/MaskBaker.swift" "$src/Engine/MaskStore.swift" "$src/Engine/SceneLayerWire.swift" "$src/Engine/SceneLayerHost.swift"
   "$here/tools/selftest_theme_shim.swift" "$here/tools/scene_layers_drive.swift")
 newer=0

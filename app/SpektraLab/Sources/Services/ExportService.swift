@@ -124,7 +124,11 @@ final class ExportService {
     @ObservationIgnored private let log = Logger(subsystem: "com.spektralab.mac", category: "export")
 
     private(set) var batch: Batch?
+    /// An agent's preview under way (`withPreview`): a service of its own, so the last export's result stays.
     private var preview: ExportService?
+    /// This service makes an agent's preview: the picture alone. None of the original's camera metadata, which holds
+    /// where it was taken (an agent hands the JPEG to its model), and no HDR gain map (the preview is SDR).
+    @ObservationIgnored private var picturesOnly = false
     /// Whether an export here ends in a file: where the engine makes pictures.
     var wroteFiles: Bool { scheduler.engine.makesPictures }
 
@@ -136,7 +140,10 @@ final class ExportService {
         Task.detached(priority: .utility) { Self.discardAbandonedBatches() }
     }
 
-    var isExporting: Bool { preview != nil || batch?.finished == false }
+    /// An export, or an agent's preview, is under way: nothing else may start, and no frame it reads may change.
+    var isExporting: Bool { preview != nil || hasBatchUnderWay }
+    /// The person's own batch is under way: what the Exporting sheet shows. An agent's preview is not one.
+    var hasBatchUnderWay: Bool { batch?.finished == false }
 
     var activeFrameIDs: [LibraryFrame.ID] {
         if let preview { return preview.activeFrameIDs }
@@ -259,6 +266,8 @@ final class ExportService {
 
     // MARK: running
 
+    /// One frame rendered as an export renders it, read by `read`, and its file thrown away: `render_preview`
+    /// (`AgentExecutor`). `batch`, the person's last export, is not touched. Nil when an export is under way.
     func withPreview<Result>(_ frameID: LibraryFrame.ID, recipe: ExportRecipe,
                              read: (Item) throws -> Result) async rethrows -> Result? {
         guard !isExporting else { return nil }
@@ -267,6 +276,7 @@ final class ExportService {
         service.finishedLayers = finishedLayers
         service.cropIsFrame = cropIsFrame
         service.variantNumber = variantNumber
+        service.picturesOnly = true
         preview = service
         defer {
             service.stop()
@@ -323,6 +333,7 @@ final class ExportService {
 
     /// Stop: the frame under way is cancelled and the rest are not started.
     func stop() {
+        preview?.stop()
         worker?.cancel(); worker = nil
         for id in jobs.keys { scheduler.cancel(id) }
         jobs = [:]
@@ -396,7 +407,7 @@ final class ExportService {
             // Enable HDR (the export round, D8): a gain map of the curve the export's own
             // render gives, or a slide's second rendition (`HDRGain`); neither, no map, and the log says why.
             // A print sheet is always SDR (DESIGN 2.5.0 §8.2): no map, whatever the frame says.
-            let hdr = sheet == nil ? HDRGain.export(for: frame.edit, format: recipe.format) : (map: false, slideHeadroom: nil, why: nil)
+            let hdr = sheet == nil && !picturesOnly ? HDRGain.export(for: frame.filmedEdit, format: recipe.format) : (map: false, slideHeadroom: nil, why: nil)
             if let why = hdr.why { log.info("\(item.fileName, privacy: .public): HDR on, no gain map: \(why, privacy: .public)") }
             // A pair's frames are not rendered twice: its map is the curve's.
             let slideHeadroom = frame.pair == nil ? hdr.slideHeadroom : nil
@@ -446,7 +457,7 @@ final class ExportService {
                 }
                 // Every export bakes Edit's Light, Curve and Colour (design/v5 §3.5): the frame's layer as it stands.
                 let order = ExportOrder(format: recipe.format, colour: recipe.colour, quality: recipe.quality,
-                                        url: folder.appendingPathComponent(item.fileName), metadataFrom: source,
+                                        url: folder.appendingPathComponent(item.fileName), metadataFrom: picturesOnly ? nil : source,
                                         adjustments: adjustments,
                                         layers: frame.edit.editPassActs ? finishedLayers(frame) : nil,
                                         printCrop: made.plan.printCrop, gainMap: hdr.map, slideHeadroom: slideHeadroom,

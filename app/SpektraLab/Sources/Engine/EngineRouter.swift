@@ -216,8 +216,8 @@ final class EngineRouter {
     /// picture is made or the frame has nothing to develop from (`evenAway`: an
     /// original that is away now still has the stamp a develop of it would have).
     func stamp(_ frame: LibraryFrame, edit: FrameEdit, longEdge: Int, evenAway: Bool = false) -> String? {
-        if let double = frame.double { return stamp(double, item: frame, look: edit, longEdge: longEdge) }
-        if let pair = frame.pair { return stamp(pair, frames: held(by: pair), look: edit, longEdge: longEdge) }
+        if let double = frame.double { return stamp(double, item: frame, look: frame.filmed(edit), longEdge: longEdge) }
+        if let pair = frame.pair { return stamp(pair, frames: held(by: pair), look: frame.filmed(edit), longEdge: longEdge) }
         // Every key of a frame is made under its file's own decoder (a file LibRaw refused is Apple's, 2.5.0).
         if RawDecoderChoice.override == nil, let file = keyFile(frame) { return RawDecoderChoice.resolving(file) { stamp(frame, edit: edit, longEdge: longEdge, evenAway: evenAway) } }
         guard makesPictures, !frame.isDemo, evenAway || frame.developSource != nil else { return nil }
@@ -341,6 +341,23 @@ final class EngineRouter {
         return copies.hasProxy(ask.url)
     }
 
+    /// **`frame`'s proxy made before the frame is opened** (`MacRenderCache.considerOpens`), under the name its first open
+    /// will ask for: the lens as it is answered now, which is what that open names (it resolves the lens after it lands).
+    /// True where it was made; false where there is nothing to make, or `cancelled` said so.
+    func makeProxy(_ frame: LibraryFrame, cancelled: @escaping @Sendable () -> Bool) async -> Bool {
+        if RawDecoderChoice.override == nil, let file = keyFile(frame), RawDecoderChoice.resolving(file, { RawDecoderChoice.current }) == .libraw { return false }
+        #if SPK_ENGINE
+        guard let host, frame.edit.appliesFilm, isHere(frame), let source = frame.developSource else { return false }
+        let edge = frame.previewDevelopLongEdge(frame.edit), lens = lensNow(frame, decode: frame.edit.decode)
+        guard let proxy = proxy(frame, decode: frame.edit.decode, longEdge: edge, lens: lens), originals?.copies.hasProxy(proxy.url) == false else { return false }
+        let ask = DecodeAsk(url: source, isRAW: true, settings: frame.edit.decode, longEdge: edge, proxy: proxy, lens: lens, decoder: .system)
+        let id = frame.id
+        return await Task.detached(priority: .utility) { host.makeProxy(ask, frame: id, cancelled: cancelled) }.value
+        #else
+        return false
+        #endif
+    }
+
     /// Everything a develop of `frame` reads, here: each original that stays
     /// in Photos is fetched into the working copies where its copy is not
     /// (`Originals.bring`). `.here` when all of it is; otherwise what the
@@ -384,6 +401,9 @@ final class EngineRouter {
             // frame's whole geometry; their stamp names them here, so a layer's change is another picture.
             var digital = Self.digitalWire(edit)
             if let ask = sceneAsk(frame, edit: edit, longEdge: longEdge, cut: edit.geometry) { digital["scene_layers"] = .string(ask.stamp) }
+            // What prints on the film all the same: the whole of its wire, as a word. Nothing where nothing prints, so
+            // the stamp of every picture made before is what it was.
+            if let plate = plateWire(frame, edit: edit, longEdge: longEdge) { digital["film_plate"] = .string(FilmPlate.word(plate)) }
             return digital
         }
         var wire = edit.engineWire(previewLongEdge: longEdge, film: FilmWire(frame: frame, edit: edit, bodySeed: bodySeed()))
@@ -449,10 +469,44 @@ final class EngineRouter {
         if mm != edit.params.filmFormatMM { wire["film_format_mm"] = .double(mm) }
     }
 
+    /// The engine's wire for what prints on the film with Apply Film Emulation off (`FilmPlate`): the film edge, the date
+    /// back, the leak, by the frame's own words. Nil with the film applied, on a piece of film, and where nothing prints.
+    private func plateWire(_ frame: LibraryFrame, edit: FrameEdit, longEdge: Int?) -> [String: ParamValue]? {
+        guard !edit.appliesFilm, !frame.isComposite, edit.filmEdge.effective || edit.dateBack.active || edit.leak.isOn else { return nil }
+        var wire = edit.engineWire(previewLongEdge: longEdge, film: FilmWire(frame: frame, edit: edit, bodySeed: bodySeed()))
+        guard FilmPlate.prints(wire) else { return nil }
+        holdFilmFormat(&wire, frame: frame, edit: edit)
+        wire = FilmPlate.plain(wire)
+        // On a bare frame the plate is the photo's cut, so the film's size follows it (as `ExportPlan.filmFormatMM`).
+        if !edit.filmEdge.effective, case .double(let mm)? = wire["film_format_mm"] {
+            let whole = CGSize(width: frame.originalSize.width, height: frame.originalSize.height)
+            let cut = edit.geometry.outputSize(for: whole)
+            let part = Double(max(cut.width, cut.height)) / Double(max(frame.originalSize.longEdge, 1))
+            wire["film_format_mm"] = .double((mm * part).clamped(to: FilmParams.filmFormatRange))
+        }
+        return wire
+    }
+
+    /// The same as a job is handed it: `frame` large in the gate — the host's `cut` of the decode, as `FrameDecoder` and
+    /// `ExportPlan` size it.
+    private func plateAsk(_ frame: LibraryFrame, edit: FrameEdit, longEdge: Int?, decode: Int?, cut: Geometry?) -> FilmPlate.Ask? {
+        plateWire(frame, edit: edit, longEdge: longEdge).map { FilmPlate.Ask(wire: $0, frame: cutSize(frame, decode: decode, cut: cut)) }
+    }
+
+    /// How large the host's `cut` comes out of a decode `decode` long (nil: the file's own size).
+    private func cutSize(_ frame: LibraryFrame, decode: Int?, cut: Geometry?) -> PixelSize {
+        let decoded = decode.map { frame.originalSize.scaled(toLongEdge: $0) } ?? frame.originalSize
+        let size = HostCut.map(cut ?? .default, imageSize: CGSize(width: decoded.width, height: decoded.height)).size
+        return PixelSize(width: max(1, Int(size.width.rounded())), height: max(1, Int(size.height.rounded())))
+    }
+
     /// What a frame with Apply Film Emulation off is made of, in a stamp's words: Apple's decoder and the cut.
     static func digitalWire(_ edit: FrameEdit) -> [String: ParamValue] {
-        ["film_emulation": .bool(false), "digital_decoder": .string(DigitalDecode.word),
-         "digital_cut": .string(edit.geometry.cutKey)]
+        var wire: [String: ParamValue] = ["film_emulation": .bool(false), "digital_decoder": .string(DigitalDecode.word),
+                                          "digital_cut": .string(edit.geometry.cutKey)]
+        // A cropped or turned picture kept before 2026-12-23 was scaled to the uncut preview's shape: made again.
+        if !edit.geometry.isIdentity { wire["digital_shape"] = .string("cut") }
+        return wire
     }
 
     /// What the pixels a develop of `edit` starts from are made of, as a word:
@@ -460,8 +514,8 @@ final class EngineRouter {
     /// not the one before it opens the frame again (`SpkEngine`) and is priced
     /// as that (`OpenFrameSession.submit`). Nil where nothing is opened.
     func sourceKey(_ frame: LibraryFrame, edit: FrameEdit, longEdge: Int?) -> String? {
-        if let double = frame.double { return sourceKey(double, look: edit, longEdge: longEdge) }
-        if let pair = frame.pair { return sourceKey(pair, frames: held(by: pair), look: edit, longEdge: longEdge) }
+        if let double = frame.double { return sourceKey(double, look: frame.filmed(edit), longEdge: longEdge) }
+        if let pair = frame.pair { return sourceKey(pair, frames: held(by: pair), look: frame.filmed(edit), longEdge: longEdge) }
         if RawDecoderChoice.override == nil, let file = keyFile(frame) { return RawDecoderChoice.resolving(file) { sourceKey(frame, edit: edit, longEdge: longEdge) } }
         #if SPK_ENGINE
         guard host != nil, let source = frame.developSource else { return nil }
@@ -487,11 +541,11 @@ final class EngineRouter {
                  keepsBaseSource: Bool = false) -> Bool {
         // A double exposure: the frame is its two photographs' light, added by the host (RFC-048).
         if let double = frame.double {
-            return prepare(job, double: double, item: frame, look: edit, purpose: purpose, longEdge: longEdge)
+            return prepare(job, double: double, item: frame, look: frame.filmed(edit), purpose: purpose, longEdge: longEdge)
         }
         // A half-frame pair: the frame is a piece the host composes from its two frames' files.
         if let pair = frame.pair {
-            return prepare(job, pair: pair, frames: held(by: pair), look: edit, purpose: purpose, longEdge: longEdge)
+            return prepare(job, pair: pair, frames: held(by: pair), look: frame.filmed(edit), purpose: purpose, longEdge: longEdge)
         }
         // Its keys under its file's own decoder, and an Apple twin where LibRaw has not been asked about the file (2.5.0).
         if RawDecoderChoice.override == nil, let file = keyFile(frame) {
@@ -528,7 +582,13 @@ final class EngineRouter {
         request.keepsBaseSource = purpose == .canvas && keepsBaseSource
         // The 场景 layers the wire names, captured with the rest (`wire` put their stamp in it).
         request.sceneLayers = sceneAsk(frame, edit: edit, longEdge: longEdge, cut: cut)
-        if !edit.appliesFilm { request.digital = cut ?? edit.geometry }
+        if !edit.appliesFilm {
+            // Without a film edge the host makes the whole of the photo's cut here (`cut` is its perspective alone).
+            let whole = edit.filmEdge.effective ? cut ?? .default : edit.geometry
+            request.digital = whole
+            request.digitalFrame = cutSize(frame, decode: longEdge, cut: whole)
+        }
+        request.plate = plateAsk(frame, edit: edit, longEdge: longEdge, decode: longEdge, cut: cut)
         // The page's canvas asks for Enable HDR's curve with a develop where its HDR is drawn (`curveWithDevelop`);
         // otherwise the page asks once the edit settles (`OpenFrameSession.askCurve`), not with every develop.
         if purpose == .canvas, Self.curveWithDevelop(edit) { request.hdrCurve = HDRSessionCurve.request(for: edit) }
@@ -1124,7 +1184,7 @@ final class EngineRouter {
     func prepareExport(_ job: RenderJob, frame: LibraryFrame, source: URL, isRAW: Bool, plan: ExportPlan, order: ExportOrder) -> Bool {
         #if SPK_ENGINE
         guard let host else { return true }       // the simulation asks for nothing
-        let edit = frame.edit
+        let edit = frame.filmedEdit
         if let kept = frame.double {
             // A double exposure: its two photographs' light added at the plan's size (RFC-048 §5: at Full,
             // the frame no larger than either fills unenlarged). `source` is only where the file's
@@ -1181,6 +1241,7 @@ final class EngineRouter {
         // whose curve (or second rendition) needs the session a kept render has not.
         if job.tier == .full, !order.gainMap { request.fullRender = fullAsk(frame, plan: plan, source: source, isRAW: isRAW, lens: request.lens) }
         if !edit.appliesFilm { request.digital = plan.cut ?? (plan.engineCuts ? edit.geometry : .default) }
+        request.plate = plateAsk(frame, edit: edit, longEdge: job.tier == .full ? nil : plan.decodeLongEdge, decode: plan.decodeLongEdge, cut: plan.cut)
         // 水印's 成片 marks, laid over the finished picture last (`WatermarkRules.finished`: a single photograph's own;
         // a pair's and a double's requests above carry none).
         request.watermarks = WatermarkRules.finished(edit, isComposite: frame.isComposite)
@@ -1202,6 +1263,11 @@ final class EngineRouter {
     /// app's model. Nil where the frame cannot be rendered from its original.
     var fullPlan: ((LibraryFrame) -> (plan: ExportPlan, source: URL, isRAW: Bool)?)?
 
+    #if DEBUG
+    /// A check's: every full render of one grain, where each draws its own (the app's sampler is not the `exact` one).
+    static var fixedGrain: Double?
+    #endif
+
     /// The wire of an export's render, as `prepareExport` hands it: the
     /// edit's own, with the photo's crop taken off where the host makes it.
     private func exportWire(_ frame: LibraryFrame, plan: ExportPlan, full: Bool) -> [String: ParamValue] {
@@ -1218,6 +1284,9 @@ final class EngineRouter {
         } else {
             wire["scene_layers"] = nil
         }
+        #if DEBUG
+        if let seed = Self.fixedGrain { wire["grain_seed"] = .double(seed) }
+        #endif
         return wire
     }
 
@@ -1257,6 +1326,7 @@ final class EngineRouter {
         // and Apple's decode made it with none.
         request.sceneLayers = sceneAsk(frame, edit: frame.edit, longEdge: plan.decodeLongEdge, cut: plan.cut)
         if !frame.edit.appliesFilm { request.digital = plan.cut ?? (plan.engineCuts ? frame.edit.geometry : .default) }
+        request.plate = plateAsk(frame, edit: frame.edit, longEdge: nil, decode: plan.decodeLongEdge, cut: plan.cut)
         request.base = WatermarkComposite.Base(frame.edit, isComposite: false)
         request.repair = repairAsk(frame, edit: frame.edit, longEdge: plan.decodeLongEdge, cut: plan.cut)
         return hand(host, job, request)
@@ -1265,7 +1335,61 @@ final class EngineRouter {
         #endif
     }
 
+    /// Whether a part of `frame`'s full render can be made without the whole (`SpkEngine.renderRegion`), as far as the edit
+    /// says: the film on, no film edge, no 水印 底片 mark (laid into the whole decode). 修复's repairs are healed on the part
+    /// (`PartHealer`), the 场景 layers' masks read at the frame's pixel by the engine. The engine refuses the wires that read
+    /// the whole frame itself (API-SPEC §26). LibRaw decodes a file whole, in its own process, so its frames are rendered whole.
+    func makesParts(_ frame: LibraryFrame, plan: ExportPlan, isRAW: Bool) -> Bool {
+        let edit = frame.edit
+        return !frame.isComposite && edit.appliesFilm && !edit.filmEdge.effective && !plan.engineCuts
+            && !(isRAW && RawDecoderChoice.current == .libraw)
+            && WatermarkComposite.Base(edit, isComposite: false) == nil
+    }
+
+    /// Hand the engine's host a part of `frame`'s full render: `prepareFullView`'s request, for `region` of it.
+    func prepareRegion(_ job: RenderJob, frame: LibraryFrame, plan: ExportPlan, source: URL, isRAW: Bool,
+                       ask: FullRender.Ask, region: RegionAsk) -> Bool {
+        #if SPK_ENGINE
+        guard let host, isHere(frame), makesParts(frame, plan: plan, isRAW: isRAW) else { return false }
+        var request = EngineHost.Request(frameID: frame.id, source: source, isRAW: isRAW, decode: frame.edit.decode,
+                                         longEdge: plan.decodeLongEdge, cut: plan.cut,
+                                         wire: exportWire(frame, plan: plan, full: true),
+                                         turnsAfter: plan.turnsAfter, stamp: ask.stamp, purpose: .region(region))
+        request.lens = ask.lens
+        request.sceneLayers = sceneAsk(frame, edit: frame.edit, longEdge: plan.decodeLongEdge, cut: plan.cut)
+        request.repair = repairAsk(frame, edit: frame.edit, longEdge: plan.decodeLongEdge, cut: plan.cut)
+        return hand(host, job, request)
+        #else
+        return false
+        #endif
+    }
+
     #if SPK_ENGINE
+    /// The part a job made, once (`EngineHost.takeRegion`).
+    func takeRegion(_ jobID: UUID) -> RenderedPixels? { host?.takeRegion(jobID) }
+
+    /// How far a part of `frame`'s full render reaches past itself (`SpkEngine.regionHalo`); nil: the engine makes no part of it.
+    func partHalo(_ frame: LibraryFrame, plan: ExportPlan) async -> Int? {
+        guard let spk else { return nil }
+        do { return try await spk.regionHalo(exportWire(frame, plan: plan, full: true), frame: plan.engineCanvas) } catch {
+            log.info("no part of the full render: \(String(describing: error), privacy: .public)")
+            return nil
+        }
+    }
+
+    /// The pixels 修复 decodes to heal `part` of `frame` (`PartHealer.needs`); 0: nothing to heal.
+    func partHeals(_ frame: LibraryFrame, plan: ExportPlan, part: PixelRect) -> Int {
+        guard let ask = repairAsk(frame, edit: frame.edit, longEdge: plan.decodeLongEdge, cut: plan.cut) else { return 0 }
+        let at = PartHealer.needs(ask, part: part, frame: plan.engineCanvas).at
+        return at.width * at.height
+    }
+
+    /// The engine's idle render buffers given back (`SpkEngine.trim`).
+    func trimEngine() async -> UInt64 { await spk?.trim() ?? 0 }
+
+    /// The page's zoom is over: the part's session goes (`SpkEngine.dropRegion`).
+    func dropRegion(_ frameID: UUID) { spk?.dropRegion(frameID: frameID) }
+
     /// The output transform's numbers into Display P3, for the page's zoom
     /// (`FullDetail`): asked of the engine on its queue, once.
     func pageTransform() async throws -> SpkEngine.OutputTransformData? {
@@ -1292,6 +1416,15 @@ final class EngineRouter {
     func takeExport(_ jobID: UUID) -> ExportOutcome? {
         #if SPK_ENGINE
         return host?.takeExport(jobID)
+        #else
+        return nil
+        #endif
+    }
+
+    /// The stamp a prepared job's picture will come with (`OpenFrameSession.sentLately`).
+    func stamp(of jobID: UUID) -> String? {
+        #if SPK_ENGINE
+        return host?.registeredRequest(jobID)?.stamp
         #else
         return nil
         #endif
@@ -1409,6 +1542,13 @@ final class EngineRouter {
         #if SPK_ENGINE
         guard let spk else { return }
         Task { _ = await spk.warmUp(film: film, paper: paper) }
+        #endif
+    }
+
+    /// A slider of the open frame's was pressed: the engine draws that frame once and drops it (`SpkEngine.wake`).
+    func wake(_ frameID: UUID, film: Bool) {
+        #if SPK_ENGINE
+        spk?.wake(frameID, film: film)
         #endif
     }
 

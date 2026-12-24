@@ -72,7 +72,10 @@ final class RenderQueue {
     private(set) var foregroundSnapshots: [JobSnapshot] = []
 
     private func noteForeground() {
-        let now = snapshots.filter { $0.job.kind != .stockPreview }
+        // Nor a held slider's develops: they come at the display's rate, and the line under the picture has nothing to say
+        // of one that is over in 10 ms. The hand lifts, and what is still running is said (`frontend`).
+        let held = if case .dragging = frontend.interaction { true } else { false }
+        let now = snapshots.filter { $0.job.kind != .stockPreview && !(held && $0.job.kind.isCanvas && $0.job.tier == .live) }
         if now != foregroundSnapshots { foregroundSnapshots = now }
     }
     /// The last plan made: the budget, the mode, the prediction. Diagnostics.
@@ -88,11 +91,17 @@ final class RenderQueue {
             // differently, or stopped, is a session that has yet to deliver its first.
             if frontend.camera != oldValue.camera { lastPhotoLanded = nil }
             else if frontend.cameraLive, frontend.capturesInFlight < oldValue.capturesInFlight { lastPhotoLanded = Date() }
+            if frontend.thermal != thermal { thermal = frontend.thermal }
+            if frontend.interaction != oldValue.interaction { noteForeground() }
             frontendChanged()
             if frontend.cameraLive, !oldValue.cameraLive { cameraOpened() }
             if frontend.scene != .active, oldValue.scene == .active { leftFront() }
         }
     }
+
+    /// The host's heat, observed alone: what a page says of it. `frontend` is written at every press of a slider, and a page
+    /// that read the heat from it was made again whole at each: 40-60 ms before the first picture.
+    private(set) var thermal = FrontendState().thermal
 
     // MARK: what a host may set
 

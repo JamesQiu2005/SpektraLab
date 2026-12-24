@@ -36,7 +36,11 @@ extension Color {
                         // M1b: the tools on the picture (MASKS-SPEC §6.2, §6.3, §8).
                         "] is not a tenth larger", "⇧] is not ten harder", "an end's turn misses 15°",
                         "an end turns about itself", "⌥ moves one radius", "the feather handle runs the wrong way",
-                        "a line wins over a handle", "the pill says 加", "橡皮 joins as 加", "metric is per axis of S"]
+                        "a line wins over a handle", "the pill says 加", "橡皮 joins as 加", "metric is per axis of S",
+                        // DESIGN 2.5.0 §15: the tool row and the picked layer's strip.
+                        "胶片 keeps a greyed strip", "修复 turns a layer that holds something into a repair layer",
+                        "修复 makes a second repair layer from 胶片", "a brush is lit over a repair layer", "仿制 changes the picked repair",
+                        "橡皮 is lit with nothing to take from", "+ leaves no tool in the hand", "a renamed layer counts as untouched"]
 
     static var catalog: [String: Any] = [:]
 
@@ -147,7 +151,8 @@ extension Color {
         expect(!oneLine(.single) && !oneLine(.pair(pair)) && !oneLine(.double(double)), "nothing is one line on the Mac: a single photograph's panel unfolds")
         func height(_ piece: LayerPiece, _ n: Int, folded: Bool = false) -> CGFloat {
             if on("the card grows past five rows"), n > 4 { return 224.5 + 30 * CGFloat(n) }
-            return LayerRules.height(piece, masks: n, folded: folded)
+            // With a mask layer picked, as the drawings are: the card with its strip.
+            return LayerRules.height(piece, masks: n, strip: n > 0 ? .mask : .none, folded: folded)
         }
         expect(height(.single, 0) == 140, "a single photograph, no mask layer: 140 (32 + 36 + 36 + 30 + 6)")
         expect(height(.single, 1) == 254.5 && height(.single, 2) == 284.5 && height(.single, 4) == 344.5, "224.5 + 30 n: 254.5, 284.5, 344.5")
@@ -155,6 +160,14 @@ extension Color {
         expect(LayerRules.listHeight(masks: 4) == 150 && LayerRules.listHeight(masks: 9) == 150 && LayerRules.listHeight(masks: 1) == 60,
                "the list scrolls inside 150")
         expect(height(.single, 3, folded: true) == 32, "folded: 32")
+        // The picked layer's strip (DESIGN 2.5.0 §15): none for 胶片 whatever the layers, a mask layer's 84.5, a repair layer's 40.5.
+        let filmStrip = on("胶片 keeps a greyed strip") ? LayerRules.Strip.mask : LayerRules.strip(.film, in: .single)
+        expect(filmStrip == .none && LayerRules.height(.single, masks: 2, strip: filmStrip, folded: false) == 200,
+               "胶片 picked: no strip, 140 + 30 n")
+        expect(LayerRules.strip(.mask(gradient.id), in: .single) == .mask && LayerRules.strip(.repair(UUID()), in: .single) == .repair
+               && LayerRules.strip(.watermark(UUID()), in: .single) == .none && LayerRules.strip(.film, in: .double(double)) == .none,
+               "a mask layer's strip, a repair layer's, none for a watermark or a double")
+        expect(LayerRules.height(.single, masks: 1, strip: .repair, folded: false) == 210.5, "a repair layer picked: 40.5 under the rows")
         expect(height(.pair(pair), 0) == 128 && height(.double(double), 0) == 172.5, "a pair's and a double's heights are today's")
 
         // The page a pick scopes.
@@ -257,6 +270,43 @@ extension Color {
         let eraserJoin = on("橡皮 joins as 加") ? MaskPart.Join.add : MaskTool.eraser.join
         expect(eraserJoin == .subtract && MaskTool.brush.join == .add && MaskTool.brush.other == .eraser && MaskTool.eraser.other == .brush
                && MaskTool.linear.other == .linear, "橡皮 is 画笔 with 减去; ⌥ is the other of the two")
+        // The tool row (DESIGN 2.5.0 §15): one row says what a layer is, and the lit tool agrees with the picked row.
+        typealias T = LayerToolRules
+        expect(LayerTool.allCases == [.brush, .repair, .clone, .linear, .radial, .eraser], "the row's order: 画笔 · 修复 · 仿制 · 线性渐变 · 径向渐变 · 橡皮")
+        func press(_ tool: LayerTool, _ picked: T.Picked, lit: LayerTool? = nil, repairs: Int = 0) -> T.Act {
+            if on("修复 turns a layer that holds something into a repair layer"), tool.repairMode != nil, case .mask = picked { return .become(tool.repairMode!) }
+            if on("修复 makes a second repair layer from 胶片"), tool.repairMode != nil, picked == .film { return .makeRepair(tool.repairMode!) }
+            if on("a brush is lit over a repair layer"), let m = tool.mask, picked == .repair { return .light(m) }
+            if on("仿制 changes the picked repair"), tool == .clone, picked == .repair { return .none }
+            return T.press(tool, picked: picked, lit: lit, repairLayers: repairs)
+        }
+        expect(press(.repair, .mask(untouched: true)) == .become(.heal) && press(.clone, .mask(untouched: true), repairs: 1) == .become(.clone),
+               "修复 or 仿制 on what + just made: that layer becomes a repair layer")
+        expect(press(.repair, .mask(untouched: false)) == .makeRepair(.heal) && press(.clone, .mask(untouched: false), repairs: 2) == .pickRepair(.clone),
+               "on a layer that holds anything: it is left as it is; the repair layer is picked, or made")
+        expect(press(.repair, .film) == .makeRepair(.heal) && press(.repair, .film, repairs: 1) == .pickRepair(.heal), "from 胶片: the photograph's repair layer picked, one made only with none")
+        expect(press(.clone, .repair, lit: .repair) == .next(.clone) && press(.repair, .repair, lit: .repair) == .leaveRepair,
+               "with a repair layer picked: the next repair's kind; the lit one again puts it down")
+        expect(press(.brush, .repair, lit: .repair) == .lightFromFilm(.brush) && press(.linear, .film) == .light(.linear)
+               && press(.brush, .mask(untouched: false), lit: .brush) == .putDown, "a mask tool: lit, put down by a second press, and never lit over a repair layer")
+        let eraserFree = on("橡皮 is lit with nothing to take from") ? true : T.enabled(.eraser, picked: .film, lit: nil)
+        expect(!eraserFree && T.enabled(.eraser, picked: .mask(untouched: true), lit: nil) && T.enabled(.eraser, picked: .film, lit: .eraser)
+               && !T.enabled(.eraser, picked: .repair, lit: .repair) && press(.eraser, .film) == .none && T.enabled(.brush, picked: .repair, lit: nil),
+               "橡皮 only with a mask layer picked, or lit, to be put down; every other tool always")
+        expect(T.lit(mask: .brush, picked: .repair, mode: .clone) == .clone && T.lit(mask: .linear, picked: .film, mode: .heal) == .linear
+               && T.lit(mask: nil, picked: .mask(untouched: true), mode: .heal) == nil, "the lit tool: a repair layer's kind while one is picked, else the mask tool")
+        let afterAdd = on("+ leaves no tool in the hand") ? nil : Optional(T.afterAdd(lit: nil))
+        expect(afterAdd == .brush && T.afterAdd(lit: .radial) == .radial, "+: the brush lit with none, a lit tool kept")
+        var plain = LocalLayer(name: MaskRules.Made.empty.name(1), stage: .scene, parts: [])
+        let untouched = on("a renamed layer counts as untouched") ? true : { var l = plain; l.name = "Sky"; return MaskRules.isUntouched(l) }()
+        expect(MaskRules.isUntouched(plain) && !untouched, "an untouched layer: as + made it, still called 图层 n")
+        plain.opacity = 0.6
+        var painted = LocalLayer(name: MaskRules.Made.empty.name(2), stage: .scene, parts: [.linear(MaskLinear(a: MaskPoint(0, 0), b: MaskPoint(1, 1)))])
+        painted.on = true
+        var moved2 = LocalLayer(name: MaskRules.Made.empty.name(3), stage: .scene, parts: [])
+        moved2.scene = SceneDeltas(exposure: 0.3)
+        expect(!MaskRules.isUntouched(plain) && !MaskRules.isUntouched(painted) && !MaskRules.isUntouched(moved2),
+               "a layer with a mask, an adjustment or its opacity moved is not untouched")
         // 线性渐变 (§6.3): an end turns and stretches about the other, ⇧ in 15° steps; the middle moves both.
         let square = MaskMetric(width: 1000, height: 1000)
         let lin = MaskLinear(a: MaskPoint(0.5, 0.5), b: MaskPoint(0.7, 0.5))
@@ -326,7 +376,7 @@ extension Color {
         // M1b's: the tool's pill at the tool row's leading end (the four slots, the divider and 8 left to it, less the pill's
         // own insets, glyph and chevron), the popover's labels (64), the picture's tag and the end tags (no room but their
         // own: they are drawn on the picture), the menu's and the keys' titles (a menu's own width).
-        let pillWords = cardInner - 4 * 30 - 12.5 - 8 - (20 + 10 + 5 + 8 + 5)
+        let pillWords = cardInner - (6 * 34 + 8.5) - 8 - (20 + 10 + 5 + 8 + 5)
         // The longest pills, composed in each language from the catalog's words: the whole line where it fits, and
         // where it does not (English), the line the pill falls back to (`pillLines`: the tool's name left off).
         for (words, tool) in [(["Subtract", "Brush", "Size {a brush's}"], 1), (["Eraser", "Size {a brush's}"], 0), (["Intersect", "Radial Gradient"], 1)] {
@@ -336,14 +386,17 @@ extension Color {
                 if sized { parts[parts.count - 1] += " 1200" }
                 let line = parts.joined(separator: " · ")
                 var less = parts; less.remove(at: tool)
-                let short = less.joined(separator: " · ")
-                let fits = width(line, 12, .medium) <= pillWords || (!zhs && width(short, 12, .medium) <= pillWords)
-                expect(!line.contains("?") && fits, "the pill \"\(line)\" fits \(Int(pillWords)) at 12, or its short line \"\(short)\" does (\(Int(width(line, 12, .medium))), \(Int(width(short, 12, .medium))))")
+                // The last line the chip falls back to (`pillLines`): the size alone, or a gradient's join alone.
+                let short = sized ? parts[parts.count - 1] : less.joined(separator: " · ")
+                let fits = width(line, 12, .medium) <= pillWords || width(short, 12, .medium) <= pillWords
+                expect(!line.contains("?") && fits, "the pill \"\(line)\" fits \(Int(pillWords)) at 12, or its last line \"\(short)\" does (\(Int(width(line, 12, .medium))), \(Int(width(short, 12, .medium))))")
             }
         }
         let lines = MaskRules.pillLines(.brush, join: .subtract, sizePixels: 1200)
-        expect(lines == ["Subtract · Brush · Size 1200", "Subtract · Size 1200"] && MaskRules.pillLines(.eraser, join: .subtract, sizePixels: 80) == ["Eraser · Size 80", "Size 80"],
-               "the pill's lines: whole, then without the tool's name (\(lines))")
+        expect(lines == ["Subtract · Brush · Size 1200", "Subtract · Size 1200", "Size 1200"]
+               && MaskRules.pillLines(.eraser, join: .subtract, sizePixels: 80) == ["Eraser · Size 80", "Size 80"]
+               && MaskRules.pillLines(.radial, join: .intersect, sizePixels: nil) == ["Intersect · Radial Gradient", "Intersect"],
+               "the pill's lines: whole, without the tool's name, and last the size or the join alone (\(lines))")
         measured += [
             ("Hardness", 13.5, .semibold, 72), ("Flow", 13.5, .semibold, 72),
             ("Mask · %@", 12, .medium, 240), ("100 % line", 11.5, .medium, 120), ("0 % line", 11.5, .medium, 120),

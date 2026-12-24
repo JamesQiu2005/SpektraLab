@@ -26,7 +26,8 @@
 //  own render, case by case, and every page draws the film from this one
 //  value, never from a second copy of the arithmetic.
 //
-//  Left out: the gate's wobble (~12 µm), its roughness, the penumbra's
+//  Left out of what a page draws (the numbers are kept, for `FilmPlate`):
+//  the gate's wobble (~12 µm), its roughness, the penumbra's
 //  softness, per-hole punch tolerances and the softness of a hole's edge, each
 //  mark's own density, fog and leaks' own shapes. They are below a guide's
 //  scale and do not move a mark. Left out whole, because the host does not
@@ -175,6 +176,13 @@ struct FilmGeometry: Equatable, Sendable {
     var quads: [GateQuad] = []
     var topRecess = 0.0
     var penumbra = 0.0
+    /// The gate's edge below a guide's scale, for a picture printed into it (`FilmPlate`): each side's wobble (4 sides
+    /// by 3 harmonics: amplitudes in mm, phases) and the machined edge's roughness (mm, mm, seed).
+    var wobbleA = [Double](repeating: 0, count: 12), wobblePhase = [Double](repeating: 0, count: 12)
+    var roughAmp = 0.0, roughPeriod = 0.15
+    var roughSeed: UInt32 = 0
+    /// The holes' punch tolerances, a frame's draw.
+    var perfSeed: UInt32 = 0
 
     /// A 135 layout (its fog, its edge print).
     var perforated = false

@@ -7,11 +7,11 @@
 //    stage as a word (成片 · 底片). A mark the library no longer has: its name says so, its thumbnail a question mark.
 //  - **The menu** (a secondary click, and the head's ⋯ with the row picked): Show / Hide, Bring Forward / Send Backward
 //    among the watermark rows (z-order, one step each), Delete.
-//  - **The head's disc** (a signature, beside + and −): the library's marks, a click places one centred on the picture;
-//    the last item 管理水印… opens Settings › Watermarks; with an empty library it says so and offers only that item. At
-//    four the marks are disabled with the reason (W2); on a pair or a double the disc is disabled with its own
-//    sentence (W5, `WatermarkRules.refusal`). + itself still makes a mask layer at a click, as the masks' checks and a
-//    mask layer's habit expect: the watermark's way in is its own disc, not a menu on +.
+//  - **The disc** (a signature, at the end of the makers' row 主体 · 背景 · 人 since DESIGN 2.5.0 §15; it was in the head):
+//    the library's marks, a click places one centred on the picture; the last item 管理水印… opens Settings › Watermarks;
+//    with an empty library it says so and offers only that item. At four the marks are disabled with the reason (W2).
+//    A pair or a double draws no makers' row, so no disc (W5: its sentence is the foot's). + itself makes a mask layer
+//    at a click: the watermark's way in is its own disc, not a menu on +.
 
 import SwiftUI
 import UIKit
@@ -44,13 +44,12 @@ struct WatermarkLayerRowView: View {
                 .padding(.leading, 10)
             Spacer(minLength: 8)
             trailing
+            LayerRowMenu(picked: picked) { WatermarkLayerMenu(session: session, placement: placement) }
+                .padding(.leading, 4)
         }
-        .padding(.leading, 6).padding(.trailing, 10)
+        .padding(.leading, 6).padding(.trailing, 4)
         .frame(height: 28)
-        .background {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(picked ? Theme.selection : hovering ? Theme.card.opacity(0.5) : .clear)
-        }
+        .background { LayerRowGround(picked: picked, hovering: hovering) }
         .contentShape(Rectangle())
         .onTapGesture { session.pick(row: row.pick); session.watermarkSelected = true }
         .onHover { hovering = $0 }
@@ -126,7 +125,8 @@ struct WatermarkLayerMenu: View {
     }
 }
 
-/// The head's disc that places a watermark: the library's marks, and 管理水印….
+/// The disc that places a watermark, at the end of the makers' row (DESIGN 2.5.0 §15; it was the head's): the library's
+/// marks, and 管理水印…. 28, as every button of the card.
 struct WatermarkAddDisc: View {
     let session: OpenFrameSession
     @Environment(AppServices.self) private var model
@@ -148,8 +148,8 @@ struct WatermarkAddDisc: View {
             Divider()
             Button(L("Manage Watermarks…")) { Self.openSettings(model) }
         } label: {
-            Image(systemName: "signature").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.text)
-                .frame(width: 22, height: 22).background(Theme.card, in: Circle()).contentShape(Circle())
+            Image(systemName: "signature").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.secondaryText)
+                .frame(width: LayerButton.height, height: LayerButton.height).background(Theme.card, in: Circle()).contentShape(Circle())
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .opacity(refusal == nil ? 1 : Theme.disabledOpacity)

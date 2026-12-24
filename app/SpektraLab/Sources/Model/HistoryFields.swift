@@ -533,6 +533,25 @@ enum HistoryFields {
 
     /// Every field of a repair layer, named: the set (made, deleted, reordered), its name, its eye; its spots with the
     /// last find of dust (自动查找, a spot added, deleted), its lines with the last find of scratches.
+    /// What moved in the one repair both states hold and that differs (the page's sliders, its kind, a drag on the canvas),
+    /// or a clone made or taken away; nil: something the callers name.
+    private static func repairMoved<M: RepairMark>(_ was: [M], _ now: [M], _ title: String) -> HistoryLabel? {
+        if now.count == was.count + 1, let new = now.first(where: { n in !was.contains { $0.id == n.id } }), new.mode == .clone {
+            return HistoryLabel("\(title) · Add Clone")
+        }
+        if was.count == now.count + 1, let gone = was.first(where: { w in !now.contains { $0.id == w.id } }), gone.mode == .clone {
+            return HistoryLabel("\(title) · Delete Clone")
+        }
+        guard was.count == now.count, let (a, b) = zip(was, now).first(where: { $0 != $1 }), a.id == b.id else { return nil }
+        func percent(_ v: Double) -> String { "\(Int((v * 100).rounded()))" }
+        if a.mode != b.mode { return HistoryLabel("\(title) · Kind of Repair", valueKey: b.mode == .heal ? "Heal" : "Clone") }
+        if a.radius != b.radius { return HistoryLabel("\(title) · Repair Size") }
+        if a.feather != b.feather { return HistoryLabel("\(title) · Feather", value: percent(b.feather)) }
+        if a.opacity != b.opacity { return HistoryLabel("\(title) · Opacity", value: percent(b.opacity)) }
+        if a.shift != b.shift { return HistoryLabel("\(title) · Move Source") }
+        return HistoryLabel("\(title) · Move Repair")
+    }
+
     static let repairTable: [HistoryField] = [
         HistoryField(paths: ["edit.repairs[].id"], group: .repairs,
                      differs: { a, b in repairsOf(a).map(\.id) != repairsOf(b).map(\.id) },
@@ -548,12 +567,14 @@ enum HistoryFields {
         repairField(["on"], { $0.on }) { _, l in HistoryLabel("\(repairTitle(l)) · Visible", valueKey: on(l.on)) },
         repairField(["spots", "dust"], { [AnyHashable($0.spots), AnyHashable($0.dust)] }) { was, l in
             if was.dust != l.dust { return HistoryLabel("\(repairTitle(l)) · Find Dust", value: "\(l.spots.count)") }
+            if let moved = repairMoved(was.spots, l.spots, repairTitle(l)) { return moved }
             if l.spots.count > was.spots.count { return HistoryLabel("\(repairTitle(l)) · Add Dust Spot") }
             if l.spots.count < was.spots.count { return HistoryLabel("\(repairTitle(l)) · Delete Dust Spot") }
             return HistoryLabel("\(repairTitle(l)) · Dust")
         },
         repairField(["lines", "scratches"], { [AnyHashable($0.lines), AnyHashable($0.scratches)] }) { was, l in
             if was.scratches != l.scratches { return HistoryLabel("\(repairTitle(l)) · Find Scratches", value: "\(l.lines.count)") }
+            if let moved = repairMoved(was.lines, l.lines, repairTitle(l)) { return moved }
             if l.lines.count > was.lines.count { return HistoryLabel("\(repairTitle(l)) · Add Scratch") }
             if l.lines.count < was.lines.count { return HistoryLabel("\(repairTitle(l)) · Delete Scratch") }
             return HistoryLabel("\(repairTitle(l)) · Scratches")

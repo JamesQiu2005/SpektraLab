@@ -62,6 +62,103 @@ enum MaskTool: String, CaseIterable, Sendable {
     }
 }
 
+// MARK: - the tool row (DESIGN 2.5.0 §15)
+
+/// The tool row's six, in the row's order: 画笔 · 修复 · 仿制 · 线性渐变 · 径向渐变 ┊ 橡皮. What a layer is, is chosen here.
+enum LayerTool: String, CaseIterable, Sendable {
+    case brush, repair, clone, linear, radial, eraser
+
+    init(_ tool: MaskTool) {
+        switch tool {
+        case .brush: self = .brush
+        case .linear: self = .linear
+        case .radial: self = .radial
+        case .eraser: self = .eraser
+        }
+    }
+    init(_ mode: RepairMode) { self = mode == .clone ? .clone : .repair }
+
+    /// The mask tool it is; nil for 修复 and 仿制.
+    var mask: MaskTool? {
+        switch self {
+        case .brush: .brush
+        case .linear: .linear
+        case .radial: .radial
+        case .eraser: .eraser
+        case .repair, .clone: nil
+        }
+    }
+    /// The kind of repair it lays; nil for a mask tool.
+    var repairMode: RepairMode? { self == .repair ? .heal : self == .clone ? .clone : nil }
+    var title: String { mask?.title ?? (self == .clone ? L("Clone") : L("Heal")) }
+    /// Its glyph (`MaskGlyph`): a mask tool's own; 修复 the repair row's bandage; 仿制 a ring and its source, drawn.
+    var symbol: String { mask?.symbol ?? (self == .clone ? "clone" : "bandage") }
+}
+
+/// **What a press on a tool does**, as a rule with no view in it (DESIGN 2.5.0 §15's table): the lit tool always agrees
+/// with the picked row, no press is a dead end, and no layer that holds anything changes its kind.
+enum LayerToolRules {
+    /// The picked row, as far as a tool cares.
+    enum Picked: Equatable, Sendable {
+        /// 胶片, or a watermark: a mask tool's first stroke makes a layer.
+        case film
+        /// A mask layer; `untouched`: what + just made (`MaskRules.isUntouched`).
+        case mask(untouched: Bool)
+        case repair
+    }
+
+    enum Act: Equatable, Sendable {
+        /// The lit mask tool pressed again.
+        case putDown
+        /// A mask tool lit, the pick as it is.
+        case light(MaskTool)
+        /// A mask tool lit with a repair layer picked: the pick moves to 胶片 first (a repair layer is never painted on).
+        case lightFromFilm(MaskTool)
+        /// A repair layer is picked: the kind of the next repair. A picked repair of the other kind is let go.
+        case next(RepairMode)
+        /// The picked untouched empty layer becomes a repair layer (one step).
+        case become(RepairMode)
+        /// The photograph's newest repair layer picked: the picked layer stays as it is.
+        case pickRepair(RepairMode)
+        /// The photograph has no repair layer: one made (one step) and picked.
+        case makeRepair(RepairMode)
+        /// The lit 修复 or 仿制 pressed again: the pick goes back to 胶片.
+        case leaveRepair
+        /// Greyed: nothing.
+        case none
+    }
+
+    /// The tool the row shows lit: with a repair layer picked the next repair's kind (`mode`), else the lit mask tool.
+    static func lit(mask: MaskTool?, picked: Picked, mode: RepairMode) -> LayerTool? {
+        picked == .repair ? LayerTool(mode) : mask.map(LayerTool.init)
+    }
+
+    /// Whether a tool takes a press: 橡皮 only with a mask layer picked (it has nothing else to take from), or lit, to be
+    /// put down. Every other tool always.
+    static func enabled(_ tool: LayerTool, picked: Picked, lit: LayerTool?) -> Bool {
+        guard tool == .eraser else { return true }
+        if case .mask = picked { return true }
+        return lit == .eraser
+    }
+
+    static func press(_ tool: LayerTool, picked: Picked, lit: LayerTool?, repairLayers: Int) -> Act {
+        guard enabled(tool, picked: picked, lit: lit) else { return .none }
+        if let mask = tool.mask {
+            if lit == tool { return .putDown }
+            return picked == .repair ? .lightFromFilm(mask) : .light(mask)
+        }
+        let mode = tool.repairMode ?? .heal
+        switch picked {
+        case .repair: return lit == tool ? .leaveRepair : .next(mode)
+        case .mask(untouched: true): return .become(mode)
+        case .film, .mask: return repairLayers > 0 ? .pickRepair(mode) : .makeRepair(mode)
+        }
+    }
+
+    /// The mask tool lit after **+**: a lit one is kept, and with none the brush, so the pointer paints on the new layer.
+    static func afterAdd(lit: MaskTool?) -> MaskTool { lit ?? .brush }
+}
+
 /// A brush's settings (MASKS-SPEC §6.2, RFC-052 §4.1): the radius metric, hardness h and flow F in 0…1. What the
 /// popover's 大小, 硬度 and 流量 show; kept by the page across pictures (`MaskTools.brushes`).
 struct BrushSettings: Codable, Equatable, Sendable {
@@ -108,18 +205,21 @@ extension MaskRules {
         return words.joined(separator: " · ")
     }
 
-    /// The pill's words, longest first, for a row too narrow for them all (`ViewThatFits`): the whole line, then the
-    /// line without the tool's name — the lit slot beside it says the tool. Nothing is cut inside a word ("…" is never
-    /// drawn): a part is left off whole, as the info strip does. Measured: "Subtract · Brush · Size 1200" is 173 units
-    /// in the window where the pill has 152 (the four slots, the divider and the pill's own glyph and chevron take
-    /// the rest of the card), "Subtract · Size 1200" 115.
+    /// The pill's words, longest first, for a row too narrow for them all (`ViewThatFits`): the whole line; the line
+    /// without the tool's name (the lit cell beside it says the tool); and last the size alone, or for a gradient the
+    /// join alone — the chip's own glyph is the join's then (DESIGN 2.5.0 §15), so nothing is lost with the word.
+    /// Nothing is cut inside a word ("…" is never drawn): a part is left off whole, as the info strip does. Measured at
+    /// the narrowest column (393), where the six cells leave the words 72 units: "Subtract · Size 1200" is 115,
+    /// "Size 1200" 57.
     static func pillLines(_ tool: MaskTool, join: MaskPart.Join, sizePixels: Int?) -> [String] {
         guard let full = pill(tool, join: join, sizePixels: sizePixels) else { return [] }
         var words: [String] = []
         if join != tool.join { words.append(word(join)) }
-        if tool.isBrush, let sizePixels { words.append(L("Size", as: "a brush's") + " \(sizePixels)") }
-        let short = words.joined(separator: " · ")
-        return short.isEmpty || short == full ? [full] : [full, short]
+        let size = tool.isBrush ? sizePixels.map { L("Size", as: "a brush's") + " \($0)" } : nil
+        if let size { words.append(size) }
+        var lines = [full, words.joined(separator: " · "), size ?? (join != tool.join ? word(join) : "")]
+        lines = lines.filter { !$0.isEmpty }
+        return lines.enumerated().filter { i, l in !lines[..<i].contains(l) }.map(\.element)
     }
 
     /// The tag on the picture while the mask is shown alone: "蒙版 · 主体 1".

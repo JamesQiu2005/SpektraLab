@@ -82,11 +82,16 @@ enum MacHIDPost {
     /// scrolling) — `phased` a trackpad's began, changed and ended; `glide` that and a momentum tail of `count` decaying
     /// events; `momentum` the tail alone (a smooth-scrolling mouse utility); `wheel` a plain wheel's `count` clicks of a
     /// line each, no phases.
-    static func scroll(_ p: CGPoint, dy: Int, count: Int, _ kind: Scroll) async -> Bool {
-        await act("scroll \(kind.rawValue) \(count) × \(dy) at \(f(p))") { w in
+    /// `dx`: sideways too (a trackpad's). `wanders`: after a `phased` scroll's third event the pointer is there, and the
+    /// rest of the gesture with it. `command`: the Command key down from the first event to the last.
+    static func scroll(_ p: CGPoint, dx: Int = 0, dy: Int, count: Int, _ kind: Scroll, wanders: CGPoint? = nil, command: Bool = false) async -> Bool {
+        commanded = command
+        defer { commanded = false }
+        return await act("\(command ? "⌘ " : "")scroll \(kind.rawValue) \(count) × \(dx),\(dy) at \(f(p))\(wanders.map { " → " + f($0) } ?? "")") { w in
             for i in 0...6 { await mouse(5, CGPoint(x: p.x - 9 + 1.5 * CGFloat(i), y: p.y), w) }
             try? await Task.sleep(for: .milliseconds(100))
-            func decay(_ i: Int) -> Int32 { Int32((Double(dy) * pow(0.85, Double(i))).rounded()) }
+            func decay(_ i: Int, _ d: Int) -> Int32 { Int32((Double(d) * pow(0.85, Double(i))).rounded()) }
+            func decay(_ i: Int) -> Int32 { decay(i, dy) }
             switch kind {
             case .wheel:
                 for _ in 0..<count { await wheel(p, Int32(dy < 0 ? -1 : 1), lines: true, phase: 0, momentum: 0, w); try? await Task.sleep(for: .milliseconds(60)) }
@@ -95,13 +100,52 @@ enum MacHIDPost {
                 await wheel(p, 0, lines: false, phase: 0, momentum: 3, w)
             case .phased, .glide:
                 await wheel(p, 0, lines: false, phase: 1, momentum: 0, w)                      // kCGScrollPhaseBegan
-                for _ in 0..<count { await wheel(p, Int32(dy), lines: false, phase: 2, momentum: 0, w) }
-                await wheel(p, 0, lines: false, phase: 4, momentum: 0, w)                      // Ended
+                var at = p
+                for i in 0..<count {
+                    if i == 3, let q = wanders { await mouse(5, q, w); at = q }
+                    await wheel(at, Int32(dy), across: Int32(dx), lines: false, phase: 2, momentum: 0, w)
+                }
+                await wheel(at, 0, lines: false, phase: 4, momentum: 0, w)                     // Ended
                 if kind == .glide {
-                    for i in 0..<count { await wheel(p, decay(i + 1), lines: false, phase: 0, momentum: i == 0 ? 1 : 2, w) }
+                    for i in 0..<count { await wheel(at, decay(i + 1), across: decay(i + 1, dx), lines: false, phase: 0, momentum: i == 0 ? 1 : 2, w) }
                     await wheel(p, 0, lines: false, phase: 0, momentum: 3, w)                  // kCGMomentumScrollPhaseEnd
                 }
             }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+    }
+
+    /// A trackpad's pinch at `p`: `count` events of `by` each (0.02: two hundredths larger), made as the trackpad's driver makes
+    /// them (a gesture event, kind 8, a zoom), which AppKit reads as `NSEventTypeMagnify`. `panning`: two fingers' scroll is
+    /// under way as it begins, and ends before it does; else the fingers rest first, a scroll that may begin and is cancelled for
+    /// the pinch, as the trackpad has every one. AppKit's monitors hear these, and the picture has its pinch from there
+    /// (`MacScrollMonitor`); UIKit's recognisers do not. `cut`: its beginning and its end are lost.
+    static func pinch(_ p: CGPoint, by: Double, count: Int, panning: Bool = false, cut: Bool = false) async -> Bool {
+        await act("pinch \(count) × \(by) at \(f(p))\(panning ? " under a pan" : "")") { w in
+            for i in 0...6 { await mouse(5, CGPoint(x: p.x - 9 + 1.5 * CGFloat(i), y: p.y), w) }
+            @MainActor func magnify(_ phase: Int64, _ m: Double) async {
+                guard let e = CGEvent(source: nil), let kind = CGEventType(rawValue: 29) else { return }
+                e.type = kind
+                name(e, p, w)
+                for (field, value) in [(110, 8), (132, phase)] as [(UInt32, Int64)] { CGEventField(rawValue: field).map { e.setIntegerValueField($0, value: value) } }
+                CGEventField(rawValue: 113).map { e.setDoubleValueField($0, value: m) }
+                appKit(e).map(post)
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            if panning {
+                await wheel(p, 0, lines: false, phase: 1, momentum: 0, w)
+                for _ in 0..<4 { await wheel(p, -6, across: 4, lines: false, phase: 2, momentum: 0, w) }
+            } else {
+                await wheel(p, 0, lines: false, phase: 128, momentum: 0, w)                     // kCGScrollPhaseMayBegin
+                await wheel(p, 0, lines: false, phase: 8, momentum: 0, w)                       // Cancelled
+            }
+            if !cut { await magnify(1, 0) }                                                    // the driver's phases: 1, 2, 4
+            for k in 0..<count {
+                await magnify(2, by)
+                if panning { await wheel(p, k < count / 2 ? -6 : 0, lines: false, phase: k < count / 2 ? 2 : 4, momentum: 0, w) }
+                if panning, k >= count / 2 { break }
+            }
+            if !cut { await magnify(4, 0) }
             try? await Task.sleep(for: .milliseconds(300))
         }
     }
@@ -207,29 +251,42 @@ enum MacHIDPost {
         return unsafeBitCast(f, to: SetWindowLocation.self)
     }()
 
+    /// `e` at `p` of the app's window, as the window server names an event's window and place.
+    private static func name(_ e: CGEvent, _ p: CGPoint, _ t: Target) {
+        e.location = onScreen(p, t)
+        e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(t.number))
+        e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(t.number))
+        // The field AppKit takes an event's window from (kCGSEventWindowIDField: the window server's own, 51).
+        if let field = CGEventField(rawValue: 51) { e.setIntegerValueField(field, value: Int64(t.number)) }
+        // And its place in that window (Quartz's, top left), which the window server writes for a hand's event:
+        // `CGEventSetWindowLocation` (SkyLight's, exported by CoreGraphics; looked up, not linked).
+        if let set = setWindowLocation {
+            let w = inWindow(p, t)
+            set(e, CGPoint(x: w.x, y: t.frame.height - w.y))
+        }
+    }
+
+    private static func appKit(_ e: CGEvent) -> NSObject? {
+        guard let cls = NSClassFromString("NSEvent"), let method = class_getClassMethod(cls, NSSelectorFromString("eventWithCGEvent:")) else { return nil }
+        typealias Make = @convention(c) (AnyClass, Selector, CGEvent) -> Unmanaged<AnyObject>?
+        return unsafeBitCast(method_getImplementation(method), to: Make.self)(cls, NSSelectorFromString("eventWithCGEvent:"), e)?.takeUnretainedValue() as? NSObject
+    }
+
+    /// The scrolls posted now have Command down.
+    private static var commanded = false
+
     /// A scroll event, made as the window server makes one (`CGEvent`), its window named, as AppKit's `NSEvent`.
-    private static func wheel(_ p: CGPoint, _ delta: Int32, lines: Bool, phase: Int64, momentum: Int64, _ t: Target) async {
+    private static func wheel(_ p: CGPoint, _ delta: Int32, across: Int32 = 0, lines: Bool, phase: Int64, momentum: Int64, _ t: Target) async {
         func make(_ d: Int32) -> NSObject? {
-            guard let e = CGEvent(scrollWheelEvent2Source: nil, units: lines ? .line : .pixel, wheelCount: 1, wheel1: d, wheel2: 0, wheel3: 0) else { return nil }
-            e.location = onScreen(p, t)
-            e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(t.number))
-            e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(t.number))
-            // The field AppKit takes an event's window from (kCGSEventWindowIDField: the window server's own, 51).
-            if let field = CGEventField(rawValue: 51) { e.setIntegerValueField(field, value: Int64(t.number)) }
-            // And its place in that window (Quartz's, top left), which the window server writes for a hand's event:
-            // `CGEventSetWindowLocation` (SkyLight's, exported by CoreGraphics; looked up, not linked).
-            if let set = setWindowLocation {
-                let w = inWindow(p, t)
-                set(e, CGPoint(x: w.x, y: t.frame.height - w.y))
-            }
+            guard let e = CGEvent(scrollWheelEvent2Source: nil, units: lines ? .line : .pixel, wheelCount: 2, wheel1: d, wheel2: across, wheel3: 0) else { return nil }
+            name(e, p, t)
+            e.flags = commanded ? .maskCommand : []
             if !lines {
                 e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
                 e.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
                 e.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
             }
-            guard let cls = NSClassFromString("NSEvent"), let method = class_getClassMethod(cls, NSSelectorFromString("eventWithCGEvent:")) else { return nil }
-            typealias Make = @convention(c) (AnyClass, Selector, CGEvent) -> Unmanaged<AnyObject>?
-            return unsafeBitCast(method_getImplementation(method), to: Make.self)(cls, NSSelectorFromString("eventWithCGEvent:"), e)?.takeUnretainedValue() as? NSObject
+            return appKit(e)
         }
         guard var e = make(delta) else { return }
         // A line's sign as AppKit reads it: negative is the content moving up, as a pixel's is (the system may turn a

@@ -106,6 +106,7 @@ public:
         // their BufferRefs while the pool and its lock are still alive.
         inflight_.clear();
         for (Buffer* b : pool_) { if (b->mtl) b->mtl->release(); delete b; }
+        for (MTL::Buffer* mtl : results_) mtl->release();
         for (auto& kv : pipelines_) kv.second->release();
         if (archive_) archive_->release();
         if (command_buffer_) command_buffer_->release();
@@ -438,6 +439,41 @@ public:
         return BufferRef(this, b);
     }
 
+    BufferRef alloc_result(size_t bytes, std::string& error) override {
+        {
+            std::lock_guard<std::mutex> guard(pool_lock_);
+            for (MTL::Buffer* mtl : results_) {
+                // One reference is ours, and only we could hand out another: nobody can be reading it.
+                if (mtl->length() != bytes || mtl->retainCount() != 1) continue;
+                mtl->retain();
+                persistent_bytes_ += bytes;
+                ++persistent_buffers_;
+                return BufferRef(this, new Buffer{mtl, bytes, 1, false, true});
+            }
+        }
+        BufferRef b = alloc_persistent(bytes, error);
+        if (!b) return b;
+        std::lock_guard<std::mutex> guard(pool_lock_);
+        // The oldest is forgotten, not freed: whoever still shows it holds it.
+        if (results_.size() == kKeptResults) { results_.front()->release(); results_.erase(results_.begin()); }
+        b.get()->mtl->retain();
+        results_.push_back(b.get()->mtl);
+        return b;
+    }
+
+    // Caller holds `pool_lock_`. The results nobody shows any more.
+    size_t idle_results_locked(bool drop) {
+        size_t bytes = 0;
+        for (size_t i = 0; i < results_.size();) {
+            if (results_[i]->retainCount() != 1) { ++i; continue; }
+            bytes += results_[i]->length();
+            if (!drop) { ++i; continue; }
+            results_[i]->release();
+            results_.erase(results_.begin() + long(i));
+        }
+        return bytes;
+    }
+
     BufferRef upload_persistent(const void* data, size_t bytes, std::string& error) override {
         BufferRef b = alloc_persistent(bytes, error);
         if (b) std::memcpy(b.get()->mtl->contents(), data, bytes);
@@ -610,6 +646,16 @@ public:
 
     bool dispatch(const char* kernel, const std::vector<Arg>& args,
                   size_t n_threads, std::string& error) override {
+        return encode(kernel, args, n_threads, 0, 0, 0, 0, error);
+    }
+
+    bool dispatch_groups(const char* kernel, const std::vector<Arg>& args, size_t groups_x, size_t groups_y,
+                         size_t tile_w, size_t tile_h, std::string& error) override {
+        return encode(kernel, args, groups_x * groups_y, groups_x, groups_y, tile_w, tile_h, error);
+    }
+
+    bool encode(const char* kernel, const std::vector<Arg>& args, size_t n_threads, size_t groups_x, size_t groups_y,
+                size_t tile_w, size_t tile_h, std::string& error) {
         if (n_threads == 0) return true;
         MTL::ComputePipelineState* pso = pipeline(kernel, error);
         if (!pso) return false;
@@ -630,8 +676,18 @@ public:
                 inflight_.push_back(std::move(tmp));
             } else { error = std::string(kernel) + ": argument " + std::to_string(i) + " is empty"; return false; }
         }
+        if (tile_w) {
+            if (pso->maxTotalThreadsPerThreadgroup() < tile_w * tile_h) {
+                error = std::string(kernel) + ": the device's threadgroup is smaller than the tile";
+                return false;
+            }
+            enc->dispatchThreadgroups(MTL::Size(groups_x, groups_y, 1), MTL::Size(tile_w, tile_h, 1));
+            trace(kernel, n_threads * tile_w * tile_h);
+            return true;
+        }
         const size_t width = std::min<size_t>(pso->maxTotalThreadsPerThreadgroup(), kThreadgroup);
         enc->dispatchThreads(MTL::Size(n_threads, 1, 1), MTL::Size(width, 1, 1));
+        trace(kernel, n_threads);
         return true;
     }
 
@@ -745,6 +801,9 @@ public:
             else if (b->reusable) { s.free_bytes += b->bytes; ++s.free_buffers; }
             else { s.pending_bytes += b->bytes; ++s.pending_buffers; }
         }
+        const size_t idle = const_cast<MetalGpu*>(this)->idle_results_locked(false);
+        s.total_bytes += idle;
+        s.free_bytes += idle;
         s.buffers = pool_.size();
         s.frame_high_water_bytes = frame_high_water_;
         s.persistent_bytes = persistent_bytes_;
@@ -767,8 +826,8 @@ public:
         std::lock_guard<std::mutex> guard(pool_lock_);
         size_t total = 0;
         for (const Buffer* b : pool_) total += b->bytes;
-        if (total <= keep_bytes) return 0;
-        size_t freed = 0;
+        size_t freed = keep_bytes == 0 ? idle_results_locked(true) : 0;
+        if (total <= keep_bytes) return freed;
 
         // Largest first. A render's pool is a handful of same-sized
         // full-frame planes plus small constant uploads, so taking the big
@@ -806,6 +865,20 @@ public:
     }
 
 private:
+    static constexpr size_t kKeptResults = 3;
+    std::vector<MTL::Buffer*> results_;   // one reference each; guarded by `pool_lock_`
+
+    // SPK_GPU_TRACE=1: every dispatch in a command buffer of its own, its GPU time to stderr. For
+    // finding what a pass costs; the frame is slower for it.
+    const bool trace_ = std::getenv("SPK_GPU_TRACE") != nullptr;
+    void trace(const char* kernel, size_t threads) {
+        if (!trace_) return;
+        const double before = frame_stats_.gpu_ms;
+        std::string error;
+        flush(error);
+        std::fprintf(stderr, "[gpu] %-28s %12zu %8.3f ms\n", kernel, threads, frame_stats_.gpu_ms - before);
+    }
+
     // --- per-frame GPU timing (`frame_stats`) ------------------------------
 
     // The calling thread's, as `Gpu::FrameStats` says: a member would add two
@@ -1075,17 +1148,24 @@ private:
         return pso;
     }
 
+    // A big plane is not handed out for less than a third of itself: a few bytes of constants on a
+    // 545 MB plane sent the next full-size request for a fresh one, render after render until three
+    // spare ones stood in the pool (45 MP, 2026-12-23: 4.16 GB settled without this, 3.21 with it).
+    static constexpr size_t kBigPlane = size_t(64) << 20;
+
     // Caller holds `pool_lock_`. The smallest free buffer that fits, taken
     // (its reference is handed to the caller).
     Buffer* take_reusable_locked(size_t bytes) {
         Buffer* best = nullptr;
         for (Buffer* b : pool_)
             if (b->refs == 0 && b->reusable && b->bytes >= bytes &&
+                !(b->bytes >= kBigPlane && b->bytes / 3 > bytes) &&
                 (!best || b->bytes < best->bytes)) best = b;
         if (best) {
             ++audit_.reuses;
             audit_.reuse_bytes_requested += bytes;
             audit_.reuse_bytes_taken += best->bytes;
+            if (best->bytes >= kBigPlane && best->bytes / 3 > bytes) ++audit_.reuse_oversized;
             if (best->bytes > audit_.reuse_max_taken) {
                 audit_.reuse_max_taken = best->bytes;
                 audit_.reuse_max_taken_for_request = bytes;
@@ -1128,7 +1208,7 @@ private:
     // not run. It would serve this request if it had.
     bool pending_would_serve_locked(size_t bytes) {
         for (Buffer* b : pending_)
-            if (b->refs == 0 && b->bytes >= bytes) return true;
+            if (b->refs == 0 && b->bytes >= bytes && !(b->bytes >= kBigPlane && b->bytes / 3 > bytes)) return true;
         return false;
     }
 

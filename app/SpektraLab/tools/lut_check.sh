@@ -41,7 +41,7 @@ run() {   # run DIR [extra arguments...]
   sips -Z 4800 "$here/SampleSources/overscan/plain_bund.jpg" --out "$home/in/plain_bund.jpg" > /dev/null
   cp "$home/in/plain_bund.jpg" "$home/in/plain_bund_b.jpg"
   local status=0
-  CFFIXED_USER_HOME="$home" "$bin" --library real --defaults-suite "$suite" --import "$home/in" --lut-check --out "$dir" \
+  CFFIXED_USER_HOME="$home" "$bin" --library real --defaults-suite "$suite" --import "$home/in" --lut-interface --lut-check --out "$dir" \
       --capture-window "$dir/captures" "$@" ${app_args[@]+"${app_args[@]}"} > "$dir/run.log" 2>&1 || status=$?
   defaults delete "$suite" > /dev/null 2>&1 || true
   rm -rf "$home"

@@ -81,7 +81,9 @@ final class LightTableController {
     @ObservationIgnored private var lastTouch = CACurrentMediaTime()
     @ObservationIgnored private var sheen = SIMD3<Double>(0, 0, 0.075)
     @ObservationIgnored private var sheenSet = false
-    @ObservationIgnored private var zoomTween: (from: Double, to: Double, t0: Double, at: CGPoint?)?
+    @ObservationIgnored private var zoomTween: (from: Double, to: Double, t0: Double, at: CGPoint?, curve: CanvasCurve, speed: Double)?
+    /// How fast the zoom under way goes, its logarithm a second: the next one asked for goes on from there.
+    @ObservationIgnored private var zoomSpeed = 0.0
     /// A zoom that also carries a table point to the middle of the room (`zoomToFilm`): where the
     /// middle looked when it began, and where it is to look.
     @ObservationIgnored private var zoomCarry: (from: CGPoint, to: CGPoint)?
@@ -640,7 +642,7 @@ final class LightTableController {
             changed(textures: true)
             return
         }
-        zoomTween = (viewport.zoom, z, CACurrentMediaTime(), nil)
+        zoomTween = (viewport.zoom, z, CACurrentMediaTime(), nil, CanvasMotion.settle, zoomTween == nil ? 0 : zoomSpeed)
         zoomCarry = (from, it.centre)
         changed(textures: false)
     }
@@ -658,8 +660,8 @@ final class LightTableController {
         changed(textures: false)
     }
 
-    /// Zoomed to `z` (1–8×) about a view point, eased over 260 ms (`zoomTo`); the middle of the room
-    /// the controls leave when none is given.
+    /// Zoomed to `z` (1–8×) about a view point, on the develop canvas's curve (`CanvasMotion.settle`); the middle of
+    /// the room the controls leave when none is given.
     func zoom(to z: Double, around p: CGPoint? = nil) {
         zoom(to: z, around: p, actual: false)
     }
@@ -672,7 +674,23 @@ final class LightTableController {
             changed(textures: true)
             return
         }
-        zoomTween = (viewport.zoom, LightTableModel.clamp(z, viewport.zoomFloor, viewport.zoomCeiling), CACurrentMediaTime(), p)
+        zoomTo(z, p, CanvasMotion.settle)
+    }
+
+    /// A mouse wheel's click: where the zoom is going moves by `k`, and the table follows it as the develop canvas's
+    /// picture does (`CanvasMotion.chase`), one zoom however many clicks.
+    func wheel(by k: Double, around p: CGPoint) {
+        let z = (zoomCarry == nil ? zoomTween?.to : nil) ?? viewport.zoom
+        isActualSize = false
+        zoomCarry = nil
+        viewTween = nil
+        if reduce || still { viewport.setZoom(z * k, at: p); changed(textures: true); return }
+        zoomTo(z * k, p, CanvasMotion.chase)
+    }
+
+    private func zoomTo(_ z: Double, _ p: CGPoint?, _ curve: CanvasCurve) {
+        zoomTween = (viewport.zoom, LightTableModel.clamp(z, viewport.zoomFloor, viewport.zoomCeiling), CACurrentMediaTime(), p, curve,
+                     zoomTween == nil ? 0 : zoomSpeed)
         changed(textures: false)
     }
 
@@ -822,6 +840,14 @@ final class LightTableController {
         changed(textures: false)
     }
 
+    /// The view moved with a trackpad's two fingers, inside the table: a pan keeps Actual Size.
+    func pan(by d: CGSize) {
+        loupe(at: nil)
+        viewport.pan(from: CGPoint(x: viewport.cx, y: viewport.cy), by: CGVector(dx: d.width, dy: d.height))
+        touched()
+        changed(textures: false)
+    }
+
     /// The fingers let go of the view, their middle last at `p`: past a limit, it eases back.
     func endHold(about p: CGPoint) {
         guard fingers != nil else { return }
@@ -831,7 +857,7 @@ final class LightTableController {
         changed(textures: true)
     }
 
-    /// Back within 1–8× and the table, eased over 300 ms (at once with Reduce Motion).
+    /// Back within 1–8× and the table, eased over 200 ms (at once with Reduce Motion).
     private func settleView(about p: CGPoint) {
         guard !viewport.isSettled else { return }
         let to = viewport.settled(about: p)
@@ -1072,7 +1098,7 @@ final class LightTableController {
         }
         // the view easing back within its limits
         if let t = viewTween {
-            let f = min(1, (now - t.t0) / 0.3), e = 1 - pow(1 - f, 3)
+            let f = min(1, (now - t.t0) / 0.2), e = 1 - pow(1 - f, 3)
             viewport.put(zoom: exp(log(t.zoom) + (log(t.to.zoom) - log(t.zoom)) * e),
                          cx: t.cx + (t.to.cx - t.cx) * e, cy: t.cy + (t.to.cy - t.cy) * e)
             if f >= 1 { viewport = t.to; viewTween = nil; texturesStale = true } else { busy = true }
@@ -1086,14 +1112,19 @@ final class LightTableController {
         }
         // the zoom
         if let z = zoomTween {
-            let f = min(1, (now - z.t0) / 0.26), e = 1 - pow(1 - f, 3)
+            // In its logarithm, so its speed reads the same at every size (`CanvasMove`'s).
+            let t = now - z.t0, l = z.curve.at(t, from: log(z.from / z.to), speed: z.speed)
+            let e = 1 - z.curve.at(t, from: 1, speed: 0).x, done = t >= z.curve.seconds
+            let to = done ? z.to : z.to * exp(l.x)
+            zoomSpeed = l.v
             if let c = zoomCarry {
+                let e = done ? 1 : e
                 let w = CGPoint(x: c.from.x + (c.to.x - c.from.x) * e, y: c.from.y + (c.to.y - c.from.y) * e)
-                viewport.zoomAt(z.from + (z.to - z.from) * e, world: w, screen: viewport.middle)
+                viewport.zoomAt(to, world: w, screen: viewport.middle)
             } else {
-                viewport.setZoom(z.from + (z.to - z.from) * e, at: z.at)
+                viewport.setZoom(to, at: z.at)
             }
-            if f >= 1 { zoomTween = nil; zoomCarry = nil; texturesStale = true } else { busy = true }
+            if done { zoomTween = nil; zoomCarry = nil; texturesStale = true } else { busy = true }
         }
         // past Actual Size, the zoom's limits back to 1-8x (and the view eased within them)
         narrowLimitsAtRest()

@@ -1,4 +1,4 @@
-//  RepairPass.swift — 修复's healing: a photograph's dust spots and scratches healed in the source **before the film**,
+//  RepairPass.swift — 修复's healing and cloning: a photograph's dust spots and scratches healed in the source **before the film**,
 //  on the scene-linear frame the engine is handed (`EngineHost.decode`, before the 底片 marks and every 场景 layer) and on
 //  Apple's decode with the film off (`DigitalDecode`), by this same code. So the film's grain and halation develop over
 //  the healed pixels and a repair never shows as a smooth patch on the print. No engine change: the engine is handed a
@@ -20,9 +20,25 @@
 //    is neither healed nor read, at every tier — a preview decode is the whole photograph and an export's is the cut,
 //    so reading past the cut would heal a preview differently. A patch that would read outside is not used: the hole is
 //    then the membrane alone, and so at every tier.
+//  - **Whether a patch is used is decided in S** (`donorFits`), never by this decode's pixels: until 2026-12-22 it was
+//    asked of each pixel, and a patch within a preview's pixel of the cut was refused there and used by the export. A
+//    pixel's half that then falls past the edge reads the edge (`Map.held`). The canvas asks the same function
+//    where a donor may be dragged, so what it accepts is what is developed.
 //  - **Equivalent across tiers**: the geometry is S's (normalised points, metric radii, the stored shift), each mapped
 //    to this decode's pixels (`frameToSource`), so a 2,048 px preview and a 45 MP export heal the same places from the
-//    same patches; `tools/repair_heal_selftest.swift` heals at two sizes and compares after resampling.
+//    same patches; `tools/repair_heal_selftest.swift` heals at two sizes and compares after resampling. The shift is
+//    laid in S at each pixel where the handed frame is a perspective of it (`Map.donor`), one offset where it is affine.
+//
+//  **Cloning** (仿制, `Repair.mode`, 2026-12-22): the donor's pixels as they are — no blend, no encoding, linear light
+//  through the same bilinear sample — laid through `coverage`: full inside, falling over `feather` of the radius to
+//  nothing at the shape's edge, times `opacity`. A clone whose donor does not fit the cut (the picture cropped
+//  since) copies nothing, at every tier: a copy with no donor is nothing, and the canvas says so. A clone's shift is kept to whole
+//  pixels of S (`snapped`), so at full size with no straighten the copy is the donor's own values, not a resampling.
+//
+//  **What a repair reads: the frame as repaired so far**, in the order the repairs were made (`RepairRules.inOrder`: what
+//  was found first, then those by hand by their number, layer by layer). So a clone whose donor lies on dust already
+//  healed copies the healed pixels, and one whose donor is healed *later* copies the dust. A repair's own writes are
+//  never its reads: its donor is read whole before a pixel is written, so a donor may overlap its own hole.
 //
 //  **Choosing the patch** (`chooseShift`, once, on one canonical decode — `RepairFinding` — and kept in the edit): a
 //  bounded exhaustive search, not PatchMatch. Shifts on a grid of half the repair's radius, out to eight radii, each
@@ -53,10 +69,25 @@ enum RepairPass {
         /// Metric (units of S's long edge).
         var radius: Double
         var shift: RepairShift?
+        var mode: RepairMode = .heal
+        /// A clone's: the share of the radius its edge falls over, and its opacity.
+        var feather = RepairDefaults.feather
+        var opacity = RepairDefaults.opacity
 
-        init(_ s: RepairSpot) { shape = .spot(s.centre); radius = s.radius; shift = s.shift }
-        init(_ l: RepairLine) { shape = .line(l.unpacked); radius = l.radius; shift = l.shift }
+        init(_ s: RepairSpot) { self.init(shape: .spot(s.centre), of: s) }
+        init(_ l: RepairLine) { self.init(shape: .line(l.unpacked), of: l) }
+        init(_ m: any RepairMark) {
+            if let s = m as? RepairSpot { self.init(s) } else if let l = m as? RepairLine { self.init(l) }
+            else { self.init(shape: .line([]), of: m) }
+        }
+        private init(shape: Shape, of m: any RepairMark) {
+            self.init(shape: shape, radius: m.radius, shift: m.shift)
+            mode = m.mode; feather = m.feather; opacity = m.opacity
+        }
         init(shape: Shape, radius: Double, shift: RepairShift? = nil) { self.shape = shape; self.radius = radius; self.shift = shift }
+
+        /// The shape's points in S.
+        var points: [MaskPoint] { switch shape { case .spot(let c): [c]; case .line(let p): p } }
     }
 
     /// What a job heals, captured at submit (`EngineHost.Request.repair`).
@@ -86,7 +117,7 @@ enum RepairPass {
                     inside: [MaskPoint]?) -> Ask? {
         let layers = RepairRules.acting(edit, isComposite: isComposite)
         guard !layers.isEmpty, source.width > 0, source.height > 0 else { return nil }
-        let repairs = layers.flatMap { $0.spots.map(Repair.init) + $0.lines.map(Repair.init) }
+        let repairs = layers.flatMap { RepairRules.inOrder($0).map { Repair($0) } }
         return Ask(repairs: repairs, key: RepairRules.word(edit, isComposite: isComposite), source: source,
                    frameToSource: frameToSource, inside: inside)
     }
@@ -100,11 +131,70 @@ enum RepairPass {
         return corners.map { MaskPoint(Double($0.x), Double($0.y)) }
     }
 
+    // MARK: a donor's place
+
+    /// The cut's edges in metric S, each a point on it and its inward unit normal; the photograph's own edges where the
+    /// picture is the whole of it.
+    static func edges(source: PixelSize, inside: [MaskPoint]?) -> [(at: SIMD2<Double>, normal: SIMD2<Double>)] {
+        let l = Double(max(source.width, source.height, 1)), ax = Double(source.width) / l, ay = Double(source.height) / l
+        let q = (inside.flatMap { $0.count >= 3 ? $0 : nil } ?? [MaskPoint(0, 0), MaskPoint(1, 0), MaskPoint(1, 1), MaskPoint(0, 1)])
+            .map { SIMD2($0.x * ax, $0.y * ay) }
+        var area = 0.0
+        for i in q.indices { let a = q[i], b = q[(i + 1) % q.count]; area += a.x * b.y - b.x * a.y }
+        let sign = area >= 0 ? 1.0 : -1.0
+        return q.indices.compactMap { i in
+            let a = q[i], e = q[(i + 1) % q.count] - a, len = simd_length(e)
+            return len > 0 ? (a, SIMD2(-e.y, e.x) * sign / len) : nil
+        }
+    }
+
+    /// **Whether a repair's donor may be read**: the part of its shape that is inside the cut, moved by `shift`, is still
+    /// inside the cut. In S (metric), edge by edge, so the answer is one for every tier and for the canvas. A repair
+    /// across the cut's edge may take a donor along that edge, never over it.
+    static func donorFits(_ r: Repair, shift: RepairShift, source: PixelSize, inside: [MaskPoint]?) -> Bool {
+        let l = Double(max(source.width, source.height, 1)), ax = Double(source.width) / l, ay = Double(source.height) / l
+        let d = SIMD2(shift.dx, shift.dy), points = r.points.map { SIMD2($0.x * ax, $0.y * ay) }
+        guard !points.isEmpty, d.x.isFinite, d.y.isFinite else { return false }
+        return edges(source: source, inside: inside).allSatisfy { e in
+            let nearest = points.reduce(Double.infinity) { min($0, simd_dot($1 - e.at, e.normal)) } - r.radius
+            return max(nearest, 0) + simd_dot(d, e.normal) >= -1e-9
+        }
+    }
+
+    /// A shift at whole pixels of S: a clone's, so that at full size it copies pixels and resamples none.
+    static func snapped(_ s: RepairShift, source: PixelSize) -> RepairShift {
+        let l = Double(max(source.width, source.height, 1))
+        return RepairShift((s.dx * l).rounded() / l, (s.dy * l).rounded() / l)
+    }
+
+    /// Where a donor is put when no patch matched: beside the repair, two and a half of its radii away, in the first of
+    /// eight directions that fits the cut, else further off. Nil where none fits.
+    static func besideShift(_ r: Repair, source: PixelSize, inside: [MaskPoint]?) -> RepairShift? {
+        for reach in [2.5, 4, 6, 10, 16, 25, 40] {
+            for k in [0, 4, 2, 6, 1, 3, 5, 7] {
+                let a = Double(k) * .pi / 4
+                let s = snapped(RepairShift(reach * r.radius * cos(a), reach * r.radius * sin(a)), source: source)
+                if donorFits(r, shift: s, source: source, inside: inside) { return s }
+            }
+        }
+        return nil
+    }
+
+    /// A clone's coverage at `d` pixels from its shape of radius `R` pixels: 1 inside, 0 past the edge, the fall between
+    /// a smooth step `feather`·R wide, inwards, and never narrower than a pixel. The canvas's preview draws the same.
+    @inline(__always) static func coverage(_ d: Double, radius R: Double, feather: Double) -> Double {
+        let t = min(max((R + 0.5 - d) / (min(max(feather, 0), 1) * R + 1), 0), 1)
+        return t * t * (3 - 2 * t)
+    }
+
     // MARK: the mapping
 
     /// S (normalised) → a frame's pixels, and metric → pixels there.
     struct Map {
         let toFrame: MaskMatrix
+        let toSource: MaskMatrix
+        /// The handed frame is S by an affine map: a shift is then one offset in pixels everywhere.
+        let affine: Bool
         let width: Double, height: Double
         /// S normalised per metric unit, on each axis: L/W and L/H.
         let mx: Double, my: Double
@@ -118,6 +208,9 @@ enum RepairPass {
 
         init(frameToSource: MaskMatrix, source: PixelSize, inside: [MaskPoint]?, width: Int, height: Int) {
             toFrame = frameToSource.inverted
+            toSource = frameToSource
+            let m = frameToSource.m
+            affine = abs(m[6]) < 1e-12 && abs(m[7]) < 1e-12
             self.width = Double(width); self.height = Double(height)
             let l = Double(max(source.width, source.height))
             mx = l / Double(max(source.width, 1)); my = l / Double(max(source.height, 1))
@@ -151,6 +244,29 @@ enum RepairPass {
         /// A metric shift at `p` in the frame's pixels.
         func shift(_ s: RepairShift, at p: MaskPoint) -> SIMD2<Double> {
             px(MaskPoint(p.x + s.dx * mx, p.y + s.dy * my)) - px(p)
+        }
+
+        /// Where the pixel position `p` reads its donor, `s` away in S: `p + constant` where the frame is affine to S
+        /// (`constant`, `shift(_:at:)` once), through S itself where it is a perspective of it.
+        @inline(__always) func donor(_ p: SIMD2<Double>, _ s: RepairShift, constant: SIMD2<Double>) -> SIMD2<Double> {
+            if affine { return p + constant }
+            let q = toSource.apply(CGPoint(x: p.x / width, y: p.y / height))
+            return px(MaskPoint(Double(q.x) + s.dx * mx, Double(q.y) + s.dy * my))
+        }
+
+        /// `p` held half a pixel inside the cut and the frame: a donor that fits (`donorFits`) reads past the edge by a
+        /// pixel's half at most (its shape's soft pixel, ∂Ω), and reads the edge there.
+        @inline(__always) func held(_ p: SIMD2<Double>) -> SIMD2<Double> {
+            var p = p
+            if let q = quad {
+                for i in q.indices {
+                    let a = q[i], e = q[(i + 1) % q.count] - a, len = simd_length(e)
+                    guard len > 0 else { continue }
+                    let n = SIMD2(-e.y, e.x) * sign / len, s = simd_dot(p - a, n)
+                    if s < 0.5 { p += n * (0.5 - s) }
+                }
+            }
+            return SIMD2(min(max(p.x, 0.5), width - 0.5), min(max(p.y, 0.5), height - 0.5))
         }
 
         /// Pixels per metric unit at `p`, each axis (for a shift found in pixels, back into S).
@@ -228,6 +344,9 @@ enum RepairPass {
     /// What a pass did, for the log and the self-test.
     struct Stats: Sendable, Equatable {
         var healed = 0
+        /// Clones laid, and clones whose donor the cut refused (nothing copied).
+        var cloned = 0
+        var refused = 0
         var fromPatch = 0
         var membrane = 0
         var pixels = 0
@@ -254,7 +373,15 @@ enum RepairPass {
             let (lo, hi) = s.box
             let w = CGRect(x: lo.x - 3, y: lo.y - 3, width: hi.x - lo.x + 6, height: hi.y - lo.y + 6)
             var read = w
-            if let sh = r.shift { let d = map.shift(sh, at: anchor(r)); read = read.union(w.offsetBy(dx: d.x, dy: d.y).insetBy(dx: -1, dy: -1)) }
+            if let sh = r.shift {
+                let d = map.shift(sh, at: anchor(r))
+                // The donor's box: the write box's corners taken to their donors.
+                let c = [SIMD2(Double(w.minX), Double(w.minY)), SIMD2(Double(w.maxX), Double(w.minY)),
+                         SIMD2(Double(w.maxX), Double(w.maxY)), SIMD2(Double(w.minX), Double(w.maxY))]
+                    .map { map.donor($0, sh, constant: d) }
+                let lo = c.reduce(c[0], simd_min), hi = c.reduce(c[0], simd_max)
+                read = read.union(CGRect(x: lo.x, y: lo.y, width: hi.x - lo.x, height: hi.y - lo.y).insetBy(dx: -1, dy: -1))
+            }
             return (w, read)
         }
         var waves: [[Int]] = []
@@ -272,9 +399,11 @@ enum RepairPass {
         for wave in waves {
             DispatchQueue.concurrentPerform(iterations: wave.count) { k in
                 var own = Stats()
-                heal(ask.repairs[wave[k]], map: map, pixels: px, width: width, height: height, channels: channels, stats: &own)
+                let r = ask.repairs[wave[k]]
+                if r.mode == .clone { clone(r, ask, map: map, pixels: px, width: width, height: height, channels: channels, stats: &own) }
+                else { heal(r, ask, map: map, pixels: px, width: width, height: height, channels: channels, stats: &own) }
                 lock.lock()
-                stats.healed += own.healed; stats.fromPatch += own.fromPatch; stats.membrane += own.membrane
+                stats.healed += own.healed; stats.cloned += own.cloned; stats.refused += own.refused; stats.fromPatch += own.fromPatch; stats.membrane += own.membrane
                 stats.pixels += own.pixels; stats.iterations += own.iterations
                 lock.unlock()
             }
@@ -288,6 +417,12 @@ enum RepairPass {
 
     /// The picture at a pixel position (its centre at +0.5), bilinear, encoded; edge clamped.
     @inline(__always) static func sampleEncoded(_ px: UnsafePointer<Float>, _ w: Int, _ h: Int, _ ch: Int, _ x: Double, _ y: Double) -> SIMD3<Float> {
+        let v = sample(px, w, h, ch, x, y)
+        return SIMD3(enc(v.x), enc(v.y), enc(v.z))
+    }
+
+    /// The same as it is, in linear light.
+    @inline(__always) static func sample(_ px: UnsafePointer<Float>, _ w: Int, _ h: Int, _ ch: Int, _ x: Double, _ y: Double) -> SIMD3<Float> {
         let fx = x - 0.5, fy = y - 0.5
         let x0 = Int(fx.rounded(.down)), y0 = Int(fy.rounded(.down))
         let tx = Float(fx - Double(x0)), ty = Float(fy - Double(y0))
@@ -298,11 +433,42 @@ enum RepairPass {
         }
         let top = at(x0, y0) * (1 - tx) + at(x0 + 1, y0) * tx
         let bottom = at(x0, y0 + 1) * (1 - tx) + at(x0 + 1, y0 + 1) * tx
-        let v = top * (1 - ty) + bottom * ty
-        return SIMD3(enc(v.x), enc(v.y), enc(v.z))
+        return top * (1 - ty) + bottom * ty
     }
 
-    private static func heal(_ r: Repair, map: Map, pixels: UnsafeMutablePointer<Float>, width: Int, height: Int, channels: Int,
+    /// 仿制: the donor's pixels through `coverage`, read whole before any is written.
+    private static func clone(_ r: Repair, _ ask: Ask, map: Map, pixels: UnsafeMutablePointer<Float>, width: Int, height: Int,
+                              channels: Int, stats: inout Stats) {
+        guard let s = r.shift, r.opacity > 0 else { return }
+        guard donorFits(r, shift: s, source: ask.source, inside: ask.inside) else { stats.refused += 1; return }
+        let shape = placed(r, map)
+        guard shape.radius > 0.05 else { return }
+        let (lo, hi) = shape.box
+        let x0 = max(0, Int((lo.x - 1).rounded(.down))), y0 = max(0, Int((lo.y - 1).rounded(.down)))
+        let x1 = min(width, Int((hi.x + 1).rounded(.up)) + 1), y1 = min(height, Int((hi.y + 1).rounded(.up)) + 1)
+        guard x1 > x0, y1 > y0 else { return }
+        let d = map.shift(s, at: anchor(r)), src = UnsafePointer(pixels)
+        var out: [(at: Int, a: Float, v: SIMD3<Float>)] = []
+        for y in y0..<y1 {
+            for x in x0..<x1 {
+                let p = SIMD2(Double(x) + 0.5, Double(y) + 0.5)
+                let a = Float(coverage(shape.distance(p), radius: shape.radius, feather: r.feather) * min(max(r.opacity, 0), 1))
+                guard a > 0, map.valid(p.x, p.y) else { continue }
+                let q = map.held(map.donor(p, s, constant: d))
+                out.append(((y * width + x) * channels, a, sample(src, width, height, channels, q.x, q.y)))
+            }
+        }
+        for o in out {
+            let p = pixels + o.at
+            p[0] = o.a * o.v.x + (1 - o.a) * p[0]
+            p[1] = o.a * o.v.y + (1 - o.a) * p[1]
+            p[2] = o.a * o.v.z + (1 - o.a) * p[2]
+        }
+        stats.cloned += 1
+        stats.pixels += out.count
+    }
+
+    private static func heal(_ r: Repair, _ ask: Ask, map: Map, pixels: UnsafeMutablePointer<Float>, width: Int, height: Int, channels: Int,
                              stats: inout Stats) {
         let shape = placed(r, map)
         guard shape.radius > 0.05 else { return }
@@ -337,21 +503,19 @@ enum RepairPass {
         }
         guard !boundary.isEmpty else { return }
         let src = UnsafePointer(pixels)
-        // The patch: its shift in pixels, used only where every pixel it reads is inside the cut and the frame.
-        var shiftPx: SIMD2<Double>? = r.shift.map { map.shift($0, at: anchor(r)) }
-        if let d = shiftPx {
-            for k in 0..<(bw * bh) where state[k] != 0 {
-                let i = k % bw, j = k / bw
-                if !map.valid(Double(x0 + i) + 0.5 + d.x, Double(y0 + j) + 0.5 + d.y, margin: 0.5) { shiftPx = nil; break }
-            }
-        }
+        // The patch: used only where it is inside the cut, decided in S (`donorFits`).
+        let patch = r.shift.flatMap { donorFits(r, shift: $0, source: ask.source, inside: ask.inside) ? $0 : nil }
+        let shiftPx: SIMD2<Double>? = patch.map { map.shift($0, at: anchor(r)) }
         // g on Ω ∪ ∂Ω (zero without a patch), the boundary's h.
         var g = [SIMD3<Float>](repeating: .zero, count: bw * bh)
         var h = [SIMD3<Float>](repeating: .zero, count: bw * bh)
         for k in 0..<(bw * bh) where state[k] != 0 {
             let i = k % bw, j = k / bw
             let cx = Double(x0 + i) + 0.5, cy = Double(y0 + j) + 0.5
-            if let d = shiftPx { g[k] = sampleEncoded(src, width, height, channels, cx + d.x, cy + d.y) }
+            if let d = shiftPx, let patch {
+                let q = map.held(map.donor(SIMD2(cx, cy), patch, constant: d))
+                g[k] = sampleEncoded(src, width, height, channels, q.x, q.y)
+            }
             if state[k] == 2 {
                 let p = src + ((y0 + j) * width + x0 + i) * channels
                 h[k] = SIMD3(enc(p[0]), enc(p[1]), enc(p[2])) - g[k]

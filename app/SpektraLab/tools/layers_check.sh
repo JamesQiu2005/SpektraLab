@@ -33,7 +33,7 @@ bin="$app/Contents/MacOS/SpektraLab"
 # A copy with a bundle identifier of this run's own: the build's preferences are never reachable (tools/check_app.sh).
 source "$here/tools/check_app.sh"; check_app_isolate "$app"
 start=$(date +%s)
-CFFIXED_USER_HOME="$home" "$bin" --library real --import "$home/in" --layers-check --out "$out" > "$out/run.log" 2>&1 && status=0 || status=$?
+CFFIXED_USER_HOME="$home" "$bin" --library real --import "$home/in" --layers-check --out "$out" --capture-window "$out/captures" > "$out/run.log" 2>&1 && status=0 || status=$?
 echo "ran $(( $(date +%s) - start )) s, exit $status"
 grep "^layers-check:" "$out/run.log" || true
 rm -rf "$home"

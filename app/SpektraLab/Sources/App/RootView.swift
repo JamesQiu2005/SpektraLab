@@ -47,6 +47,9 @@ struct RootView: View {
         .onAppear { MacWatermarkCanvasCheck.startIfAsked(model: model) } // the Mac: `--watermark-canvas-check <dir>` (水印 on the canvas)
         .onAppear { MacStockGridCheck.startIfAsked(model: model) }       // the Mac: `--stock-grid-check <dir>` (the Film and Paper grids)
         .onAppear { MacRenderCheck.startIfAsked(model: model) }          // the Mac: `--render-check <dir>` (Sources/Mac/Render)
+        #if SPK_ENGINE
+        .onAppear { MacPerfCheck.startIfAsked(model: model) }            // the Mac: `--perf-check <dir>` (Sources/Mac/Render)
+        #endif
         .onAppear { MacMemoryCheck.startIfAsked(model: model) }          // the Mac: `--memory-check <dir>` (Sources/Mac/Render)
         .onAppear { MacSettingsCheck.startIfAsked(model: model) }        // the Mac: `--settings-check <dir>` (Sources/Mac/Settings)
         .onAppear { MacLightTableCheck.startIfAsked(model: model) }      // the Mac: `--lighttable-check <dir>` (Sources/Mac/LightTable)
@@ -67,6 +70,7 @@ struct RootView: View {
         #if SPK_LOG_UPLOAD
         .modifier(ShareLogAsk())                                          // the log: may it be shared? (a testers' build's)
         #endif
+        .modifier(MacLocateWindowOpener())                                // Locate Missing Originals' own window
         .modifier(UpdateAnnounce())                                       // Check for Updates at launch (Settings › General)
         // GPU work is refused in the background: the scheduler holds every job
         // until the app is in front again (RFC-036 §6.7).

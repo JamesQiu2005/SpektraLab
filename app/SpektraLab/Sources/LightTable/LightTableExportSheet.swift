@@ -299,8 +299,7 @@ enum LightTableExportPresenter {
     }
 
     static func topController() -> UIViewController? {
-        let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows).first { $0.isKeyWindow }
+        let window = MacWindow.main?.keyWindow
         var top = window?.rootViewController
         while let next = top?.presentedViewController { top = next }
         return top

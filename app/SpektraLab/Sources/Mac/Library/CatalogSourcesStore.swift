@@ -744,9 +744,9 @@ final class CatalogSourcesStore: MacLibraryData {
         case .developed: state = f.shownDevelop != nil || f.isDemo ? .developed : .notDeveloped
         }
         return MacDevelopInfo(frameID: f.id,
-                              film: f.edit.appliesFilm ? catalog.stock(f.edit.params.filmStock)?.name : nil,
+                              film: f.appliesFilm ? catalog.stock(f.edit.params.filmStock)?.name : nil,
                               // The Digital Intermediate takes the paper's place (2.2.1): it is what the frame is "on".
-                              paper: !f.edit.appliesFilm ? nil
+                              paper: !f.appliesFilm ? nil
                                   : f.edit.params.digitalIntermediateActive(filmIsPositive: catalog.isSlide(f.edit.params.filmStock))
                                   ? L("Digital Intermediate")
                                   // Nothing is printed on a scanned film, a slide or a negative set to No Paper.
@@ -1229,27 +1229,67 @@ final class CatalogSourcesStore: MacLibraryData {
         await refreshTree()
     }
 
-    /// 移到废纸篓, offered in 回收站 only: each file to the system's Trash (where Finder can put it back),
+    /// 删除…, offered in 废纸篓 only: each file to the system's Trash (where Finder can put it back),
     /// then its row forgotten (`images.remove`, which the helper allows once the file is gone).
     func moveToSystemTrash(_ ids: [MacImage.ID]) async throws {
         guard let first = ids.first else { return }
         let s = try source(first.source)
-        guard s.kind == .catalog || s.kind == .session || s.kind == .folder else { throw MacLibraryError.readOnly }
         let wanted = Set(ids)
-        var gone: [String] = []
-        var failure: Error?
-        for image in images where wanted.contains(image.id) && image.isTrashed && !gone.contains(image.id.image) {
-            do {
-                if FileManager.default.fileExists(atPath: image.url.path) {
-                    try FileManager.default.trashItem(at: image.url, resultingItemURL: nil)
-                }
-                gone.append(image.id.image)
-            } catch { failure = error }
+        try await discard(images.filter { wanted.contains($0.id) && $0.isTrashed }.map { ($0.id.image, $0.url) }, of: s)
+    }
+
+    /// 倾倒全部… (the owner, 2026-12-24): every picture of the selected source's 废纸篓, the pages the browser has not
+    /// loaded and those its search or filters hide too.
+    func emptyTrash() async throws {
+        let s = try source(selectedSourceID)
+        guard s.deletesFiles else { throw MacLibraryError.readOnly }
+        guard let trash = tree.fixed.first(where: { $0.kind == .trash }) else { return }
+        let h = try await handle(s)
+        var q = LibraryQuery()
+        q.collection = trash.id
+        q.sort = .added
+        q.full = true
+        q.checkFiles = false
+        var all: [(image: String, url: URL)] = []
+        while true {
+            let page = try await client.images(h, q, offset: all.count, limit: 5000)
+            all += page.images.map { ($0.uuid, $0.url) }
+            if page.images.isEmpty || all.count >= page.total { break }
         }
-        if !gone.isEmpty { _ = try await client.removeImages(try await handle(s), images: gone) }
+        try await discard(all, of: s)
+    }
+
+    /// The files to the system's Trash, off the main thread, and the rows of those that are gone forgotten. One on a disk that
+    /// is not connected stays, row and all: it is not gone, and would be listed again with the disk.
+    private func discard(_ files: [(image: String, url: URL)], of s: MacSource) async throws {
+        guard s.deletesFiles else { throw MacLibraryError.readOnly }
+        let (gone, failure) = await Task.detached(priority: .userInitiated) { () -> ([String], Error?) in
+            var gone: [String] = [], failure: Error?, seen = Set<String>()
+            for (image, url) in files where seen.insert(image).inserted {
+                do {
+                    if let disk = Self.missingDisk(of: url) { throw MacLibraryError.offline(disk) }
+                    if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.trashItem(at: url, resultingItemURL: nil) }
+                    gone.append(image)
+                } catch { failure = error }
+            }
+            return (gone, failure)
+        }.value
+        if !gone.isEmpty {
+            let h = try await handle(s)
+            for at in stride(from: 0, to: gone.count, by: 500) {
+                _ = try await client.removeImages(h, images: Array(gone[at..<min(at + 500, gone.count)]))
+            }
+        }
         await reload()
         await refreshTree()
         if let failure { throw failure }
+    }
+
+    /// The name of the disk `url` is on, where that disk is not connected.
+    nonisolated static func missingDisk(of url: URL) -> String? {
+        let parts = url.standardizedFileURL.pathComponents
+        guard parts.count > 2, parts[1] == "Volumes", !FileManager.default.fileExists(atPath: "/Volumes/" + parts[2]) else { return nil }
+        return parts[2]
     }
 
     /// `meta.set` on the cells' own variants (PRD-G: a rating or a label is a variant's, as in Capture One; the other

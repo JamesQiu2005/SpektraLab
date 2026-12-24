@@ -8,7 +8,8 @@
 #
 #   tools/memory_check.sh [PICTURES-FOLDER] [--out DIR] [--app PATH] [--preview-edge PX] [--browse-only] [--keep] [--no-grain]
 #
-# PICTURES-FOLDER: default three of the tree's own pictures (SampleSources), copied into the scratch home first.
+# PICTURES-FOLDER: two RAWs at least, copied into the scratch home first; default the fixtures' first two
+# (tools/gate/fixtures.sh). Exit 1 where the report has failures.
 # --preview-edge: Settings' Preview size for the run (`settings.previewLongEdge`, written into the run's suite before
 # the launch), so two sizes can be measured interleaved (2.4.0's 3,840 px against 2,560). --browse-only: step 1 alone.
 # --keep: the browsed frames' kept develops into <out>/developed and the inspected frame's full render into <out>/full.
@@ -39,7 +40,10 @@ home=$(mktemp -d "${TMPDIR:-/tmp}/memory-check-home.XXXXXX")
 suite="spk.memory-check.$(basename "$home")"
 mkdir -p "$home/pictures"
 if [[ -n "$pics" ]]; then cp "$pics"/* "$home/pictures/"
-else cp "$here/SampleSources/scene_raw_srgb.jpg" "$here/SampleSources/overscan/plain_bund.jpg" "$here/SampleSources/overscan/plain_street.jpg" "$home/pictures/"; fi
+else
+  source "$here/tools/gate/fixtures.sh"
+  for n in 1 2; do f=$(spk_raw $n) && cp "$f" "$home/pictures/" || true; done
+fi
 rm -rf "$out"; mkdir -p "$out"
 [[ -n "$edge" ]] && defaults write "$suite" settings.previewLongEdge -int "$edge"
 start=$(date +%s)

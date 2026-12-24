@@ -36,6 +36,9 @@
 //  is (`SpkEngine.meterOnQueue`) — and developed with the meter off at Film Exposure plus that reading (`EngineHost`'s
 //  `params`): the photograph exposed as it would be without the mark, the mark laid by the same number.
 //
+//  **With the film off** there is no engine and no scene: inside a film edge the marks are laid on Apple's decode before it
+//  goes into its gate (`baseOnDigital`); with no film edge they are drawn as 成片 (`FrameEdit.holdsBase`).
+//
 //  **With the film's own layers.** The mark is in the source's pixels, so everything the engine does to the scene acts
 //  on it as on the photograph under it: a 场景 mask layer (`LocalLayers`, the scene stage: `spk_set_scene_layers`, or
 //  `SceneLayerHost` with the film off) that lifts or warms a region lifts or warms the part of a mark inside its mask —
@@ -297,6 +300,21 @@ extension WatermarkComposite {
                      placing: Placing, white: Double, pixels: WatermarkPixels? = library) -> Int {
         let drawn = resolve(marks, on: placing, pixels: pixels)
         blendScene(drawn, into: scene, width: width, height: height, channels: channels, white: white)
+        return drawn.count
+    }
+
+    /// **The same pass with the film off, inside a film edge** (the owner, 2026-12-23: Base "in the photo"): there is no scene
+    /// for a film to develop, so the marks are laid on Apple's decode as it goes into its gate (`EngineHost.digital`, before
+    /// `FilmPlate` lays the light over it and cuts it by the gate's own edge), at their own colours, as 成片 lays them
+    /// (`blend`). `bytes`: the decode, RGBX 16 bits in ROMM's own curve, first row the picture's top; written in place.
+    @discardableResult
+    static func baseOnDigital(_ marks: Marks, into bytes: UnsafeMutableRawPointer, width: Int, height: Int, bytesPerRow: Int,
+                              placing: Placing, pixels: WatermarkPixels? = library) -> Int {
+        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue)
+        guard let picture = Bitmap(bytes: bytes, width: width, height: height, bytesPerRow: bytesPerRow, bitsPerComponent: 16,
+                                   bitsPerPixel: 64, info: info, space: CGColorSpace(name: CGColorSpace.rommrgb)) else { return 0 }
+        let drawn = resolve(marks, on: placing, pixels: pixels)
+        blend(drawn, into: picture)
         return drawn.count
     }
 

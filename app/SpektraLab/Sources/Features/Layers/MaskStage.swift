@@ -33,9 +33,42 @@ struct MaskStage: View {
     let toS: MaskMatrix
     @Environment(\.displayScale) private var scale
     @State private var pressed = false
+    /// The canvas on the move (`CanvasClock`): the overlay's picture is laid by the picture's rect, and made again at rest.
+    @Environment(\.canvasStir) private var stir
+    @State private var memo = Memo()
     private var tools: MaskTools { .shared }
     private var overlay: MaskOverlay { .shared }
     private var metric: MaskMetric { MaskMetric(source: source) }
+
+    /// What a frame of a zoom must not work out again: where each picture asked for was laid (`Made` holds its own rect,
+    /// not the picture's it was made for), and the plane's key, a word made of every stroke.
+    @MainActor private final class Memo {
+        var laidFor: [(key: String, shown: CGRect)] = []
+        var askKey: String?
+        var planeKey: (layer: LocalLayer, key: String)?
+
+        func asked(_ key: String, _ shown: CGRect) {
+            guard laidFor.last?.key != key else { return }
+            laidFor.append((key, shown))
+            if laidFor.count > 12 { laidFor.removeFirst(6) }
+        }
+        func plane(_ layer: LocalLayer?, source: PixelSize) -> String? {
+            guard let layer else { return nil }
+            if let p = planeKey, p.layer == layer { return p.key }
+            let key = MaskBaker.planeKey(layer, source: source)
+            planeKey = (layer, key)
+            return key
+        }
+    }
+
+    /// `made`'s place under the picture as it is this frame: where it was laid, carried with the picture from where the
+    /// picture was then. A stroke's own asks (`MaskOverlay.follow`) are laid where the view last asked.
+    private func place(_ made: MaskOverlay.Made) -> CGRect {
+        guard let was = (memo.laidFor.last { $0.key == made.key } ?? memo.laidFor.last)?.shown, was != shown, was.width > 0, was.height > 0 else { return made.rect }
+        let kx = shown.width / was.width, ky = shown.height / was.height
+        return CGRect(x: shown.minX + (made.rect.minX - was.minX) * kx, y: shown.minY + (made.rect.minY - was.minY) * ky,
+                      width: made.rect.width * kx, height: made.rect.height * ky)
+    }
 
     // MARK: the mapping
 
@@ -87,9 +120,10 @@ struct MaskStage: View {
                 // read here meanwhile: each of the stroke's overlays landing would make this view again (measured:
                 // ~15 ms of the main actor every third frame of a stroke in a Debug build).
             } else if let made = overlay.made, made.layer == layer?.id, (alone && made.mode == .alone) || (overlayShown && made.mode == .overlay) {
+                let at = place(made)
                 Image(uiImage: made.image).resizable().interpolation(.medium)
-                    .frame(width: made.rect.width, height: made.rect.height)
-                    .position(x: made.rect.midX, y: made.rect.midY)
+                    .frame(width: at.width, height: at.height)
+                    .position(x: at.midX, y: at.midY)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             } else if alone {
@@ -108,12 +142,21 @@ struct MaskStage: View {
         }
         .frame(width: area.width, height: area.height)
         // Under a live stroke the overlay is asked by the stroke (`MaskTools.beginStroke`, `follow`).
-        .task(id: askKey) { if !liveStroke { overlay.want(ask) } }
+        .task(id: askKey) { if !liveStroke { want(ask) } }
+        // A zoom on its way: the overlay of where it lands is made while it goes, where that shows more of the picture than
+        // the one there is (out to the fit); a closer one waits for the landing, since it is a smaller part.
+        .task(id: stir) {
+            guard let rest = stir.rest, !liveStroke, let made = overlay.made else { return }
+            let to = rest.intersection(CGRect(origin: .zero, size: area)), k = shown.width / max(rest.width, 1)
+            let there = place(made)
+            let need = CGRect(x: shown.minX + (to.minX - rest.minX) * k, y: shown.minY + (to.minY - rest.minY) * k, width: to.width * k, height: to.height * k)
+            if !there.insetBy(dx: -1, dy: -1).contains(need) { want(ask(at: rest)) }
+        }
         #if DEBUG
         .task(id: "\(shown)|\(area)|\(toS.key)") { MaskStageProbe.placed = (frameID, shown, area, toS) }
         #endif
         .onChange(of: layer?.id) { _, _ in tools.pickChanged(session) }
-        .onChange(of: layer.map { MaskBaker.planeKey($0, source: source) }) { old, new in
+        .onChange(of: memo.plane(layer, source: source)) { old, new in
             // A change of the mask that is not a tool's drag (an Undo of a stroke, a part removed): 0.6 s of overlay.
             if old != nil, new != nil, !tools.dragging { tools.flash() }
         }
@@ -122,7 +165,16 @@ struct MaskStage: View {
 
     // MARK: the overlay's ask
 
-    private var ask: MaskOverlay.Ask? {
+    private var ask: MaskOverlay.Ask? { ask(at: shown) }
+
+    private func want(_ ask: MaskOverlay.Ask?) {
+        if let ask { memo.asked(ask.key, ask.shown) }
+        overlay.want(ask)
+    }
+
+    /// The overlay for the picture at `shown`: where it is, or where it is going.
+    private func ask(at shown: CGRect) -> MaskOverlay.Ask? {
+        let visible = shown.intersection(CGRect(origin: .zero, size: area))
         if let preview, visible.width > 1, visible.height > 1 {
             return MaskOverlay.Ask(layer: preview, source: source, shown: shown, toS: toS, visible: visible,
                                    scale: min(scale, 2048 / max(visible.width, visible.height, 1)), mode: .overlay)
@@ -137,7 +189,11 @@ struct MaskStage: View {
         #endif
         return ask
     }
-    private var askKey: String? { ask?.key }
+    /// The ask's key, as it was while the canvas moves: one ask when it lands, not one a frame.
+    private var askKey: String? {
+        if !stir.stirs { memo.askKey = ask?.key }
+        return memo.askKey
+    }
 
     /// "蒙版 · 主体 1" at the top of the picture, centred (drawing 07).
     private func tag(_ layer: LocalLayer) -> some View {

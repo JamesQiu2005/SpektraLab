@@ -51,7 +51,12 @@ add_library(spektralab_pipeline OBJECT
     src/pipeline/blur.cpp
     src/pipeline/disk_checkpoint.cpp
     src/pipeline/engine.cpp
+    # the passes of the Metal backend; elsewhere each says it is not wanted, and the nodes run
+    src/pipeline/film_direct.cpp
+    src/pipeline/print_direct.cpp
+    src/pipeline/pyramid.cpp
     src/pipeline/pipeline.cpp
+    src/pipeline/region.cpp
     src/pipeline/scene_latitude.cpp
     # every backend since the contrast mask's kernels were ported to Vulkan
     src/pipeline/contrast_mask.cpp

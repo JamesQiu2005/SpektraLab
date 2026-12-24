@@ -397,6 +397,56 @@ final class MaskTools {
 }
 
 extension OpenFrameSession {
+    // MARK: the tool row (DESIGN 2.5.0 §15; the rule is `LayerToolRules`)
+
+    /// The picked row as a tool reads it.
+    var toolPicked: LayerToolRules.Picked {
+        if pickedRepairLayer != nil { return .repair }
+        if let layer = pickedMaskLayer { return .mask(untouched: MaskRules.isUntouched(layer)) }
+        return .film
+    }
+
+    /// The tool the row shows lit: with a repair layer picked the kind of the picked repair, or of the next one.
+    var litTool: LayerTool? {
+        LayerToolRules.lit(mask: MaskTools.shared.lit, picked: toolPicked, mode: pickedRepair?.mode ?? RepairTools.shared.mode)
+    }
+
+    func toolEnabled(_ tool: LayerTool) -> Bool { LayerToolRules.enabled(tool, picked: toolPicked, lit: litTool) }
+
+    /// A press on a tool's cell: what `LayerToolRules.press` says, done.
+    func press(_ tool: LayerTool) {
+        let tools = MaskTools.shared
+        switch LayerToolRules.press(tool, picked: toolPicked, lit: litTool, repairLayers: edit.repairs.count) {
+        case .none: break
+        case .putDown: tools.putDown()
+        case .light(let mask): tools.light(mask)
+        case .lightFromFilm(let mask): pick(row: .film); tools.light(mask)
+        case .next(let mode): setRepairTool(mode)
+        case .become(let mode): if let id = maskPick { becomeRepairLayer(id, mode) }
+        case .pickRepair(let mode):
+            // The newest: the row directly under the watermarks.
+            if let layer = edit.repairs.last { pick(row: .repair(layer.id)); setRepairTool(mode) }
+        case .makeRepair(let mode): if makeRepairLayer() != nil { setRepairTool(mode) }
+        case .leaveRepair: pick(row: .film)
+        }
+    }
+
+    /// **+**: an empty layer, picked (`makeLayer`, one step), and a mask tool in the hand for it — the lit one kept, the
+    /// brush with none.
+    @discardableResult
+    func addLayerPressed() -> UUID? {
+        guard let id = makeLayer() else { return nil }
+        let tools = MaskTools.shared
+        tools.light(LayerToolRules.afterAdd(lit: tools.lit))
+        return id
+    }
+
+    /// `B` and `E`: the tool lit as its cell lights it — with a repair layer picked the pick goes to 胶片 first.
+    func light(_ tool: MaskTool) {
+        if pickedRepairLayer != nil { pick(row: .film) }
+        MaskTools.shared.light(tool)
+    }
+
     /// **The layers as the panel and the page draw them** (M1c step 0c): the moving ones under a slider's drag (the
     /// slider follows its value), the edit's under a tool's drag on the picture — so a stroke's every pointer event
     /// redraws the picture's overlay and not the 图层 card and the layer's page as well, which held the main actor

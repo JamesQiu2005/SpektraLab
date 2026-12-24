@@ -129,7 +129,7 @@ enum HDRRendition {
 
     // The display pass (PRD-B, 2026-11-09): the picture's gain already made (`hg_plane`, once a picture and a look),
     // applied at the screen's share. No blur, no table: what a screen or headroom change re-runs.
-    struct HGShow { uint width; uint height; float weight; };
+    struct HGShow { uint width; uint height; float weight; uint row; };
     kernel void hg_show_pq(device const ushort4 *src [[buffer(0)]], device const float *plane [[buffer(1)]],
                            constant HGShow &p [[buffer(2)]], device ushort4 *out [[buffer(3)]],
                            uint2 gid [[thread_position_in_grid]]) {
@@ -140,7 +140,7 @@ enum HDRRendition {
                         dot(l, float3(-.0012105, .0176017, .9836088)));
       float3 y = pow(clamp(r * (203. / 10000.), 0., 1.), .1593017578125);
       float3 e = pow((.8359375 + 18.8515625 * y) / (1. + 18.6875 * y), 78.84375);
-      out[i] = ushort4(ushort3(round(clamp(e, 0., 1.) * 65535.)), 65535);
+      out[gid.y * p.row + gid.x] = ushort4(ushort3(round(clamp(e, 0., 1.) * 65535.)), 65535);
     }
     """
 
@@ -344,10 +344,12 @@ enum HDRRendition {
         guard #available(iOS 18.0, macOS 15.0, macCatalyst 18.0, *), let space = hdrSpace else { throw Failure.gpu("no HDR colour space") }
         guard let device else { throw Failure.gpu("no Metal device") }
         let w = prepared.width, h = prepared.height
-        guard let out = device.makeBuffer(length: w * h * 8, options: .storageModeShared) else { throw Failure.gpu("no room for the picture") }
+        // Into a surface the page's layer is handed as it is (`PictureSurface`), where there is one to be had.
+        let glass = PictureSurface(device, width: w, height: h)
+        guard let out = glass?.buffer ?? device.makeBuffer(length: w * h * 8, options: .storageModeShared) else { throw Failure.gpu("no room for the picture") }
         let (pass, queue) = try pipeline("hg_show_pq", on: device)
-        struct Show { var width: UInt32; var height: UInt32; var weight: Float }
-        var p = Show(width: UInt32(w), height: UInt32(h), weight: Float(min(1, max(0, weight))))
+        struct Show { var width: UInt32; var height: UInt32; var weight: Float; var row: UInt32 }
+        var p = Show(width: UInt32(w), height: UInt32(h), weight: Float(min(1, max(0, weight))), row: UInt32(glass?.rowPixels ?? w))
         guard let cb = queue.makeCommandBuffer(), let enc = cb.makeComputeCommandEncoder() else { throw Failure.gpu("no command buffer") }
         enc.setComputePipelineState(pass)
         enc.setBuffer(prepared.src, offset: 0, index: 0)
@@ -359,6 +361,11 @@ enum HDRRendition {
         cb.commit()
         cb.waitUntilCompleted()
         if let error = cb.error { throw Failure.gpu("\(error)") }
+        let peak = pow(max(prepared.headroom, 1), min(1, max(0, weight)))
+        if let glass {
+            guard let made = glass.image(space: space, headroom: Float(peak)) else { throw Failure.gpu("no image") }
+            return made
+        }
         let held = Unmanaged.passRetained(out as AnyObject)
         guard let provider = CGDataProvider(dataInfo: held.toOpaque(), data: out.contents(), size: w * h * 8,
                                             releaseData: { info, _, _ in Unmanaged<AnyObject>.fromOpaque(info!).release() })
@@ -367,7 +374,6 @@ enum HDRRendition {
                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue),
                                  provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         else { throw Failure.gpu("no image") }
-        let peak = pow(max(prepared.headroom, 1), min(1, max(0, weight)))
         return CGImageCreateCopyWithContentHeadroom(Float(peak), made) ?? made
     }
 

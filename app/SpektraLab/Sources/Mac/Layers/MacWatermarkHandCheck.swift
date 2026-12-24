@@ -45,7 +45,7 @@ extension MacWatermarkCanvasCheck {
         /// The mark as the stage draws it, in the window's points: its frame's centre, corners and the turn handle's dot.
         func drawn() -> (centre: CGPoint, corners: [CGPoint], knob: CGPoint, factor: CGFloat)? {
             guard let p = placement(), let view = pointerView(), let window = view.window else { return nil }
-            let sp = WatermarkStageHit.space(p, shown: s.watermarkCanvas, canvases: s.watermarkCanvases, appliesFilm: s.edit.appliesFilm)
+            let sp = WatermarkStageHit.space(p, shown: s.watermarkCanvas, canvases: s.watermarkCanvases, holdsBase: s.edit.holdsBase)
             let fr = WatermarkGeometry.frame(of: p, canvas: sp.canvas, aspect: aspect(p.mark)).through(sp.toLocal)
             let inset = WatermarkCanvasStage.pointerMargin
             func w(_ q: CGPoint) -> CGPoint { view.convert(CGPoint(x: q.x + inset, y: q.y + inset), to: window) }

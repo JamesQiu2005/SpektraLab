@@ -36,7 +36,7 @@ SpektraLab is a film darkroom for the Mac. You open a photograph, choose a film 
 
 It is a simulation of a physical process, not a set of filters. The engine behind it is a C++/Metal implementation derived from [spektrafilm](https://github.com/andreavolpato/spektrafilm) by Andrea Volpato (GPL-3.0-or-later).
 
-**What it is not.** SpektraLab does not retouch: there is no cloning and no face retouching. The one repair it makes is of the capture itself: **Repair** layers (9.5) take out dust spots and scratches before the film. After the print, **Edit** gives you Light, Curve and Colour adjustments on the finished picture. **Mask layers** (section 9) let you change the light and colour of one part of a picture, before the film or after the print, the way a darkroom dodges and burns. If you want to clone or retouch, do it in other software.
+**What it is not.** SpektraLab is not a retoucher: there is no face retouching. The repairs it makes are of the capture itself: **Repair** layers (9.5) heal dust spots and scratches, or clone one place over another, before the film. After the print, **Edit** gives you Light, Curve and Colour adjustments on the finished picture. **Mask layers** (section 9) let you change the light and colour of one part of a picture, before the film or after the print, the way a darkroom dodges and burns. If you want to retouch a face, do it in other software.
 
 **What it does:**
 
@@ -186,7 +186,11 @@ Ratings and labels work on SpektraLab catalogs and sessions, linked folders, and
 Inside the **Trash** collection, the cell's menu changes:
 
 - **Put Back** returns the picture to the catalog grid. It cannot recover edits, edit history or previews discarded when you confirmed **Remove from SpektraLab**.
-- **Move to Trash** sends the files to the **system Trash**, after asking. Finder can still put them back. This is the only way SpektraLab ever removes a file from disk, and it is only offered in the Trash collection.
+- **Delete…** sends the file to the **system Trash**, after asking. Finder can still put it back.
+
+Right-click the **Trash** row in the sidebar and choose **Empty Trash…** to do the same with every picture in it, including any that a search or a filter hides. A picture on a disk that is not connected stays in the list.
+
+These two are the only ways SpektraLab removes one of your photographs from disk, and they are only offered for the Trash collection.
 
 Capture One sources have no SpektraLab Trash, and nothing is ever removed from a Capture One catalog.
 
@@ -237,7 +241,7 @@ SpektraLab does not render live. A number follows your pointer as you drag, and 
 
 Two strips of cards, with **Decode** under them.
 
-**The Film strip and the Paper strip.** Each card shows your picture through that film, or on that paper. Click a card to choose it. Each strip has a pill with a menu, **Film · All** and **Paper · All**, that narrows the strip to a shelf. The film shelves are **All**, **Negative**, **Positive**, **Cine** and **B&W**. The paper shelves are **All**, **Standard** and **B&W**. A chevron at the right of each strip folds it away, and the fold is remembered. A wheel or trackpad scrolls a strip sideways.
+**The Film strip and the Paper strip.** Each card shows your picture through that film, or on that paper. Click a card to choose it. Each strip has a pill with a menu, **Film · All** and **Paper · All**, that narrows the strip to a shelf. The film shelves are **All**, **Negative**, **Positive**, **Cine** and **B&W**. The paper shelves are **All**, **Standard** and **B&W**. In the column the films stand under their makers' names. Where a maker has films with a known edge print and films without, the line with its name carries **All | Edge Print**: **Edge Print** narrows that maker's films to those whose name and numbers Film Edge can print on the rebate. Each maker keeps its own choice, and the film your picture is on always stays in the strip. A chevron at the right of each strip folds it away, and the fold is remembered. A wheel or trackpad scrolls a strip sideways.
 
 The rules for pairing are physical, and the cards show them:
 
@@ -249,7 +253,7 @@ While a develop is running the card shows a spinner. If a card could not be made
 
 A card compares films and papers, so it shows your picture developed through them and nothing added after: not your dust and scratch repairs, mask layers, Edit's adjustments or watermarks. Changing any of those leaves every card as it was, with nothing to make again (from 2.5.0).
 
-**Apply Film Emulation.** A switch under Decode. Turned off, the film and paper are greyed and the picture is Apple's own decode of the file, with Edit still on top. Film Exposure, the Decode curve, Film Edge, Date Back and the effects stand down, because there is no film. White balance still works. A half-frame pair has no such switch. Where the pair's name would stand (the line under the picture, Copy Settings' **Film & Paper**) it reads **No Film Simulation**, and Film & Paper and Format each have a line at the top saying why their controls are greyed, with **Turn On** beside it: everything comes back exactly as you left it.
+**Apply Film Emulation.** A switch under Decode. It decides whether the picture gets the film's colour, blur and grain. Turned off, the picture is Apple's own decode of the file, with Edit still on top; the paper, Film Exposure, the Decode curve and the effects stand down. **Film Edge**, **Date Back** and **Light Leak** are not affected: they stay as you set them, so you can have a plain digital picture inside a full film edge. While one of them is on you can still choose the film, because the film decides what is printed. White balance still works. A half-frame pair and a double exposure have no such switch: they are always developed through the film. Where the pair's name would stand (the line under the picture, Copy Settings' **Film & Paper**) it reads **No Film Simulation**, and Film & Paper and Format each have a line at the top saying what is off, with **Turn On** beside it: everything comes back exactly as you left it. A photo you switched off in an earlier version opens as it looked, without its film edge or date; turn the film on, or Film Edge itself, to have them.
 
 **The Digital Intermediate card.** The last card of the Paper strip, under a colour negative, is **Digital Intermediate**. It is not a paper. Choosing it scans the negative in place of printing it: you get a flat, neutral scan of the negative, with no paper's contrast, the kind of file a lab sends before grading. The paper you had chosen is kept underneath. To go back, choose any paper card, and that paper prints again. The card is not offered under a slide or under a black-and-white film.
 
@@ -304,7 +308,7 @@ The second tab, **Format**, is the film's frame and what is exposed onto it.
 | **Glare** | The paper's veil: light spread across the print. Greyed when nothing is printed (a scan has none). |
 | **Couplers** | How strongly the film's layers hold each other back (DIR couplers). 1.00× is the film's own. |
 
-**Light Leak.** Under the effects: light that reached the film without passing through the lens, with or without Film Edge. Choose a kind: **Off**, **Auto** (the camera body decides), **Band** (a band across the film from a worn seal), **Wash** (a glow along the film from one end) or **Spot** (a round leak from a 120 back's window; it needs a 120 film edge, and the page says so). **Strength** goes from 0 to 4 (1 by default). The leak's colour is the film's own response to the light. Changing it develops the picture again. A half-frame pair has no Light Leak.
+**Light Leak.** A section of its own in Format, between Date Back and the effects, folding as they do (folded, its header says what is set): light that reached the film without passing through the lens, with or without Film Edge. Choose a kind: **Off**, **Auto** (the camera body decides), **Band** (a band across the film from a worn seal), **Wash** (a glow along the film from one end) or **Spot** (a round leak from a 120 back's window; it needs a 120 film edge, and the page says so). **Strength** goes from 0 to 4 (1 by default). The leak's colour is the film's own response to the light. Changing it develops the picture again. A half-frame pair has no Light Leak.
 
 The ↺ of Format puts back the format, the effects, the couplers and the light leak. It does not touch Film Edge or Date Back, which have their own switches.
 
@@ -315,7 +319,7 @@ The ↺ of Format puts back the format, the effects, the couplers and the light 
 **Copy Settings** takes the settings of one picture so you can paste them onto others.
 
 - **⌘C** copies the open picture's settings (in the Library, the chosen picture's) with the groups you last ticked. **⇧⌘C** opens the **Copy Settings** sheet first, so you can choose the groups.
-- The groups are **Film & Paper**, **Film Exposure**, **Decode**, **Format**, **Film Edge & Date Back** and **High Dynamic Range** (these two not ticked at first), then under **Darkroom** **Enlarger**, **Couplers** and **Pre-flash**, then **Light**, **Curve**, **Colour**, **LUT** (which LUT, on or off, its intensity; never kept in an edit combination), **Lens** (Edit's soft filter) and **Lens Correction** (on or off, the profile and its amounts; not ticked at first, and never kept in an edit combination). Under each name the sheet shows what the group holds for this picture. Mask layers are not copied, and an edit combination does not keep them.
+- The groups are **Film & Paper**, **Film Exposure**, **Decode**, **Format**, **Film Edge & Date Back** and **High Dynamic Range** (these two not ticked at first), then under **Darkroom** **Enlarger**, **Couplers** and **Pre-flash**, then **Light**, **Curve**, **Colour**, **Lens** (Edit's soft filter) and **Lens Correction** (on or off, the profile and its amounts; not ticked at first, and never kept in an edit combination). Under each name the sheet shows what the group holds for this picture. Mask layers are not copied, and an edit combination does not keep them.
 - **⌘V** (or the paste button, **Paste Settings**) pastes onto the open picture, or onto every chosen picture in the Library. Pasting writes settings, not solved numbers: each picture meters its own exposure and keeps its own white balance under As Shot. A crop, the framing and the picture's film-edge seed never travel. If a pasted film or paper does not exist in this build, SpektraLab says **Unavailable materials**.
 - After a paste in the Library, the pictures' previews are developed again (the sidebar says "Developing N pictures", with a **Stop** button).
 - The paste button is greyed with **Nothing is copied yet** until you copy.
@@ -344,7 +348,7 @@ This is only the canvas. It never changes the edit or the export. The Export pag
 
 ### 6.7 Zoom
 
-Scroll or pinch to zoom. **,** fits the picture to the window, **.** shows it at actual size (1:1), and ⌘+ and ⌘− zoom in and out. Past the preview size, SpektraLab makes a full-size render for the part you are looking at. This can take a moment on a large file.
+On a trackpad, pinch to zoom and slide two fingers to move around the picture. With a mouse, turn the wheel to zoom and drag to move around. Hold **⌘** as you start to scroll and any scroll zooms about the pointer: use this if a mouse utility (Mac Mouse Fix, for one) makes your wheel scroll as a trackpad does. **,** fits the picture to the window, **.** shows it at actual size (1:1), and ⌘+ and ⌘− zoom in and out. The largest zoom is 200 %. Past the preview size, SpektraLab makes a full-size render for the part you are looking at. This can take a moment on a large file.
 
 ### 6.8 The histogram
 
@@ -390,16 +394,14 @@ Choose **Edit** in the mode row. Edit works on the finished print, and it follow
 
 ### 8.1 The tools
 
-**Presets** is the first section of the column, above the tools. A preset keeps Edit's **Light**, **Curve**, **Colour** (the vignette is part of Light) and **LUT** under a name, and nothing else: masks, repairs, the crop and the settings that act before the film (Lens Correction, Soft Filter) are never in a preset.
+**Presets** is the first section of the column, above the tools. A preset keeps Edit's **Light**, **Curve** and **Colour** (the vignette is part of Light) under a name, and nothing else: masks, repairs, the crop and the settings that act before the film (Lens Correction, Soft Filter) are never in a preset.
 
-- **+** (**Save Preset**) asks for a name and which groups to keep; under each group it shows what the group holds now, and the groups you have not touched start unticked. A name already used offers **Replace**.
-- **Click a preset to apply it.** Only the groups it holds are replaced, the others stay as they are, and it is one step of Undo, named **Preset: name**. The small marks after the name show which groups it holds (Light · Curve · Colour · LUT), and its tooltip says them in words. A preset whose LUT is no longer in the app shows a red warning on its LUT mark; applying it applies its other groups, and the LUT tool says the LUT is missing. A SpektraLab older than 2.5.0 lists a preset that holds a LUT as made by a newer SpektraLab and leaves it alone.
+- **+** (**Save Preset**) asks for a name and which groups to keep; beside each group it shows what the group holds now, and the groups you have not touched start unticked. A name already used offers **Replace**.
+- **Click a preset to apply it.** Only the groups it holds are replaced, the others stay as they are, and it is one step of Undo, named **Preset: name**. The small marks after the name show which groups it holds (Light · Curve · Colour), and its tooltip says them in words.
 - The star makes a preset a favourite: favourites stand first, in the order you starred them, then the others by when you last used them. The "···" on a row has **Rename**, **Update with Current Settings** (its groups taken again from the open picture) and **Delete**; **Undo Delete** stays offered until you leave the column.
 - A preset made by a newer SpektraLab is listed, dimmed, as **Made by a newer SpektraLab**, cannot be applied, and is kept exactly as it is. A preset cannot be applied to a picture an export is writing; try again when the export is done.
 
-**LUT** applies a 3D LUT (a `.cube` file) as the last step of Edit's colour, after every other tool and before the watermarks, the same on the canvas, in the library's previews and in an export. Its switch turns it off and on (the choice and the intensity are kept); its pop-up chooses one of the LUTs the app keeps, **None**, **Import LUT…** or **Manage LUTs…**; **Intensity** mixes it in from 0 to 100 %. A LUT is drawn on the picture as Edit's values are: when you import one you say what it expects — **sRGB** (most photo editors' LUTs, and preselected), **Display P3** or **Rec. 709** (video) — and SpektraLab converts the picture to that and back; a colour the LUT cannot hold keeps what it had beyond it. A LUT is not applied to a picture with **Enable HDR** on (the tool says so), because its HDR brightness is measured from the edited picture. If the LUT a picture uses is removed, the tool says **Missing:** and its name, with **Import LUT…** and **Remove**; the picture is drawn without it, and an export's summary names the pictures written without it. Importing the same table again, under any file name, brings it back to every picture and preset that used it.
-
-**Managing LUTs.** **Edit Combinations** (in the "···" menu) has two sides, **Combinations** and **LUT**. The LUT side lists the LUTs the app keeps, each with its size and what it expects; its "···" has **Rename**, **Encoding** and **Remove** (which first says which presets use it, and waits while an export is running: each exported file takes its LUT as the file starts). **Import LUT…** takes several `.cube` files at once and asks once what they expect. Each file either joins the list or is refused with a reason — not a 3D LUT, an incomplete table, a value that is not a number, larger than 65 × 65 × 65, or already imported under another name — in a list that stays until you dismiss it. An imported LUT is copied into the app's own storage (Settings › Storage shows its size); the original file is not needed again.
+LUT will be released in future versions.
 
 The column is one list of tools, each a section that folds. Click a tool's title to open it or fold it away; any number can be open at once, and the column scrolls. Drag a tool's title up or down to move it (or use **Move Up** and **Move Down** in its menu). The order and which tools are open are remembered. A tool's title shows a dot while the tool holds something, and ↺ to put it back to zero.
 
@@ -460,12 +462,12 @@ A **mask layer** changes one part of a single photograph: a mask says where, and
 The card of a single photograph has, under its title:
 
 - **Subject**, **Background** and **People**: macOS finds the subject, the background, or the people in the photograph, and a new layer is made with that mask. **People** opens a menu with **All People** and each person found (the row under the pointer lights that person on the picture). While macOS looks, the button reads **Finding**. Where this Mac cannot find subjects and people, the buttons say so.
-- **The tools**: **Brush**, **Linear Gradient**, **Radial Gradient** and **Eraser**. Click one to pick it up, click it again or press **Esc** to put it down. With **Film** picked, the first stroke or drag makes a new layer; with a mask layer picked, it adds to that layer's mask.
-- **+** (**New Layer**) makes a layer with an empty mask. The bandage button beside it (**New Repair Layer**) makes a repair layer (9.5), or picks the one the photograph already has. **−** (**Delete Layer**) removes the picked layer. Undo brings it back.
+- **The tools**, in one row: **Brush**, **Heal**, **Clone**, **Linear Gradient**, **Radial Gradient** and, set apart, **Eraser**. Click one to pick it up, click it again to put it down (**Esc** also puts a mask tool down). **Brush** and the gradients draw a mask: with **Film** picked, the first stroke or drag makes a new layer; with a mask layer picked, it adds to that layer's mask. **Heal** and **Clone** repair the photograph (9.5). **Eraser** takes away from the picked mask layer's mask, and is greyed until a mask layer is picked. At the end of the row the brush in your hand shows its size; click it for **Size**, **Hardness** and **Flow**.
+- **+** (**New Layer**) makes a layer with an empty mask and puts the **Brush** in your hand for it, unless a gradient or the eraser is already there. **−** (**Delete Layer**) removes the picked layer. Undo brings it back.
 
-Under the list are the picked layer's **Opacity** (0–100 %), **Combine Masks** and **Refine Mask…**.
+Under the list are the picked layer's own controls. For a mask layer: **Opacity** (0–100 %), **Combine Masks** and **Refine Mask…**.
 
-A layer is named for how it was made (for example "Subject 1", "Gradient 1", "Brush 1"); double-click its name to rename it. Its eye switches it off and on. Its menu (secondary click or the card's ⋯) has **Rename**, **Duplicate Layer**, **Show Mask**, **Show Mask Alone**, **Invert**, **Work on Finished** (or **Work on Scene**) and **Delete Layer**.
+A layer is named for how it was made (for example "Subject 1", "Gradient 1", "Brush 1"); double-click its name to rename it. Its eye switches it off and on. Its menu (secondary click, or the ⋯ at the end of the picked row) has **Rename**, **Duplicate Layer**, **Show Mask**, **Show Mask Alone**, **Invert**, **Work on Finished** (or **Work on Scene**) and **Delete Layer**.
 
 ### 9.2 Drawing on the picture
 
@@ -497,18 +499,24 @@ The page's foot leads back to **Film**: film, paper and effects belong to Film, 
 
 ### 9.5 Repair layers: Dust and Scratches
 
-A **repair layer** takes dust spots and scratches out of a single photograph. Make one with **New Repair Layer**, the bandage button beside **+** in the **Layers** card; it is listed there with its eye and the number of repairs it holds. The same button brings you back to it later. Its page has two tools:
+A **repair layer** takes dust spots and scratches out of a single photograph. Click **Heal** or **Clone** among the tools of the **Layers** card: the photograph's repair layer is picked, or one is made if it has none. (An empty layer you have just made with **+** becomes the repair layer; a layer that already holds a mask or an adjustment is never changed.) The repair layer is listed in the card with its eye and the number of repairs it holds. The tool says what the next repair does: **Heal** blends a nearby part of the photograph into the place; **Clone** copies a part you choose exactly as it is. Under the list you choose what the pointer lays, **Dust** or **Scratches** (for a clone they are called **Spot** and **Stroke**):
 
-- **Dust**: spots. **Find Automatically** looks for dust on the photograph and marks every spot it finds; **Sensitivity** (0–100, 50 at first) finds more or fewer. A click on the picture adds a spot of the **Size** set below.
+- **Dust**: spots. On the layer's page below, **Find Automatically** looks for dust on the photograph and marks every spot it finds; **Sensitivity** (0–100, 50 at first) finds more or fewer. A click on the picture adds a spot of the **Size** set there.
 - **Scratches**: thin lines, such as hairs and scratches on a scan. **Find Automatically** looks for them; a drag along a scratch adds one by hand.
 
-Every repair is outlined on the picture while the layer is picked: a ring for a spot, a band for a scratch. Click one to pick it (it turns to the accent colour) and press **⌫**, or click **Delete Repair**, to remove it. **Show Outlines** off shows the picture without them. Each act is one step of Undo.
+Every repair is outlined on the picture while the layer is picked: a ring for a spot, a band for a scratch. Click one to pick it (it turns to the accent colour) and press **⌫**, or click **Delete Repair**, to remove it. **Show Outlines** off shows the picture without them. While a repair is picked, **Kind of repair** on the page changes it between **Heal** and **Clone**; the tools in the card only choose what the next repair is. Each act is one step of Undo.
+
+**Moving a repair and its source.** The picked repair shows where its pixels come from: the same outline in white with a small cross, joined to it by a line. Drag the source to take the pixels from somewhere else; drag the repair to move both. (With **Scratches** or **Stroke**, drag them by the dot and the cross.) A source cannot reach outside the picture: it turns red and says **Outside the picture**, and goes back when you let go. **Choose Source Automatically** picks one for you again.
+
+**Clone** has two more controls: **Feather**, how soft its edge is, and **Opacity**. With a repair picked, the controls change that repair; with none picked, they are for the next one. Until a clone is developed, the picture shows a preview of it, made from the picture already on the page; the developed one has the film's own grain.
 
 While a repair layer's page is open, each repair is saved and outlined at once, but the film is not developed again for it, so a run of clicks stays quick. The line under the picture says how many repairs are not developed yet, and **Develop Now** at its end develops them while you stay on the page. Leaving the page develops them once: picking **Film** or another layer, opening another photograph, switching to **Edit** or **Library**, or opening **Export**. An export always includes every repair, developed or not.
 
 Good to know:
 
-- Repairs are made on the scene, before the film, so the film's grain develops over the repaired places and they do not show as smooth patches. Each repair is filled from a nearby part of the same photograph, blended at its edge; where nothing nearby matches, it is filled from its edge alone.
+- Repairs are made on the scene, before the film, so the film's grain develops over the repaired places and they do not show as smooth patches. Each repair is filled from a nearby part of the same photograph, blended at its edge; where nothing nearby matches, it is filled from its edge alone. A clone is not blended.
+- Repairs are made in order, and each one works on the picture as the ones before it left it: first what was found automatically, then yours, in the order you made them. So you can clone from a place whose dust is already healed, or heal the edge of a clone.
+- If you crop the picture so that a clone's source is cut off, the clone copies nothing until you move its source.
 - **Find Automatically** looks on plain ground (a sky, a wall, a scan's clear base), where dust shows. It does not look on busy texture, in deep shadow, or for spots larger than about half a percent of the picture's long side, and it can mistake a star or a small highlight for dust: delete those with a click. Finding again replaces what was found before and keeps what you added by hand.
 - Repairs stay where they were made. If you change **Lens Correction** afterwards, the layer is marked; **Keep As Is** in its menu clears the mark.
 - **Copy Settings** has a **Repair** group (not ticked at first). It copies the repairs where they are, which suits sensor dust on photographs from the same camera; for a scan, use **Find Automatically** on each frame.
@@ -778,13 +786,13 @@ A picture is named `"<source id>/<image id>"`, as `list_images` gives it.
 | `list_recipes` | The export recipes. The first is the default for `export_images`. |
 | `export_images` | Export pictures with a recipe into a folder, each developed again from its original. Waits until the batch ends. |
 | `list_stocks` | The films and papers by id, and the Digital Intermediate. |
-| `list_luts` | List installed LUTs by ID. |
+| `list_luts` | LUT will be released in future versions. |
 | `get_develop` | Read a picture's decode, film and print, Edit, and crop settings, including any saved film framing. |
-| `set_decode` | Change decode settings such as RAW white balance (2,000–10,000 K), lens corrections, and the scene curve. |
+| `set_decode` | Change decode settings: white balance (2,000–10,000 K) and lens correction, for RAW pictures only, and the Decode curve, for any picture. |
 | `set_develop` | Change film, paper, exposure, frame size, and other Develop settings. `film_side` alone does not convert a preset to Custom. |
-| `set_edit` | Change Edit adjustments, curves, colour controls, and LUT. |
-| `set_geometry` | Crop, straighten, turn, or flip. `print` (the default) crops the finished picture, including the film edge. `develop` crops the source or positions it in the film gate, which fixes the aspect. Perspective is RAW Develop only. |
-| `render_preview` | Return a small sRGB JPEG of the current edit (an image block in MCP), not a file path. Set `include_base64: false` for dimensions and byte count only. |
+| `set_edit` | Change Edit adjustments, curves and colour controls. |
+| `set_geometry` | Crop, straighten, turn, or flip. `print` (the default) crops the finished picture, including the film edge. `develop` crops the source or positions it in the film gate, which fixes the aspect. A crop and its aspect are in the picture's own axes, before turns and flips. Perspective is RAW Develop only. |
+| `render_preview` | Return a small sRGB JPEG of the picture as an export would make it (an image block in MCP), not a file path. It is SDR, and carries none of the original's camera metadata, such as where it was taken. Set `include_base64: false` for dimensions and byte count only. |
 
 A listing also selects what it lists in the window, so you can watch it work. There are no Light Table tools.
 
@@ -793,7 +801,7 @@ A listing also selects what it lists in the window, so you can watch it work. Th
 - **Trash only.** `trash_images` and `restore_images` move pictures in and out of a library's Trash collection. No tool moves a file to the system Trash, empties a Trash, or removes a file or a source. SpektraLab never deletes a file through this door.
 - **Capture One is read-only.** On a Capture One source, an agent can set ratings and colour labels (SpektraLab's own, kept in the mirror) and nothing else is written.
 - **Pairing rules hold.** A film is loaded, and a paper printed on, as the strips do: a slide is scanned, silver prints on silver, colour on colour. A paper that cannot print the film is refused.
-- **While an export batch runs,** `set_decode`, `set_develop`, `set_edit`, `set_geometry`, `render_preview`, and `export_images` are refused. The edit tools record changes in Edit History and support Undo.
+- **While an export batch runs,** `set_decode`, `set_develop`, `set_edit`, `set_geometry`, `render_preview`, and `export_images` are refused, and `render_preview` waits for Develop with Defaults too. A refused call changes nothing and leaves nothing behind. The edit tools record changes in Edit History and support Undo.
 - Originals are never written. `export_images` never replaces an existing file. `render_preview` accepts no output path, discards its temporary render, and preserves the last export result.
 - The connection is a private socket in your own temporary folder, readable only by you.
 

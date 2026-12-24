@@ -209,8 +209,8 @@ struct DevelopWindowContent: View {
         #if SPK_ENGINE
         // the frame on the develop page and its strip,
         // for its neighbours' full renders made ahead while it is inspected (`MacRenderCache`).
-        .onChange(of: pad.developing ? pad.current : nil, initial: true) { [pad] _, id in
-            if !model.isSnapshot { model.renderCache.developing(id, strip: { pad.ids }, host: host) }
+        .follows(pad.developing ? pad.current : nil, initial: true) { [pad] _ in
+            if !model.isSnapshot { model.renderCache.developing(pad.developing ? pad.current : nil, strip: { pad.ids }, host: host) }
         }
         .onChange(of: pad.ids) { [pad] _, _ in
             if !model.isSnapshot, pad.developing { model.renderCache.developing(pad.current, strip: { pad.ids }, host: host) }
@@ -224,6 +224,7 @@ struct DevelopWindowContent: View {
         }
         #endif
         .onChange(of: pad.current) { _, id in if let id, pad.started { library.selectedID = id } }
+        .follows(pad.current) { _ in if let id = pad.current, pad.started, library.selectedID != id { library.selectedID = id } }
         // The Library's selection moved while viewing: the strip follows it. A strip never started
         // follows nothing.
         .onChange(of: pad.started ? library.selectedID : nil) { _, id in

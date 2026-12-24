@@ -242,6 +242,8 @@ struct FramePicture: View {
     @Environment(\.gamutProof) private var gamutProof
     /// The page's HDR for this picture (`HDRImage`), where it gives one (the develop canvas).
     @Environment(\.hdrLook) private var hdrLook
+    /// The develop canvas this one is drawn on, where a new picture comes in over the last (`CanvasDissolve`).
+    @Environment(\.canvasPictures) private var pictures
     #if DEBUG && SPK_ENGINE
     /// The develop page's canvas draws this one (`TransitionMarks.drew`), not the browser's cells.
     @Environment(\.pageCanvas) private var pageCanvas
@@ -260,11 +262,21 @@ struct FramePicture: View {
                 if hdrLook != nil, shown.imageOrientation == .up, let cg = shown.cgImage {
                     HDRImage(image: GamutProof.shared.proofed(cg, gamutProof), contentMode: contentMode)
                 } else {
-                    Image(uiImage: GamutProof.shared.proofed(shown, gamutProof)).resizable().aspectRatio(contentMode: contentMode)
+                    let drawn = Image(uiImage: GamutProof.shared.proofed(shown, gamutProof))
+                    if let pictures, let cg = shown.cgImage {
+                        let _ = pictures.drew(drawn, level: 0)
+                        let shownNow = GamutProof.shared.proofed(cg, gamutProof)
+                        CanvasDissolve(source: cg, content: Group {
+                            if shown.imageOrientation == .up { GlassPicture(image: shownNow, contentMode: contentMode, taker: shownNow === cg ? pictures : nil) }
+                            else { drawn.resizable().aspectRatio(contentMode: contentMode) }
+                        })
+                    } else {
+                        drawn.resizable().aspectRatio(contentMode: contentMode)
+                    }
                 }
             }
         }
-        .task(id: "\(picture)-\(maxPixel ?? 0)") {
+        .followsTask("\(picture)-\(maxPixel ?? 0)") {
             guard !isSnapshot, let maxPixel else { return }
             // The picture shown stays until the one for this size lands (a
             // zoom step would show the ground for the length of a decode).

@@ -106,6 +106,29 @@ kernel void spk_zoom_bilinear_mirror(device const float* img [[buffer(0)]],
     }
 }
 
+// One axis of that downscale, the prefilter and the bilinear read together, at the places that are
+// kept only: the blur's value at the two samples the read lies between. The axes are separable and
+// taken in the same order, so it is the same number to a rounding, and the two full-size planes the
+// passes left between them (1.1 GB at 45 MP) are one of the output's rows.
+// meta: {source h, source w, axis (0: rows), output length along it, radius}.
+kernel void spk_zoom_axis(device const packed_float3* img [[buffer(0)]], device const float* w [[buffer(1)]],
+                          constant uint* meta [[buffer(2)]], device packed_float3* out [[buffer(3)]],
+                          uint3 pos [[thread_position_in_grid]]) {
+    const uint W = meta[1], axis = meta[2], O = meta[3], S = meta[axis];
+    const uint ow = axis == 0u ? W : O;
+    const int R = int(meta[4]);
+    const uint y = pos.x / ow, x = pos.x % ow;
+    int a, b; float t;
+    sample_axis(axis == 0u ? y : x, S, O, a, b, t);
+    const uint step = axis == 0u ? W : 1u, base = axis == 0u ? x : y * W;
+    float3 p = float3(0.0f), q = float3(0.0f);
+    for (int k = -R; k <= R; ++k) {
+        p += w[k + R] * float3(img[base + step * uint(mirror_index(a + k, int(S)))]);
+        q += w[k + R] * float3(img[base + step * uint(mirror_index(b + k, int(S)))]);
+    }
+    out[pos.x] = packed_float3(p + t * (q - p));
+}
+
 // `service._write_rgba16`, on device: raw uint16 RGBA, opaque alpha. The
 // rounding is `(v * 65535 + 0.5)` after a clamp, the same expression, so a
 // frame that used to round-trip through a file now does not change value on
@@ -248,4 +271,16 @@ kernel void spk_di_normalise(device const float* density [[buffer(0)]],
     if (i >= n[0]) return;
     uint c = i % 3u;
     out[i] = clamp((density[i] - lo[c]) * inv_span[c], 0.0f, 1.0f);
+}
+
+// A rectangle of an interleaved 3-channel plane: {the plane's width, left, top, the rectangle's width}. What a region
+// render sheds as its stages need less context (`Pipeline::region_crop`).
+kernel void spk_crop3(device const float* in [[buffer(0)]],
+                      device const uint* meta [[buffer(1)]],
+                      device float* out [[buffer(2)]],
+                      uint3 thread_position_in_grid [[thread_position_in_grid]]) {
+    const uint i = thread_position_in_grid.x;
+    const uint x = i % meta[3] + meta[1], y = i / meta[3] + meta[2];
+    const uint j = y * meta[0] + x;
+    out[3u * i] = in[3u * j]; out[3u * i + 1u] = in[3u * j + 1u]; out[3u * i + 2u] = in[3u * j + 2u];
 }

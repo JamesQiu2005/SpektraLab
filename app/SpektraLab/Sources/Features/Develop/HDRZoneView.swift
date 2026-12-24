@@ -118,7 +118,7 @@ final class HDRZoneModel {
 struct HDRZoneFeed: ViewModifier {
     let session: OpenFrameSession
 
-    private var look: HDRLook? { HDRLook.of(session.edit, session.hdr) }
+    private var look: HDRLook? { HDRLook.of(session.filmedEdit, session.hdr) }
     private var weight: Double { look.map(Self.weight) ?? 0 }
 
     /// The canvas's weight; on an SDR screen, which shows none, the file's full one. The curve's HDR line

@@ -35,7 +35,8 @@
 // `meta`: 0 pixels in `in`, 1 its width, 2 its first row in the frame (a band),
 //         3 SH, 4 SW (the frame the cut was made of), 5 OH, 6 OW (the cut
 //         frame, whose band `in` is), 7 turns, 8 flips, 9 layer count (1…8),
-//         10 colour (0 scalar, 1 the cone matrices).
+//         10 colour (0 scalar, 1 the cone matrices), 11 its first column in the
+//         frame (a region, API-SPEC §26).
 // `p`:    0..8 frame_to_source (row-major, column vectors (x, y, 1)),
 //         9..17 C, 18..26 C⁻¹ (both row-major: out[i] = Σ_j m[3i + j] x[j]),
 //         27 + 8i: layer i's coverage, e_i (log2 gain, the scalar path),
@@ -76,7 +77,7 @@ kernel void spk_scene_layers(device const float* img [[buffer(0)]],
     uint i = thread_position_in_grid.x;
     if (i >= meta[0]) return;
     const uint W = meta[1];
-    const uint ox = i % W, oy = meta[2] + i / W;
+    const uint ox = meta[11] + i % W, oy = meta[2] + i / W;
     const float SH = (float)meta[3], SW = (float)meta[4];
     df fx, fy;
     spk_geometry_source_px(ox, oy, g, meta[5], meta[6], meta[7], meta[8], fx, fy);

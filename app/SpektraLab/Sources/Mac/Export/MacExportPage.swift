@@ -449,8 +449,9 @@ private struct MacExportScreen: View {
                 Spacer(minLength: 8)
                 if run.isRunning { Text(run.countText).font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.dim) }
             }
-            // A picture written without its LUT, which is missing (DESIGN 2.5.0 §7).
-            if !run.isRunning, let lut = run.missingLUTLine(library) {
+            // A picture written without its LUT, which is missing (DESIGN 2.5.0 §7). Said only while LUTs are offered
+            // (`FeatureFlags.luts`, off in 2.5.0: §18): the picture is the canvas's, which draws it without the LUT too.
+            if FeatureFlags.luts, !run.isRunning, let lut = run.missingLUTLine(library) {
                 Text(lut).font(Theme.Font.ui(11.5, .medium)).foregroundStyle(Theme.danger)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("export.missingLUT")

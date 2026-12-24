@@ -6,7 +6,7 @@
 #
 # One launch on a scratch home (CFFIXED_USER_HOME) and a defaults suite of its own (deleted on every exit), on copies of
 # two pictures of the tree's (a develop writes a sidecar). --self-test runs it with `--film-off-check-break forget` and
-# passes when that is red. A run that prints nothing new for 150 s is killed and red.
+# `--film-off-check-break edge` and passes when both are red. A run that prints nothing new for 150 s is killed and red.
 set -euo pipefail
 app_args=()
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -67,11 +67,15 @@ run() {
 
 start=$(date +%s)
 if [[ $selftest -eq 1 ]]; then
-  code=0; run "$out/self-test-forget" --film-off-check-break forget > "$out/self-test-forget.txt" || code=$?
-  if [[ $code -ne 0 ]]; then echo "  caught  forget:"; grep "FAIL" "$out/self-test-forget.txt" | sed 's/^/      /'
-  else echo "  NOT CAUGHT  forget"; fi
-  echo "film-off-check self-test: $([[ $code -ne 0 ]] && echo 1 || echo 0) of 1 broken rules caught, $(( $(date +%s) - start )) s"
-  [[ $code -ne 0 ]]; exit $?
+  caught=0
+  for rule in forget edge; do
+    code=0; run "$out/self-test-$rule" --film-off-check-break "$rule" > "$out/self-test-$rule.txt" || code=$?
+    if [[ $code -ne 0 ]] && grep -q "FAIL" "$out/self-test-$rule.txt"; then
+      caught=$((caught + 1)); echo "  caught  $rule:"; grep "FAIL" "$out/self-test-$rule.txt" | sed 's/^/      /'
+    else echo "  NOT CAUGHT  $rule"; fi
+  done
+  echo "film-off-check self-test: $caught of 2 broken rules caught, $(( $(date +%s) - start )) s"
+  [[ $caught -eq 2 ]]; exit $?
 fi
 code=0; run "$out/run" || code=$?
 echo "film-off-check: ran $(( $(date +%s) - start )) s, exit $code"

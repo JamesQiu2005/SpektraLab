@@ -207,6 +207,7 @@
     "Sources/Services/ExportRecipeStore.swift",
     "Sources/Services/KeptFileAside.swift",
     "tools/export_preview_check.sh",
+    "tools/export_check.sh",
     "Sources/Mac/Export/MacPrint*",
     "Sources/Model/PrintLayout.swift",
     "Sources/Services/PrintRecipeStore.swift",
@@ -214,6 +215,7 @@
     "tools/print_layout_check.sh"
    ],
    "checks": [
+    "export",
     "export_preview",
     "print_layout"
    ]
@@ -252,6 +254,7 @@
     "Sources/Services/StripSource.swift",
     "Sources/Mac/CaptureOneSource.swift",
     "tools/variant_check.sh",
+    "tools/trash_check.sh",
     "tools/fixtures/",
     "tools/past/",
     "tools/variant_keep_old.sh",
@@ -263,6 +266,7 @@
    ],
    "checks": [
     "variant",
+    "trash",
     "import_c1",
     "export_preview",
     "batch_develop",
@@ -314,9 +318,12 @@
     "tools/film_off_check.sh",
     "Sources/Model/CubeLUT.swift",
     "Sources/Services/LUTStore.swift",
-    "tools/lut_check.sh"
+    "tools/lut_check.sh",
+    "Sources/Mac/Canvas/",
+    "tools/canvas_*"
    ],
    "checks": [
+    "canvas_motion",
     "edit_refresh",
     "hdr_choice",
     "finished_layers",
@@ -349,12 +356,15 @@
     "../../curated_RAW_test/",
     "tools/raw_known_cameras.swift",
     "tools/libraw_decode_check.sh",
-    "tools/libraw_decode_check.swift"
+    "tools/libraw_decode_check.swift",
+    "tools/perf_check.sh",
+    "Sources/Mac/Render/MacPerfCheck.swift"
    ],
    "checks": [
     "edit_refresh",
     "hdr_choice",
-    "export_preview"
+    "export_preview",
+    "perf"
    ]
   },
   {
@@ -366,7 +376,9 @@
    "paths": [
     "Sources/Agent/"
    ],
-   "checks": []
+   "checks": [
+    "export"
+   ]
   },
   {
    "id": "shell",
@@ -459,6 +471,11 @@
    "run": "bash tools/variant_check.sh",
    "full": "bash tools/variant_check.sh"
   },
+  "trash": {
+   "about": "the Trash collection's ways out (MacTrashCheck): Put Back, Delete… and Empty Trash…, in a catalog and in a folder, on a disk image of its own",
+   "run": "bash tools/trash_check.sh",
+   "full": "bash tools/trash_check.sh"
+  },
   "import_c1": {
    "run": "bash tools/import_c1_check.sh",
    "full": "bash tools/import_c1_check.sh"
@@ -471,11 +488,23 @@
    "run": "bash tools/gate/engine_check.sh",
    "full": "bash tools/gate/engine_check.sh"
   },
+  "canvas_motion": {
+   "about": "how the canvas moves (2.5.0 DESIGN §13, MacCanvasMotionCheck): each overlay read on the picture at a dozen moments of a zoom, the point zoomed about, the named stops, a wheel's clicks as one zoom, a zoom turned back and how soon one stops, a pan by drag and by two fingers and Space's, scrolls off the picture that leave it still, the picture with a rail; its pacing is --pace (timing)",
+   "run": "bash tools/canvas_motion_check.sh",
+   "full": "bash tools/canvas_motion_check.sh",
+   "selftest": "bash tools/canvas_motion_check.sh --self-test"
+  },
   "edit_refresh": {
    "run": "bash tools/edit_refresh_check.sh",
    "full": "bash tools/edit_refresh_check.sh",
    "selftest": "bash tools/edit_refresh_check.sh --self-test",
    "quiet": 180
+  },
+  "export": {
+   "about": "the Export page (MacExportCheck, --export-check; in the gate since 2026-12-23): a library batch with a missing and an unreadable original, Stop half way, Develop's one picture against the service's own batch, every format's estimate and the file's name, a Share's file beside another service, Stop while the LUT list is read, and an agent's preview, refusals, crop and film-edge framing (AgentExecutor)",
+   "run": "bash tools/export_check.sh",
+   "full": "bash tools/export_check.sh",
+   "quiet": 300
   },
   "export_preview": {
    "run": "bash tools/export_preview_check.sh",
@@ -528,13 +557,22 @@
    "full": "bash tools/relink_check.sh",
    "selftest": "bash tools/relink_check.sh --self-test",
    "quiet": 900
+  },
+  "perf": {
+   "about": "the counts that keep Develop's waits short (MacPerfCheck, 2.5.0): a held slider shows its develops as it moves, a zoom renders the part on screen and that part is the whole render's, the next frame opens from a decode made while the page rested; its rows are the times and footprints, graded by nobody yet",
+   "run": "bash tools/perf_check.sh --parts drag,zoom",
+   "full": "bash tools/perf_check.sh --parts drag,zoom && bash tools/perf_check.sh --parts step",
+   "selftest": "bash tools/perf_check.sh --self-test",
+   "quiet": 200
   }
  },
  "untested": {
   "why": "tools a person runs and reads, which gate nothing on their own: generators, log readers, captures, and measurements (memory, a quit while rendering)",
   "paths": [
    "tools/setup_tests.sh",
-    "tools/gen_catalog.py",
+   "tools/gen_catalog.py",
+   "tools/layer_guard.c",
+   "tools/layer_guard_check.sh",
    "tools/gen_icons.py",
    "tools/logs_",
    "tools/localization_add.py",

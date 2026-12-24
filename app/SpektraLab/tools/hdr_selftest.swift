@@ -164,7 +164,8 @@ extension Color { init(hexString: String) { self = .gray } }
         if let h = offered.firstIndex(of: .hdr), let e = offered.firstIndex(of: .filmEdgeAndDateBack), let n = offered.firstIndex(of: .enlarger) {
             expect(e < h && h < n, "HDR is offered after the film edge and before the enlarger")
         } else { expect(false, "HDR, the film edge and the enlarger are all offered") }
-        expect(offered.suffix(4) == [.light, .curve, .colour, .lut], "Edit's groups (and the LUT, 2.5.0) stay last")
+        // The LUT's group is held back in 2.5.0 (`FeatureFlags.luts`, DESIGN 2.5.0 §18; `layer2_selftest` holds it with the flag on).
+        expect(offered.suffix(3) == [.light, .curve, .colour], "Edit's groups stay last")
         expect(!ClipboardGroup.defaultSelection.contains(.hdr), "HDR is not ticked when the sheet opens")
         // PRD-B (2026-11-09): the group is 解码's 高动态范围, offered on every Mac (its controls greyed, not hidden).
         FeatureFlags.screenShowsHDR = false

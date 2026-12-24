@@ -22,7 +22,7 @@
 //    and measures it from its nearest corner (`WatermarkGeometry.settled`).
 //  - **VoiceOver**: each mark an element, adjustable (its size ±5 %), with actions that move it 1 % of the short side
 //    and turn it 5°.
-//  - **A 底片 mark** (the film on) is measured on the 底片 canvas — the picture the engine is handed, inside the film
+//  - **A 底片 mark** (the film on, or off inside a film edge) is measured on the 底片 canvas — the picture the engine is handed, inside the film
 //    edge, through Edit's crop (`WatermarkCanvases`) — and drawn through that canvas's place on this one, so overlay and
 //    develop agree in place and size. It is in the developed picture, so the overlay draws it **only while the picture
 //    on the page is not of it** (`drawsLive`): under the pointer, and after the lift until its develop lands; at rest
@@ -91,7 +91,7 @@ struct WatermarkCanvasStage: View {
 
     /// The canvas `p` is measured on, and its map onto this view's (`shown`'s, top-left origin).
     private func space(_ p: WatermarkPlacement) -> WatermarkStageHit.Space {
-        WatermarkStageHit.space(p, shown: shown.size, canvases: canvases, appliesFilm: session.edit.appliesFilm)
+        WatermarkStageHit.space(p, shown: shown.size, canvases: canvases, holdsBase: session.edit.holdsBase)
     }
 
     /// `p` as drawn on this view.
@@ -195,7 +195,7 @@ struct WatermarkCanvasStage: View {
     private func touch(at p: CGPoint, _ marks: [WatermarkPlacement]) -> WatermarkTouch? {
         let selected = session.watermarkSelected ? session.watermarkPick : nil
         return WatermarkStageHit.hit(p, in: marks, selected: selected, shown: canvas, canvases: canvases,
-                                     appliesFilm: session.edit.appliesFilm, aspect: aspect)
+                                     holdsBase: session.edit.holdsBase, aspect: aspect)
     }
 
     /// The pointer, in UIKit (`WatermarkPointer`): the press takes only where `touch` finds a mark or a handle, and no
@@ -284,9 +284,9 @@ enum WatermarkStageHit {
         var isBase: Bool
     }
 
-    /// 成片 (or 底片 with the film off, N9): the view's own canvas. 底片: the 底片 canvas, through its place.
-    static func space(_ p: WatermarkPlacement, shown: CGSize, canvases: WatermarkCanvases?, appliesFilm: Bool) -> Space {
-        guard !WatermarkRules.drawnAsFull(p, appliesFilm: appliesFilm), let c = canvases, c.base.width > 0, c.full.width > 0 else {
+    /// 成片 (or 底片 with the film off and no film edge, N9): the view's own canvas. 底片: the 底片 canvas, through its place.
+    static func space(_ p: WatermarkPlacement, shown: CGSize, canvases: WatermarkCanvases?, holdsBase: Bool) -> Space {
+        guard !WatermarkRules.drawnAsFull(p, holdsBase: holdsBase), let c = canvases, c.base.width > 0, c.full.width > 0 else {
             return Space(canvas: shown, toLocal: .identity, isBase: false)
         }
         return Space(canvas: c.base, toLocal: c.baseToShown(shown), isBase: true)
@@ -294,9 +294,9 @@ enum WatermarkStageHit {
 
     /// The picked mark's handles first, then the marks from the top of the list down; a mark switched off is not there.
     static func hit(_ point: CGPoint, in placements: [WatermarkPlacement], selected: UUID?, shown: CGSize,
-                    canvases: WatermarkCanvases?, appliesFilm: Bool, aspect: (UUID) -> Double) -> WatermarkTouch? {
+                    canvases: WatermarkCanvases?, holdsBase: Bool, aspect: (UUID) -> Double) -> WatermarkTouch? {
         func local(_ p: WatermarkPlacement) -> WatermarkFrame {
-            let sp = space(p, shown: shown, canvases: canvases, appliesFilm: appliesFilm)
+            let sp = space(p, shown: shown, canvases: canvases, holdsBase: holdsBase)
             return WatermarkGeometry.frame(of: p, canvas: sp.canvas, aspect: aspect(p.mark)).through(sp.toLocal)
         }
         if let selected, let p = placements.first(where: { $0.id == selected }),
@@ -316,7 +316,7 @@ enum WatermarkStageHit {
     static func hit(_ point: CGPoint, session: OpenFrameSession, shown: CGRect, store: WatermarkStore) -> WatermarkTouch? {
         let local = CGPoint(x: point.x - shown.minX, y: point.y - shown.minY)
         return hit(local, in: session.shownMarks, selected: session.watermarkPick, shown: shown.size,
-                   canvases: session.watermarkCanvases, appliesFilm: session.edit.appliesFilm,
+                   canvases: session.watermarkCanvases, holdsBase: session.edit.holdsBase,
                    aspect: { id in store.info(id).map { Double($0.w) / Double(max($0.h, 1)) } ?? 1 })
     }
 }

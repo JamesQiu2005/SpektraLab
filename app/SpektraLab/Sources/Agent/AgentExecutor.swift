@@ -19,7 +19,11 @@
 //
 //  **Deletion is the catalog's Trash only**: `trash_images` and `restore_images` are `setTrashed`, which
 //  moves no file. Nothing here calls `moveToSystemTrash`, empties a Trash, or removes a file or a
-//  source. A Capture One source is read one way; the store's own refusals pass through.
+//  source. A Capture One source is read one way; the store's own refusals pass through. `render_preview`
+//  takes no path: its file is the export service's own temporary one, discarded once read (`withPreview`).
+//
+//  **A refused call leaves nothing behind**: whatever can refuse is asked before a frame is made
+//  (`ensuredFrame`), and a tool refuses what the window's own control would not do.
 
 import CoreGraphics
 import Foundation
@@ -609,7 +613,7 @@ struct AgentExecutor {
                 "paper_name": scanned || di ? .null : catalog.stock(params.printStock).map { .string($0.name) } ?? .null,
                 "scanned": .bool(scanned && !di), "digital_intermediate": .bool(di),
                 "film_exposure_ev": .number(params.exposureCompensationEV),
-                "applies_film": .bool(e.appliesFilm), "pair": .string(catalog.pairText(params)),
+                "applies_film": .bool(f.filmed(e).appliesFilm), "pair": .string(catalog.pairText(params)),
                 "developed": .string(state), "open_in_develop": .bool(model.openSession(id) != nil),
                 "decode": Self.decodeJSON(e.decode, sceneCurve: e.params.sceneCurve),
                 "develop": developDetail,
@@ -764,6 +768,10 @@ struct AgentExecutor {
         ]
     }
 
+    /// `set_decode`'s settings that only a RAW's decode has.
+    private static let rawDecodeFields = ["white_balance", "temperature", "tint", "tint_as_shot", "lens_correction", "lens_distortion",
+                                          "lens_light_falloff", "lens_hide_distorted_areas", "lens_chromatic_aberration"]
+
     private func setDecode(_ a: [String: JSONValue]) async throws -> JSONValue {
         guard a.keys.contains(where: { $0 != "image" }) else {
             throw AgentError.refused("set_decode needs at least one setting besides image.")
@@ -777,6 +785,14 @@ struct AgentExecutor {
         }
         let p = try await pictures([a["image"]!.string!])[0]
         if p.kind == .pair { throw AgentError.refused("\(p.fileName) is a half-frame pair: change it on its Develop page.") }
+        // The white balance and the lens correction reach a RAW's own decode and nothing else (`ScenePanel.reach`,
+        // `LensCorrectionPart`): on another picture their controls stand down, so the call is refused, not ignored.
+        if let named = Self.rawDecodeFields.first(where: { a[$0] != nil }) {
+            let readsRAW = frameID(of: p).flatMap { model.library.frame($0)?.developsFromRAW } ?? (p.kind == .raw)
+            guard readsRAW else {
+                throw AgentError.refused("set_decode: \(named) is for a RAW picture developed from its original, and \(p.fileName) is not one. scene_curve works on any picture.")
+            }
+        }
         let reset = a["reset"]?.bool == true
         let baseCurve = reset ? CurveSet() : (frameID(of: p).flatMap { edit($0)?.params.sceneCurve } ?? CurveSet())
         let parsedCurve = try Self.parseCurves(a["scene_curve"], base: baseCurve, path: "set_decode: scene_curve")
@@ -822,6 +838,10 @@ struct AgentExecutor {
         if paper != nil, di == true { throw AgentError.refused("Choose a paper or the Digital Intermediate, not both.") }
         let p = try await pictures([a["image"]!.string!])[0]
         if p.kind == .pair { throw AgentError.refused("\(p.fileName) is a half-frame pair: change it on its Develop page.") }
+        // A double is always the film's: the switch is not on its page, and would do nothing.
+        if a["applies_film"]?.bool == false, frameID(of: p).flatMap({ model.library.frame($0) })?.isDouble == true {
+            throw AgentError.refused("\(p.fileName) is a double exposure: it is always developed through its film, so applies_film cannot be false.")
+        }
         let existingEdit = frameID(of: p).flatMap { edit($0) }
         // The film the rules are held to: the one asked for, else the frame's, else a new frame's.
         let held = film ?? existingEdit?.params.filmStock ?? model.settings.newFrameStocks.film
@@ -994,16 +1014,18 @@ struct AgentExecutor {
         let aspectArg = a["aspect"]?.string.flatMap(CropAspect.init(rawValue:))
         let p = try await pictures([a["image"]!.string!])[0]
         if changesPerspective, p.kind != .raw { throw perspectiveRefusal }
-        let (id, f) = try await ensuredFrame(for: p)
-        if changesPerspective, !f.isRAW { throw perspectiveRefusal }
-        let current = edit(id) ?? f.edit
-        let heldByFilm = isDevelop && current.filmEdge.effective
-        if heldByFilm, aspectArg != nil {
+        // Asked of the frame there is, before one is made: a new frame has no film edge.
+        let kept = frameID(of: p)
+        if changesPerspective, let kept, model.library.frame(kept)?.isRAW == false { throw perspectiveRefusal }
+        if isDevelop, aspectArg != nil, let kept, edit(kept)?.filmEdge.effective == true {
             throw AgentError.refused("set_geometry: a film edge fixes Develop's aspect. Use crop to position the picture under the gate, or target \"print\" to change the finished crop's aspect.")
         }
+        let (id, f) = try await ensuredFrame(for: p)
+        let current = edit(id) ?? f.edit
+        let heldByFilm = isDevelop && current.filmEdge.effective
         let refSize = isDevelop
             ? Self.pixelSize(of: f).map { CGSize(width: $0.width, height: $0.height) } ?? .zero
-            : DevelopedFrameView.finishedSize(frame: f, edit: current, model: model, developed: model.openSession(id)?.developed)
+            : finishedSize(of: f, edit: current)
         let canFit = refSize.width > 0 && refSize.height > 0
         if !canFit, cropRect != nil || aspectArg != nil {
             throw AgentError.refused("set_geometry: the picture's dimensions are not available to fit a crop.")
@@ -1029,6 +1051,8 @@ struct AgentExecutor {
             if let angle = a["angle"]?.number {
                 if canFit { g = g.straightened(to: angle, in: refSize) } else { g.angle = angle }
             }
+            // A crop back at nothing is stored as nothing, as the crop page's Done stores it.
+            if g.isIdentity, g.aspect == .free { g = .default }
             if isDevelop {
                 e.geometry = g
                 if heldByFilm {
@@ -1041,6 +1065,18 @@ struct AgentExecutor {
                 e.printCrop = g
             }
         }
+    }
+
+    /// The finished picture's size, its film edge included, as `edit` makes it: the export's own plan of it. Not the
+    /// develop there is to show (`DevelopedFrameView.finishedSize`): an agent's calls come faster than develops, and
+    /// after a turn or a film edge the one there is may still have the shape before it.
+    private func finishedSize(of f: LibraryFrame, edit: FrameEdit) -> CGSize {
+        guard Self.pixelSize(of: f) != nil else { return .zero }
+        var whole = f
+        whole.edit = edit
+        whole.edit.printCrop = .default
+        let size = model.exporter.outputSize(whole, ExportRecipe(format: .jpeg, size: .full, colour: .sRGB, destination: .share))
+        return CGSize(width: size.width, height: size.height)
     }
 
     private static func filmFraming(_ crop: CropRect, edge: FilmEdgeSettings, photo: Geometry, source: CGSize) -> Geometry {
@@ -1057,10 +1093,11 @@ struct AgentExecutor {
 
     private func renderPreview(_ a: [String: JSONValue]) async throws -> JSONValue {
         let p = try await pictures([a["image"]!.string!])[0]
-        let (id, _) = try await ensuredFrame(for: p, allowPair: true)
-        if MacExportRun.shared.isRunning || model.exporter.isExporting || MacBatchDevelop.shared.isRunning {
-            throw AgentError.refused("An export or batch develop is under way in SpektraLab. Try again when it has finished.")
+        // Before a frame is made. An export under way was asked of already (`run`).
+        if MacBatchDevelop.shared.isRunning {
+            throw AgentError.refused("Develop with Defaults is under way in SpektraLab. Try again when it has finished.")
         }
+        let (id, _) = try await ensuredFrame(for: p, allowPair: true)
         let maxEdge = Int(a["max_edge"]?.number ?? 1024)
         let includeBase64 = a["include_base64"]?.bool ?? true
         var recipe = ExportRecipe(format: .jpeg, size: .longEdge(maxEdge), colour: .sRGB, destination: .share)

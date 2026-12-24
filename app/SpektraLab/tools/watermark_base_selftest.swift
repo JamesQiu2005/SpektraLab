@@ -188,6 +188,10 @@ func run(_ rules: Rules, quiet: Bool) -> Checks {
         let markless: [(String, FrameEdit, Bool)] = [("no mark", FrameEdit(), false), ("成片 marks only", fullOnly, false),
                                                      ("a 底片 mark switched off", eyeOff, false), ("a 底片 mark at 0 %", clear, false),
                                                      ("a 底片 mark, the film off", filmOff, false), ("a pair's 底片 mark", base, true)]
+        // With the film off inside a film edge it is in the photograph all the same (the owner, 2026-12-23).
+        var offInEdge = filmOff; offInEdge.filmEdge.active = true
+        c.expect(!rules.word(offInEdge, false).isEmpty && WatermarkRules.finished(offInEdge, isComposite: false).isEmpty,
+                 "a 底片 mark, the film off, a film edge on: laid in the photograph, not over the finished picture")
         var wires: [[String: ParamValue]] = []
         var w0 = FilmParams.default.fullDelta
         for f in Geometry.default.wire { w0[f.name] = f.value }
@@ -382,6 +386,35 @@ func run(_ rules: Rules, quiet: Bool) -> Checks {
         let r = CGPoint(x: 0.2, y: 0.3).applying(f.transform)
         let red = s.at(Int(r.x), Int(r.y))
         c.expect(red.x > red.y * 1.5, "the mark's colour, linearised and in ProPhoto: its red square is red (\(red))")
+    }
+
+    // MARK: on Apple's decode, the film off inside a film edge: the mark in its own colours where the scene's pass puts it
+    do {
+        let w = 400, h = 300, row = 416
+        let ground: UInt16 = 12000
+        var px = [UInt16](repeating: ground, count: row * h * 4)
+        var opaque = place; opaque.opacity = 1; opaque.rotation = 0
+        let size = CGSize(width: w, height: h)
+        // The finished film turned half round after: the mark upright on it is upside down on the decode.
+        let placing = rules.placing(size, .default, 2)
+        let laid = px.withUnsafeMutableBytes {
+            WatermarkComposite.baseOnDigital(WatermarkComposite.Marks([opaque])!, into: $0.baseAddress!, width: w, height: h, bytesPerRow: row * 8,
+                                             placing: placing, pixels: store)
+        }
+        let f = WatermarkGeometry.frame(of: opaque, canvas: size, aspect: 2)
+        func at(_ u: Double, _ v: Double) -> [UInt16] {       // the mark's own (u, v), on the turned-back decode
+            let q = CGPoint(x: u, y: v).applying(f.transform), i = (Int(CGFloat(h) - q.y) * row + Int(CGFloat(w) - q.x)) * 4
+            return Array(px[i..<i + 3])
+        }
+        let white = at(0.75, 0.6), red = at(0.2, 0.3)
+        c.expect(laid == 1 && white.allSatisfy { $0 > 65000 }, "a white mark on Apple's decode is white (\(white))")
+        c.expect(Double(red[0]) > Double(red[1]) * 1.3, "and its red square is red, where the turned mark has it (\(red))")
+        var moved = 0
+        let box = f.bounds.insetBy(dx: -2, dy: -2)
+        for y in 0..<h { for x in 0..<row where px[(y * row + x) * 4] != ground {
+            if x >= w || !box.contains(CGPoint(x: w - x, y: h - y)) { moved += 1 }
+        } }
+        c.expect(moved == 0, "nothing off the mark's box moved (\(moved))")
     }
 
     // MARK: the price

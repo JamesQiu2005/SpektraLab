@@ -296,7 +296,14 @@ extension DevelopWorkspace {
         MacShellBar.shared.develop = MacDevelopBar(
             owner: ObjectIdentifier(session), frameID: frame.id,
             surface: s.edit ? .edit : .develop, inCrop: s.inCrop, columnShown: s.columnShown,
-            toggleColumn: { withAnimation(motion) { pad?.columnHidden.toggle() } },
+            toggleColumn: {
+                // The bar's word with it: the browser is as wide as the column leaves room for (`MainWindowLayout.panel`), and
+                // told a turn later it jumped there, and the picture with it, before the column had moved.
+                CanvasMotion.rail(CanvasMotion.column) {
+                    pad?.columnHidden.toggle()
+                    MacShellBar.shared.develop?.columnShown = columnShown
+                }
+            },
             // 裁剪 pressed while 摆放 is open finishes it, as it finishes a crop.
             crop: {
                 if LayersStage.shared.arranging(frame.id) != nil { LayersStage.shared.arranging = nil } else { cropAction?() }
@@ -355,7 +362,8 @@ extension DevelopWorkspace {
         let arranging = LayersStage.shared.arranging(frame.id)
         let picture = session.layerPick.isPicture
         // A mask layer's page has no band either (MASKS-SPEC §5).
-        let band = showsNavigationBand && !picture && maskPage == nil && arranging == nil
+        // …nor a repair layer's or a watermark's (DESIGN 2.5.0 §15): the band is the film's, and stood over their pages.
+        let band = showsNavigationBand && !picture && maskPage == nil && repairPage == nil && watermarkPage == nil && arranging == nil
         let tabs: CGFloat = !band ? 0 : typeSize.isAccessibilitySize ? 60 : 56
         let layersHeight = LayersPanel.height(piece, session: session)
         // The column has no header (the mode row is the window's bar's), no action row (the actions are
@@ -584,8 +592,9 @@ extension DevelopWorkspace {
         let brush = free && maskTools.lit?.isBrush == true
         maskKey(.showMask, enabled: picked) { maskTools.alone = false; maskTools.held.toggle() }
         maskKey(.maskAlone, enabled: picked) { maskTools.alone.toggle() }
-        maskKey(.brush, enabled: free) { maskTools.light(.brush) }
-        maskKey(.eraser, enabled: free) { maskTools.light(.eraser) }
+        // As the tool row's cells light them: with a repair layer picked the pick goes to 胶片 first (DESIGN 2.5.0 §15).
+        maskKey(.brush, enabled: free) { session.light(.brush) }
+        maskKey(.eraser, enabled: free) { session.light(.eraser) }
         maskKey(.smaller, enabled: brush) { maskTools.step { $0.smaller() } }
         maskKey(.larger, enabled: brush) { maskTools.step { $0.larger() } }
         maskKey(.softer, enabled: brush) { maskTools.step { $0.softer() } }

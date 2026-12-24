@@ -401,24 +401,54 @@ enum LayerRules {
         static let opacity: CGFloat = 44.5
         /// 组合蒙版 · 完善蒙版…: 2, the buttons' 28, 10.
         static let buttons: CGFloat = 40
+        /// A repair layer's 除尘 | 除划痕: the hairline, 2, the two-way's 28, 10.
+        static let shape: CGFloat = 40.5
         /// Past five rows (胶片 and four layers) the list scrolls within this (MASKS-SPEC §2, decision 7).
         static let listCap: CGFloat = 150
+    }
+
+    /// **The picked layer's own strip**, under the rows (DESIGN 2.5.0 §15): only what is that layer's, and not drawn for
+    /// a row that has none.
+    enum Strip: Equatable, Sendable {
+        /// 胶片, a watermark, a pair's frame, a double's exposure.
+        case none
+        /// A mask layer: 不透明度, then 组合蒙版 · 完善蒙版….
+        case mask
+        /// A repair layer: 除尘 | 除划痕 (圆点 | 笔画 for a clone).
+        case repair
+
+        var height: CGFloat {
+            switch self {
+            case .none: 0
+            case .mask: Metric.opacity + Metric.buttons
+            case .repair: Metric.shape
+            }
+        }
+    }
+
+    static func strip(_ pick: LayerPick, in piece: LayerPiece) -> Strip {
+        guard takesMasks(piece) else { return .none }
+        if pick.maskID != nil { return .mask }
+        if pick.repairID != nil { return .repair }
+        return .none
     }
 
     /// The rows' list: 30 a row, scrolling inside 150 past five rows. `n`: the rows under 胶片 (mask layers and watermarks).
     static func listHeight(masks n: Int) -> CGFloat { min(Metric.row * CGFloat(n + 1), Metric.listCap) }
 
     /// The card's height without its foot note (which wraps, and is measured where it is drawn): 32 folded; a single
-    /// photograph 140 with no mask layer and 224.5 + 30 n with n (the card stopping at 344.5); 128 a pair, 172.5 a
-    /// double — today's, the two rows not shown there in M1 (MASKS-SPEC §2, §4.4).
-    static func height(_ piece: LayerPiece, masks n: Int = 0, folded: Bool) -> CGFloat {
+    /// photograph 140 + 30 n with n rows under 胶片 (the list stopping at 150), and the picked layer's strip under them
+    /// — 84.5 a mask layer's (so 224.5 + 30 n with one picked, the card stopping at 344.5), 40.5 a repair layer's, none
+    /// for 胶片 (DESIGN 2.5.0 §15: it stood greyed before); 128 a pair, 172.5 a double — the two rows not shown there
+    /// (MASKS-SPEC §2, §4.4).
+    static func height(_ piece: LayerPiece, masks n: Int = 0, strip: Strip = .none, folded: Bool) -> CGFloat {
         guard !folded, !isOneLine(piece) else { return Metric.head }
         guard takesMasks(piece) else {
             return Metric.head + Metric.row * 3 + Metric.underRows + (showsBalance(piece) ? Metric.balance : 0)
         }
         let tools = Metric.selectionRow + Metric.toolRow
         let list = listHeight(masks: n) + Metric.underRows
-        return Metric.head + tools + list + (n > 0 ? Metric.opacity + Metric.buttons : 0)
+        return Metric.head + tools + list + strip.height
     }
 
     // MARK: what a picked row scopes (LAYERS-SPEC §5)

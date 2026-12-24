@@ -477,16 +477,31 @@ struct FrameEdit: Codable, Equatable, Sendable {
     /// called 'apply film emulation', and if that's toggled off, we simply grey out any film-related
     /// features in both develop and edit and the photos goes back to apple stock decode"): the frame
     /// is Apple's own decode of its file, cut by its crop, with Edit on top — no film, no paper, no
-    /// engine (`EngineHost.digital`). What the film edge and the date back were is kept here while it
-    /// is off, and given back when it is on again (`setAppliesFilm`): every other film setting stays
-    /// where it was, unused. Nil — the film applies — for every edit before the switch existed.
+    /// engine develop of the picture (`EngineHost.digital`).
+    ///
+    /// **What prints on the film stays** (the owner, 2026-12-23: "应用胶片模拟 on / off 不影响边框打印，只影响胶片颜色，
+    /// 模糊和颗粒添加是否加入"): the film edge, the date back and the light leak are as they are set whichever way the
+    /// switch is, printed round and over the digital picture (`FilmPlate`). Until then the switch put the film edge's
+    /// and the date back's own switches away here and never drew a leak: such an edit (`FilmOff.stays` not true) opens
+    /// as it looked, and turning the film on gives back what was put away. Every other film setting stays where it was,
+    /// unused. Nil — the film applies — for every edit before the switch existed.
     var filmOff: FilmOff? = nil
 
     struct FilmOff: Codable, Equatable, Sendable {
         /// The keys as they are written: renaming a property must not move its key.
-        enum CodingKeys: String, CodingKey { case filmEdgeActive = "filmEdgeActive", dateBackActive = "dateBackActive" }
+        enum CodingKeys: String, CodingKey {
+            case filmEdgeActive = "filmEdgeActive", dateBackActive = "dateBackActive", stays = "stays", leak = "leak"
+        }
+        /// The film edge's and the date back's switches as the film was switched off. Written still: a 2.4.2 build reads
+        /// them, and both are what it gives back.
         var filmEdgeActive: Bool
         var dateBackActive: Bool
+        /// True: switched off by a build whose switch leaves the prints alone (2.5.0), so there is nothing to give back.
+        /// Absent in every edit switched off before.
+        var stays: Bool? = nil
+        /// The leak of an edit switched off before, which was set and not drawn: put away as it is read
+        /// (`FrameEdit.init(from:)`), so the frame opens as it looked. Boxed: the edit does not grow inline.
+        var leak: Boxed<LeakSettings>? = nil
     }
 
     /// **Enable HDR** (the owner, 2026-11-03: a per-image toggle, chosen over an app-wide switch;
@@ -587,23 +602,41 @@ struct FrameEdit: Codable, Equatable, Sendable {
     /// Whether the film is applied: the switch's state.
     var appliesFilm: Bool { filmOff == nil }
 
-    /// The switch moved: off keeps the film edge's and the date back's own switches and turns both off
-    /// (the engine draws them, and no engine runs); on puts them back as they were.
+    /// The edit with the switch read as on, whatever it says: what a double or a pair, which are always the film's, develops
+    /// by (`LibraryFrame.filmed`). The switch alone: nothing an earlier build put away is given back (`setAppliesFilm`),
+    /// so the picture is the one that was saved.
+    var onFilm: FrameEdit {
+        guard filmOff != nil else { return self }
+        var on = self
+        on.filmOff = nil
+        return on
+    }
+
+    /// The switch moved: the picture's colour, blur and grain, and nothing else — the film edge, the date back and the
+    /// leak stay as they are set. An edit an earlier build switched off (`FilmOff.stays`) is given back what that build
+    /// put away; what was switched on meanwhile stays on.
     mutating func setAppliesFilm(_ on: Bool) {
         if on, let off = filmOff {
-            #if FILM_OFF_BROKEN_forget
-            // `tools/film_off_selftest.swift`'s mutant: the film edge not given back.
-            filmEdge.active = false; _ = off.filmEdgeActive
-            #else
-            filmEdge.active = off.filmEdgeActive
-            #endif
-            dateBack.active = off.dateBackActive
+            if off.stays != true {
+                #if !FILM_OFF_BROKEN_forget      // `tools/film_off_selftest.swift`'s mutant: nothing given back
+                filmEdge.active = filmEdge.active || off.filmEdgeActive
+                dateBack.active = dateBack.active || off.dateBackActive
+                if let kept = off.leak?.value, !leak.isOn { leak = kept }
+                #endif
+            }
             filmOff = nil
         } else if !on, filmOff == nil {
-            filmOff = FilmOff(filmEdgeActive: filmEdge.active, dateBackActive: dateBack.active)
+            filmOff = FilmOff(filmEdgeActive: filmEdge.active, dateBackActive: dateBack.active, stays: true)
+            #if FILM_OFF_BROKEN_edge             // its other mutant: the film edge put away, as before 2.5.0
             filmEdge.active = false
-            dateBack.active = false
+            #endif
         }
+    }
+
+    /// Whether the chosen film shows in the picture: applied, or printed round or over a digital one (its edge, a date,
+    /// a leak) — then the stock still decides what is seen, and its cards answer.
+    var filmShows: Bool {
+        appliesFilm || filmEdge.effective || dateBack.effective(filmEdge: filmEdge) || leakIsDrawn
     }
 
     static let `default` = FrameEdit()
@@ -647,6 +680,11 @@ struct FrameEdit: Codable, Equatable, Sendable {
         hdrPeakStops = try c.decodeIfPresent(Double.self, forKey: .hdrPeak)
         leak = (try? c.decodeIfPresent(LeakSettings.self, forKey: .leak)) ?? LeakSettings()
         lensBox = Boxed((try? c.decodeIfPresent(LensSettings.self, forKey: .lens)) ?? LensSettings())
+        // Switched off before the leak was drawn with the film off: put away, so the frame opens as it looked.
+        if let off = filmOff, off.stays != true, off.leak == nil, leak.isOn {
+            filmOff?.leak = Boxed(leak)
+            leak = LeakSettings()
+        }
         layers = ((try? c.decodeIfPresent(LocalLayers.self, forKey: .layers)) ?? nil)?.kept
         watermarks = ((try? c.decodeIfPresent([WatermarkPlacement].self, forKey: .watermarks)) ?? nil) ?? []
         repairs = ((try? c.decodeIfPresent([RepairLayer].self, forKey: .repairs)) ?? nil) ?? []
@@ -718,7 +756,8 @@ struct FrameEdit: Codable, Equatable, Sendable {
         if let l = leak.summary { parts.append(l) }
         if let f = lens.filter { parts.append(f.label + " " + SoftFilter.strengthText(lens.strength)) }
         if FeatureFlags.lensCharacter, let ch = lens.character { parts.append(ch.label) }
-        if adjustments.isActive { parts.append(contentsOf: adjustments.changedTools.map(\.title)) }
+        // The LUT's word only while LUTs are offered (`FeatureFlags.luts`, off in 2.5.0: DESIGN §18).
+        if adjustments.isActive { parts.append(contentsOf: adjustments.changedTools.filter { $0 != .lut || FeatureFlags.luts }.map(\.title)) }
         return parts.isEmpty ? L("Nothing yet") : parts.joined(separator: " · ")
     }
 }
@@ -889,18 +928,30 @@ enum RepairRules {
         isComposite ? [] : edit.repairs.filter(\.acts)
     }
 
+    /// **The order a layer's repairs are made in**: by their number (`RepairMark.made`), those without one first, spots
+    /// then lines among equals. A repair reads the frame as the ones before it left it, at every tier alike.
+    static func inOrder(_ l: RepairLayer) -> [any RepairMark] {
+        let all: [any RepairMark] = l.spots + l.lines
+        guard all.contains(where: { $0.made != nil }) else { return all }
+        return all.enumerated().sorted { a, b in (a.element.made ?? 0, a.offset) < (b.element.made ?? 0, b.offset) }.map(\.element)
+    }
+
     /// What the acting repairs heal, as a word for a develop's stamp and its source word: "" where none acts, so
-    /// every other edit's stamp is what it was. Every repair's geometry and shift, to the stored precision.
+    /// every other edit's stamp is what it was. Every repair's geometry and shift, to the stored precision; a clone's
+    /// soft edge and opacity, and a repair's number, only where it has them, so a word made before they existed holds.
     static func word(_ edit: FrameEdit, isComposite: Bool) -> String {
         let layers = acting(edit, isComposite: isComposite)
         guard !layers.isEmpty else { return "" }
         func g(_ v: Double) -> String { String(format: "%.7g", v) }
         func s(_ v: RepairShift?) -> String { v.map { g($0.dx) + "," + g($0.dy) } ?? "-" }
+        func more(_ m: any RepairMark) -> String {
+            (m.mode == .clone ? ",c" + g(m.feather) + "," + g(m.opacity) : "") + (m.made.map { ",n\($0)" } ?? "")
+        }
         var w = "rp1"
         for l in layers {
             w += "|L"
-            for p in l.spots { w += ";s" + g(p.centre.x) + "," + g(p.centre.y) + "," + g(p.radius) + "," + s(p.shift) }
-            for p in l.lines { w += ";l" + p.points.base64EncodedString() + "," + g(p.radius) + "," + s(p.shift) }
+            for p in l.spots { w += ";s" + g(p.centre.x) + "," + g(p.centre.y) + "," + g(p.radius) + "," + s(p.shift) + more(p) }
+            for p in l.lines { w += ";l" + p.points.base64EncodedString() + "," + g(p.radius) + "," + s(p.shift) + more(p) }
         }
         return w
     }

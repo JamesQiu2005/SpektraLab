@@ -132,7 +132,37 @@ public:
     // subtraction, the sub-layer division.
     bool affine(const Image& x, const double s[3], const double t[3], Image& out, std::string& error);
 
+    // The mixture with its wide components on a coarse grid (`pyramid.cpp`), and when that is taken.
+    bool pyramid_wanted(const Image& img, const std::vector<Component>& components) const;
+
+    // A mixture's wide part as its half-size sum: `w` x `h` cells of the plane it is for (half of it,
+    // rounded up), `pad` more stored on every side. What reads it doubles it (`spk_pyr_up`'s taps).
+    struct HalfSum { Image plane; uint32_t w = 0, h = 0, pad = 0; };
+    // The components below the crossover, and the rest a level each. Per channel: a component that
+    // straddles is in both, its weight 0 where it is the other's.
+    struct Wide { int level; Component c; };
+    static void by_reach(const std::vector<Component>& components, std::vector<Component>& small, std::vector<Wide>& wide);
+    // `half`: the frame (`full_w` x `full_h`) halved, as a HalfSum is stored. Given up on the way.
+    bool wide_sum(HalfSum half, uint32_t full_w, uint32_t full_h, const std::vector<Wide>& wide, HalfSum& out,
+                  std::string& error);
+    static uint32_t half_pad();
+    // A region's image (region.cpp): whether its right and bottom edges are the frame's, where alone the
+    // recursion's edge is (`EdgeTerm`). Its left and top must lie on multiples of `kGrid` of the frame,
+    // so that its half-size cells are the frame's own.
+    void set_ends(bool right, bool bottom) { ends_right_ = right; ends_bottom_ = bottom; }
+    static constexpr uint32_t kGrid = 64;
+    // How far a mixture reads, in pixels, for what is left out past it to stay under `least` of an
+    // input of amplitude `strength`.
+    static uint32_t reach(const std::vector<Component>& components, double strength, double least);
+
+    // All of them below the crossover, and few enough for one tile (`finish`).
+    bool small_wanted(const Image& img, const std::vector<Component>& components) const;
+
 private:
+    bool finish(const Image& img, const std::vector<Component>& small, HalfSum* wide, Image& out, std::string& error,
+                double truncate, const Mix* mix);
+    bool pyramid(const Image& img, const std::vector<Component>& components, Image& out,
+                 std::string& error, double truncate, const Mix* mix);
     bool fir(const Image& img, const double sigmas[3], double truncate, const bool active[3],
              Image& out, std::string& error, const Image* acc, const double* weight, const Mix* mix = nullptr);
     bool iir(const Image& img, const double sigmas[3], const bool active[3],
@@ -141,6 +171,7 @@ private:
     bool alloc_like(const Image& img, Image& out, std::string& error);
 
     gpu::Gpu* gpu_;
+    bool ends_right_ = true, ends_bottom_ = true;
     SweepReport* sweep_report_ = nullptr;
 };
 

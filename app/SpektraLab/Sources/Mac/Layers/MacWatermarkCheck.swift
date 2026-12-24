@@ -364,7 +364,7 @@ enum MacWatermarkCheck {
             let finished = CGSize(width: developed.width, height: developed.height)
             let canvases = model.watermarkCanvases(frame, edit: s.edit, finished: finished)
             func centre(_ p: WatermarkPlacement) -> CGPoint {
-                let sp = WatermarkStageHit.space(p, shown: placed.shown.size, canvases: canvases, appliesFilm: s.edit.appliesFilm)
+                let sp = WatermarkStageHit.space(p, shown: placed.shown.size, canvases: canvases, holdsBase: s.edit.holdsBase)
                 let f = WatermarkGeometry.frame(of: p, canvas: sp.canvas, aspect: 2).through(sp.toLocal)
                 return CGPoint(x: placed.shown.minX + f.center.x, y: placed.shown.minY + f.center.y)
             }

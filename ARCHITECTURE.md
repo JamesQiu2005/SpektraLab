@@ -624,10 +624,13 @@ SpektraLab mcp                    a Model Context Protocol server, newline-delim
   loaded and a paper printed on as the strips do (`PAGES.md` §4 rules 8–9). No Light Table tools.
 - **Edits use `AppServices.change`** for history and Undo. `set_geometry` follows the crop pages:
   perspective is RAW Develop only, an active film edge holds Develop's aspect and stores the cut
-  as film framing, and Print crops the finished picture including the edge.
+  as film framing, and Print crops the finished picture including the edge, at the size the export
+  plans for the edit as it is now (not the develop there is to show, which may be behind an agent's
+  calls). White balance and lens correction are refused where their controls stand down: not a RAW.
 - **Preview is not an export destination.** `render_preview` uses the same rendering pipeline as
-  export in a separate, temporary batch, without replacing the last export result. It accepts no
-  output path. It returns JPEG data and dimensions by default (an image block in MCP); with
+  export in a separate, temporary batch (`ExportService.withPreview`), without replacing the last export
+  result; Stop on the Export page stops it. It accepts no output path. The JPEG has none of the
+  original's camera metadata (no GPS: it goes to an agent's model) and no HDR gain map. It returns JPEG data and dimensions by default (an image block in MCP); with
   `include_base64: false` it returns metadata only. The temporary file is discarded in either case.
 - **Deletion is the catalog's Trash only.** `trash_images` and `restore_images` are `setTrashed`: no
   file moves. No tool moves a file to the system's Trash, empties a Trash, or removes a file or a
@@ -785,15 +788,25 @@ the upstream Python oracle.
 |---|---|---|
 | `parity_setup.py` | 227 setup quantities | 0 failed, 86 bit-exact |
 | `parity_schema.py` | wire schema + digested params, 6 stock pairs | identical (one recorded `KNOWN`) |
-| `parity_render.py` | 27 configurations, 1 MP | 0 failed, max 2.3e-5 |
+| `parity_render.py` | 27 configurations, 512 px synthetic | 0 failed, max 3.1e-4 (2026-12-23) |
 | `parity_session.py` | every wire field on a *live* session | 0 failed |
 | `parity_grain.py` | grain mean/std/skew at 9 densities | 0 failed |
 | `parity_exposure.py` | the meter's four modes | — |
-| `parity_lut.py` | 8 print tables, LUT apply, DI normalisation | tables bit-exact, max 8.0e-6 |
+| `parity_lut.py` | 8 print tables, LUT apply, DI normalisation | tables bit-exact, max 3.0e-5 (2026-12-23) |
 
-The render bar is **measured**: 3e-5 absolute, because the validated Python
-Metal core itself reaches 1.9e-5 on the same frame. Do not tighten it to
-float32 epsilon; do not loosen it without saying what you measured.
+The render bar is **1/2550 = 3.9e-4 absolute, a tenth of an 8-bit step** (about 26
+codes of 65,535), by the owner's decision of 2026-12-23: "the engine gate should be
+wider, it is still good enough". Until then it was 3e-5, what the validated Python
+Metal core (1.9e-5) and the engine's nodes (2.3e-5) reach. The direct passes and
+the coarse blurs, which made a render 2.6 to 8.7 times faster, are fitted, and measure
+against numba at worst 3.09e-4 (20 codes, `coupler_amount`), 8 codes or fewer in every other
+case, with a mean difference of 0.06 code or less. Beside it stands a bar on systematic
+shifts: at most 1 value in 200 more than one code away (measured 0.19 % at worst; 1e-5
+of the values until 2026-12-23). The harness ends by putting the print exposure alone
+0.3 % off, 1.2 of an 8-bit step, which must be red. `parity_lut.py` keeps 3e-5 but for the one
+row that needs more (6e-5). With `SPK_FILM_NODES=1 SPK_PRINT_NODES=1
+SPK_BLUR_EXACT=1` the engine runs the nodes and meets the old bar (`defaults`: 8.9e-6). Do not
+tighten the bar to float32 epsilon; do not loosen it without saying what you measured.
 `parity_session.py` exists because a fresh session per case never took the
 user's path — open once, move sliders — and that gap hid a bug that broke
 twelve print-layer fields. `build.sh dylib` does not rebuild the C++ drivers:

@@ -475,7 +475,7 @@ enum MacTransitionsCheck {
         }
         func fitted(_ f: LibraryFrame) -> Bool {
             guard let p = DevelopCanvas.probe else { return false }
-            return p.frame == f.id && abs(p.zoom - 1) < 0.001 && p.offset == .zero
+            return p.frame == f.id && p.atRest && abs(p.zoom - 1) < 0.001 && p.offset == .zero
         }
         guard MacShellBar.shared.develop?.frameID == a.id, let sa = m.openSession(a.id) else { return r.unreached("leaks: A is not open") }
         await MacMasksCheck.settle(m)
@@ -485,7 +485,8 @@ enum MacTransitionsCheck {
         sa.pick(row: .mask(one))
         tools.light(.brush); tools.held = false; tools.alone = true
         NotificationCenter.default.post(name: MacDriver.zoomHundred, object: true)
-        await MacMasksCheck.pause(0.4)
+        // The zoom is a spring (`CanvasClock`): what is read next is where it landed, not a moment of it.
+        await DevelopCanvas.landed()
         NotificationCenter.default.post(name: DevelopCanvas.checkPan, object: CGSize(width: 60, height: -40))
         await MacMasksCheck.pause(0.3)
         let zoomedA = DevelopCanvas.probe

@@ -358,6 +358,26 @@ func run(_ mutation: Mutation) async -> Checks {
                  "scene layers: eight at 45 MP, the node's 8.0–8.5 ms measured (\(String(format: "%.1f", node8 * 1000)) ms)")
     }
 
+    // ---- a part of the full render (2.5.0 DESIGN §14): priced by what it opens, not by the window kept of it ----
+    do {
+        let nef = PixelSize(width: 8256, height: 5504)
+        func part(_ keep: PixelSize, opens: PixelSize, part: Bool = true) -> RenderJob {
+            var j = RenderJob(frameID: UUID(), kind: .fullView, tier: .full, canvas: keep, what: "test", decodesOriginal: true,
+                              bandable: false, original: nef, opens: opens)
+            if part { j.partHeals = 0 }
+            return j
+        }
+        // The two measured in the app, in MB over the footprint before the job.
+        for (opens, measured) in [(PixelSize(width: 5184, height: 5816), 2582.0), (PixelSize(width: 5504, height: 7162), 3304.0)] {
+            let p = Double(model.seed(part(PixelSize(width: 710, height: 1341), opens: opens), mode: .whole).peakBytes) / 1_048_576
+            c.expect(p >= measured * 0.98 && p < measured * 1.2, "part: \(opens) open is priced at \(Int(p)) MB, measured \(Int(measured))")
+        }
+        let window = PixelSize(width: 2880, height: 1800), open = PixelSize(width: 7476, height: 5504)
+        let now = model.seed(part(window, opens: open), mode: .whole), kept = model.seed(part(window, opens: open, part: false), mode: .whole)
+        c.expect(now.peakBytes > 4 * kept.peakBytes, "part: a 2,880 x 1,800 window is priced at \(now.peakBytes >> 20) MB, by its own pixels alone \(kept.peakBytes >> 20)")
+        c.expect(CostModel.key(part(window, opens: open), mode: .whole).hasSuffix("|part"), "part: learned apart from a whole render")
+    }
+
     // ---- the full-size prefetch, by the Mac's memory (`PrefetchPolicy`; the owner, 2026-11-13) ----
     // On a Mac with 16 GB or less, only the next frame the way the person is going (+1); above it, today's
     // +1, -1, +2, -2. None while the host's headroom would fall under the floor once the prefetch is paid.

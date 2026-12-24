@@ -48,7 +48,7 @@ a small fixture (`tests/fixtures/windows/abi_probe.f32` is 3x2; make a 64x48
 gradient + colour-checker frame) with the feature on, dump `rgba16` and the
 params JSON, commit both under `tests/fixtures/windows/`, and add a
 `spk_render_fixture`-style CTest that renders the same on Vulkan and compares
-at the render-parity bar (3e-5 of full scale, `ARCHITECTURE.md` §8.6). Disable
+at the render-parity bar (3.9e-4 of full scale since 2026-12-23, `ARCHITECTURE.md` §8.6). Disable
 grain and glare (`debug.deactivate_stochastic_effects`, AGENTS.md trap 1).
 Then the host smoke (`engine/tests/host_smoke.py`) gets a case that turns the
 feature on through `set_params` and renders.

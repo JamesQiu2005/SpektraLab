@@ -345,9 +345,7 @@ enum MacLUTCheck {
     private static func capture(_ session: OpenFrameSession, _ name: String) async {
         session.pageNavigation.open(.lut)
         try? await Task.sleep(for: .seconds(1))
-        for w in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows) where !w.isHidden {
-            w.setNeedsLayout(); w.layoutIfNeeded()
-        }
+        MacWindowCapture.layOutAll()
         try? await Task.sleep(for: .milliseconds(300))
         MacWindowCapture.capture(named: name)
     }

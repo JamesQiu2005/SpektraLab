@@ -145,7 +145,7 @@ struct ViewerPane: View {
 
     /// The develop page's Share: the recipe of the day, to the share sheet.
     private func share(_ frame: LibraryFrame) {
-        if exporter.isExporting { router.present(.exporting); return }
+        if exporter.hasBatchUnderWay { router.present(.exporting); return }
         var recipe = settings.recipe
         recipe.destination = .share
         exporter.start([frame.id], recipe: recipe)

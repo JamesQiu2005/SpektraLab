@@ -1,6 +1,8 @@
 //  MaskRows.swift — a single photograph's mask layers in the 图层 panel (design/masks/MASKS-SPEC.md §2–§4, §7, §9;
-//  drawings 01, 12, 13, 15, 16, 18): the head's + − ⋯, the selection row (主体 · 背景 · 人) and the tool row (画笔,
-//  线性渐变, 径向渐变, 橡皮), a mask layer's row, 不透明度 where a double's Balance sits, and 组合蒙版 · 完善蒙版….
+//  drawings 01, 12, 13, 15, 16, 18; and DESIGN 2.5.0 §15, which redrew the head and the tool row, 2026-12-23): the
+//  head's + −, the makers' row (主体 · 背景 · 人, and the disc that adds a watermark) and the tool row (画笔, 修复, 仿制,
+//  线性渐变, 径向渐变, 橡皮), a mask layer's row, the picked layer's strip (不透明度 and 组合蒙版 · 完善蒙版…; a repair layer's
+//  除尘 | 除划痕), and the card's one button, one row ground and the picked row's ⋯.
 //
 //  A tool's slot lights it (`MaskTools`), the pill at the row's leading end says the lit tool and opens its settings
 //  (`MaskPopovers.swift`), and the picture takes the strokes and the drags (`MaskStage.swift`). 主体 · 背景 · 人 ask
@@ -60,7 +62,8 @@ final class MaskThumbnails {
 }
 
 /// The two gradients' glyphs, which no symbol says (MASKS-SPEC §2): a rounded rectangle fading left to right, a
-/// circle fading from its centre. Every other part's glyph is Apple's symbol (`MaskRules.symbol`).
+/// circle fading from its centre; and 仿制's, a ring and its dashed source. Every other glyph is Apple's symbol
+/// (`MaskRules.symbol`).
 struct MaskGlyph: View {
     let symbol: String
     var size: CGFloat = 13
@@ -78,6 +81,17 @@ struct MaskGlyph: View {
                 .fill(RadialGradient(colors: [color, color.opacity(0.12)], center: .center, startRadius: 0, endRadius: size * 0.54))
                 .overlay(Circle().strokeBorder(color.opacity(0.7), lineWidth: 0.8))
                 .frame(width: size * 14 / 13, height: size * 14 / 13)
+        case "clone":
+            // 仿制 (DESIGN 2.5.0 §15): a ring and its source, as the canvas draws a clone — the copy whole, the source dashed.
+            ZStack {
+                Circle().strokeBorder(color.opacity(0.75), style: StrokeStyle(lineWidth: size * 1.1 / 13, dash: [size * 2 / 13, size * 1.5 / 13]))
+                    .frame(width: size * 9 / 13, height: size * 9 / 13)
+                    .offset(x: -size * 3 / 13, y: size * 2.5 / 13)
+                Circle().strokeBorder(color, lineWidth: size * 1.4 / 13)
+                    .frame(width: size * 9 / 13, height: size * 9 / 13)
+                    .offset(x: size * 3 / 13, y: -size * 2.5 / 13)
+            }
+            .frame(width: size * 15 / 13, height: size * 14 / 13)
         default:
             Image(systemName: symbol).font(.system(size: size, weight: .medium)).foregroundStyle(color)
         }
@@ -86,42 +100,20 @@ struct MaskGlyph: View {
 
 // MARK: - the head's buttons
 
-/// + 修复 − ⋯: 22 discs, 6 apart, ⋯ 10 from the card's right (MASKS-SPEC §2). − at 0.38 unless a mask layer is
-/// picked; on a pair or a double +, 修复 and − are at 0.38 and take no click (§4.4).
-///
-/// **New Repair Layer / 新建修复图层** (DESIGN 2.5.0 §1, decision D1): its own disc right after "+", the same size and
-/// style, `bandage`, enabled where "+" is. It is the only way to a repair layer since the "+" became a plain New
-/// Layer button (97e27876), so `--repair-check` presses it through its own action (`MacDriver.repairLayer`), which
-/// reaches it only while the disc is drawn and enabled — never the model's act directly (AGENTS.md trap 33).
-struct MaskHeadButtons<Menu: View>: View {
-    let takesMasks: Bool
-    let picked: UUID?
+/// **+ −** (DESIGN 2.5.0 §15): two 22 discs, 6 apart, their right edge on the card's grid. + makes an empty layer and −
+/// removes the picked row, and that is all the head does: what a layer is, is chosen in the tool row, a watermark is
+/// added from the makers' row, and a row's menu is at the row's own end. − at 0.38 unless a row that can go is picked.
+/// Drawn only where a layer can be made (a single photograph).
+struct MaskHeadButtons: View {
+    /// A mask layer, a repair layer or a watermark is picked.
+    let picked: Bool
     let add: () -> Void
-    /// 新建修复图层: nil draws no disc.
-    var repair: (() -> Void)? = nil
     let remove: () -> Void
-    @ViewBuilder let menu: () -> Menu
-    let menuEnabled: Bool
 
     var body: some View {
         HStack(spacing: 6) {
-            disc("plus", label: L("New Layer"), id: "layers.add", enabled: takesMasks, action: add)
-            if let repair {
-                disc("bandage", label: L("New Repair Layer"), id: "layers.repair", enabled: takesMasks, action: repair)
-                    #if DEBUG
-                    .onReceive(NotificationCenter.default.publisher(for: MacDriver.repairLayer)) { _ in if takesMasks { repair() } }
-                    #endif
-            }
-            disc("minus", label: L("Delete Layer"), id: "layers.remove", enabled: takesMasks && picked != nil, action: remove)
-            SwiftUI.Menu(content: menu) {
-                Image(systemName: "ellipsis").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.text)
-                    .frame(width: 22, height: 22).background(Theme.card, in: Circle()).contentShape(Circle())
-            }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .opacity(menuEnabled ? 1 : Theme.disabledOpacity)
-            .disabled(!menuEnabled)
-            .accessibilityLabel(L("Layer actions"))
-            .accessibilityIdentifier("layers.menu")
+            disc("plus", label: L("New Layer"), id: "layers.add", enabled: true, action: add)
+            disc("minus", label: L("Delete Layer"), id: "layers.remove", enabled: picked, action: remove)
         }
     }
 
@@ -139,9 +131,77 @@ struct MaskHeadButtons<Menu: View>: View {
     }
 }
 
+/// **The card's one button** (DESIGN 2.5.0 §15): 28 high, a capsule on `Theme.card`, 12.5 medium, as wide as it is
+/// given. The makers, 组合蒙版 · 完善蒙版… and the repair page's buttons are all this size and shape.
+struct LayerButton: View {
+    let title: String
+    var symbol: String? = nil
+    /// A spinner in the glyph's place.
+    var busy = false
+    var chevron = false
+    let action: () -> Void
+
+    static let height: CGFloat = 28
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if busy {
+                    ProgressView().controlSize(.mini).frame(width: 13, height: 11)
+                } else if let symbol {
+                    Image(systemName: symbol).font(.system(size: 11, weight: .medium))
+                }
+                Text(title).font(Theme.Font.ui(12.5, .medium)).lineLimit(1)
+                if chevron { Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.dim) }
+            }
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity).frame(height: Self.height)
+            .background(Theme.card, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle())
+    }
+}
+
+/// A row's ground, the same for every kind of row (DESIGN 2.5.0 §15): the white capsule when picked, one tint under
+/// the pointer. (胶片's and a picture's rows were radius 6 on `Theme.card`, the others radius 14 on half of it.)
+struct LayerRowGround: View {
+    let picked: Bool
+    let hovering: Bool
+    var body: some View { Capsule().fill(picked ? Theme.selection : hovering ? Theme.card.opacity(0.6) : .clear) }
+}
+
+/// **⋯ at the picked row's end**: the row's own menu, the one a secondary click opens (DESIGN 2.5.0 §15; it was the
+/// head's third disc). Every row keeps its 22 slot, so a row's trailing words stand in one column picked or not.
+struct LayerRowMenu<Items: View>: View {
+    let picked: Bool
+    @ViewBuilder let items: () -> Items
+
+    static var slot: CGFloat { 22 }
+
+    var body: some View {
+        if picked {
+            Menu(content: items) {
+                Image(systemName: "ellipsis").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.onSelection)
+                    .frame(width: Self.slot, height: 22).contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .tint(Theme.onSelection)
+            .help(L("Layer actions"))
+            .accessibilityLabel(L("Layer actions"))
+            .accessibilityIdentifier("layers.menu")
+        } else {
+            Color.clear.frame(width: Self.slot, height: 22).accessibilityHidden(true)
+        }
+    }
+}
+
 // MARK: - the two rows
 
-/// 主体 · 背景 · 人: three equal buttons 28 high, radius 7, 8 apart, 14 from the card's sides; 人 with its chevron. While
+/// 主体 · 背景 · 人: three equal capsule buttons 28 high, 8 apart, 14 from the card's sides; 人 with its chevron; and at the
+/// row's end, apart from them, the 28 disc that adds a watermark (`WatermarkAddDisc`; DESIGN 2.5.0 §15: these are the
+/// layers made for you, and none of them is something the pointer holds). While
 /// one looks it reads 正在查找 with a spinner in place of its glyph, at the width it had (the three are equal shares of
 /// the row, so no word moves another); the other two wait. A request this Mac's Vision cannot run stands its buttons
 /// down at 0.38, "not available on this Mac" their reason (drawing 16's 退下).
@@ -159,6 +219,7 @@ struct MaskSelectionRow: View {
                         .background(Theme.panel)
                         .presentationCompactAdaptation(.popover)
                 }
+            WatermarkAddDisc(session: session)
         }
         .padding(.horizontal, 14)
         .frame(height: LayerRules.Metric.selectionRow)
@@ -169,24 +230,29 @@ struct MaskSelectionRow: View {
         let why = finding.unavailable[what.request]
         let waits = finding.finding != nil && !looking
         return Button { finding.find(what, session: session) } label: {
-            HStack(spacing: 6) {
+            // The glyph, the word and 人's chevron keep their own width (`fixedSize`) inside 8 of padding: the three are
+            // equal shares of the row wherever each word fits its share, and where one does not (English's Background
+            // in the narrowest column, beside the watermark's disc) that button takes what it needs from the others.
+            // Measured in the 393 column: 46, 73 and 41 units of words, 328 of the row's 341 with everything.
+            HStack(spacing: 5) {
                 if looking {
-                    ProgressView().controlSize(.mini).frame(width: 13, height: 11)
+                    ProgressView().controlSize(.mini).frame(width: 14, height: 11)
                 } else {
                     Image(systemName: symbol).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.secondaryText)
+                        .frame(width: 14)
                 }
                 Text(looking ? L("Finding") : word).font(Theme.Font.ui(12.5, .medium)).foregroundStyle(Theme.secondaryText).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-            .overlay(alignment: .trailing) {
-                if menu, !looking {
+                if menu {
                     Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.dim)
-                        .padding(.trailing, 11)
+                        .opacity(looking ? 0 : 1)
                 }
             }
-            .frame(height: 28)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .fixedSize()
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity)
+            .frame(height: LayerButton.height)
+            .background(Theme.card, in: Capsule())
+            .contentShape(Capsule())
         }
         .buttonStyle(PressStyle())
         .disabled(why != nil || waits)
@@ -199,42 +265,81 @@ struct MaskSelectionRow: View {
     }
 }
 
-/// 画笔, 线性渐变, 径向渐变 | 橡皮: slots 30 × 28 laid from the card's right inset, a 0.5 × 20 divider with 6 each side;
-/// a lit slot a 28 × 24 accent ground, radius 6, its glyph `onSelection`. The tool's pill at the row's leading end
-/// (`MaskToolPill`). A click lights a tool, a second click (or Esc) puts it down (MASKS-SPEC §4.3).
+/// **The tool row** (DESIGN 2.5.0 §15): one track at the row's leading end, 画笔 · 修复 · 仿制 · 线性渐变 · 径向渐变 ┊ 橡皮,
+/// cells 34 × 28, the lit one the white capsule inside the track; at the row's trailing end the lit tool's chip
+/// (`MaskToolPill`). What a press does is `OpenFrameSession.press` (`LayerToolRules`): the lit tool always agrees with
+/// the picked row. 橡皮 is at 0.38 with nothing to take from.
 struct MaskToolRow: View {
     let session: OpenFrameSession
     let longEdge: Int
-    private var tools: MaskTools { .shared }
+
+    static let cell = CGSize(width: 34, height: 28)
 
     var body: some View {
-        HStack(spacing: 0) {
+        let lit = session.litTool
+        HStack(spacing: 8) {
+            HStack(spacing: 0) {
+                ForEach([LayerTool.brush, .repair, .clone, .linear, .radial], id: \.self) { cell($0, lit: lit) }
+                Rectangle().fill(Theme.dim.opacity(0.45)).frame(width: 0.5, height: 14).padding(.horizontal, 4)
+                cell(.eraser, lit: lit)
+            }
+            .background(Theme.card, in: Capsule())
+            Spacer(minLength: 0)
             MaskToolPill(session: session, longEdge: longEdge)
-            Spacer(minLength: 8)
-            slot(.brush)
-            slot(.linear)
-            slot(.radial)
-            Rectangle().fill(Theme.rule).frame(width: 0.5, height: 20).padding(.horizontal, 6)
-            slot(.eraser)
         }
         .padding(.horizontal, 14)
         .frame(height: LayerRules.Metric.toolRow)
+        #if DEBUG
+        // `--repair-check`'s way in (`MacDriver.repairLayer`): 修复's own cell pressed, heard only while it is drawn.
+        .onReceive(NotificationCenter.default.publisher(for: MacDriver.repairLayer)) { _ in
+            if session.litTool != .repair { session.press(.repair) }
+        }
+        #endif
     }
 
-    private func slot(_ tool: MaskTool) -> some View {
-        let lit = tools.lit == tool
-        return Button { tools.click(tool) } label: {
-            MaskGlyph(symbol: tool.symbol, size: 13, color: lit ? Theme.onSelection : Theme.secondaryText)
-                .frame(width: 28, height: 24)
-                .background { if lit { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.accent) } }
-                .frame(width: 30, height: 28).contentShape(Rectangle())
+    private func cell(_ tool: LayerTool, lit: LayerTool?) -> some View {
+        let on = lit == tool
+        let enabled = session.toolEnabled(tool)
+        return Button { session.press(tool) } label: {
+            MaskGlyph(symbol: tool.symbol, size: 13, color: on ? Theme.onSelection : Theme.secondaryText)
+                .frame(width: Self.cell.width, height: Self.cell.height)
+                .background { if on { Capsule().fill(Theme.selection).padding(2) } }
+                .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : Theme.disabledOpacity)
         .help(tool.title)
         .accessibilityLabel(tool.title)
-        .accessibilityValue(lit ? L("on") : "")
-        .accessibilityAddTraits(lit ? [.isButton, .isSelected] : .isButton)
+        .accessibilityValue(on ? L("on") : "")
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("layers.tool.\(tool.rawValue)")
+    }
+}
+
+/// **A repair layer's strip** (DESIGN 2.5.0 §15), where a mask layer's 不透明度 and buttons stand: what a click or a
+/// drag on the picture lays — 除尘 | 除划痕 with 修复 lit, 圆点 | 笔画 with 仿制 (a clone copies, it does not clean).
+struct RepairShapeRow: View {
+    let session: OpenFrameSession
+    private var tools: RepairTools { .shared }
+
+    static func title(_ tool: RepairTools.Tool, mode: RepairMode) -> String {
+        if mode == .clone { return tool == .dust ? L("Spot", as: "a clone's shape") : L("Stroke", as: "a clone's shape") }
+        return tool == .dust ? L("Dust") : L("Scratches")
+    }
+
+    var body: some View {
+        let mode = session.pickedRepair?.mode ?? tools.mode
+        VStack(spacing: 0) {
+            Rectangle().fill(Theme.rule).frame(height: 0.5).padding(.horizontal, 14)
+            SegmentedSwitch(options: RepairTools.Tool.allCases, selection: Binding(get: { tools.tool }, set: { tools.tool = $0 }),
+                            title: { Self.title($0, mode: mode) }, height: LayerButton.height, track: Theme.card)
+                .padding(.horizontal, 14).padding(.top, 2).padding(.bottom, 10)
+        }
+        .frame(height: LayerRules.Metric.shape)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(L("Kind of repair"))
+        .accessibilityIdentifier("layers.page.repair.tool")
     }
 }
 
@@ -270,13 +375,12 @@ struct MaskLayerRowView: View {
             name.padding(.leading, 10)
             Spacer(minLength: 8)
             trailing
+            LayerRowMenu(picked: picked) { MaskLayerMenu(session: session, layer: layer, rename: startRenaming) }
+                .padding(.leading, 4)
         }
-        .padding(.leading, 6).padding(.trailing, 10)
+        .padding(.leading, 6).padding(.trailing, 4)
         .frame(height: 28)
-        .background {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(picked ? Theme.selection : hovering ? Theme.card.opacity(0.5) : .clear)
-        }
+        .background { LayerRowGround(picked: picked, hovering: hovering) }
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { startRenaming() }
         .onTapGesture { session.pick(row: row.pick) }
@@ -448,8 +552,9 @@ struct MaskOpacityRow: View {
         VStack(spacing: 0) {
             Rectangle().fill(Theme.rule).frame(height: 0.5).padding(.horizontal, 14)
             HStack(alignment: .center, spacing: 8) {
+                // On the card's grid, as every row of the card (DESIGN 2.5.0 §15): it stood right-aligned in its 64.
                 Text(L("Opacity")).font(Theme.Font.ui(13.5, .semibold)).foregroundStyle(Theme.text)
-                    .lineLimit(1).frame(width: 64, alignment: .trailing)
+                    .lineLimit(1).frame(minWidth: 64, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2) { set(1) }
                     .accessibilityHidden(true)
@@ -465,7 +570,7 @@ struct MaskOpacityRow: View {
                             parse: { SliderField.number(from: $0.replacingOccurrences(of: "%", with: "")).map { $0 / 100 } },
                             commit: { set($0.clamped(to: 0...1)) })
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 14)
             .frame(height: 40)
             .padding(.bottom, 4)
         }
@@ -512,8 +617,6 @@ struct MaskButtonsRow: View {
         .padding(.horizontal, 14)
         .padding(.top, 2).padding(.bottom, 10)
         .frame(height: LayerRules.Metric.buttons)
-        .opacity(session.chromeMaskLayer == nil ? Theme.disabledOpacity : 1)
-        .allowsHitTesting(session.chromeMaskLayer != nil)
     }
 
     private func button(_ word: String, chevron: Bool, id: String, action: @escaping () -> Void) -> some View {
@@ -522,9 +625,9 @@ struct MaskButtonsRow: View {
                 Text(word).font(Theme.Font.ui(12.5, .medium)).foregroundStyle(Theme.text).lineLimit(1)
                 if chevron { Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.dim) }
             }
-            .frame(maxWidth: .infinity).frame(height: 28)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .frame(maxWidth: .infinity).frame(height: LayerButton.height)
+            .background(Theme.card, in: Capsule())
+            .contentShape(Capsule())
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(word)

@@ -52,8 +52,10 @@ final class AdjustLayout {
         defaults.set(presetsOpen, forKey: Self.presetsOpenKey)
     }
 
+    /// The tools the column lists, in order: `order` less a tool that is not offered (the LUT in 2.5.0, DESIGN §18).
+    var shown: [AdjustTool] { order.filter(\.isOffered) }
     /// The open tools, in order.
-    var shownOpen: [AdjustTool] { order.filter(open.contains) }
+    var shownOpen: [AdjustTool] { shown.filter(open.contains) }
     func isOpen(_ t: AdjustTool) -> Bool { open.contains(t) }
 
     func toggle(_ t: AdjustTool) {
@@ -78,10 +80,13 @@ final class AdjustLayout {
         save()
     }
 
-    /// One place earlier (−1) or later (+1).
+    /// One place earlier (−1) or later (+1) among the tools the column lists: a tool that is not listed is stepped
+    /// over, where it stands (with every tool listed this is the neighbour's place, as before).
     func shift(_ t: AdjustTool, by step: Int) {
-        guard let from = order.firstIndex(of: t), order.indices.contains(from + step) else { return }
-        order.swapAt(from, from + step)
+        let shown = shown
+        guard let at = shown.firstIndex(of: t), shown.indices.contains(at + step),
+              let from = order.firstIndex(of: t), let to = order.firstIndex(of: shown[at + step]) else { return }
+        order.swapAt(from, to)
         save()
     }
 
@@ -111,7 +116,7 @@ struct AdjustColumn: View {
                 VStack(spacing: 0) {
                     // 预设 first, above the tools, in their folding form; not a tool: no grip, never moves (§6).
                     EditPresetsSection(session: session, layout: layout)
-                    ForEach(layout.order) { t in
+                    ForEach(layout.shown) { t in
                         section(t)
                             .id(t)
                             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { heights[t] = $0 }
@@ -126,7 +131,7 @@ struct AdjustColumn: View {
             .scrollIndicators(.automatic)
             // A tool asked open from elsewhere (the page's navigation, the driver): open here, and in view.
             .onChange(of: session.pageNavigation.adjust, initial: true) { _, asked in
-                guard let asked else { return }
+                guard let asked, asked.isOffered else { return }
                 layout.show(asked)
                 session.pageNavigation.closeAdjust()
                 scroll(to: asked, reader)
@@ -161,12 +166,13 @@ struct AdjustColumn: View {
                 if dragging != t { dragging = t; passed = 0 }
                 travel = v.translation.height
                 while true {
-                    guard let i = layout.order.firstIndex(of: t) else { break }
+                    let listed = layout.shown
+                    guard let i = listed.firstIndex(of: t) else { break }
                     let y = travel - passed
-                    if y > 0, i + 1 < layout.order.count, let h = heights[layout.order[i + 1]], y > h / 2 {
+                    if y > 0, i + 1 < listed.count, let h = heights[listed[i + 1]], y > h / 2 {
                         withAnimation(.easeOut(duration: 0.15)) { layout.shift(t, by: 1) }
                         passed += h
-                    } else if y < 0, i > 0, let h = heights[layout.order[i - 1]], -y > h / 2 {
+                    } else if y < 0, i > 0, let h = heights[listed[i - 1]], -y > h / 2 {
                         withAnimation(.easeOut(duration: 0.15)) { layout.shift(t, by: -1) }
                         passed -= h
                     } else { break }
@@ -188,9 +194,9 @@ struct AdjustMoveMenu: View {
     private var layout: AdjustLayout { .shared }
     var body: some View {
         Button(L("Move Up")) { withAnimation(.easeOut(duration: 0.18)) { layout.shift(tool, by: -1) } }
-            .disabled(layout.order.first == tool)
+            .disabled(layout.shown.first == tool)
         Button(L("Move Down")) { withAnimation(.easeOut(duration: 0.18)) { layout.shift(tool, by: 1) } }
-            .disabled(layout.order.last == tool)
+            .disabled(layout.shown.last == tool)
     }
 }
 

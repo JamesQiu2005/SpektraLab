@@ -6,7 +6,7 @@
 //  Copy to SpektraLab Catalog…, a copy's Update from Capture One) · Remove from List, the same on a secondary click;
 //  and **Folders kept in step** is listed under every SpektraLab catalog or session that keeps any, not only the shown
 //  one (`CatalogSourcesStore.keptFolders`). A folder that is not connected is drawn in the danger colour, with
-//  **Locate…** at its trailing edge, which opens Locate Missing Originals for that one folder in this window
+//  **Locate…** at its trailing edge, which opens Locate Missing Originals' window for that one folder
 //  (`MacLocateMissingOriginals.openFolder` → `MacRelink`, Mac/Library/MacRelink.swift).
 //
 //  On the window, Sources *links* a folder: every picture in it becomes a frame of the library. On the Mac
@@ -32,8 +32,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// **Locate…** on a kept folder that is not connected (DESIGN §2, §3): it opens Locate Missing Originals for that one
-/// folder (`MacRelink.ask(source:folder:)`, its sheet in Settings' own window). **While it is nil the button is not
-/// drawn**, so no control that does nothing ships if that sheet is ever taken out.
+/// folder (`MacRelink.ask(source:folder:)`, its own window). **While it is nil the button is not
+/// drawn**, so no control that does nothing ships if that window is ever taken out.
 @MainActor
 enum MacLocateMissingOriginals {
     static var openFolder: ((_ source: MacSource.ID, _ folder: MacWatchedFolder) -> Void)? = { source, folder in
@@ -73,11 +73,6 @@ struct MacSettingsSources: View {
         .onChange(of: store.sources.map { "\($0.id)\($0.status)\($0.imageCount ?? -1)" }) { _, _ in Task { await readKept() } }
         // A folder relinked (Locate Missing Originals): every catalog's folders asked again.
         .onChange(of: (store as? CatalogSourcesStore)?.relinks ?? 0) { _, _ in Task { await readKept() } }
-        // Locate Missing Originals for one kept folder, in this window (DESIGN 2.5.0 §2, §3).
-        .sheet(item: Binding(get: { MacRelink.shared.asking?.place == .settings ? MacRelink.shared.asking : nil },
-                             set: { if $0 == nil, MacRelink.shared.asking?.place == .settings { MacRelink.shared.close() } })) { asking in
-            MacLocateSheet(asking: asking).appEnvironment(model)
-        }
         .alert(L("This folder cannot be located here"), isPresented: Binding(get: { MacRelink.shared.settingsRefusal != nil },
                                                                              set: { if !$0 { MacRelink.shared.settingsRefusal = nil } })) {
             Button(L("OK"), role: .cancel) {}

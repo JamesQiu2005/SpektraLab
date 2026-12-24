@@ -204,7 +204,33 @@ final class MacLibraryActions {
         }
     }
 
-    /// 移到废纸篓, from 回收站 only, asked first: the files go to the system's Trash.
+    /// 倾倒全部…, the 废纸篓 row's, asked first: every picture in it to the system's Trash.
+    private(set) var emptying = 0
+    private var emptyingStore: (any MacLibraryData)?
+    private var emptyingSource: MacSource.ID?
+    var confirmingEmpty = false
+    func askEmpty(_ count: Int, store: any MacLibraryData) {
+        emptying = count
+        emptyingStore = store
+        emptyingSource = store.selectedSourceID
+        confirmingEmpty = true
+    }
+
+    func empty() {
+        // Asked of one source's: another chosen since is not emptied.
+        guard let store = emptyingStore, store.selectedSourceID == emptyingSource else { return }
+        emptyingStore = nil
+        Task {
+            do { try await store.emptyTrash() } catch { sayUndeleted(error) }
+        }
+    }
+
+    private func sayUndeleted(_ error: Error) {
+        refusalTitle = L("Some pictures could not be deleted")
+        refusal = error.localizedDescription
+    }
+
+    /// 删除…, from 废纸篓 only, asked first: the files go to the system's Trash.
     private(set) var discarding: [MacImage.ID] = []
     private var discardingStore: (any MacLibraryData)?
     var confirmingDiscard = false
@@ -220,7 +246,7 @@ final class MacLibraryActions {
         discarding = []
         guard let store else { return }
         Task {
-            do { try await store.moveToSystemTrash(ids) } catch { refusal = error.localizedDescription }
+            do { try await store.moveToSystemTrash(ids) } catch { sayUndeleted(error) }
         }
     }
 
@@ -632,12 +658,22 @@ struct MacLibraryDialogs: ViewModifier {
             } message: {
                 Text(RemovalWords.message(actions.removing, library: library))
             }
-            .confirmationDialog(actions.discarding.count == 1 ? L("Move this picture to the Trash?")
-                                                              : L("Move \(actions.discarding.count) pictures to the Trash?"),
+            .confirmationDialog(actions.discarding.count == 1 ? L("Delete this picture?")
+                                                              : L("Delete \(actions.discarding.count) pictures?"),
                                 isPresented: Binding(get: { actions.confirmingDiscard },
                                                      set: { actions.confirmingDiscard = $0 }),
                                 titleVisibility: .visible) {
-                Button(L("Move to Trash"), role: .destructive) { actions.discard() }
+                Button(L("Delete"), role: .destructive) { actions.discard() }
+                Button(L("Cancel"), role: .cancel) {}
+            } message: {
+                Text(L("The files go to the system's Trash, where Finder can still put them back."))
+            }
+            .confirmationDialog(actions.emptying == 1 ? L("Delete the picture in the Trash?")
+                                                      : L("Delete all \(actions.emptying) pictures in the Trash?"),
+                                isPresented: Binding(get: { actions.confirmingEmpty },
+                                                     set: { actions.confirmingEmpty = $0 }),
+                                titleVisibility: .visible) {
+                Button(L("Empty Trash"), role: .destructive) { actions.empty() }
                 Button(L("Cancel"), role: .cancel) {}
             } message: {
                 Text(L("The files go to the system's Trash, where Finder can still put them back."))
@@ -648,11 +684,7 @@ struct MacLibraryDialogs: ViewModifier {
             .sheet(item: Binding(get: { MacBatchDevelop.shared.asking }, set: { MacBatchDevelop.shared.asking = $0 })) { asking in
                 MacBatchDevelopSheet(asking: asking).appEnvironment(model)
             }
-            // Locate Missing Originals (DESIGN 2.5.0 §3), when the grid's or the develop browser's menu asked for it.
-            .sheet(item: Binding(get: { MacRelink.shared.asking?.place == .library ? MacRelink.shared.asking : nil },
-                                 set: { if $0 == nil, MacRelink.shared.asking?.place == .library { MacRelink.shared.close() } })) { asking in
-                MacLocateSheet(asking: asking).appEnvironment(model)
-            }
+            // Locate Missing Originals (DESIGN 2.5.0 §3) is a window of its own (MacLocateWindow.swift).
             .onAppear { MacRelink.shared.model = model }
     }
 }

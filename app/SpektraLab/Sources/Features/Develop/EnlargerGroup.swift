@@ -36,7 +36,7 @@ struct EnlargerGroup: View {
     /// Why the enlarger stands down, or nil where a print is made.
     private var reason: String? {
         let catalog = StockCatalog.shared
-        if !edit.appliesFilm { return L("Off with film emulation off") }
+        if !session.appliesFilm { return L("Off with film emulation off") }
         if params.digitalIntermediate { return L("A Digital Intermediate is not printed") }
         if catalog.isScanned(params) { return L("A scanned film is not printed") }
         return nil

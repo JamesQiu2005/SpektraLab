@@ -83,6 +83,14 @@ done: a release path that reaches code under `#if DEBUG` compiles in Debug and f
   the `engine` component's check, so they run when engine inputs, kernels, resources or the boundary changed. A new
   self-test or check gets its row in `tools/selftests.json` or the table, and `gate.py self-test` stays green. **A
   commit records the gate's summary line** (scope, what ran, the time).
+- **Subagents do not run the gates; the gate runs once, on the integrated work** (the owner, 2026-12-22: "each subagent
+  is spending too much time and effort in each of their own tests"). Where a session splits work among subagents, each
+  one builds what it changed and runs at most the narrowest self-test of it (`gate.py selftest --only <id>`, a new
+  regression test still red once before green). It does not run `gate.py change` or `full`, does not loop the in-app
+  checks, and builds no harness of its own for what a gate already covers; its commits say `gate: left to the
+  integration run`. The main session then merges the branches and has **one** subagent run **one** `gate.py full` on the
+  result, and routes what it finds. Three subagents each running a 35-minute cross-component gate in one GUI session
+  queue behind each other for hours, which is the time this rule saves.
 - **Read the duration, not the failure count.** A full run with fixtures takes minutes; under a minute
   means the fixture cases skipped (trap 26). A stale test binary can report a stale result — rerun
   once before investigating an impossible failure.
@@ -141,7 +149,7 @@ Full text in `docs/agents/TRAPS.md`. 1–13 are the upstream Python/MLX engine's
   `tools/build_engine_mac.sh` after adding an engine `.cpp`. A missing Swift file reads as
   `cannot find X in scope`; a stale engine library as a link error. (In 1.x both were
   `Tools/gen-project.py`.)
-- **Test gates** (see "Build and test" above): `gate.py change` before a commit, `gate.py full` before a
+- **Test gates** (see "Build and test" above; a subagent runs none of them, the integration run does): `gate.py change` before a commit, `gate.py full` before a
   merge to `main`, `gate.py release` at a release. Record the gate's summary line in the commit message. Show a new regression test
   red before green.
 - **Anything that shows the frame gets a `SurfaceAgreementTests` case** (trap
@@ -191,9 +199,11 @@ Full text in `docs/agents/TRAPS.md`. 1–13 are the upstream Python/MLX engine's
   the engine, which is the intended outcome, not a bug to work around.
 - Do not "fix" `kMidgrayProbeColourSpace` to use the input colour space without
   reading trap 21 first.
-- Do not tighten the render-parity bar to float32 epsilon. It is 3e-5 because
-  that is what the *validated* Metal core measures on the same frame; no GPU
-  path over 21 nodes meets epsilon (`ARCHITECTURE.md` §8.6).
+- Do not tighten the render-parity bar to float32 epsilon: no GPU path over 21
+  nodes meets it. It is 1/2550 = 3.9e-4, a tenth of an 8-bit step, by the owner's
+  decision of 2026-12-23 (3e-5 until then): the direct passes that made a render
+  2.6 to 8.7 times faster measure 3.1e-4 at worst. Do not loosen it further without
+  the owner and a measurement (`ARCHITECTURE.md` §8.6).
 - Do not add GPL-incompatible dependencies. The code is GPL-3.0-or-later; the
   profiles under `engine/resources/profiles/` are CC BY-SA 4.0 with separate attribution
   obligations.

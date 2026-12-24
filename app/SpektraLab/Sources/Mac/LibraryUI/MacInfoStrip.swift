@@ -251,7 +251,10 @@ struct MacInfoStrip: View {
             // Film simulation off (DESIGN 2.5.0 §9): "No Film Simulation" stands where the pair's name would and is what the
             // line is there to say, so it is kept and the words before it go first. Cut from its end, the line read "From
             // the camera's picture" alone in a strip of 461 pt (measured 2026-11-25, `--film-off-check`).
-            if parts.count > 1, parts.last == L("No Film Simulation") { tries = [tries[0], parts[parts.count - 1]] }
+            // What prints on the film all the same ("Film edge on") stands after it, and goes before it does.
+            if let at = parts.firstIndex(of: L("No Film Simulation")), at > 0 {
+                tries = [tries[0]] + stride(from: parts.count, to: at, by: -1).map { parts[at..<$0].joined(separator: Fmt.dot) }
+            }
             for s in tries where !action {
                 let sw = dot + w(s) + gap
                 if sw <= left { status = s; statusW = sw; left -= sw; break }

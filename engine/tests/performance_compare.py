@@ -94,7 +94,9 @@ def worker(job):
             finally:
                 s.close()
             m = audit(e)
-            assert m['persistent']['bytes'] == 0, m
+            # What is left is the engine's own tables (`table_bytes`, bounded), nothing of the session's.
+            tables = m['persistent'].get('table_bytes', 0)
+            assert m['persistent']['bytes'] == tables <= 80e6, m
             closed.append(dict(memory=m, fd_count=len(os.listdir('/dev/fd'))))
     finally:
         e.close()

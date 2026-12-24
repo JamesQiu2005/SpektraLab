@@ -14,11 +14,16 @@
 #include <metal_stdlib>
 using namespace metal;
 
+// **`inline` is a hint, and past some size the compiler drops it.** A call on this GPU puts the caller's
+// live registers in memory: a helper that tipped over the threshold cost its kernel 5-10 ms at 45 MP,
+// whatever was in it, and nothing said so (2026-12-23; `metal -S -emit-llvm` shows a `define` for it).
+#define SPK_INLINE inline __attribute__((always_inline))
+
 // A binary search that reproduces numba's scalar ``np.searchsorted(a, v,
 // side='right')`` step for step -- including on the (slightly non-monotonic)
 // toe of a measured density curve, where "the right answer" is whatever the
 // reference's search returns.
-inline uint search_right(const device float* a, uint stride, uint offset, uint n, float v) {
+SPK_INLINE uint search_right(const device float* a, uint stride, uint offset, uint n, float v) {
     uint lo = 0u, hi = n;
     while (lo < hi) {
         uint mid = lo + ((hi - lo) >> 1);
@@ -28,7 +33,7 @@ inline uint search_right(const device float* a, uint stride, uint offset, uint n
 }
 // fast_interp semantics: endpoint clamp, right-biased exact match, linear in between.
 // xa / y are (K, 3) row-major; inv is (K-1, 3).
-inline float interp_channel(const device float* xa, const device float* inv, const device float* y,
+SPK_INLINE float interp_channel(const device float* xa, const device float* inv, const device float* y,
                             uint K, uint c, float v) {
     float x0 = xa[c];
     float xN = xa[(K - 1u) * 3u + c];
@@ -43,7 +48,7 @@ inline float interp_channel(const device float* xa, const device float* inv, con
 }
 
 // scipy.ndimage 'reflect' (d c b a | a b c d | d c b a).
-inline int reflect_index(int i, int n) {
+SPK_INLINE int reflect_index(int i, int n) {
     if (0 <= i && i < n) return i;
     if (-n <= i && i < 0) return -i - 1;
     if (n <= i && i < 2 * n) return 2 * n - 1 - i;
@@ -56,7 +61,7 @@ inline int reflect_index(int i, int n) {
 
 // scipy.ndimage 'mirror' (d c b | a b c d | c b a) -- what skimage's
 // mode='reflect' (the numpy-pad name) translates to in ndimage.
-inline int mirror_index(int i, int n) {
+SPK_INLINE int mirror_index(int i, int n) {
     if (n <= 1) return 0;
     int period = 2 * (n - 1);
     if (i < 0) i = -i;
@@ -74,21 +79,21 @@ inline int mirror_index(int i, int n) {
 // depends on `a + b` and `fma(a, b, -p)` *not* being reassociated. See
 // build.sh and `spk_metal_math_probe`.
 struct df { float hi; float lo; };
-inline df two_sum(float a, float b) { float s = a + b; float bb = s - a; float e = (a - (s - bb)) + (b - bb); return df{s, e}; }
-inline df quick_two_sum(float a, float b) { float s = a + b; float e = b - (s - a); return df{s, e}; }
-inline df two_prod(float a, float b) { float p = a * b; float e = fma(a, b, -p); return df{p, e}; }
-inline df df_add(df a, df b) {
+SPK_INLINE df two_sum(float a, float b) { float s = a + b; float bb = s - a; float e = (a - (s - bb)) + (b - bb); return df{s, e}; }
+SPK_INLINE df quick_two_sum(float a, float b) { float s = a + b; float e = b - (s - a); return df{s, e}; }
+SPK_INLINE df two_prod(float a, float b) { float p = a * b; float e = fma(a, b, -p); return df{p, e}; }
+SPK_INLINE df df_add(df a, df b) {
     df s = two_sum(a.hi, b.hi); df t = two_sum(a.lo, b.lo);
     s.lo += t.hi; s = quick_two_sum(s.hi, s.lo); s.lo += t.lo; return quick_two_sum(s.hi, s.lo);
 }
-inline df df_mul(df a, df b) {
+SPK_INLINE df df_mul(df a, df b) {
     df p = two_prod(a.hi, b.hi); p.lo += a.hi * b.lo + a.lo * b.hi; return quick_two_sum(p.hi, p.lo);
 }
-inline df df_mul_f(df a, float b) {
+SPK_INLINE df df_mul_f(df a, float b) {
     df p = two_prod(a.hi, b); p.lo += a.lo * b; return quick_two_sum(p.hi, p.lo);
 }
-inline df df_from_f(float a) { return df{a, 0.0f}; }
-inline df df_sub(df a, df b) { return df_add(a, df{-b.hi, -b.lo}); }
+SPK_INLINE df df_from_f(float a) { return df{a, 0.0f}; }
+SPK_INLINE df df_sub(df a, df b) { return df_add(a, df{-b.hi, -b.lo}); }
 
 // preprocess.geometry's mapping: output pixel (ox, oy) of the cut frame -> the
 // place in the source it samples, in source pixels (pixel centres at the
@@ -97,7 +102,7 @@ inline df df_sub(df a, df b) { return df_add(a, df{-b.hi, -b.lo}); }
 // `spk_geometry_resample_df`, which cuts the picture, and `spk_scene_layers`,
 // which maps a mask through the same cut (RFC-052 §3): one function, so the
 // mask cannot drift off the picture by a second transliteration.
-inline void spk_geometry_source_px(uint ox, uint oy, device const float* g, uint OH, uint OW,
+SPK_INLINE void spk_geometry_source_px(uint ox, uint oy, device const float* g, uint OH, uint OW,
                                    uint turns, uint flips, thread df& fx, thread df& fy) {
     // Output pixel -> the crop's unrotated frame, in *output pixels* (exact
     // integers plus 0.5) so the flips and quarter turns cost no rounding.
@@ -122,19 +127,19 @@ inline void spk_geometry_source_px(uint ox, uint oy, device const float* g, uint
 }
 
 // --- the bicubic 2-D LUT sampler (Mitchell B=C=1/3) ------------------------
-inline float mitchell(float t) {
+SPK_INLINE float mitchell(float t) {
     const float B = 1.0f / 3.0f, C = 1.0f / 3.0f;
     float x = fabs(t);
     if (x < 1.0f) return (1.0f / 6.0f) * ((12.0f - 9.0f * B - 6.0f * C) * x * x * x + (-18.0f + 12.0f * B + 6.0f * C) * x * x + (6.0f - 2.0f * B));
     if (x < 2.0f) return (1.0f / 6.0f) * ((-B - 6.0f * C) * x * x * x + (6.0f * B + 30.0f * C) * x * x + (-12.0f * B - 48.0f * C) * x + (8.0f * B + 24.0f * C));
     return 0.0f;
 }
-inline int safe_index(int idx, int L) {
+SPK_INLINE int safe_index(int idx, int L) {
     if (idx < 0) return -idx;
     if (idx >= L) return 2 * (L - 1) - idx;
     return idx;
 }
-inline void base_frac(float coord, int L, thread int &base, thread float &frac) {
+SPK_INLINE void base_frac(float coord, int L, thread int &base, thread float &frac) {
     float upper = (float)(L - 1);
     if (coord <= 0.0f) coord = 0.0f;
     if (coord >= upper) { base = L - 2; frac = 1.0f; return; }
@@ -147,7 +152,7 @@ inline void base_frac(float coord, int L, thread int &base, thread float &frac) 
 // for the seeded sampler, fresh per render for the stochastic one. The
 // realisation differs from NumPy's PCG stream by construction; the
 // distribution at every density is the same (RFC-011 3.4).
-inline uint4 philox4x32_10(uint4 ctr, uint2 key) {
+SPK_INLINE uint4 philox4x32_10(uint4 ctr, uint2 key) {
     for (int r = 0; r < 10; ++r) {
         uint hi0 = mulhi(0xD2511F53u, ctr.x), lo0 = 0xD2511F53u * ctr.x;
         uint hi1 = mulhi(0xCD9E8D57u, ctr.z), lo1 = 0xCD9E8D57u * ctr.z;
@@ -156,23 +161,23 @@ inline uint4 philox4x32_10(uint4 ctr, uint2 key) {
     }
     return ctr;
 }
-inline float u01(uint x) { return (float(x >> 8) + 0.5f) * (1.0f / 16777216.0f); }
+SPK_INLINE float u01(uint x) { return (float(x >> 8) + 0.5f) * (1.0f / 16777216.0f); }
 
 struct Rng {
     uint4 ctr; uint2 key; uint4 buf; int n;
-    Rng(uint pixel, uint stream, uint seed) { ctr = uint4(pixel, stream, 0u, 0u); key = uint2(seed, 0u); n = 0; }
-    float next() {
+    __attribute__((always_inline)) Rng(uint pixel, uint stream, uint seed) { ctr = uint4(pixel, stream, 0u, 0u); key = uint2(seed, 0u); n = 0; }
+    __attribute__((always_inline)) float next() {
         if (n == 0) { buf = philox4x32_10(ctr, key); ctr.z += 1u; n = 4; }
         uint v = buf.x; buf = buf.yzwx; n -= 1;
         return u01(v);
     }
-    float normal() {  // Box-Muller, one deviate
+    __attribute__((always_inline)) float normal() {  // Box-Muller, one deviate
         float u1 = next(), u2 = next();
         return sqrt(-2.0f * log(u1)) * cos(6.283185307179586f * u2);
     }
 };
 
-inline float loggam(float x) {
+SPK_INLINE float loggam(float x) {
     const float a0 = 8.333333333333333e-02f, a1 = -2.777777777777778e-03f, a2 = 7.936507936507937e-04f,
                 a3 = -5.952380952380952e-04f, a4 = 8.417508417508418e-04f;
     float x0 = x; int n = 0;
@@ -188,7 +193,7 @@ inline float loggam(float x) {
 // Exact Poisson(mu): PTRS (Hoermann 1993) for mu >= 10, sequential search
 // below. Exact, not Gaussian-approximated, because the third moment is what
 // carries film's shadow-versus-highlight grain character (AGENTS.md trap 8).
-inline float poisson(thread Rng &rng, float mu) {
+SPK_INLINE float poisson(thread Rng &rng, float mu) {
     if (mu >= 10.0f) {
         float slam = sqrt(mu), loglam = log(mu);
         float b = 0.931f + 2.53f * slam, a = -0.059f + 0.02483f * b;
@@ -212,7 +217,7 @@ inline float poisson(thread Rng &rng, float mu) {
 }
 
 // One sub-layer draw: density d, saturation density dmax, particles n, uniformity u.
-inline float layer_draw(thread Rng &rng, float d, float dmax, float n, float u) {
+SPK_INLINE float layer_draw(thread Rng &rng, float d, float dmax, float n, float u) {
     float p = d / dmax;
     p = clamp(p, 1e-6f, 1.0f - 1e-6f);
     float sat = 1.0f - p * u * (1.0f - 1e-6f);
@@ -227,7 +232,7 @@ inline float layer_draw(thread Rng &rng, float d, float dmax, float n, float u) 
 // N = (2*out + 1) * in_len - out_len over 2 * out_len -- so the base index is
 // an exact integer and only the fraction is rounded (a float32 coordinate on
 // an 8k axis would be off by ~5e-4 px).
-inline void sample_axis(uint o, uint in_len, uint out_len, thread int &i0, thread int &i1, thread float &t) {
+SPK_INLINE void sample_axis(uint o, uint in_len, uint out_len, thread int &i0, thread int &i1, thread float &t) {
     long num = (long)(2u * o + 1u) * (long)in_len - (long)out_len;   // >= 0 when downscaling
     long den = 2L * (long)out_len;
     long top = den * (long)(in_len - 1u);

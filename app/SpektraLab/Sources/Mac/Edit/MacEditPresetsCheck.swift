@@ -104,7 +104,7 @@ enum MacEditPresetsCheck {
         if Date().timeIntervalSince(drawnAt) > 0.4 {
             drawnAt = Date()
             for w in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows) where !w.isHidden {
-                w.setNeedsLayout(); w.layoutIfNeeded()
+                MacWindowCapture.layOut([w])
                 _ = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { _ in
                     w.drawHierarchy(in: w.bounds, afterScreenUpdates: true)
                 }
@@ -168,7 +168,9 @@ enum MacEditPresetsCheck {
         let saved = await store.save(name: "Warm", groups: Set(boxes), from: page.adjustments)
         let row = await until(3) { shown()?.rows.map(\.name) == ["Warm"] }
         let warm = store.presets.first { $0.name == "Warm" }
-        r.check(saved && row && shown()?.rows.first?.marks == [true, false, true, false] && shown()?.rows.first?.help == "Replaces Light and Colour",
+        // Three marks in 2.5.0, Light · Curve · Colour: the LUT's is held back (`FeatureFlags.luts`, DESIGN 2.5.0 §18).
+        let marks = EditPresetGroup.marks.map { [EditPresetGroup.light, .colour].contains($0) }
+        r.check(saved && row && shown()?.rows.first?.marks == marks && marks.count == (FeatureFlags.luts ? 4 : 3) && shown()?.rows.first?.help == "Replaces Light and Colour",
                 "F3: the row is drawn with Light and Colour marked, and says so (\(shown()?.rows.map { "\($0.name) \($0.marks) \($0.help)" } ?? []))")
         r.check(FileManager.default.fileExists(atPath: url.path), "F3: edit-presets.json is written")
         await pause(0.8)

@@ -106,6 +106,19 @@ struct DecodeAsk: Sendable {
     /// The RAW decoder the request's keys name (`EngineHost.Request.decoder`), taken when they were made: Settings moved
     /// between the request and its decode does not put one decoder's picture under the other's keys.
     var decoder: RawDecoderChoice = .current
+    /// **A part of the frame alone** (`RegionAsk`): asked with the whole frame's size, answers the rectangle wanted, in its
+    /// pixels, top row first. Core Image makes the tiles it touches and no others, to the bit the pixels the whole decode has
+    /// there (45 MP NEF: 3,200 x 2,400 of it in 30 ms, the whole in 260). Nil: the whole.
+    var part: ((PixelSize) throws -> PixelRect)? = nil
+}
+
+/// A rectangle of a frame, in its pixels, top-left origin.
+struct PixelRect: Equatable, Sendable {
+    var x: Int, y: Int, width: Int, height: Int
+    var size: PixelSize { PixelSize(width: width, height: height) }
+    var maxX: Int { x + width }
+    var maxY: Int { y + height }
+    func contains(_ r: PixelRect) -> Bool { r.x >= x && r.y >= y && r.maxX <= maxX && r.maxY <= maxY }
 }
 
 /// What a decode found out about its file.
@@ -119,6 +132,8 @@ struct DecodeReport: Sendable {
     var proxy: RawProxy.Event? = nil
     /// A RAW's decode before it is made smaller (`RawExposure.Prepared.sourcePixels`): nil for anything else.
     var sourcePixels: Double? = nil
+    /// The picture is resampled by the GPU on its way (`RawExposure.Prepared.resamples`).
+    var resamples = false
 }
 
 final class FrameDecoder {
@@ -127,6 +142,33 @@ final class FrameDecoder {
 
     private let device: MTLDevice
     private var context: CIContext?
+    /// **The file a zoom's parts are decoded from, held open while they are asked for** (2026-12-23). A RAW is opened and
+    /// unpacked whole for a part of any size, which was most of a part's time, and the zoom's second part, the pans' margin,
+    /// opened it again. The recipe of the last part asked is kept, with what Core Image has unpacked for it, until the
+    /// zoom is over (`letGo`) or another file or decode is asked. The pixels are the same: it is the same recipe.
+    private var open: (key: String, made: CIImage, report: DecodeReport)?
+    func letGo() { open = nil; context?.clearCaches() }
+    #if DEBUG
+    /// `--perf-check-break closed-file`: a part opens the file again, as before.
+    nonisolated(unsafe) static var opensAgain = false
+    /// How long the last part's file took to be opened, and its pixels to be made, ms.
+    nonisolated(unsafe) static var partTimes: [(open: Double, pixels: Double)] = []
+    #endif
+
+    /// The recipe for a part of `ask`'s file: the one held where it is of the same file and decode.
+    private func opened(_ ask: DecodeAsk, report: inout DecodeReport) throws -> CIImage? {
+        let written = (try? FileManager.default.attributesOfItem(atPath: ask.url.path)[.modificationDate]) as? Date
+        let key = "\(ask.url.path)|\(written?.timeIntervalSince1970 ?? 0)|\(ask.isRAW)|\(ask.settings)|\(ask.longEdge ?? 0)|\(ask.lens?.word ?? "")|\(ask.decoder)"
+        #if DEBUG
+        if Self.opensAgain { open = nil }
+        #endif
+        if let open, open.key == key { report = open.report; return open.made }
+        open = nil
+        guard let made = try picture(ask.url, isRAW: ask.isRAW, settings: ask.settings, longEdge: ask.longEdge, lens: ask.lens,
+                                     decoder: ask.decoder, report: &report) else { return nil }
+        open = (key, made, report)
+        return made
+    }
     /// Calibrated D50, gamma 1, ProPhoto's primaries: the engine's input space
     /// with no transfer function to undo.
     private let linearProPhoto: CGColorSpace = {
@@ -142,11 +184,17 @@ final class FrameDecoder {
     func decode(_ ask: DecodeAsk, cancelled: () -> Bool = { false }) throws -> (frame: DecodedFrame, report: DecodeReport) {
         let context = try readied()
         // Core Image keeps what it peaked at until its caches are cleared.
-        defer { context.clearCaches() }
+        defer { if ask.part == nil { context.clearCaches() } }
 
+        #if DEBUG
+        let began = DispatchTime.now().uptimeNanoseconds
+        #endif
         var report = DecodeReport(asShot: nil, how: "")
         var made: CIImage?
-        if ask.isRAW, let proxy = ask.proxy, let edge = ask.longEdge, edge <= proxy.longEdge {
+        if ask.part == nil { open = nil }          // a whole decode needs the room
+        if ask.part != nil {
+            made = try opened(ask, report: &report)
+        } else if ask.isRAW, let proxy = ask.proxy, let edge = ask.longEdge, edge <= proxy.longEdge {
             made = try proxied(ask, proxy, with: context, report: &report, cancelled: cancelled)
                 .map { RawExposure.scaled($0, toLongEdge: edge) }
         } else {
@@ -159,6 +207,20 @@ final class FrameDecoder {
         let extent = image.extent.integral
         let w = Int(extent.width), h = Int(extent.height)
         guard w > 0, h > 0 else { throw EngineError.failed("the picture is empty") }
+        if let part = ask.part {
+            let r = try part(PixelSize(width: w, height: h))
+            guard r.width > 0, r.height > 0, r.x >= 0, r.y >= 0, r.maxX <= w, r.maxY <= h,
+                  let buffer = device.makeBuffer(length: r.width * r.height * 16, options: .storageModeShared) else {
+                throw EngineError.resource("no buffer for a part of the decode")
+            }
+            #if DEBUG
+            let started = DispatchTime.now().uptimeNanoseconds
+            defer { Self.partTimes.append((Double(started - began) / 1e6, Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6)) }
+            #endif
+            try render(image, part: r, frame: PixelSize(width: w, height: h), tiled: report.resamples || ask.cut.map { $0.angle != 0 || $0.hasPerspective } == true, sourcePixels: report.sourcePixels,
+                       to: buffer.contents(), rowBytes: r.width * 16, with: context, cancelled: cancelled)
+            return (DecodedFrame(buffer: buffer, size: r.size, channels: 4), report)
+        }
         let bytes = w * h * 16
         guard bytes <= device.maxBufferLength, let buffer = device.makeBuffer(length: bytes, options: .storageModeShared) else {
             throw EngineError.resource("no \(bytes >> 20) MB buffer for the decode")
@@ -212,6 +274,34 @@ final class FrameDecoder {
             report.proxy = RawProxy.Event(url: proxy.url, bytes: bytes, made: true)
         }
         return RawProxy.image(header, pixels: pixels)
+    }
+
+    /// A part of the frame `ask` names, decoded where it stands on `plane`: the frame's own shape, `frame` large, 16 bytes a
+    /// pixel. What is not decoded is not written. For a pass that counts in the frame's pixels (`PartHealer`).
+    func decode(_ ask: DecodeAsk, part r: PixelRect, onto plane: UnsafeMutableRawPointer, frame: PixelSize,
+                cancelled: () -> Bool = { false }) throws -> DecodeReport {
+        let context = try readied()
+        var report = DecodeReport(asShot: nil, how: "")
+        guard var image = try opened(ask, report: &report) else { throw EngineError.failed("the picture could not be decoded") }
+        if let cut = ask.cut { image = HostCut.image(image, by: cut) }
+        let extent = image.extent.integral, w = frame.width, h = frame.height
+        guard Int(extent.width) == w, Int(extent.height) == h else {
+            throw EngineError.failed("region: the decode is \(Int(extent.width)) x \(Int(extent.height)), not \(w) x \(h)")
+        }
+        try render(image, part: r, frame: frame, tiled: report.resamples || ask.cut.map { $0.angle != 0 || $0.hasPerspective } == true, sourcePixels: report.sourcePixels,
+                   to: plane + (r.y * w + r.x) * 16, rowBytes: w * 16, with: context, cancelled: cancelled)
+        return report
+    }
+
+    /// The proxy `ask` names, made where it is not: the decode its frame's first open would have made, and nothing else.
+    /// Nil where it is here already, or the file cannot be read.
+    func makeProxy(_ ask: DecodeAsk, cancelled: () -> Bool) throws -> RawProxy.Event? {
+        guard ask.isRAW, let proxy = ask.proxy else { return nil }
+        let context = try readied()
+        defer { context.clearCaches() }
+        var report = DecodeReport(asShot: nil, how: "")
+        _ = try proxied(ask, proxy, with: context, report: &report, cancelled: cancelled)
+        return report.proxy.flatMap { $0.made ? $0 : nil }
     }
 
     /// A piece of film, composed: each picture decoded and rendered into its
@@ -389,6 +479,7 @@ final class FrameDecoder {
             report.rawExposure = prepared.facts
             report.how = prepared.how
             report.sourcePixels = prepared.sourcePixels
+            report.resamples = prepared.resamples
             return prepared.image
         }
         if let edge = longEdge, !isRAW {
@@ -423,6 +514,39 @@ final class FrameDecoder {
                 context.render(image, toBitmap: base + r0 * rowBytes, rowBytes: rowBytes,
                                bounds: CGRect(x: 0, y: h - r1, width: w, height: r1 - r0),
                                format: format, colorSpace: colorSpace ?? linearProPhoto)
+            }
+        }
+    }
+
+    /// The rectangle `r` of `image`, a frame of `frame`'s size, into pixels whose rows are `rowBytes` apart.
+    ///
+    /// `tiled`: made in the very bands the whole decode is made in, and cut from them. A decode whose pixels are where the
+    /// camera put them is the same whatever is asked of it; one the GPU resamples (a lens, a straightened crop) is not, to the
+    /// last bits, because a sample's fraction is counted from its tile: made as a rectangle of its own, a part of a
+    /// 45 MP NEF with Core Image's lens correction differed from the whole decode at 6 % of its pixels, and its print by up to
+    /// 36 codes of 65535 at 80 in a million (2026-12-22).
+    private func render(_ image: CIImage, part r: PixelRect, frame: PixelSize, tiled: Bool, sourcePixels: Double?, to base: UnsafeMutableRawPointer, rowBytes: Int,
+                        with context: CIContext, cancelled: () -> Bool) throws {
+        let e = image.extent.integral, w = frame.width, h = frame.height
+        // Core Image's y runs upward: the part's last row is `h - maxY` from the bottom.
+        guard tiled else {
+            let placed = image.transformed(by: .init(translationX: -e.origin.x - CGFloat(r.x), y: -e.origin.y - CGFloat(h - r.maxY)))
+            return try render(placed, width: r.width, height: r.height, to: base, rowBytes: rowBytes, with: context, cancelled: cancelled)
+        }
+        let placed = image.transformed(by: .init(translationX: -e.origin.x, y: -e.origin.y))
+        let bands = Self.bands(width: w, height: h, sourcePixels: sourcePixels), most = (h + bands - 1) / bands + 1
+        guard let band = malloc(w * most * 16) else { throw EngineError.resource("no room for a band of the decode") }
+        defer { free(band) }
+        for b in 0..<bands {
+            let r0 = h * b / bands, r1 = h * (b + 1) / bands
+            guard r1 > r.y, r0 < r.maxY else { continue }
+            if cancelled() { throw EngineError.cancelled }
+            autoreleasepool {
+                context.render(placed, toBitmap: band, rowBytes: w * 16, bounds: CGRect(x: 0, y: h - r1, width: w, height: r1 - r0),
+                               format: .RGBAf, colorSpace: linearProPhoto)
+            }
+            for y in max(r0, r.y)..<min(r1, r.maxY) {
+                memcpy(base + (y - r.y) * rowBytes, band + ((y - r0) * w + r.x) * 16, r.width * 16)
             }
         }
     }

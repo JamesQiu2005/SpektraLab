@@ -46,7 +46,7 @@ enum MacSettingsCoverage {
         "Working copies": .shown(.storage),
         "Preview copies": .shown(.storage),
         "Thumbnails and cache": .shown(.storage),
-        "LUTs": .shown(.storage),
+        "LUTs": .shownWhen(.storage, when: { _ in FeatureFlags.luts }, otherwise: "LUTs are not offered in 2.5.0 (FeatureFlags.luts, DESIGN §18)"),
         "Limits": .shown(.storage),
         "Working copies up to": .shown(.storage),
         "Preview copies up to": .shown(.storage),

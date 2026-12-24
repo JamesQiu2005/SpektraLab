@@ -197,6 +197,14 @@ struct LibraryFrame: Identifiable, Equatable, Sendable {
     /// classifies the sites).
     var isComposite: Bool { isPair || isDouble }
 
+    /// **`edit` as this frame develops it**: a piece made of other photographs is always the film's (its light is added, or
+    /// laid, before the engine), whatever its edit's Apply Film Emulation says, so the switch reads on there (the owner,
+    /// 2026-12-23: hidden on a double). An edit saved with it off keeps it, unread. Every question about the switch asks
+    /// this, or `appliesFilm`; `FrameEdit.appliesFilm` alone is a photograph's answer.
+    func filmed(_ edit: FrameEdit) -> FrameEdit { isComposite ? edit.onFilm : edit }
+    var filmedEdit: FrameEdit { filmed(edit) }
+    var appliesFilm: Bool { edit.appliesFilm || isComposite }
+
     /// Picked from the Photos library: read where it is there, or its original
     /// kept in the app (2026-10-21) — which Photos may then delete without the
     /// frame missing anything.

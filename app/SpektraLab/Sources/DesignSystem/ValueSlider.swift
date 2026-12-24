@@ -315,6 +315,10 @@ final class SliderWrites {
         f?()
     }
 
+    /// A slider's own write is running: the control draws its knob and number itself, so what else reads the value may
+    /// follow at a slower rate (`OpenFrameSession.move`).
+    private(set) static var writing = false
+
     private func tick(_ l: CADisplayLink) {
         let frame = max(l.duration, 1.0 / 240)
         if let w = wroteAt {
@@ -326,7 +330,9 @@ final class SliderWrites {
         guard l.timestamp + frame / 2 >= holdUntil else { return }
         pending = nil
         wroteAt = l.timestamp
+        Self.writing = true
         f()
+        Self.writing = false
     }
 
     deinit { link?.invalidate() }

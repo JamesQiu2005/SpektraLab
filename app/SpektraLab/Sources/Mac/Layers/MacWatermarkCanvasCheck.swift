@@ -263,6 +263,43 @@ enum MacWatermarkCanvasCheck {
         _ = await MacMasksCheck.developed(s, model, from: s.developed?.stamp)
         await MacMasksCheck.capture("canvas-edge-base")
 
+        // 4b. The film off in the same film edge (the owner, 2026-12-23): 底片 is still in the photograph, at the same place on
+        // the page's picture, laid in it and not over it, and the export is that picture.
+        var inPhoto = WatermarkPlacement(mark: mark.id, stage: .base, anchor: .br, dx: 0.3, dy: 0.2, size: 0.25)
+        inPhoto = WatermarkGeometry.settled(inPhoto, canvas: c2.base, aspect: 2)
+        let marksBefore = s.edit.watermarks
+        func plateNow() -> SIMD3<Int>? {
+            guard let now = s.developedCGImage else { return nil }
+            let k = CGFloat(now.width) / c2.full.width
+            return mean(now, WatermarkGeometry.frame(of: inPhoto, canvas: c2.base, aspect: 2),
+                        c2.baseToFull.concatenating(CGAffineTransform(scaleX: k, y: k)), platePts)
+        }
+        stamp = s.developed?.stamp
+        s.change { $0.watermarks = [inPhoto] }
+        _ = await MacMasksCheck.developed(s, model, from: stamp)
+        s.pick(row: .watermark(inPhoto.id))
+        await MacMasksCheck.pause(0.8)
+        let onFilm = plateNow()
+        await MacMasksCheck.capture("canvas-edge-base-film-on")
+        stamp = s.developed?.stamp
+        s.change { $0.setAppliesFilm(false) }
+        _ = await MacMasksCheck.developed(s, model, from: stamp)
+        await MacMasksCheck.pause(0.8)
+        let offFilm = plateNow()
+        await MacMasksCheck.capture("canvas-edge-base-film-off")
+        facts["edge_base_plate"] = ["film_on": onFilm.map { [$0.x, $0.y, $0.z] } ?? [], "film_off": offFilm.map { [$0.x, $0.y, $0.z] } ?? []]
+        check((onFilm.map { MacWatermarkCheck.luma($0) } ?? 0) > 0.7 && (offFilm.map { MacWatermarkCheck.luma($0) } ?? 0) > 0.97,
+              "底片 in a film edge: its white in the picture at one place, the film on (\(String(describing: onFilm))) and off (\(String(describing: offFilm)))")
+        check(WatermarkComposite.Laid(s.edit, isComposite: false) == nil && s.developedBaseMarks.contains(inPhoto), "the film off: it is in the develop, nothing over it")
+        if let page = s.developedCGImage,
+           let file = await MacMaskToolsCheck.export(model, id, longEdge: max(page.width, page.height), to: out.appending(path: "edge-base-film-off.png")) {
+            let d = MacMaskToolsCheck.difference(file, page, long: 1000).map { $0.d.reduce(0, +) / Double($0.d.count) }
+            check((d ?? 99) < 0.8, "the film off: the export is the canvas, the mark in it (mean \(d ?? -1) of 255)")
+        } else { check(false, "the film off: the export is written") }
+        stamp = s.developed?.stamp
+        s.change { $0.setAppliesFilm(true); $0.watermarks = marksBefore }
+        _ = await MacMasksCheck.developed(s, model, from: stamp)
+
         // 5. The owner's session, as the log has it (a 底片 mark under a film edge, Enable HDR on, moved again and again a
         // second apart, its stage and eye switched): after each, the page shows a developed picture of the edit, never
         // the ground (`Theme.plot`) nor a picture with no mark where the mark is at rest.

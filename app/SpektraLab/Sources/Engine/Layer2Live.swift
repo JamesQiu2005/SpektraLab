@@ -86,6 +86,8 @@ final class Layer2Live {
     @ObservationIgnored private(set) var layers: FinishedLayers?
     /// The photograph's 成片 watermarks, drawn over each pass (`show(marks:)`): nil, none.
     @ObservationIgnored private(set) var marks: WatermarkComposite.Laid?
+    /// A canvas draws the pass's picture now.
+    var wantsPicture: Bool { displayPixel != nil }
     /// Whether the pass draws anything: the edit's controls, a layer of it (`Layer2Local.acts`), or its watermarks.
     var isActive: Bool { Layer2Local.acts(adjustments, layers) || marks != nil }
     @ObservationIgnored private var displayPixel: Int?

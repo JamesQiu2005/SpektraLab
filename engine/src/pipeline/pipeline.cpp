@@ -336,18 +336,36 @@ bool Pipeline::build(const Params& params, std::string& error) {
     di_active_ = params_.io.digital_intermediate && !params_.io.scan_film && !film.info.is_positive();
     minilab_active_ = false;
     minilab_table_ = {};
+    minilab_range_[0] = 1e9f; minilab_range_[1] = -1e9f;
     // On every backend since spk_minilab was ported to Vulkan (spk_minilab.comp,
     // tests/gpu_vulkan_minilab.cpp): the catalogued pairs print through their table as on the Mac.
     if (!std::getenv("SPK_V2_REFERENCE_OPTICAL") && !di_active_ && !params_.io.scan_film &&
         !film.info.is_positive() && film.info.channel_model != "monochrome") {
-        MinilabTable table;
-        if (!cache_->minilab().load(film.info.stock, print.info.stock, params_.io.output_color_space, table, error)) return false;
-        if (table.side) {
-            minilab_table_ = gpu_->upload_persistent(table.values.data(), table.values.size() * sizeof(float), error);
-            if (!minilab_table_) return false;
-            minilab_side_ = table.side;
-            std::copy(table.lo, table.lo + 3, minilab_lo_);
-            std::copy(table.inv_span, table.inv_span + 3, minilab_inv_);
+        const std::string key = "minilab|" + film.info.stock + "|" + print.info.stock + "|" + params_.io.output_color_space;
+        SetupCache::MinilabHeld held;
+        bool have = cache_->minilab_held(key, held);
+        if (have && held.side) have = static_cast<bool>(minilab_table_ = cache_->device_table(key));
+        if (!have) {
+            MinilabTable table;
+            if (!cache_->minilab().load(film.info.stock, print.info.stock, params_.io.output_color_space, table, error)) return false;
+            held = SetupCache::MinilabHeld{};
+            held.side = table.side;
+            if (table.side) {
+                minilab_table_ = gpu_->upload_persistent(table.values.data(), table.values.size() * sizeof(float), error);
+                if (!minilab_table_) return false;
+                std::copy(table.lo, table.lo + 3, held.lo);
+                std::copy(table.inv_span, table.inv_span + 3, held.inv_span);
+                held.least = held.most = table.values.front();
+                for (float v : table.values) { held.least = std::fmin(held.least, v); held.most = std::fmax(held.most, v); }
+                cache_->keep_device_table(key, minilab_table_, table.values.size() * sizeof(float));
+            }
+            cache_->keep_minilab(key, held);
+        }
+        if (held.side) {
+            minilab_side_ = held.side;
+            std::copy(held.lo, held.lo + 3, minilab_lo_);
+            std::copy(held.inv_span, held.inv_span + 3, minilab_inv_);
+            minilab_range_[0] = held.least; minilab_range_[1] = held.most;
             minilab_active_ = true;
         }
     }
@@ -693,6 +711,13 @@ bool Pipeline::lognormal_field(uint32_t h, uint32_t w, double mean, double std, 
     gpu::BufferRef p_buf = gpu_->upload(p, sizeof p, error);
     if (!p_buf) return false;
     const uint32_t meta[4] = {uint32_t(out.pixels()), seed, stream0, per_channel ? 1u : 0u};
+    if (region_) {
+        const auto at = region_index(w);
+        return gpu_->dispatch("spk_lognormal_field_region",
+                              {gpu::Arg::buf(p_buf), gpu::Arg::inline_bytes(meta, 4), gpu::Arg::buf(out.buf),
+                               gpu::Arg::inline_bytes(at.data(), 4)},
+                              out.pixels(), error);
+    }
     return gpu_->dispatch("spk_lognormal_field",
                           {gpu::Arg::buf(p_buf), gpu::Arg::inline_bytes(meta, 4), gpu::Arg::buf(out.buf)},
                           out.pixels(), error);
@@ -798,11 +823,12 @@ bool Pipeline::node_geometry(const Image& in, Image& out, std::string& error) {
     // to pass the frame's shape in, which is what `film_prefix` already does
     // for the identical line: whoever takes the class off `geometry` should
     // take the shape as a parameter at the same time.
-    source_long_edge_ = std::max(in.h, in.w);
+    // A region render's image is a rectangle of the frame, and the pitch is the frame's (region.cpp).
+    source_long_edge_ = region_ ? std::max(region_->frame_h, region_->frame_w) : std::max(in.h, in.w);
     // RFC-052 §3: the frame the cut is made of, which the scene layers' node
     // maps its pixels back into. Recorded on both paths, as the edge above is.
-    geometry_in_h_ = in.h;
-    geometry_in_w_ = in.w;
+    geometry_in_h_ = region_ ? region_->frame_h : in.h;
+    geometry_in_w_ = region_ ? region_->frame_w : in.w;
     const GeometryParams& g = params_.io.geometry;
     if (g.is_identity()) { out = in; return true; }
     Timer t(this, "preprocess.geometry");
@@ -1616,54 +1642,33 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
         return blur_.lincomb(base, softened, one, one, out, error);
     };
     bool softened = false;
+    bool drawn = false;   // by `grain_draw.h`: the base density already off
 
     if (g.sublayers_active) {
-        const Profile& film = params_.film;
-        const size_t k = film.data.n_exposure;
-        // dmax per (sub-layer, channel), and the fractions that split the
-        // total density between them.
-        double dmax_layers[3][3], fractions[3][3], dmin_layers[3][3];
-        double dmax_total[3] = {0, 0, 0};
-        for (size_t sl = 0; sl < 3; ++sl)
-            for (size_t ch = 0; ch < 3; ++ch) {
-                dmax_layers[sl][ch] = nanmax(film.data.density_curves_layers.data() + sl * 3 + ch, k, 9);
-                dmax_total[ch] += dmax_layers[sl][ch];
-            }
-        for (size_t sl = 0; sl < 3; ++sl)
-            for (size_t ch = 0; ch < 3; ++ch) {
-                fractions[sl][ch] = dmax_layers[sl][ch] / dmax_total[ch];
-                dmin_layers[sl][ch] = fractions[sl][ch] * g.density_min[ch];
-                dmax_layers[sl][ch] += dmin_layers[sl][ch];
-            }
+        const size_t k = params_.film.data.n_exposure;
         float lp[36];
         double sigma_particle[3][3];
         bool dye_clouds = false;
-        for (size_t ch = 0; ch < 3; ++ch)
-            for (size_t sl = 0; sl < 3; ++sl) {
-                const double area = g.particle_area_um2 * g.particle_scale[ch] * g.particle_scale_layers[sl];
-                const double n_particles = px * px * fractions[sl][ch] / area;
-                const double od = dmax_layers[sl][ch] / n_particles;
-                sigma_particle[sl][ch] = g.blur_dye_clouds_um > 0.0
-                                       ? g.blur_dye_clouds_um * std::sqrt(od) : 0.0;
-                dye_clouds |= sigma_particle[sl][ch] > kMinEffectiveBlurSigma;
-                const size_t col = ch * 3 + sl;
-                lp[4 * col + 0] = float(dmin_layers[sl][ch]);
-                lp[4 * col + 1] = float(dmax_layers[sl][ch]);
-                lp[4 * col + 2] = float(n_particles);
-                lp[4 * col + 3] = float(g.uniformity[ch]);
-            }
+        grain_constants(lp, sigma_particle, dye_clouds);
         gpu::BufferRef lp_buf = gpu_->upload(lp, sizeof lp, error);
         if (!lp_buf) return false;
 
-        if (!dye_clouds) {
+        // The micro-structure multiplies the counts with their base on: those are drawn the old way.
+        if (!dye_clouds && !(g.micro_structure[1] * 0.001 / px > 0.05) && !grain_draws(in, lp, 0, seed, grain, drawn, error)) return false;
+        if (drawn) {
+            // The same distribution from one uniform a channel.
+        } else if (!dye_clouds) {
             if (!alloc_like(in, grain, error)) return false;
             const uint32_t meta[4] = {uint32_t(k), uint32_t(in.pixels()),
                                       params_.film.info.is_positive() ? 1u : 0u, seed};
-            if (!gpu_->dispatch("spk_grain_layers",
-                                {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.grain_xa),
-                                 gpu::Arg::buf(baked_.grain_inv), gpu::Arg::buf(baked_.grain_ylay),
-                                 gpu::Arg::buf(lp_buf), gpu::Arg::buf(baked_.grain_streams),
-                                 gpu::Arg::inline_bytes(meta, 4), gpu::Arg::buf(grain.buf)},
+            std::vector<gpu::Arg> args = {
+                gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.grain_xa),
+                gpu::Arg::buf(baked_.grain_inv), gpu::Arg::buf(baked_.grain_ylay),
+                gpu::Arg::buf(lp_buf), gpu::Arg::buf(baked_.grain_streams),
+                gpu::Arg::inline_bytes(meta, 4), gpu::Arg::buf(grain.buf)};
+            std::array<uint32_t, 4> at{};
+            if (region_) { at = region_index(in.w); args.push_back(gpu::Arg::inline_bytes(at.data(), 4)); }
+            if (!gpu_->dispatch(region_ ? "spk_grain_layers_region" : "spk_grain_layers", args,
                                 in.pixels(), error)) return false;
         } else {
             // The dye-cloud blur is per (sub-layer, channel), so each
@@ -1678,11 +1683,14 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
                 if (!alloc_like(in, layer, error)) return false;
                 const uint32_t meta[5] = {uint32_t(k), uint32_t(in.pixels()),
                                           params_.film.info.is_positive() ? 1u : 0u, seed, sl};
-                if (!gpu_->dispatch("spk_grain_layer_one",
-                                    {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.grain_xa),
-                                     gpu::Arg::buf(baked_.grain_inv), gpu::Arg::buf(baked_.grain_ylay),
-                                     gpu::Arg::buf(lp_buf), gpu::Arg::buf(baked_.grain_streams),
-                                     gpu::Arg::inline_bytes(meta, 5), gpu::Arg::buf(layer.buf)},
+                std::vector<gpu::Arg> args = {
+                    gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.grain_xa),
+                    gpu::Arg::buf(baked_.grain_inv), gpu::Arg::buf(baked_.grain_ylay),
+                    gpu::Arg::buf(lp_buf), gpu::Arg::buf(baked_.grain_streams),
+                    gpu::Arg::inline_bytes(meta, 5), gpu::Arg::buf(layer.buf)};
+                std::array<uint32_t, 4> at{};
+                if (region_) { at = region_index(in.w); args.push_back(gpu::Arg::inline_bytes(at.data(), 4)); }
+                if (!gpu_->dispatch(region_ ? "spk_grain_layer_one_region" : "spk_grain_layer_one", args,
                                     in.pixels(), error)) return false;
                 double sigma[3];
                 for (int ch = 0; ch < 3; ++ch)
@@ -1708,21 +1716,30 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
             lp[4 * ch + 2] = float(n_particles[ch]);
             lp[4 * ch + 3] = float(g.uniformity[ch]);
         }
+        Image scaled;
+        {
+            float one[36] = {};
+            std::memcpy(one, lp, sizeof lp);
+            if (!grain_draws(in, one, nsub, seed, scaled, drawn, error)) return false;
+        }
+        if (!drawn) {
         gpu::BufferRef lp_buf = gpu_->upload(lp, sizeof lp, error);
         const uint32_t streams[3] = {0, 1, 2};
         gpu::BufferRef streams_buf = gpu_->upload_u32(streams, 3, error);
         if (!lp_buf || !streams_buf) return false;
         if (!alloc_like(in, grain, error)) return false;
         const uint32_t meta[3] = {uint32_t(in.pixels()), uint32_t(nsub), seed};
-        if (!gpu_->dispatch("spk_grain_simple",
-                            {gpu::Arg::buf(in.buf), gpu::Arg::buf(lp_buf), gpu::Arg::buf(streams_buf),
-                             gpu::Arg::inline_bytes(meta, 3), gpu::Arg::buf(grain.buf)},
+        std::vector<gpu::Arg> args = {gpu::Arg::buf(in.buf), gpu::Arg::buf(lp_buf), gpu::Arg::buf(streams_buf),
+                                      gpu::Arg::inline_bytes(meta, 3), gpu::Arg::buf(grain.buf)};
+        std::array<uint32_t, 4> at{};
+        if (region_) { at = region_index(in.w); args.push_back(gpu::Arg::inline_bytes(at.data(), 4)); }
+        if (!gpu_->dispatch(region_ ? "spk_grain_simple_region" : "spk_grain_simple", args,
                             in.pixels(), error)) return false;
         double s[3], t0[3];
         fill3(s, 1.0 / double(nsub));
         for (int c = 0; c < 3; ++c) t0[c] = -g.density_min[c];
-        Image scaled;
         if (!blur_.affine(grain, s, t0, scaled, error)) return false;
+        }
         if (!soften(scaled, softened)) return false;
         if (softened) return true;
         if (g.blur > kMinEffectiveBlurSigma) {
@@ -1760,8 +1777,8 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
     double s[3], t0[3];
     fill3(s, 1.0);
     for (int c = 0; c < 3; ++c) t0[c] = -g.density_min[c];
-    Image shifted;
-    if (!blur_.affine(grain, s, t0, shifted, error)) return false;
+    Image shifted = grain;
+    if (!drawn && !blur_.affine(grain, s, t0, shifted, error)) return false;
     // Keep the picture's existing blur and apply the larger film-space sigma only to the grain deviation.
     if (!soften(shifted, softened)) return false;
     if (softened) return true;
@@ -2519,8 +2536,9 @@ uint32_t Pipeline::draw_film_seed() {
 // between a band run and a whole-frame stage has to copy **every live field**,
 // not just `cur`. That is a real finding from writing this out rather than a
 // complication invented here, and step 6 inherits it.
-bool Pipeline::film_scale_and_expose(const Chain& in, Chain& out, std::string& error) {
-    Image cur = in.cur, next;
+// What acts on the scene itself, before the film: shared with `film_direct`.
+bool Pipeline::scene_nodes(Image& cur, std::string& error) {
+    Image next;
     // RFC-023 sits here, before `upsample`: a scalar gain commutes with the
     // spectral reconstruction exactly (§12.2), and this is the band-able
     // stage, so the node strips with it.
@@ -2534,6 +2552,12 @@ bool Pipeline::film_scale_and_expose(const Chain& in, Chain& out, std::string& e
     if (scene_layers_wanted()) { SPK_NODE(node_scene_layers(cur, next, error)); cur = next; }
     // The Decode curve: the same axis, the same reasons to sit here.
     if (scene_curve_wanted()) { SPK_NODE(node_scene_curve(cur, next, error)); cur = next; }
+    return true;
+}
+
+bool Pipeline::film_scale_and_expose(const Chain& in, Chain& out, std::string& error) {
+    Image cur = in.cur, next;
+    if (!scene_nodes(cur, error)) return false;
 #ifdef __APPLE__
     SPK_NODE(node_upsample_expose(cur, next, error)); cur = next;
 #else
@@ -2830,7 +2854,7 @@ std::vector<StripSpan> Pipeline::strip_plan(uint32_t plane_h) const {
 }
 
 bool Pipeline::run_film_checkpoint(const Image& in, Image& out, Image* restored,
-                                   std::optional<double> cached_ev,
+                                   std::optional<double> cached_ev, bool keep_prefix,
                                    const std::function<void(const Image&, double)>& observe,
                                    Progress* progress, std::string& error) {
     struct Cleanup {
@@ -2853,6 +2877,15 @@ bool Pipeline::run_film_checkpoint(const Image& in, Image& out, Image* restored,
     } else {
         last_ae_ev_.reset();
         if (!film_prefix(in, FrameShape{in.h, in.w}, cur.cur, error)) return false;
+        if (film_direct_wanted()) {
+            Image scene = cur.cur, before;
+            bool declined = true;
+            if (!scene_nodes(scene, error) || !film_direct(scene, out, keep_prefix ? &before : nullptr, declined, error)) return false;
+            if (!declined) {
+                if (observe) observe(before, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+                return true;
+            }
+        }
     }
     for (size_t i = restored ? cut : 0; i < kFilmStageCount; ++i) {
         if (!restored && i == cut && observe) {
@@ -2877,7 +2910,12 @@ bool Pipeline::run_film(const Image& in, Image& out, Progress* progress, std::st
 
     Image cur;
     if (!film_prefix(in, FrameShape{in.h, in.w}, cur, error)) return false;
-    if (!film_segment(cur, out, error)) return false;
+    bool declined = true;
+    if (film_direct_wanted()) {
+        Image scene = cur;
+        if (!scene_nodes(scene, error) || !film_direct(scene, out, nullptr, declined, error)) return false;
+    }
+    if (declined && !film_segment(cur, out, error)) return false;
     progress_ = nullptr;
     return true;
 }

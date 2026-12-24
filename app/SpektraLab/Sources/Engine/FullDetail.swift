@@ -123,10 +123,251 @@ final class FullView {
     var pinnedName: String? { kept?.ask.url.lastPathComponent ?? jobName }
     @ObservationIgnored private var jobName: String?
 
+    // MARK: the part on screen, without the whole (2026-12-22)
+    //
+    // At 100 % a window shows two or three of a frame's 45 megapixels, and the zoom waited for all of them: 3.3 s the first
+    // time, 1.4 s after every edit, 5.4-5.8 GB at the peak and 456 MB written. Now the engine renders what is looked at
+    // (`SpkEngine.renderRegion`): the same nodes with the same numbers on the part and the context its blurs reach for, equal
+    // to the whole render within the parity bar. The whole one is still what is shown where it is on disk already, where the
+    // frame is shown at half its pixels or less (most of it is on screen then), and where the edit reads the whole frame.
+
+    /// The part last made, and the render it is of.
+    @ObservationIgnored private var part: (ask: FullRender.Ask, part: FullPart)?
+    @ObservationIgnored private var partJob: (id: UUID, stamp: String, at: PixelRect, wide: Bool)?
+    /// The render whose part the engine refused: made whole.
+    @ObservationIgnored private var refusedStamp: String?
+    @ObservationIgnored private var slow: Task<Void, Never>?
+    /// How long a part and its source are held after the canvas is back within its preview (`unwant`).
+    static let holdsPartFor = 10.0
+    @ObservationIgnored private var leaving: Task<Void, Never>?
+    /// How long a part may take before the page says it is developing: a part is 0.15-0.3 s, and words that come and go
+    /// inside that are a flicker.
+    static let saysAfter = 0.5
+    #if DEBUG
+    /// `--perf-check-break whole-zoom`: every zoom renders the whole frame, as before.
+    @ObservationIgnored static var wholeOnly = false
+    #endif
+
+    /// The canvas rests on `ask`: the part of it at the render's own pixels.
+    func look(at ask: Ask) {
+        zoomed = true
+        leaving?.cancel(); leaving = nil
+        guard !underHand else { return }
+        guard let found = partable(ask) else {
+            dropPart()
+            want()
+            show(ask)
+            return
+        }
+        asked = ask
+        let (frame, made, at, header) = found
+        // What is on the page already.
+        if detail != nil, drawnOf == made.ask, drawnAsk == ask { state = .ready; return }
+        widening?.cancel(); widening = nil
+        if let part, part.ask == made.ask, part.part.at.contains(at) {
+            state = .ready
+            draw()
+            widen(at)
+            return
+        }
+        if let partJob, partJob.stamp == made.ask.stamp {
+            // One at a time: the newest is asked when it lands. One made for the pans to come gives way to what is looked at.
+            if !partJob.wide || partJob.at.contains(at) { return }
+        }
+        guard halo?.stamp == made.ask.stamp else { askHalo(frame, made); return }
+        submitPart(frame, made, at: at, header: header)
+    }
+
+    /// How far the render's parts reach past themselves, asked of the engine once a render: what a part opens, and so its
+    /// price, is mostly that. The canvas's newest place is looked at when the answer is here.
+    @ObservationIgnored private var halo: (stamp: String, pixels: Int)?
+    @ObservationIgnored private var askingHalo: String?
+
+    private func askHalo(_ frame: LibraryFrame, _ made: FullRenderJobs.Made) {
+        let stamp = made.ask.stamp
+        guard askingHalo != stamp, let darkroom else { return }
+        askingHalo = stamp
+        Task { [weak self] in
+            let pixels = await darkroom.partHalo(frame, plan: made.plan)
+            guard let self, self.askingHalo == stamp else { return }
+            self.askingHalo = nil
+            if let pixels { self.halo = (stamp, pixels) } else { self.refusedStamp = stamp }
+            if self.zoomed, let asked = self.asked { self.look(at: asked) }
+        }
+    }
+
+    /// What the engine holds open for this page's parts, once one is made: a smaller part of it develops all of it again.
+    @ObservationIgnored private var heldOpen: PixelSize?
+
+    // **The pans to come.** The part on screen is made first; once the canvas has rested on it, the part is made again with
+    // half a window more on each side, and a pan within that is a pass of 10 ms over pixels already here. Asked again when a
+    // pan has used most of a side up. Its pixels are 8 bytes each, `widest` at most, and go with the zoom.
+    static let widensAfter = 0.35
+    static let widest = 16_000_000
+    @ObservationIgnored private var widening: Task<Void, Never>?
+
+    private func widen(_ at: PixelRect) {
+        guard partJob == nil, let part else { return }
+        // Nothing follows: the render's buffers go back (a second after the last, not the engine's own sixty).
+        defer { if widening == nil { settle() } }
+        let h = part.part.header, held = part.part.at
+        // The margin wanted, and what is left of it: a side at the frame's edge has all it can have.
+        let mx = at.width / 2, my = at.height / 2
+        func short(_ have: Int, _ edge: Int, _ want: Int) -> Bool { have < want / 2 && have < edge }
+        guard short(at.x - held.x, at.x, mx) || short(held.maxX - at.maxX, h.width - at.maxX, mx)
+                || short(at.y - held.y, at.y, my) || short(held.maxY - at.maxY, h.height - at.maxY, my) else { return }
+        let x0 = max(0, at.x - mx), y0 = max(0, at.y - my)
+        let wide = PixelRect(x: x0, y: y0, width: min(h.width, at.maxX + mx) - x0, height: min(h.height, at.maxY + my) - y0)
+        guard wide != held, wide.width * wide.height <= Self.widest else { return }
+        widening = Task { [weak self] in
+            guard await self?.rested() == true, let self else { return }
+            guard self.zoomed, !self.underHand, self.partJob == nil,
+                  let asked = self.asked, let (frame, made, now, header) = self.partable(asked), now == at else {
+                _ = await self.darkroom?.trimEngine()
+                return
+            }
+            self.submitPart(frame, made, at: wide, header: header, wide: true)
+        }
+    }
+
+    /// Whether `ask` is a pass over pixels already here: nothing to render, nothing to wait for.
+    func holds(_ ask: Ask) -> Bool {
+        guard !underHand else { return false }
+        if kept != nil { return true }
+        guard let part, let reach = FullDetail.reach(part.part.header, rect: ask.rect, pixels: ask.pixels, own: true) else { return false }
+        return part.part.at.contains(reach.at)
+    }
+
+    /// The picture is in a hand at 100 %: the part under it as it goes, from the pixels here. Asks the engine for nothing.
+    func follow(_ ask: Ask) {
+        guard zoomed, ask != asked, holds(ask) else { return }
+        widening?.cancel(); widening = nil
+        asked = ask
+        draw()
+    }
+
+    /// The part of the render `ask` reads, where it can be made alone.
+    private func partable(_ ask: Ask) -> (LibraryFrame, FullRenderJobs.Made, PixelRect, FullRender.Header)? {
+        #if DEBUG
+        if Self.wholeOnly { return nil }
+        #endif
+        guard let darkroom, var frame = library.frame(frameID) else { return nil }
+        if let heldRepairs { frame.edit.repairs = heldRepairs }
+        guard let made = FullRenderJobs.made(frame, darkroom: darkroom), made.ask.stamp != refusedStamp, kept?.ask != made.ask,
+              darkroom.makesParts(frame, plan: made.plan, isRAW: made.isRAW), !darkroom.isAway(frame),
+              FullRenderJobs.reader(made) == nil else { return nil }
+        let size = made.plan.engineCanvas
+        let header = FullRender.Header(width: size.width, height: size.height, tile: FullRender.tile, stamp: made.ask.stamp,
+                                       turnsAfter: made.plan.turnsAfter)
+        // The pass averages four pixels a side at most.
+        guard let reach = FullDetail.reach(header, rect: ask.rect, pixels: ask.pixels, own: true), reach.step <= 4 else { return nil }
+        return (frame, made, reach.at, header)
+    }
+
+    private func settle() {
+        widening = Task { [weak self] in
+            guard await self?.rested() == true, let self, self.partJob == nil else { return }
+            _ = await self.darkroom?.trimEngine()
+        }
+    }
+
+    /// `widensAfter` of rest, and then the queue's: the next frame's decode, made ahead at the same rest, is let finish. (Given
+    /// up where the queue was busy at that moment, the pans' margin was never made and 2.7 GB of idle buffers stayed.) False
+    /// where something else is asked meanwhile.
+    private func rested() async -> Bool {
+        repeat { try? await Task.sleep(for: .seconds(Self.widensAfter)) } while !Task.isCancelled && !scheduler.isIdle
+        return !Task.isCancelled
+    }
+
+    private func submitPart(_ frame: LibraryFrame, _ made: FullRenderJobs.Made, at: PixelRect, header: FullRender.Header, wide: Bool = false) {
+        guard let darkroom else { return }
+        cancelJob()
+        cancelPart()
+        FullDetail.prepare(darkroom)
+        // Priced by what it opens (`CostModel`): the part and the context round it, or the larger one the engine has open.
+        let reach = halo?.stamp == made.ask.stamp ? halo?.pixels ?? 0 : max(header.width, header.height)
+        let x0 = max(0, at.x - reach), y0 = max(0, at.y - reach)
+        let around = PixelRect(x: x0, y: y0, width: min(header.width, at.maxX + reach) - x0, height: min(header.height, at.maxY + reach) - y0)
+        let opens = heldOpen.map { $0.width * $0.height > around.width * around.height ? $0 : around.size } ?? around.size
+        let layers = SceneLayerWire.priced(frame.edit.layers, source: frame.originalSize)
+        var job = RenderJob(frameID: frame.id, kind: .fullView, tier: .full, canvas: at.size, what: L("Full size"),
+                            decodesOriginal: true, bandable: false, original: made.plan.decoded, opens: opens,
+                            scenePlanes: layers.planes, scenePlaneBytes: layers.bytes)
+        job.partHeals = darkroom.partHeals(frame, plan: made.plan, part: around)
+        // The pans' margin is nobody's wait: made where there is room for it now, and nothing is given back for it.
+        if wide, !scheduler.budgetNow().budget.fits(scheduler.costModel.estimate(job, mode: .whole)) {
+            Task { _ = await darkroom.trimEngine() }
+            return
+        }
+        guard darkroom.prepareRegion(job, frame: frame, plan: made.plan, source: made.source, isRAW: made.isRAW, ask: made.ask,
+                                     region: RegionAsk(keep: at, frame: made.plan.engineCanvas, last: wide)) else {
+            refusedStamp = made.ask.stamp
+            if let asked { look(at: asked) }
+            return
+        }
+        let id = scheduler.submit(job)
+        partJob = (id, made.ask.stamp, at, wide)
+        holdsSource = true
+        if detail == nil {
+            slow = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Self.saysAfter))
+                guard !Task.isCancelled, let self, self.partJob?.id == id else { return }
+                self.state = .rendering(0)
+            }
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.scheduler.outcome(of: id)
+            let pixels = darkroom.takeRegion(id)
+            darkroom.forget(id)
+            guard self.partJob?.id == id else { return }
+            self.partJob = nil
+            self.slow?.cancel(); self.slow = nil
+            guard self.zoomed else { return }
+            switch outcome {
+            case .finished:
+                guard let pixels else { self.state = .failed; return }
+                self.heldOpen = opens
+                self.part = (made.ask, FullPart(header: header, at: pixels.at ?? at, pixels: pixels))
+                self.state = .ready
+                if let asked = self.asked { self.look(at: asked) }          // drawn; or the canvas has moved on meanwhile
+            case .failed where wide:
+                break                   // the part on screen stands
+            case .failed(let message):
+                // The wire reads the whole frame, or the part could not be made: the whole render is, and says why it fails.
+                self.log.info("the zoom's part was not made (\(message, privacy: .public)): the whole frame is rendered")
+                self.refusedStamp = made.ask.stamp
+                if let asked = self.asked { self.look(at: asked) } else { self.want() }
+            case .cancelled:
+                if self.state != .ready { self.state = .off }
+            }
+        }
+    }
+
+    private func cancelPart() {
+        slow?.cancel(); slow = nil
+        widening?.cancel(); widening = nil
+        if let partJob { scheduler.cancel(partJob.id) }
+        partJob = nil
+    }
+
+    /// The part goes: its pixels, its job, and the session the engine holds it with.
+    private func dropPart() {
+        cancelPart()
+        part = nil
+        heldOpen = nil
+        guard holdsSource else { return }
+        holdsSource = false
+        darkroom?.dropRegion(frameID)
+    }
+    /// The engine may hold a part's source for this page.
+    @ObservationIgnored private var holdsSource = false
+
     /// The canvas is zoomed past its preview: the full render is found, or
     /// asked for. Again and again as the canvas settles: asked once a render.
     func want() {
         zoomed = true
+        guard !underHand else { return }
         guard let darkroom, var frame = library.frame(frameID) else { state = .off; return }
         if let heldRepairs { frame.edit.repairs = heldRepairs }
         guard let made = FullRenderJobs.made(frame, darkroom: darkroom) else {
@@ -145,6 +386,7 @@ final class FullView {
         if FullRenderJobs.failure(made) != nil { state = .failed; return }
         noteMiss(ask)
         cancelJob()
+        FullDetail.prepare(darkroom)
         // An original that stays in Photos is brought first: a render at full size is of the file itself.
         if darkroom.isAway(frame) {
             state = .waiting("Reading the original from Photos")
@@ -182,24 +424,80 @@ final class FullView {
         asked = nil
         detail = nil
         again?.cancel()
+        cancelPart()
+        // Back to fit and in again is one gesture to a person: the part and its source are held that long, and no longer.
+        leaving?.cancel()
+        if part != nil || holdsSource {
+            leaving = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Self.holdsPartFor))
+                guard !Task.isCancelled, let self, !self.zoomed else { return }
+                self.dropPart()
+            }
+        }
+        if kept == nil, job == nil, state != .off { state = .off }
     }
+
+    /// A slider that changes what the render is of is held (`OpenFrameSession.move`): the detail, of the picture before,
+    /// comes off so the develops show as they land, and nothing is asked for until it lifts (`editChanged`). The canvas
+    /// asks again whenever the state moves (its `DetailKey`), and the library's edit is still the one before the drag:
+    /// answered, it would lay that picture's detail over the develops that follow the hand.
+    @ObservationIgnored private var underHand = false
+
+    func editMoving() {
+        underHand = true
+        letGo()
+    }
+
+    private func letGo() {
+        cancelJob()
+        // The picture goes; the source it was rendered from stays with the engine, which the next one is made of.
+        cancelPart()
+        part = nil
+        refusedStamp = nil
+        bringing?.cancel(); bringing = nil
+        again?.cancel()
+        kept = nil
+        detail = nil
+        state = .off
+    }
+
+    /// How long the edit rests before the zoom's render is asked for again: as long as a film-side edit does before it
+    /// develops (`OpenFrameSession.filmSidePause`). 0.8 s until 2026-12-22, when a render could not be stopped for a newer
+    /// edit; now one is (`cancelJob`). A tap never waited it out — the canvas asks again 0.12 s after the state moves — but
+    /// a slider's lift did, its detail being off already.
+    static let editPause = 0.15
 
     /// The edit changed what the render is of: the job goes, the detail comes
     /// off, and — still zoomed — it is asked for again once the edit rests.
     func editChanged() {
-        cancelJob()
-        bringing?.cancel(); bringing = nil
-        kept = nil
-        detail = nil
-        state = .off
-        again?.cancel()
+        underHand = false
+        letGo()
         guard zoomed else { return }
         again = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 800_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(Self.editPause * 1_000_000_000))
             guard !Task.isCancelled, let self, self.zoomed else { return }
-            self.want()
+            if let asked = self.asked { self.look(at: asked) } else { self.want() }
         }
     }
+
+    /// The render is of other pixels, with no edit to say so: a late answer about the file (its black level, its lens), the RAW
+    /// decoder, the crop's rule (`OpenFrameSession.sourceChanged`). Asked again as for an edit; the engine's kept source is of
+    /// the old answer by its key, and goes when the next part is asked. Under a held slider the detail is off already and the
+    /// lift asks. Until 2026-12-23 nobody told the zoom, and a part made before the answer lay over the picture developed after
+    /// it until the canvas moved.
+    func sourceChanged() {
+        #if DEBUG
+        if Self.keepsLate { return }
+        #endif
+        guard !underHand else { return }
+        editChanged()
+    }
+    #if DEBUG
+    /// `--perf-check-break late-source`: the zoom is not told.
+    @ObservationIgnored static var keepsLate = false
+    /// The render the detail on the page is of.
+    var shownStamp: String? { detail == nil ? nil : drawnOf?.stamp }
+    #endif
 
     /// 修复 took the canvas (`repairs`), moved what it holds (Develop Now), or gave it back (nil): where that moves what the
     /// render is of, it is asked again as for an edit (`editChanged`); a mark made meanwhile moves nothing here.
@@ -213,7 +511,10 @@ final class FullView {
 
     /// The page closed: everything goes but the file.
     func close() {
+        underHand = false
         unwant()
+        leaving?.cancel(); leaving = nil
+        dropPart()
         cancelJob()
         bringing?.cancel(); bringing = nil
         kept = nil
@@ -293,17 +594,29 @@ final class FullView {
     func releaseDetail() {
         detail = nil
         asked = nil
+        dropPart()
     }
 
     /// What the page holds of its render in memory: its detail's pixels.
-    var heldBytes: Int { detail.map { $0.image.bytesPerRow * $0.image.height } ?? 0 }
+    var heldBytes: Int { (detail.map { $0.image.bytesPerRow * $0.image.height } ?? 0) + (part?.part.bytes ?? 0) }
 
     // MARK: the detail
 
+    /// What the detail on screen was made of, and for what: the canvas asks again as the state moves.
+    @ObservationIgnored private var drawnOf: FullRender.Ask?
+    @ObservationIgnored private var drawnAsk: Ask?
+
     private func draw() {
-        guard !drawing, let ask = asked, let kept, let darkroom else { return }
+        guard !drawing, let ask = asked, let darkroom else { return }
+        let from: FullDetail.Pixels, of: FullRender.Ask
+        if let kept {
+            (from, of) = (.kept(kept.reader), kept.ask)
+        } else if let part, let reach = FullDetail.reach(part.part.header, rect: ask.rect, pixels: ask.pixels, own: true),
+                  part.part.at.contains(reach.at) {
+            (from, of) = (.part(part.part), part.ask)
+        } else { return }
+        if detail != nil, drawnOf == of, drawnAsk == ask { return }
         drawing = true
-        let reader = kept.reader
         Task { [weak self] in
             let made: CGImage?
             do {
@@ -312,7 +625,7 @@ final class FullView {
                 // them — the one shown stays until this one is made (RFC-052 §7).
                 let planes = try await ask.layers?.planes(device: renderer.device)
                 made = try await Task.detached(priority: .userInitiated) {
-                    try renderer.render(reader, rect: ask.rect, pixels: ask.pixels, adjustments: ask.adjustments,
+                    try renderer.render(from, rect: ask.rect, pixels: ask.pixels, adjustments: ask.adjustments,
                                         layers: ask.layers, planes: planes ?? [], marks: ask.marks)
                 }.value
             } catch {
@@ -322,12 +635,30 @@ final class FullView {
             guard let self else { return }
             self.drawing = false
             // Still the render, and still zoomed: shown. The canvas may have moved on meanwhile.
-            if let made, self.kept?.ask == kept.ask, self.asked != nil {
-                self.detail = Detail(image: made, rect: ask.rect, adjustments: ask.adjustments, layers: ask.layers, marks: ask.marks)
+            if let made, self.kept?.ask == of || self.part?.ask == of, self.asked != nil {
+                self.drawnOf = of
+                self.drawnAsk = ask
+                // Shown at half its pixels or less a part is most of the frame, up to 360 MB: the page keeps what is on the
+                // screen, and a pan prints it again from the negative the engine has.
+                if let p = self.part, p.part.at.width * p.part.at.height > Self.widest { self.part = nil }
+                self.detail = Detail(image: made, rect: FullDetail.covered(from.header, rect: ask.rect, pixels: ask.pixels) ?? ask.rect, adjustments: ask.adjustments, layers: ask.layers, marks: ask.marks)
             }
-            if self.asked != ask { self.draw() }
+            // Asked for another place meanwhile. Its pixels may have gone with the part just let go: then it is looked at
+            // anew, or the detail would stay at the place before.
+            if let next = self.asked, next != ask {
+                if self.part == nil, self.kept == nil { self.look(at: next) } else { self.draw() }
+            }
         }
     }
+}
+
+/// A part of a frame's full render, as the engine made it for the zoom (`SpkEngine.renderRegion`): its pixels, in the
+/// working space, and where they are on the render.
+struct FullPart: @unchecked Sendable {
+    let header: FullRender.Header
+    let at: PixelRect
+    let pixels: RenderedPixels
+    var bytes: Int { pixels.rowStridePixels * pixels.size.height * 8 }
 }
 
 /// The pass that makes the part on screen of a full render (`spkFullDetail`). One for the app.
@@ -359,7 +690,9 @@ final class FullDetail: @unchecked Sendable {
             guard let device = darkroom.device, let data = try await darkroom.pageTransform() else {
                 throw EngineError.failed("no engine for the full render's detail")
             }
-            return try FullDetail(device: device, data: data)
+            // Off the main actor: the two kernels compiled there held the page still for 640 ms at the first zoom of a new
+            // install (Metal keeps them on disk afterwards).
+            return try await Task.detached(priority: .userInitiated) { try FullDetail(device: device, data: data) }.value
         }
         making = task
         do {
@@ -371,6 +704,15 @@ final class FullDetail: @unchecked Sendable {
             making = nil
             throw error
         }
+    }
+
+    /// The pass made ready beside the render it will read. Asked only when the render was here, its transform waited on the
+    /// engine's queue behind the neighbour's prefetch, which starts the moment the render is kept: the first detail of a
+    /// launch came 2 s after its render was on disk (45 MP, `tools/perf_check.sh`, 2026-12-22). Asked before the render is
+    /// submitted, it is answered first.
+    @MainActor static func prepare(_ darkroom: EngineRouter) {
+        guard made == nil, making == nil else { return }
+        Task { _ = try? await shared(darkroom) }
     }
 
     init(device: MTLDevice, data: SpkEngine.OutputTransformData) throws {
@@ -410,16 +752,36 @@ final class FullDetail: @unchecked Sendable {
     /// where there are.
     func render(_ reader: FullRender.Reader, rect: CGRect, pixels: PixelSize, adjustments: Adjustments,
                 layers: FinishedLayers? = nil, planes: [MaskPlane] = [], marks: WatermarkComposite.Laid? = nil) throws -> CGImage {
-        let h = reader.header
+        try render(.kept(reader), rect: rect, pixels: pixels, adjustments: adjustments, layers: layers, planes: planes, marks: marks)
+    }
+
+    /// Where the detail's pixels come from: the whole render, on disk, or a part of it as the engine made it.
+    enum Pixels {
+        case kept(FullRender.Reader)
+        case part(FullPart)
+        var header: FullRender.Header {
+            switch self {
+            case .kept(let r): r.header
+            case .part(let p): p.header
+            }
+        }
+    }
+
+    /// What of the render the part `rect` of the finished picture reads, shown `pixels` large: the footprint of a screen's
+    /// pixel (`step`, in the render's), the size it is read at, and the rectangle there, two pixels round it.
+    struct Reach {
+        let r: CGRect, step: CGFloat, level: Int, at: PixelRect
+    }
+    /// `own`: read at the render's own size whatever `step` is, as a part is, which has no half size.
+    static func reach(_ h: FullRender.Header, rect: CGRect, pixels: PixelSize, own: Bool = false) -> Reach? {
         let (fw, fh) = h.finished
         // On the finished picture, in its pixels.
         let r = CGRect(x: rect.minX * CGFloat(fw), y: rect.minY * CGFloat(fh), width: rect.width * CGFloat(fw), height: rect.height * CGFloat(fh))
             .intersection(CGRect(x: 0, y: 0, width: fw, height: fh))
-        guard r.width >= 1, r.height >= 1, pixels.width > 0, pixels.height > 0 else { throw EngineError.failed("nothing of the picture to show") }
+        guard r.width >= 1, r.height >= 1, pixels.width > 0, pixels.height > 0 else { return nil }
         // The screen's pixels, or the render's where it has fewer.
         let step = max(r.width / CGFloat(pixels.width), r.height / CGFloat(pixels.height), 1)
-        let ow = max(1, Int((r.width / step).rounded(.up))), oh = max(1, Int((r.height / step).rounded(.up)))
-        let level = step >= 2 ? 1 : 0
+        let level = step >= 2 && !own ? 1 : 0
         let scale = CGFloat(1 << level)
         // Where it is on the render, before the host's turn, and on the level read.
         let W = CGFloat(h.width), H = CGFloat(h.height)
@@ -435,12 +797,54 @@ final class FullDetail: @unchecked Sendable {
         let (lw, lh) = h.size(level: level)
         let x0 = max(0, Int(floor(corners.map(\.x).min()! / scale)) - 2), y0 = max(0, Int(floor(corners.map(\.y).min()! / scale)) - 2)
         let x1 = min(lw, Int(ceil(corners.map(\.x).max()! / scale)) + 2), y1 = min(lh, Int(ceil(corners.map(\.y).max()! / scale)) + 2)
-        let rw = x1 - x0, rh = y1 - y0
-        guard rw > 0, rh > 0, let region = device.makeBuffer(length: rw * rh * 8, options: .storageModeShared),
-              let out = device.makeBuffer(length: ow * oh * 8, options: .storageModeShared) else {
+        guard x1 > x0, y1 > y0 else { return nil }
+        return Reach(r: r, step: step, level: level, at: PixelRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0))
+    }
+
+    /// Where a detail of `rect` is on the finished picture: its own pixels', a whole number of steps, which is up to a step
+    /// more than was asked. Placed at what was asked, the tile was drawn up to half a point off the picture under it.
+    static func covered(_ h: FullRender.Header, rect: CGRect, pixels: PixelSize) -> CGRect? {
+        guard let reach = reach(h, rect: rect, pixels: pixels) else { return nil }
+        let (fw, fh) = h.finished
+        let ow = max(1, (reach.r.width / reach.step).rounded(.up)), oh = max(1, (reach.r.height / reach.step).rounded(.up))
+        return CGRect(x: reach.r.minX / CGFloat(fw), y: reach.r.minY / CGFloat(fh),
+                      width: ow * reach.step / CGFloat(fw), height: oh * reach.step / CGFloat(fh))
+    }
+
+    func render(_ from: Pixels, rect: CGRect, pixels: PixelSize, adjustments: Adjustments,
+                layers: FinishedLayers? = nil, planes: [MaskPlane] = [], marks: WatermarkComposite.Laid? = nil) throws -> CGImage {
+        let h = from.header
+        let (fw, fh) = h.finished
+        var own = false
+        if case .part = from { own = true }
+        guard let reach = Self.reach(h, rect: rect, pixels: pixels, own: own) else { throw EngineError.failed("nothing of the picture to show") }
+        let r = reach.r, step = reach.step, at = reach.at
+        let W = CGFloat(h.width), H = CGFloat(h.height)
+        let ow = max(1, Int((r.width / step).rounded(.up))), oh = max(1, Int((r.height / step).rounded(.up)))
+        // Into a surface the page's layer is handed as it is (`PictureSurface`), where there is one to be had.
+        let glass = PictureSurface(device, width: ow, height: oh)
+        guard let out = glass?.buffer ?? device.makeBuffer(length: ow * oh * 8, options: .storageModeShared) else {
             throw EngineError.resource("no memory for the detail")
         }
-        try reader.region(level: level, x: x0, y: y0, width: rw, height: rh, into: region.contents().assumingMemoryBound(to: UInt16.self))
+        // The pixels read, where they begin in their buffer and how long a row of them is there.
+        let region: MTLBuffer, regionOffset: Int, stride: Int, x0 = at.x, y0 = at.y, rw = at.width, rh = at.height
+        let scale = CGFloat(1 << reach.level)
+        switch from {
+        case .kept(let reader):
+            guard let read = device.makeBuffer(length: rw * rh * 8, options: .storageModeShared) else {
+                throw EngineError.resource("no memory for the detail")
+            }
+            try reader.region(level: reach.level, x: x0, y: y0, width: rw, height: rh, into: read.contents().assumingMemoryBound(to: UInt16.self))
+            (region, regionOffset, stride) = (read, 0, rw)
+        case .part(let part):
+            // The engine's own buffer, read where it is: nothing is copied between its last kernel and this one.
+            guard reach.level == 0, part.at.contains(at), let buffer = part.pixels.texture.buffer else {
+                throw EngineError.failed("the part does not hold the detail")
+            }
+            stride = part.pixels.rowStridePixels
+            regionOffset = part.pixels.texture.bufferOffset + ((y0 - part.at.y) * stride + (x0 - part.at.x)) * 8
+            region = buffer
+        }
 
         // The map, as the kernel's `FullDetailMap` lays it out: eight floats, then eight words.
         var map: [UInt8] = []
@@ -454,7 +858,7 @@ final class FullDetail: @unchecked Sendable {
             local = Layer2LocalPass(layers, planes: planes, adjustments: adjustments, matrix: layers.matrix(turnsAfter: h.turnsAfter))
         }
         let applies = local == nil ? adjustments.isActive : adjustments.enabled
-        for u in [UInt32(rw), UInt32(rh), UInt32(ow), UInt32(oh), UInt32(h.turnsAfter % 4), applies ? 1 : 0, 0, 0] as [UInt32] {
+        for u in [UInt32(rw), UInt32(rh), UInt32(ow), UInt32(oh), UInt32(h.turnsAfter % 4), applies ? 1 : 0, UInt32(stride), UInt32(glass?.rowPixels ?? ow)] as [UInt32] {
             withUnsafeBytes(of: u) { map.append(contentsOf: $0) }
         }
         var u = adjustments.uniforms()
@@ -470,7 +874,7 @@ final class FullDetail: @unchecked Sendable {
         #endif
         let state = try lut != nil ? lutState(local: local != nil) : local == nil ? pipeline : localPipeline
         encoder.setComputePipelineState(state)
-        encoder.setBuffer(region, offset: 0, index: 0)
+        encoder.setBuffer(region, offset: regionOffset, index: 0)
         encoder.setBytes(setup.uniforms, length: setup.uniforms.count, index: 1)
         encoder.setBuffer(setup.cmax, offset: 0, index: 2)
         encoder.setBuffer(out, offset: 0, index: 3)
@@ -487,17 +891,7 @@ final class FullDetail: @unchecked Sendable {
         commands.waitUntilCompleted()
         if let error = commands.error { throw EngineError.failed("the detail's pass failed: \(error.localizedDescription)") }
 
-        // The image holds the buffer for as long as it lives; nothing is copied.
-        let held = Unmanaged.passRetained(out as AnyObject)
-        guard let provider = CGDataProvider(dataInfo: held.toOpaque(), data: out.contents(), size: ow * oh * 8,
-                                            releaseData: { info, _, _ in if let info { Unmanaged<AnyObject>.fromOpaque(info).release() } }) else {
-            held.release()
-            throw EngineError.failed("no data provider for the detail")
-        }
-        let info = CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder16Little.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue)
-        guard let image = CGImage(width: ow, height: oh, bitsPerComponent: 16, bitsPerPixel: 64, bytesPerRow: ow * 8,
-                                  space: OutputTransformer.Target.displayP3.colorSpace, bitmapInfo: info, provider: provider,
-                                  decode: nil, shouldInterpolate: true, intent: .defaultIntent) else {
+        guard let image = glass?.image(space: OutputTransformer.Target.displayP3.colorSpace) ?? Self.picture(over: out, width: ow, height: oh) else {
             throw EngineError.failed("the detail could not be made")
         }
         guard let marks else { return image }
@@ -510,6 +904,20 @@ final class FullDetail: @unchecked Sendable {
                                          placing: marks.placing(picture: CGSize(width: fw, height: fh)).then(toPart))
     }
 
+    /// The detail over a buffer of its own: the image holds it for as long as it lives; nothing is copied.
+    private static func picture(over out: MTLBuffer, width: Int, height: Int) -> CGImage? {
+        let held = Unmanaged.passRetained(out as AnyObject)
+        guard let provider = CGDataProvider(dataInfo: held.toOpaque(), data: out.contents(), size: width * height * 8,
+                                            releaseData: { info, _, _ in if let info { Unmanaged<AnyObject>.fromOpaque(info).release() } }) else {
+            held.release()
+            return nil
+        }
+        let info = CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder16Little.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue)
+        return CGImage(width: width, height: height, bitsPerComponent: 16, bitsPerPixel: 64, bytesPerRow: width * 8,
+                       space: OutputTransformer.Target.displayP3.colorSpace, bitmapInfo: info, provider: provider,
+                       decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
     /// One screen pixel: the render's pixels under its footprint, averaged
     /// (from the half size where the footprint is two or more), out of the
     /// working space by the output transform, held to 16 bits as the page's
@@ -520,7 +928,7 @@ final class FullDetail: @unchecked Sendable {
         float originX; float originY; float step; float renderW;
         float renderH; float regionX; float regionY; float levelScale;
         uint regionW; uint regionH; uint outW; uint outH;
-        uint turns; uint layer2; uint spare0; uint spare1;
+        uint turns; uint layer2; uint rowPixels; uint outRow;
     };
 
     // A point of the finished picture on the render: the host's clockwise turns undone.
@@ -557,7 +965,7 @@ final class FullDetail: @unchecked Sendable {
             for (int x = ix0; x <= ix1; x++) {
                 float wx = min(x1, float(x + 1)) - max(x0, float(x));
                 if (wx <= 0.0f) continue;
-                uint i = (uint(y) * m.regionW + uint(x)) * 4u;
+                uint i = (uint(y) * m.rowPixels + uint(x)) * 4u;
                 sum += float3(float(src[i]), float(src[i + 1u]), float(src[i + 2u])) / 65535.0f * (wx * wy);
                 wsum += wx * wy;
             }
@@ -570,7 +978,7 @@ final class FullDetail: @unchecked Sendable {
             p = l2Apply(p, c / float2(m.renderW, m.renderH), u, curves);
             L2_LUT_STEP(p, u)
         }
-        uint o = (gid.y * m.outW + gid.x) * 4u;
+        uint o = (gid.y * m.outRow + gid.x) * 4u;
         dst[o]      = to16(p.x);
         dst[o + 1u] = to16(p.y);
         dst[o + 2u] = to16(p.z);
@@ -609,7 +1017,7 @@ final class FullDetail: @unchecked Sendable {
             for (int x = ix0; x <= ix1; x++) {
                 float wx = min(x1, float(x + 1)) - max(x0, float(x));
                 if (wx <= 0.0f) continue;
-                uint i = (uint(y) * m.regionW + uint(x)) * 4u;
+                uint i = (uint(y) * m.rowPixels + uint(x)) * 4u;
                 sum += float3(float(src[i]), float(src[i + 1u]), float(src[i + 2u])) / 65535.0f * (wx * wy);
                 wsum += wx * wy;
             }
@@ -623,7 +1031,7 @@ final class FullDetail: @unchecked Sendable {
             p = l2LocalApply(p, uv, uv, u, curves, L, L2_PLANES);
             L2_LUT_STEP(p, u)
         }
-        uint o = (gid.y * m.outW + gid.x) * 4u;
+        uint o = (gid.y * m.outRow + gid.x) * 4u;
         dst[o]      = to16(p.x);
         dst[o + 1u] = to16(p.y);
         dst[o + 2u] = to16(p.z);

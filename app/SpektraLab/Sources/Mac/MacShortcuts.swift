@@ -226,7 +226,11 @@ final class MacShortcutRegistry {
         var enabled: Bool
         var action: () -> Void
         var allowsDuringTextEditing = false
+        /// The window its page is in.
+        weak var window: UIWindow?
     }
+    /// Set while the app has a second window (`MacLocateWindow`): whether a registration in that window has the keys now.
+    var inFront: ((UIWindow?) -> Bool)?
     private var entries: [UUID: Entry] = [:]
     private var order: [UUID] = []
     private var pendingRebuild = false
@@ -291,7 +295,7 @@ final class MacShortcutRegistry {
         if now { DispatchQueue.main.async(execute: go) } else { AfterFrame.run(after: 2, go) }
     }
     private func entry(for spec: MacKeySpec) -> Entry? {
-        order.reversed().compactMap { entries[$0] }.first { $0.enabled && $0.specs.contains(spec) }
+        order.reversed().compactMap { entries[$0] }.first { $0.enabled && $0.specs.contains(spec) && (inFront?($0.window) ?? true) }
     }
     #if DEBUG
     /// Every registration of a plain key, newest first: its title and whether it is enabled (`--masks-check`'s keys).
@@ -380,10 +384,12 @@ struct MacKeyRegistration: UIViewRepresentable {
         var entry: MacShortcutRegistry.Entry?
         func update(_ entry: MacShortcutRegistry.Entry) {
             self.entry = entry
-            if window != nil { MacShortcutRegistry.shared.register(owner, entry: entry) }
+            self.entry?.window = window
+            if window != nil, let entry = self.entry { MacShortcutRegistry.shared.register(owner, entry: entry) }
         }
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            entry?.window = window
             if window != nil, let entry { MacShortcutRegistry.shared.register(owner, entry: entry) }
             else { MacShortcutRegistry.shared.unregister(owner) }
         }

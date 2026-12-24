@@ -152,10 +152,12 @@ private struct CropPage: View {
     @State private var frozen: StageMapping?
     @State private var drag: Drag?
     @State private var pinchBase: Geometry?
+    /// A pinch's magnification as it took hold: more than 1 where it waited for two fingers' pan to end.
+    @State private var pinchFrom: CGFloat = 1
     /// Mac: the crop and the stage's map when a scroll zoom began.
     @State private var scrollBase: (geometry: Geometry, mapping: StageMapping)?
     /// The scroll's travel already applied (`scrollZoom`): each step zooms the crop as it is now.
-    @State private var scrollApplied: CGFloat = 0
+    @State private var scrollApplied = CGSize.zero
     /// Two fingers were down during this drag: the one left down moves nothing.
     @State private var pinched = false
     @State private var dial: Dial = .straighten
@@ -415,9 +417,9 @@ private struct CropPage: View {
         .frame(width: size.width, height: size.height)
         .clipped()
         .contentShape(Rectangle())
-        // Mac: a wheel or a two-finger scroll zooms the picture under the crop about the pointer
-        // (Sources/Mac/MacScrollZoom.swift), as two fingers do about their middle.
-        .macScrollZoom { phase, dy, at in scrollZoom(phase, travel: dy, at: at, size: size) }
+        // Mac: a mouse's wheel sizes the crop about the pointer, as a pinch does about its middle; two fingers side by
+        // side carry it over the picture, as a drag inside it does (Sources/Mac/MacScrollZoom.swift).
+        .macScrollZoom { phase, scroll, at in scrolled(phase, scroll, at: at, size: size) }
         // Mac: ⌘ held over the picture is the ⌘-drag's crosshair (set at each move: UIKit sets its own).
         .onContinuousHover { phase in
             switch phase {
@@ -621,6 +623,8 @@ private struct CropPage: View {
         MagnifyGesture()
             .onChanged { v in
                 if pinchBase == nil {
+                    guard !MacScrollMonitor.shared.hearsPinch else { return }      // `scrolled` has it
+                    pinchFrom = v.magnification
                     if drag != nil { finishDrag(size) }
                     pinchBase = geometry; pinched = true; frozen = nil; held = nil
                     withAnimation(.easeOut(duration: 0.15)) { touching = true }
@@ -628,7 +632,7 @@ private struct CropPage: View {
                 guard let base = pinchBase else { return }
                 var g = base
                 // Mac: the picture stays put, so spreading the fingers makes the crop larger on it.
-                let m = 1 / max(v.magnification, 0.05)
+                let m = 1 / max(v.magnification / max(pinchFrom, 0.01), 0.05)
                 let minW = Geometry.minSide / max(imageSize.width, 1), minH = Geometry.minSide / max(imageSize.height, 1)
                 let w = max(base.crop.width / m, minW), h = max(base.crop.height / m, minH)
                 let c = base.centre
@@ -650,24 +654,37 @@ private struct CropPage: View {
     /// (2026-11-05): from the session's start, travel spent against the smallest or the largest crop
     /// had to be paid back before a turn the other way did anything, and a session could not grow
     /// the crop more than 20 times.
-    private func scrollZoom(_ phase: MacScrollZoom.Phase, travel: CGFloat, at p: CGPoint, size: CGSize) {
+    ///
+    /// Two fingers side by side carry the crop over the picture, step by step the same way, as a drag inside it does.
+    private func scrolled(_ phase: MacScrollZoom.Phase, _ scroll: MacScrollZoom.Scroll, at p: CGPoint, size: CGSize) {
         switch phase {
         case .began, .changed:
-            if scrollBase == nil {
+            if phase == .began {
                 guard drag == nil, pinchBase == nil else { return }
                 scrollBase = (geometry, rest(size))
-                scrollApplied = 0
+                scrollApplied = .zero
                 frozen = nil; held = nil
                 withAnimation(.easeOut(duration: 0.15)) { touching = true }
             }
             guard let base = scrollBase else { return }
-            let step = travel - scrollApplied
+            let travel = scroll.travel, pan = CGSize(width: travel.width - scrollApplied.width, height: travel.height - scrollApplied.height)
             scrollApplied = travel
+            if scroll.kind == .pan {
+                let a = corrected(p, base.mapping), b = corrected(CGPoint(x: p.x + pan.width, y: p.y + pan.height), base.mapping)
+                geometry = geometry.moved(by: CGSize(width: b.x - a.x, height: b.y - a.y), in: imageSize)
+                #if DEBUG
+                CropProbe.crop = geometry.crop
+                if MacScrollZoom.logs { NSLog("macscroll crop panned %.1f,%.1f to centre %.4f,%.4f", pan.width, pan.height, geometry.centre.x, geometry.centre.y) }
+                #endif
+                return
+            }
+            let step = pan.height
             guard step != 0 else { return }
             // The picture stays put (`StageMapping.whole`): the scroll that zooms the develop page's
-            // picture in makes the crop larger on it, about the pointer.
-            geometry = Self.zoomed(geometry, by: exp(-step * 0.006), about: corrected(p, base.mapping), in: imageSize)
+            // picture in makes the crop larger on it, about the pointer; a pinch, about the crop's own middle.
+            geometry = Self.zoomed(geometry, by: exp(-step * ScrollSorter.perPoint), about: scroll.kind == .pinch ? geometry.centre : corrected(p, base.mapping), in: imageSize)
             #if DEBUG
+            CropProbe.crop = geometry.crop
             if MacScrollZoom.logs { NSLog("macscroll crop width %.4f centre %.4f,%.4f", geometry.crop.width, geometry.centre.x, geometry.centre.y) }
             #endif
         case .ended:
@@ -1152,18 +1169,26 @@ private struct CropPage: View {
         .frame(width: size.width, height: size.height)
         .clipped()
         .contentShape(Rectangle())
-        .macScrollZoom { phase, dy, at in
+        .macScrollZoom { phase, scroll, at in
             switch phase {
-            case .began, .changed:
-                if enlargeBase == nil {
-                    guard placeBase == nil, drag == nil else { return }
-                    enlargeBase = film.framing
-                    nudge = .zero
-                }
-                guard let base = enlargeBase else { return }
-                framing = enlarged(base, by: exp(dy * 0.006), at: at, shown: shown)
+            case .began:
+                guard placeBase == nil, drag == nil, enlargeBase == nil else { return }
+                scrollBase = (geometry, rest(size))
+                scrollApplied = .zero
+                nudge = .zero
+            case .changed:
+                guard scrollBase != nil else { return }
+                let step = CGSize(width: scroll.travel.width - scrollApplied.width, height: scroll.travel.height - scrollApplied.height)
+                scrollApplied = scroll.travel
+                // Step by step from the framing as it is: travel against a limit is not kept.
+                let now = framing ?? film.framing
+                framing = scroll.kind == .pan ? FilmFraming.dragged(now, by: step, shown: shown, source: imageSize).framing
+                                              : enlarged(now, by: exp(step.height * ScrollSorter.perPoint), at: at, shown: shown)
+                #if DEBUG
+                if MacScrollZoom.logs, let f = framing { NSLog("macscroll gate width %.4f centre %.4f,%.4f", f.crop.width, f.centre.x, f.centre.y) }
+                #endif
             case .ended:
-                enlargeBase = nil
+                scrollBase = nil
             }
         }
         .onContinuousHover { phase in
@@ -1209,7 +1234,7 @@ private struct CropPage: View {
     private func placeDrag(_ film: ResolvedFilmEdge, shown: CGRect, size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 2)
             .onChanged { v in
-                guard enlargeBase == nil else { return }
+                guard enlargeBase == nil, scrollBase == nil else { return }
                 if drag == nil, placeBase == nil, MacKeys.command {
                     drag = .line(from: v.startLocation)
                     MacCursor.crosshair(); crossCursor = true
@@ -1233,7 +1258,7 @@ private struct CropPage: View {
             .onEnded { _ in
                 if drag != nil { finishDrag(size); return }
                 placeBase = nil
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { nudge = .zero; touching = false }
+                withAnimation(CanvasMotion.back) { nudge = .zero; touching = false }
             }
     }
 
@@ -1242,13 +1267,15 @@ private struct CropPage: View {
         MagnifyGesture()
             .onChanged { v in
                 if enlargeBase == nil {
+                    guard !MacScrollMonitor.shared.hearsPinch else { return }      // `scrolled` has it
+                    pinchFrom = v.magnification
                     enlargeBase = film.framing
                     placeBase = nil
                     nudge = .zero
                     withAnimation(.easeOut(duration: 0.15)) { touching = true }
                 }
                 guard let base = enlargeBase else { return }
-                framing = enlarged(base, by: v.magnification, at: v.startLocation, shown: shown)
+                framing = enlarged(base, by: v.magnification / max(pinchFrom, 0.01), at: v.startLocation, shown: shown)
             }
             .onEnded { _ in
                 enlargeBase = nil
@@ -1618,3 +1645,8 @@ private struct RefLineView: View {
         }
     }
 }
+
+#if DEBUG
+/// The crop as a scroll or a pinch last left it (`MacCanvasMotionCheck`).
+@MainActor enum CropProbe { static var crop: CropRect? }
+#endif

@@ -14,7 +14,10 @@
 //     ticked by default; a clip without the group leaves the target's;
 //   - a pair's and a double's look holds none;
 //   - the history names a layer made, deleted, renamed, hidden, a find of dust, a spot added and deleted, a find of
-//     scratches, a scratch added.
+//     scratches, a scratch added; a clone added and deleted, a repair moved, its source, its kind, size, soft edge;
+//   - **a clone** (`cloneChecks`): its fields round-trip under their own keys; a heal's JSON and word are to the byte what
+//     they were before clones; a kind this build does not know leaves the layer unread, kept as it was; the word moves
+//     with the kind, the soft edge, the opacity and the order; a paste keeps them all; an Edit Combination holds none.
 import CoreGraphics
 import Foundation
 
@@ -87,7 +90,19 @@ struct Rules {
         }
         var i = Rules(name: "a double's look keeps the repairs")
         i.doubleLook = { e in var l = e.asDoubleLook; l.repairs = e.repairs; return l }
-        return [a, b, c, d, e, f, g, i]
+        var k = Rules(name: "the word leaves out a clone's soft edge")
+        k.word = { e, comp in
+            var e = e
+            for i in e.repairs.indices { for j in e.repairs[i].spots.indices { e.repairs[i].spots[j].feather = RepairDefaults.feather } }
+            return RepairRules.word(e, isComposite: comp)
+        }
+        var m = Rules(name: "a paste makes a clone a heal")
+        m.paste = { clip, target in
+            var out = clip.applied(to: target, picture: PixelSize(width: 3000, height: 2000))
+            for i in out.repairs.indices { for j in out.repairs[i].spots.indices { out.repairs[i].spots[j].mode = .heal } }
+            return out
+        }
+        return [a, b, c, d, e, f, g, i, k, m]
     }
 }
 
@@ -198,6 +213,43 @@ func lookChecks(_ c: inout Checker, _ r: Rules) {
     c.expect(whole.repairs == e.repairs, "the page's reset (resetDevelop) leaves the repairs, as it leaves the layers")
 }
 
+func cloneChecks(_ c: inout Checker, _ r: Rules) {
+    var e = FrameEdit()
+    var l = sample()
+    let healJSON = (try? JSONEncoder().encode([l])).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    c.expect(!["mode", "feather", "opacity", "made"].contains { healJSON.contains("\"" + $0 + "\":") },
+             "a heal is written without a clone's keys: the JSON of the build before")
+    e.repairs = [l]
+    let healWord = r.word(e, false)
+    c.expect(!healWord.contains(",c") && !healWord.contains(",n"), "and its word is what it was: \(healWord)")
+    l.spots.append(RepairSpot(centre: MaskPoint(0.5, 0.6), radius: 0.01, shift: RepairShift(0.03, 0), mode: .clone, feather: 0.25, opacity: 0.8, made: 1))
+    l.lines.append(RepairLine(points: [MaskPoint(0.2, 0.7), MaskPoint(0.3, 0.7)], radius: 0.004, shift: RepairShift(0, 0.05), mode: .clone, feather: 0, made: 2))
+    e.repairs = [l]
+    let data = r.encode(e)
+    c.expect(data.flatMap { try? JSONDecoder().decode(FrameEdit.self, from: $0) } == e, "a layer with clones round-trips")
+    // A kind of a later build: the entry is kept unread, never healed as something it is not.
+    let layerJSON = (try? JSONEncoder().encode([l])).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    let later = "{\"version\":1,\"frames\":{\"\(UUID().uuidString)\":\(layerJSON.replacingOccurrences(of: "\"clone\"", with: "\"patch\""))}}"
+    let read = RepairShelf.read(Data(later.utf8))
+    c.expect(read.repairs.isEmpty && read.unread.count == 1, "a kind this build does not know leaves the frame's entry unread, and kept")
+    let w = r.word(e, false)
+    func moved(_ f: (inout RepairLayer) -> Void) -> Bool { var x = e; f(&x.repairs[0]); return r.word(x, false) != w }
+    c.expect(moved { $0.spots[2].mode = .heal } && moved { $0.spots[2].feather = 0.5 } && moved { $0.spots[2].opacity = 1 } && moved { $0.spots[2].made = 3 }
+             && moved { $0.lines[1].feather = 0.1 }, "the word moves with a clone's kind, soft edge, opacity and order")
+    c.expect(RepairRules.inOrder(l).map(\.id) == [l.spots[0].id, l.spots[1].id, l.lines[0].id, l.spots[2].id, l.lines[1].id],
+             "repairs are made in their order, those without a number first")
+    c.expect(l.nextMade == 3, "the next by hand is numbered one past the last")
+    let clip = SettingsClip(groups: [.repair], settings: e, sourceName: "a")
+    let out = r.paste(clip, FrameEdit()).repairs.first
+    c.expect(out?.spots[2].mode == .clone && out?.spots[2].feather == 0.25 && out?.spots[2].opacity == 0.8 && out?.spots[2].made == 1
+             && out?.spots[2].shift == l.spots[2].shift && out?.lines[1].mode == .clone, "a paste keeps a clone as it is")
+    // A repair changed in place, whichever shape it is.
+    var changed = l
+    changed.changeMark(l.lines[1].id) { $0.opacity = 0.5 }
+    changed.changeMark(l.spots[2].id) { $0.move(by: RepairShift(0.1, 0), metric: (1, 0.5)) }
+    c.expect(changed.lines[1].opacity == 0.5 && abs(changed.spots[2].centre.x - 0.6) < 1e-12 && changed.spots[0] == l.spots[0], "a repair is changed by its id, the others left")
+}
+
 func historyChecks(_ c: inout Checker) {
     func rev(_ l: [RepairLayer]) -> DevelopRevision {
         var e = FrameEdit(); e.repairs = l
@@ -215,7 +267,20 @@ func historyChecks(_ c: inout Checker) {
     var deleted = p; deleted.spots.removeLast()
     var foundLines = p; foundLines.scratches = RepairFind(sensitivity: 80, found: 0); foundLines.lines = []
     var addedLine = p; addedLine.lines.append(RepairLine(points: [MaskPoint(0.2, 0.2), MaskPoint(0.4, 0.4)], radius: 0.001))
+    let clone = RepairSpot(centre: MaskPoint(0.5, 0.5), radius: 0.01, shift: RepairShift(0.03, 0), mode: .clone, made: 1)
+    var cloned = p; cloned.spots.append(clone)
+    func with(_ f: (inout RepairSpot) -> Void) -> RepairLayer { var l = cloned; f(&l.spots[2]); return l }
+    var lineMoved = p; lineMoved.lines[0].shift = RepairShift(0.01, 0.01)
     let cases: [(String, [RepairLayer], [RepairLayer], String)] = [
+        ("a clone added", [p], [cloned], "%@ · Add Clone Repair 1"),
+        ("a clone deleted", [cloned], [p], "%@ · Delete Clone Repair 1"),
+        ("a repair moved", [cloned], [with { $0.centre.x += 0.1 }], "%@ · Move Repair Repair 1"),
+        ("its source", [cloned], [with { $0.shift = RepairShift(0.05, 0) }], "%@ · Move Source Repair 1"),
+        ("a line's source", [p], [lineMoved], "%@ · Move Source Repair 1"),
+        ("its kind", [cloned], [with { $0.mode = .heal }], "%@ · Kind of Repair Repair 1"),
+        ("its size", [cloned], [with { $0.radius = 0.02 }], "%@ · Repair Size Repair 1"),
+        ("its soft edge", [cloned], [with { $0.feather = 0.2 }], "%@ · Feather Repair 1"),
+        ("its opacity", [cloned], [with { $0.opacity = 0.2 }], "%@ · Opacity Repair 1"),
         ("a new layer", [], [p], "New Repair Layer"),
         ("a layer deleted", [p], [], "Delete %@ Repair 1"),
         ("a rename", [p], [renamed], "Rename %@ Sky"),
@@ -242,6 +307,7 @@ enum Main {
             wordChecks(&c, r)
             pasteChecks(&c, r)
             lookChecks(&c, r)
+            cloneChecks(&c, r)
             historyChecks(&c)
             return c
         }

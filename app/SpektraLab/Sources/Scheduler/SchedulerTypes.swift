@@ -268,6 +268,10 @@ struct RenderJob: Identifiable, Equatable, Sendable {
     /// decode (the page's develop, a strip's card) — that copy. 0 for a job with none. Priced by `CostModel`; set at
     /// submit by the scheduler's `marks` hook, so every kind of job is priced by one rule.
     var watermarkBytes: UInt64 = 0
+    /// A part of a frame's full render (`SpkEngine.renderRegion`): `opens` is the part and the context the film's blurs
+    /// reach for, which is what is decoded and developed, and `canvas` the few megapixels kept of it. The pixels 修复 decodes
+    /// beside it to heal it (`PartHealer`), 0 where nothing is healed. Nil: a render of its canvas.
+    var partHeals: Int? = nil
     /// **What a Print Layout export's sheet holds beside its picture** (`PrintSheetComposer.bytes`, DESIGN 2.5.0 §8.2): the
     /// sheet, Fill's whole picture, the encoder's. 0 for any other job. Priced by `CostModel`.
     var sheetBytes: UInt64 = 0

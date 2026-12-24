@@ -445,10 +445,17 @@ public:
     bool run_film(const Image& in, Image& out, Progress* progress, std::string& error);
     // Fixed cut immediately before grain; restored storage is moved into the
     // chain, so the caller cannot accidentally retain it through downstream work.
+    // `keep_prefix`: `observe` wants the plane, not only to be told the cut was reached.
     bool run_film_checkpoint(const Image& in, Image& out, Image* restored,
-                             std::optional<double> cached_ev,
+                             std::optional<double> cached_ev, bool keep_prefix,
                              const std::function<void(const Image&, double)>& observe,
                              Progress* progress, std::string& error);
+
+    // Where the caller will keep the negative: asked for once per film run, with its size, by the pass
+    // that writes it last. The caller copied every negative there afterwards -- 10 ms and a plane of
+    // peak at 45 MP. `negative_in_place` says whether the last run did; the nodes do not.
+    void set_negative_plane(std::function<gpu::BufferRef(size_t)> take) { take_negative_plane_ = std::move(take); negative_in_place_ = false; }
+    bool negative_in_place() const { return negative_in_place_; }
 
     // `Tap.CMY_FILM` -> `Tap.RGB_OUT`.
     bool run_print(const Image& cmy, Image& out, Progress* progress, std::string& error);
@@ -460,6 +467,13 @@ public:
     // same bits. A caller that wants the float frame leaves this off, which is the default.
     void set_defer_encode(bool on) { defer_encode_ = on; }
     bool take_pending_encode(gpu::BufferRef& matrix, uint32_t& mode);
+    struct Region;
+    // The whole print side as one pass over the negative, into the caller's 16-bit rows
+    // (`print_direct.cpp`), and whether this print is one that can be.
+    bool print_direct_wanted() const;
+    bool film_direct_wanted() const;
+    bool run_print_direct(const Image& cmy, const gpu::BufferRef& out, uint32_t stride, Progress* progress,
+                          bool& declined, std::string& error, const Region* region = nullptr);
 
     // The reference's per-input meter: what `preprocess.auto_exposure` does
     // when no session EV was set (a standalone pipeline, `warm_up`), on a
@@ -501,6 +515,26 @@ public:
                                std::string& error, const double* region = nullptr,
                                std::array<std::vector<double>, 3>* channels = nullptr,
                                SceneSample* curved = nullptr);
+
+    // --- a region of the frame (API-SPEC §26; region.cpp) ------------------
+    //
+    // What is looked at, not the whole frame: at 1:1 a window shows 2-3 of a frame's 45 MP. The image a region render
+    // is handed is a rectangle of the frame (`x`, `y`, its own size) that holds the `keep` rectangle and the context
+    // the film's and the print's blurs reach for round it (`region_halo`); the picture it makes is `keep`, equal to the
+    // same rectangle of the whole frame's render. The pitch is the frame's, and every random draw is keyed on the
+    // frame's pixel. A setting that reads a statistic of the whole frame, or lays the frame out again, is refused by name
+    // (`region_refusal`), never approximated.
+    struct Region {
+        uint32_t frame_w = 0, frame_h = 0;
+        uint32_t x = 0, y = 0;                                    // the image's left and top in the frame
+        uint32_t keep_x = 0, keep_y = 0, keep_w = 0, keep_h = 0;  // in the frame
+        uint32_t seed = 1;   // the seed of draws a whole render takes fresh: one for every region of a picture
+    };
+    std::string region_refusal() const;
+    // The context a region needs on each side, in the frame's pixels, for a frame of this long edge.
+    uint32_t region_halo(uint32_t frame_long_edge);
+    bool run_film_region(const Image& in, const Region& region, Image& out, Progress* progress, std::string& error);
+    bool run_print_region(const Image& cmy, const Region& region, Image& out, Progress* progress, std::string& error);
 
     // The EV the auto-exposure node applies instead of metering its own
     // input. The session sets it before every film render, so every tier is
@@ -965,6 +999,23 @@ private:
     struct SpectralRows { gpu::BufferRef chd, base, ixs; uint32_t n = 0; };
     bool spectral_rows(const Vec& chd, const Vec& base, const Vec& ixs, SpectralRows& out, std::string& error);
     SpectralRows print_rows_, scan_rows_, di_rows_;
+    // `spk_fast.h`'s two kinds of table.
+    bool integral_table(const SpectralRows& rows, const float box[6], gpu::BufferRef& out, std::string& error);
+    bool even_curve(const gpu::BufferRef& x, const gpu::BufferRef& y, size_t k, float span[7], gpu::BufferRef& out,
+                    bool& good, std::string& error);
+    bool glare_table(double mean, double spread, gpu::BufferRef& out, std::string& error);
+    bool ended_curve(const gpu::BufferRef& x, const gpu::BufferRef& y, size_t k, float span[7], gpu::BufferRef& out,
+                     bool& good, std::string& error);
+    // The film side as five passes (`film_direct.cpp`), and whether this film is one that can be.
+    bool film_direct(const Image& scene, Image& out, Image* before_grain, bool& declined, std::string& error);
+    bool scene_nodes(Image& cur, std::string& error);
+    bool grain_constants(float lp[36], double sigma_particle[3][3], bool& dye_clouds) const;
+    bool grain_tables(const float lp[36], int one_layer, float span[7], float level[9], gpu::BufferRef& mean, gpu::BufferRef& dev,
+                      std::string& error);
+    bool grain_draws(const Image& in, const float lp[36], int one_layer, uint32_t seed, Image& out, bool& good, std::string& error);
+    std::function<gpu::BufferRef(size_t)> take_negative_plane_;
+    bool negative_in_place_ = false;
+    float minilab_range_[2] = {1e9f, -1e9f};   // the table's own values, read once
     gpu::BufferRef minilab_table_;
     uint32_t minilab_side_ = 0;
     float minilab_lo_[3]{}, minilab_inv_[3]{};
@@ -1111,6 +1162,15 @@ private:
     // Scene Placement reads it: where its second frame starts is a fraction of
     // the frame, not of the strip.
     uint32_t strip_plane_h_ = 0;
+
+    // The region a region render is on, and where the image in hand starts in the frame: null on every other path.
+    const Region* region_ = nullptr;
+    uint32_t region_x_ = 0, region_y_ = 0;
+    struct RegionReach { uint32_t blurs = 0, couplers = 0, grain = 0, glare = 0, finish = 0; };
+    RegionReach region_reach() const;
+    bool region_crop(Image& image, uint32_t margin, bool moves, std::string& error, uint32_t grid = 1);
+    // The random kernels' extra argument in a region (`frame_pixel`, grain.metal).
+    std::array<uint32_t, 4> region_index(uint32_t w) const { return {w, region_->frame_w, region_x_, region_y_}; }
 
     // black/white references
     bool bw_active_ = false;

@@ -104,7 +104,9 @@ front() {
 # A run of the app; its CAPTURE and MENU OPEN lines answered by the window server's capture of its windows.
 launch() {
   local log=$1; shift
-  CFFIXED_USER_HOME="$home" "$bin" --library real --defaults-suite "$suite" "$@" > "$log" 2>&1 &
+  # SPK_INSERT: a library inserted into the app (tools/layer_guard_check.sh). Through `env`: a shell drops DYLD_ variables.
+  local put=(); [[ -n "${SPK_INSERT:-}" ]] && put=("DYLD_INSERT_LIBRARIES=$SPK_INSERT")
+  env ${put[@]+"${put[@]}"} CFFIXED_USER_HOME="$home" "$bin" --library real --defaults-suite "$suite" "$@" > "$log" 2>&1 &
   local pid=$!
   ( tail -n +1 -F "$log" 2>/dev/null | while IFS= read -r line; do
       case "$line" in

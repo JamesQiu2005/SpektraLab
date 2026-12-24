@@ -626,26 +626,28 @@ enum WatermarkRules {
         isComposite ? L("Watermarks are for single photographs for now") : nil
     }
 
-    /// Whether a mark is drawn over the finished picture: 成片 always; 底片 wherever the film is off (N9: Apple's decode
-    /// has no film to lay it under, so it works as 成片, on the 成片 canvas, and the page says so). A 底片 mark with the
-    /// film on is laid into the source before the engine (`base`).
-    static func drawnAsFull(_ p: WatermarkPlacement, appliesFilm: Bool) -> Bool {
-        p.stage == .full || !appliesFilm
+    /// Whether a mark is drawn over the finished picture: 成片 always; 底片 where the finished picture is the photograph
+    /// alone with no film to lay it under (`FrameEdit.holdsBase` false; N9: it works as 成片, and the page says so).
+    /// Any other 底片 mark is laid into the photograph (`base`): before the engine with the film on, into Apple's
+    /// decode under the film edge with it off.
+    static func drawnAsFull(_ p: WatermarkPlacement, holdsBase: Bool) -> Bool {
+        p.stage == .full || !holdsBase
     }
 
     /// The marks drawn over the finished picture, in z-order: on, of the library or not (a renderer skips a mark it
     /// cannot read), each on 成片 (`drawnAsFull`).
     static func finished(_ edit: FrameEdit, isComposite: Bool) -> [WatermarkPlacement] {
         placements(edit, isComposite: isComposite)
-            .filter { $0.on && $0.opacity > 0 && drawnAsFull($0, appliesFilm: edit.appliesFilm) }
+            .filter { $0.on && $0.opacity > 0 && drawnAsFull($0, holdsBase: edit.holdsBase) }
             .map { var p = $0; p.stage = .full; return p }
     }
 
-    /// **The marks laid into the source before the engine** (RFC-067 §4.2), in z-order: a single photograph's 底片 marks
-    /// that are on and not clear, the film on. Empty for every other edit — what keeps a markless edit's develop, its
+    /// **The marks laid into the photograph** (RFC-067 §4.2: the source, before the engine; with the film off, Apple's
+    /// decode, before it is laid in its film edge), in z-order: a single photograph's 底片 marks
+    /// that are on and not clear, where the edit holds them (`holdsBase`). Empty for every other edit — what keeps a markless edit's develop, its
     /// stamp and its source word what they were (`WatermarkComposite.Base`).
     static func base(_ edit: FrameEdit, isComposite: Bool) -> [WatermarkPlacement] {
-        placements(edit, isComposite: isComposite).filter { $0.on && $0.opacity > 0 && !drawnAsFull($0, appliesFilm: edit.appliesFilm) }
+        placements(edit, isComposite: isComposite).filter { $0.on && $0.opacity > 0 && !drawnAsFull($0, holdsBase: edit.holdsBase) }
     }
 
     /// **The edit the page develops under a gesture on its marks** (the owner's hand test, 2026-11-16: "when dragging it,
@@ -715,6 +717,9 @@ extension WatermarkFrame {
 }
 
 extension FrameEdit {
+    /// Whether a 底片 mark has a photograph of its own to lie in: the film applied, or a film edge round the digital
+    /// picture (the owner, 2026-12-23: with the film off, a Base watermark goes in the photo).
+    var holdsBase: Bool { appliesFilm || filmEdge.effective }
     /// Whether a surface draws watermarks over this edit's finished picture (`WatermarkRules.finished`).
     func drawsMarks(isComposite: Bool) -> Bool { !WatermarkRules.finished(self, isComposite: isComposite).isEmpty }
     /// Whether anything is laid over the developed picture after the print: Edit's pass, or the watermarks. What a

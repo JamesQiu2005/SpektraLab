@@ -80,10 +80,27 @@ actor RepairFinding {
         return Self.patched(out, on: c)
     }
 
-    /// A repair made by hand: its patch chosen on the canonical decode, clear of every repair the layer holds.
-    func place(_ layer: RepairLayer, source: FindSource, size: PixelSize) throws -> RepairLayer {
+    /// A repair made by hand: its patch chosen on the canonical decode, clear of every repair the layer holds and inside
+    /// the picture's cut (`inside`, `RepairPass.inside`): one outside it would be refused at the develop. A clone always
+    /// has a donor: where nothing matches, one beside it (`RepairPass.besideShift`), for the person to drag.
+    func place(_ id: UUID, in layer: RepairLayer, source: FindSource, size: PixelSize, inside: [MaskPoint]?) throws -> (any RepairMark)? {
+        guard var mark = layer.mark(id) else { return nil }
         let c = try canonical(source, size: size)
-        return Self.patched(layer, on: c)
+        mark.shift = Self.patch(mark, in: layer, on: c, inside: inside)
+        return mark
+    }
+
+    static func patch(_ mark: any RepairMark, in layer: RepairLayer, on c: Canonical, inside: [MaskPoint]?) -> RepairShift? {
+        let map = RepairPass.Map(frameToSource: .identity, source: c.source, inside: inside, width: c.width, height: c.height)
+        let r = RepairPass.Repair(mark)
+        let occupied = RepairPass.occupancy(RepairRules.inOrder(layer).map { .init($0) }, map: map, width: c.width, height: c.height)
+        let found = c.pixels.withUnsafeBufferPointer {
+            RepairPass.chooseShift(r, map: map, image: $0.baseAddress!, width: c.width, height: c.height, channels: 4, occupied: occupied)
+        }.flatMap { RepairPass.donorFits(r, shift: $0, source: c.source, inside: inside) ? $0 : nil }
+        guard mark.mode == .clone else { return found }
+        return found.map { RepairPass.snapped($0, source: c.source) }
+            .flatMap { RepairPass.donorFits(r, shift: $0, source: c.source, inside: inside) ? $0 : nil }
+            ?? RepairPass.besideShift(r, source: c.source, inside: inside)
     }
 
     /// Each repair of `layer` without a patch given one (a found one's, a hand one's), on `c`.

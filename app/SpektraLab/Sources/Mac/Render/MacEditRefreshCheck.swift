@@ -48,6 +48,7 @@ enum MacEditRefreshCheck {
         switch broken {
         case "address": HDRLatchRules.broken = "address"
         case "sizes": Layer2DisplaySizes.sharedOnly = true
+        case "dropped": FollowsRules.dropped = true
         case nil: break
         default: print("edit-refresh-check: FAIL unknown --edit-refresh-check-break \(broken!)"); exit(2)
         }
@@ -153,6 +154,18 @@ enum MacEditRefreshCheck {
         if let ms = await settled(page) { times.append(ms) } else { behind.append("taps: \(state(page))") }
         r.note("D: settled", ["ms": times, "median_ms": times.sorted().dropFirst(times.count / 2).first ?? -1])
         r.check(behind.isEmpty, "D: each of 12 drags and a run of 10 taps is drawn as it stands within 3 s" + (behind.isEmpty ? "" : " — " + behind.joined(separator: "; ")))
+
+        // T. taps faster than the display: two pictures inside one of its frames, whose second SwiftUI's own task never hears
+        // (`Follows`). Each run's last one is drawn.
+        var stale = 0, said = ""
+        for turn in 0..<60 {
+            for k in 0..<10 {
+                page.changeEdit { $0.saturation = Double(k * 7 - 30 + turn % 3) }
+                try? await Task.sleep(for: .milliseconds(12 + turn % 5 * 8))
+            }
+            if await settled(page, within: 1) == nil { stale += 1; said = state(page) }
+        }
+        r.check(stale == 0, "T: each of 60 runs of ten fast taps leaves its last picture drawn (\(stale) stale\(stale > 0 ? ": " + said : ""))")
 
         // C. the finished crop over the canvas, opened and closed, then a drag.
         model.router.show(.printCrop(a))

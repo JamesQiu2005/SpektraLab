@@ -109,6 +109,8 @@ struct PoolAudit {
     uint64_t reuse_bytes_taken = 0;
     size_t reuse_max_taken = 0;
     size_t reuse_max_taken_for_request = 0;
+    // Takes of a buffer of 64 MB or more for under a third of it: the Metal pool never makes one.
+    size_t reuse_oversized = 0;
     // **These three must stay zero**, and each is a property argued in a
     // comment somewhere above. A comment cannot fail; these can.
     //   `pending_held`       a buffer queued for reuse while a handle exists
@@ -265,6 +267,12 @@ public:
     // `release_persistent` alongside the pool and it was the seam every
     // ownership bug landed on.
     virtual BufferRef alloc_persistent(size_t bytes, std::string& error) = 0;
+    // The rows of a render's result: persistent, and its pages used again once the caller has let the
+    // last one go. A result is a buffer of its own by contract (the frontend keeps the last frames'
+    // textures), so every render allocated one, and a fresh 364 MB is 10 ms of page faults at 45 MP
+    // before a pixel is right. The backend remembers the last few it made and takes one back when
+    // nothing but itself holds it; `trim_pool` gives the idle ones up with the rest.
+    virtual BufferRef alloc_result(size_t bytes, std::string& error) { return alloc_persistent(bytes, error); }
     virtual BufferRef upload_persistent(const void* data, size_t bytes, std::string& error) = 0;
     virtual BufferRef upload_persistent_f32(const double* data, size_t count, std::string& error) = 0;
     virtual BufferRef upload_persistent_u32(const uint32_t* data, size_t count, std::string& error) = 0;
@@ -382,6 +390,14 @@ public:
 
     virtual bool dispatch(const char* kernel, const std::vector<Arg>& args,
                           size_t n_threads, std::string& error) = 0;
+    // The same over a grid of whole threadgroups, for a kernel that works a tile in threadgroup
+    // memory. A backend without it says so, and no caller off Metal asks.
+    virtual bool dispatch_groups(const char* kernel, const std::vector<Arg>& args,
+                                 size_t groups_x, size_t groups_y, size_t tile_w, size_t tile_h, std::string& error) {
+        (void)args; (void)groups_x; (void)groups_y; (void)tile_w; (void)tile_h;
+        error = std::string(kernel) + ": this backend has no tile dispatch";
+        return false;
+    }
     virtual bool flush(std::string& error) = 0;
 
     // A texture over `b`'s memory, RGBA16Unorm, `width` x `height`, rows

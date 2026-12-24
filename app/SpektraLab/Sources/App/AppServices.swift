@@ -359,6 +359,11 @@ final class AppServices {
         #else
         let onPhone = true
         #endif
+        #if DEBUG
+        // `--lut-interface`: the LUT's pages, held back in 2.5.0 (`FeatureFlags.luts`, DESIGN 2.5.0 §18), shown for a
+        // check's run; `--lut-check` is such a run. Before any page is made.
+        if arguments.contains("--lut-interface") || arguments.contains("--lut-check") { FeatureFlags.luts = true }
+        #endif
         var scenario = DemoLibrary.Scenario.home
         var real = true   // the Mac app keeps the user's own library; `--demo <scenario>` still shows a demo
         if arguments.contains("--first-run") { scenario = .empty; real = false }
@@ -413,6 +418,8 @@ final class AppServices {
         if real { MacLUTCheck.run(model, arguments: arguments) }
         // `--repair-check OUT --repair-truth JSON`: 修复 driven on a photograph with dust of known place (tools/repair_check.sh).
         if real { MacRepairCheck.run(model, arguments: arguments) }
+        // `--canvas-motion-check OUT`: how the canvas moves, its overlays on the picture (tools/canvas_motion_check.sh).
+        if real { MacCanvasMotionCheck.run(model, arguments: arguments) }
         // `--repair-burst OUT [--repair-marks N] [--repair-burst-relaunch RUN1]`: 修复's render scheduling on a 45 MP frame.
         if real { MacRepairBurstCheck.run(model, arguments: arguments) }
         // `--masks-check OUT [--masks-check-relaunch RUN1]`: a photograph's mask layers in the window (M1a).
@@ -1048,7 +1055,7 @@ final class AppServices {
     @discardableResult
     private func queueDevelop(_ frame: LibraryFrame, kind: JobKind) -> UUID? {
         let job = RenderJob(frameID: frame.id, kind: kind, tier: .preview, canvas: frame.canvas(frame.edit),
-                            what: StockCatalog.shared.pairText(frame.edit),
+                            what: StockCatalog.shared.pairText(frame.filmedEdit),
                             decodesOriginal: true, original: darkroom.openSize(frame, edit: frame.edit),
                             printLayers: darkroom.printLayers(frame, edit: frame.edit),
                             // A cropped frame's decode is larger than its canvas (`previewDevelopLongEdge`).

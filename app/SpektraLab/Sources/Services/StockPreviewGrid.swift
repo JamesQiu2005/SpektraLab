@@ -30,6 +30,10 @@
 //    a short one). A window made smaller holds a dragged strip to what it shows and gives the height back when it
 //    grows. Two keys, written when a drag ends: a height never dragged is not on disk.
 //
+//  - **A maker's header may narrow its films to those with an edge print** (`edgeChoices`, `edgeFiltered`; the owner,
+//    2026-12-23, DESIGN 2.5.0 §17): each maker on its own, only where it has films of both kinds, the chosen film
+//    always kept. Everything above is computed on the cards that are left.
+//
 //  Foundation only.
 
 import Foundation
@@ -127,6 +131,43 @@ extension StockPreviewRules {
     /// Whether a card wears the CINE pill: a motion-picture stock's, the camera films and the print films alike.
     static func wearsCinePill(_ card: StockPreviewCard, _ catalog: StockCatalog = .shared) -> Bool {
         catalog.stock(card.stock)?.isCine ?? false
+    }
+}
+
+// MARK: - a maker's films: all, or those with an edge print (DESIGN 2.5.0 §17)
+
+/// What a maker's header in the film grid is set to: every film of the maker, or those whose edge print is known.
+enum StockEdgeFilter: String, CaseIterable, Sendable {
+    case all, print
+}
+
+extension StockPreviewRules {
+    /// **The makers whose header carries All | Edge Print**: those with, among the cards the shelf shows, a film that
+    /// has an edge print and a film that has none. A maker whose films are all alike carries none: it would do nothing.
+    /// `hasPrint` is the app's one source (`EdgeLook.of(stock).print`), asked of the film a push card is a card of.
+    static func edgeChoices(_ cards: [StockPreviewCard], hasPrint: (String) -> Bool,
+                            _ catalog: StockCatalog = .shared) -> Set<String> {
+        var with: Set<String> = [], without: Set<String> = []
+        for card in cards {
+            guard let brand = catalog.stock(card.stock)?.brand else { continue }
+            if hasPrint(catalog.push(of: card.stock).base) { with.insert(brand) } else { without.insert(brand) }
+        }
+        return with.intersection(without)
+    }
+
+    /// **The strip's cards as the makers' choices leave them**, in the strip's order. A maker set to Edge Print
+    /// (`printOnly`) keeps its films with one — and the chosen film (`selected`), whatever it is: the strip never hides
+    /// what the picture is developed on. A choice is applied only where the header carries the control
+    /// (`edgeChoices`), so a maker never vanishes and never stands empty.
+    static func edgeFiltered(_ cards: [StockPreviewCard], printOnly: Set<String>, selected: String,
+                             hasPrint: (String) -> Bool, _ catalog: StockCatalog = .shared) -> [StockPreviewCard] {
+        guard !printOnly.isEmpty else { return cards }
+        let narrowed = printOnly.intersection(edgeChoices(cards, hasPrint: hasPrint, catalog))
+        guard !narrowed.isEmpty else { return cards }
+        return cards.filter { card in
+            guard let brand = catalog.stock(card.stock)?.brand, narrowed.contains(brand) else { return true }
+            return card.stock == selected || hasPrint(catalog.push(of: card.stock).base)
+        }
     }
 }
 

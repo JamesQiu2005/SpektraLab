@@ -2004,3 +2004,43 @@ though with this the blurred edge between canvas and film edge would need extra 
 - Check: `engine/tests/overscan_checks.py` (EDR under a film edge: the rebate and a hole the print without EDR, the
   gate's middle EDR's to the bit, the mix monotone across the gate's edge; byte identity without a film edge and with
   EDR off), on 135, 120 + `ks65`, 645, Super 8 and 16 mm.
+
+## 26. A region of the frame — `spk_region_plan` and `spk_set_region` (2026-12-22, branch `mac/perf-2026-12-22`)
+
+No wire field is added, renamed or moved, and no existing call changes: with this section's own change every whole render was
+byte-identical to the engine before it (the direct passes of 2026-12-23 are another change, and move it: `ARCHITECTURE.md` §8.6). Two calls and one struct (`spk_region`) let a host render what is looked at. At 1:1 a window shows two or
+three of a frame's 45 MP, and the zoom rendered all of them.
+
+- **A region session** is `spk_open`/`spk_open_device` on the pixels of a rectangle of the frame (`x, y, width, height`),
+  then `spk_set_region`. It renders the `full` tier only, and its result is `keep` alone (`keep_x … keep_height`, in the
+  frame): the same rectangle of the whole frame's full render, within 1 code of 65,535. The rectangle holds `keep` and the
+  context the wire's blurs reach for; the engine sheds it stage by stage. `spk_set_params` and `spk_reprint` act as on any
+  session: the negative of `keep` is cached, so a print-side edit reprints it.
+- **`spk_region_plan(session, frame_width, frame_height, region, out_json)`** fills the rectangle for a `keep` under the
+  session's wire. It renders nothing, and the session may be any one with that wire. `out_json` (caller-freed, may be NULL):
+  `halo`, in the frame's pixels.
+- **Context** (2026-12-23). A FIR blur (σ < 3 px) is given its radius, exact; a wider Gaussian on its own (a camera's or a
+  scanner's blur) 14 σ. A mixture (halation's scatter and bounces, the couplers' diffusion) reads as far as its components'
+  *weights* matter, not as far as their σ: each is cut where what is left out is under 1e-5 (of the couplers' density, scaled by
+  `dir_couplers_amount`; of the film's exposure, against a neighbour 200 times as bright). Blurs in sequence are summed. At 45 MP
+  and 35 mm that opens about 1,100 px a side, where 14 σ for every blur (until 2026-12-23) opened 2,200.
+- **The grid.** A wide blur is made on half-size cells of the frame's own grid, so the rectangle's left and top lie on multiples
+  of 64 (or at 0): `spk_region_plan` puts them there. A host that makes its own rectangle must keep to it, or the region's wide
+  blurs are of other cells than the whole frame's; `spk_set_region` does not check it.
+- **The frame's own numbers.** The pitch is the frame's (`frame_width`, `frame_height`), and grain and glare draw by the frame's
+  pixel (`spk_*_region` kernels), so regions side by side are of one field. `seed` stands for the draws a whole render takes
+  afresh each time: the glare's field, and the grain under a sampler other than `exact` with `grain_seed` 0.
+- **Refused**, by plan and by render, `SPK_ERR_USER` and `region: <why>`: `geometry` (any cut, turn or flip of the engine's; a
+  host cuts its decode instead), `overscan`, `lens`, `auto_exposure`, `halation_boost_ev`, `halation_headroom`,
+  `scene_latitude_split`, `contrast_mask`, `digital_intermediate`, `striped`. Each lays the frame out again or
+  reads a statistic of all of it; the host renders the whole frame then.
+- **场景 layers** (refused until the same day's second round): a region session is handed its set by `spk_set_scene_layers`
+  with the whole frame's `frame_to_source`, and reads the masks at the frame's pixel.
+- **`spk_set_region` checks that the rectangle holds `keep`, not that it holds its context**: name what a plan filled.
+- **How equal** (`engine/tests/region_checks.py`: 20 wires, four places each, one pair sharing an edge; run 2026-12-23): **every
+  byte in 18 of them, grain and glare on or off**, Vision3 500T (red until then) and the couplers at twice their strength
+  included; a slide in HDR, and a scanner blur past 3 px (cut at 14 σ), move by 1 code of 65,535 at a few pixels. The bar stays 1 code. A small difference stays small since the
+  grain is a continuous function of density (`grain_draw.h`); while its counts were Poisson draws, a millionth of a
+  density could take another count, and the context had to be 14 σ.
+- **Memory**: the source rectangle and `keep`'s negative, in `spk_memory_report` as any session's. Released with the session.
+- The CMake targets (Windows, Linux) refuse the plan.

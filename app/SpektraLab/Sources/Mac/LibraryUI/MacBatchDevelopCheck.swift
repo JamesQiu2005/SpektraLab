@@ -301,8 +301,14 @@ enum MacBatchDevelopCheck {
             let kept = b.developed
             let busy = library.frames.filter { $0.develop.isBusy }.count
             let batchJobs = model.scheduler.snapshots.filter { $0.job.kind == .importDevelop }.count
+            let left = model.scheduler.snapshots.filter { $0.job.kind == .importDevelop }
+                .map { "; \(library.frame($0.job.frameID)?.fileName ?? "?") \($0.job.tier) \(b.jobs.values.contains($0.id) ? "the batch's own" : "not the batch's"), \($0.state)" }.joined()
             r.check(b.phase == .ended && b.wasStopped && busy == 0 && batchJobs == 0,
-                    "C: Stop: ended, nothing queued or busy (\(busy) busy, \(batchJobs) jobs)")
+                    "C: Stop: ended, nothing queued or busy (\(busy) busy, \(batchJobs) jobs\(left))")
+            // What was running when Stop came ends between two bands of its decode, not at its end.
+            _ = await until(5, every: 10) { model.scheduler.isIdle }
+            let took = ((model.scheduler.engine as? SpkEngine)?.takeCancelLatencies() ?? []).map { ($0 * 1000).rounded() }
+            r.note("C: Stop", ["job_ended_after_ms": took])
             addsUp(r, "C: Stop")
             // A develop already rendering when Stop came may still land: it is kept too, as done.
             await pause(3)

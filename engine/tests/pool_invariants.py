@@ -165,9 +165,18 @@ def question_two(h: int, w: int, args) -> int:
         check(taken >= 0.5 * plane,
               "and it takes a full-frame plane, not a size that fits it",
               f"{mb(taken)} taken for a request of {mb(asked)}")
-        check(taken > asked,
-              "the request was smaller than what it got, with no upper bound",
-              f"{taken / max(asked, 1):.1f}x")
+        # Until 2026-12-23 there was no upper bound, and a few bytes of constants could hold a
+        # full-frame plane while the next full-frame request was allocated afresh. A frame of its own:
+        # the bound begins at 64 MB, and this one's plane is under it.
+        with spk_ctypes.Engine(dylib=args.dylib) as large:
+            tall = large.open(frame(3000, 4500), {"product_defaults": True})
+            for tier in ("full", "live", "full"):
+                tall.render(tier)
+            audit = large.memory_report()["pool"]["audit"]
+            tall.close()
+        check(audit["reuse_oversized"] == 0 and audit["reuse_max_taken"] >= 64 << 20,
+              "and a plane of 64 MB or more goes only to a request for at least a third of it",
+              f"{audit['reuse_oversized']:.0f} times it did not, largest taken {mb(audit['reuse_max_taken'])}")
         check(after["audit"]["reuse_bytes_taken"] >= after["audit"]["reuse_bytes_requested"],
               "and in total the pool handed over at least what was asked of it",
               f"{mb(after['audit']['reuse_bytes_taken'])} taken for "

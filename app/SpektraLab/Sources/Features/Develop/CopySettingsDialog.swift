@@ -30,6 +30,13 @@ struct CopySettingsDialog: View {
         _picked = State(initialValue: ClipboardGroup.remembered())
     }
 
+    /// What the rows say is copied: a double's film and paper are named whatever its switch says (`LibraryFrame.filmed`).
+    private var shown: FrameEdit {
+        let frame = library.frame(frameID)
+        let edit = model.openSession(frameID)?.transferableSettings ?? frame?.edit ?? .default
+        return frame?.filmed(edit) ?? edit
+    }
+
     private func copy() {
         ClipboardGroup.remember(picked)
         model.copySettings(of: frameID, groups: picked)
@@ -39,7 +46,7 @@ struct CopySettingsDialog: View {
     var body: some View {
         NavigationStack {
             List {
-                SettingsGroupPicker(picked: $picked, edit: model.openSession(frameID)?.transferableSettings ?? library.frame(frameID)?.edit ?? .default)
+                SettingsGroupPicker(picked: $picked, edit: shown)
             }
             .navigationTitle(L("Copy Settings"))
             .navigationBarTitleDisplayMode(.inline)

@@ -89,7 +89,6 @@ struct FilmEdgeColumn: View {
 
     private var edge: FilmEdgeSettings { session.edit.filmEdge }
     private var back: DateBackSettings { session.edit.dateBack }
-    private var appliesFilm: Bool { session.edit.appliesFilm }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -125,15 +124,14 @@ struct FilmEdgeColumn: View {
 
     // MARK: 片边 Film Edge
 
-    /// The section's controls are live with the film edge on and the film applied.
-    private var edgeLive: Bool { edge.active && appliesFilm }
+    /// The section's controls are live with the film edge on, the film applied or not: the edge is printed either way.
+    private var edgeLive: Bool { edge.active }
 
     private var filmEdgeSection: some View {
         VStack(spacing: 0) {
             ColumnSectionHeader(title: L("Film Edge"), folded: prefs.filmEdgeCollapsed,
                                 id: "film-edge", toggleFold: { prefs.filmEdgeCollapsed.toggle() }) {
                 SpkToggle(isOn: Binding(get: { edge.active }, set: { setFilmEdge($0) }), size: .compact)
-                    .rowEnabled(appliesFilm)
                     .accessibilityLabel(L("Film Edge"))
                     .accessibilityIdentifier("v5.develop.film-edge")
             }
@@ -195,23 +193,18 @@ struct FilmEdgeColumn: View {
     // MARK: 日期后背 Date Back
 
     private var printsNothing: Bool { FilmEdgeOptions.printsNothing(back, edge) }
-    /// The faces and rulers are live with the film applied. The date is not the film's own (a bare
-    /// frame carries it too), but a frame with the film off is Apple's decode: no film, no back.
-    private var dateLive: Bool { appliesFilm }
-
     private var dateBackSection: some View {
         VStack(spacing: 0) {
             ColumnSectionHeader(title: L("Date Back"), folded: prefs.dateBackCollapsed,
                                 id: "date-back", toggleFold: { prefs.dateBackCollapsed.toggle() }) {
                 SpkToggle(isOn: Binding(get: { back.active && !printsNothing }, set: { setDate($0) }), size: .compact)
-                    .rowEnabled(appliesFilm && !printsNothing)
+                    .rowEnabled(!printsNothing)
                     .accessibilityLabel(L("Date Back"))
                     .accessibilityIdentifier("v5.develop.date-back")
             }
             if !prefs.dateBackCollapsed {
                 DateStepPanel(frame: frame, draft: draft, control: .constant(.corner), width: width,
                               editing: editing, changed: {}, pick: pickFace, flat: true)
-                    .rowEnabled(dateLive)
             }
         }
     }

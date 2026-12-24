@@ -301,6 +301,14 @@ struct MacLibrarySidebar: View {
             .contextMenu {
                 Button { openCollection(n) } label: { Label(L("Open in Develop"), systemImage: "slider.horizontal.3") }
                     .disabled(!n.isSupported || n.imageCount == 0)
+                // 倾倒全部… on 废纸篓 (the owner, 2026-12-24): all of it to the system's Trash, asked first.
+                if n.kind == .trash {
+                    Divider()
+                    Button(role: .destructive) { MacLibraryActions.shared.askEmpty(n.imageCount ?? 0, store: store) } label: {
+                        Label(L("Empty Trash…"), systemImage: "trash.slash")
+                    }
+                    .disabled((n.imageCount ?? 0) == 0 || store.selectedSource?.deletesFiles != true)
+                }
             }
             .accessibilityIdentifier("mac.library.collection")
         }

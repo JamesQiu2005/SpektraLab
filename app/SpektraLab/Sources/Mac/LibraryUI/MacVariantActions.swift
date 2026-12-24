@@ -109,11 +109,11 @@ final class MacVariantActions {
         if cells.contains(where: { $0.variantCount < 2 }) {
             return cells.count == 1 ? L("This is the picture's only variant.") : L("One of these is its picture's only variant.")
         }
-        // Every present variant of one image chosen: one must stay (Move to Trash deals with the picture).
+        // Every present variant of one image chosen: one must stay (Remove from SpektraLab deals with the picture).
         var perImage: [String: Int] = [:]
         for c in cells { perImage[c.id.source.uuidString + "/" + c.id.image, default: 0] += 1 }
         if cells.contains(where: { perImage[$0.id.source.uuidString + "/" + $0.id.image] ?? 0 >= $0.variantCount }) {
-            return L("Every variant of a picture is chosen. One must stay: Move to Trash removes the picture.")
+            return L("Every variant of a picture is chosen. One must stay: Remove from SpektraLab removes the picture.")
         }
         let frames = Set(cells.compactMap { $0.develop?.frameID })
         if model.exporter.activeFrameIDs.contains(where: { frames.contains($0) }) {

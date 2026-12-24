@@ -53,8 +53,10 @@ enum EditPresetGroup: String, CaseIterable, Codable, Sendable, Identifiable {
         }
     }
     var title: String { tool.title }
-    /// The row's marks, in their order: Light · Curve · Colour · LUT.
-    static let marks: [EditPresetGroup] = [.light, .curve, .colour, .lut]
+    /// The row's marks, in their order: Light · Curve · Colour · LUT — the LUT's only while LUTs are offered
+    /// (`FeatureFlags.luts`, off in 2.5.0: DESIGN §18), so the row has three marks, Save Preset three tick boxes, and
+    /// "Replaces …" does not name it.
+    static var marks: [EditPresetGroup] { FeatureFlags.luts ? [.light, .curve, .colour, .lut] : [.light, .curve, .colour] }
 }
 
 /// One of Edit's presets: a name, the groups it replaces, and Layer 2 as it was saved.
@@ -87,9 +89,13 @@ struct EditPreset: Codable, Identifiable, Equatable, Sendable {
     }
 
     /// `target` with this preset's groups written into it, and nothing else of Layer 2 (its switch, the other groups).
+    /// While LUTs are not offered a preset's LUT group is left out: nothing a person cannot see puts a LUT on a picture,
+    /// and the target's own LUT stays as it is (DESIGN 2.5.0 §18). The preset keeps its group on disk.
     func applied(to target: Adjustments) -> Adjustments {
         var out = target
-        for g in EditPresetGroup.allCases where groups.contains(g) { out.take(g.tool, from: adjustments) }
+        for g in EditPresetGroup.allCases where groups.contains(g) && (g != .lut || FeatureFlags.luts) {
+            out.take(g.tool, from: adjustments)
+        }
         return out
     }
 

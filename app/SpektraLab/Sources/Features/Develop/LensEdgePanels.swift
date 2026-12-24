@@ -1,6 +1,7 @@
-//  LensEdgePanels.swift — 冲洗 › 格式 › 效果's 漏光, and 编辑 › 镜头's controls (PRD-D §3.3–§3.4, 2026-11-11).
+//  LensEdgePanels.swift — 冲洗 › 格式's 漏光, and 编辑 › 镜头's controls (PRD-D §3.3–§3.4, 2026-11-11).
 //
-//  - **漏光 Light Leak**, under Format's effects: the kinds as chips — 关 · 自动 · 光带 · 漫光 · 光斑 (光斑 off 120 only on
+//  - **漏光 Light Leak**, a section of Format's column under its own folding header since 2026-12-23 (DESIGN 2.5.0 §16;
+//    it was the last part of 效果; the header is `DevelopWorkspace.wideFormatTail`'s): the kinds as chips — 关 · 自动 · 光带 · 漫光 · 光斑 (光斑 off 120 only on
 //    an engine with `leak_seed`) — then **随机 Shuffle** (that engine only: a new seed of the leak's own each press, the
 //    kind's and the edge burn's; its context menu, 相机默认, gives the camera's own back), then 强度 Strength,
 //    `leak_amount` 0…4; then **边缘漏光 Edge Burn** beside the kind (API-SPEC §21.9, 2026-11-16; an engine with
@@ -91,8 +92,6 @@ struct LeakSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Rectangle().fill(Theme.rule).frame(height: Theme.Metric.rule)
-            PartHeading(title: L("Light Leak"), value: note)
             ChoiceChips(options: LeakKind.allCases, selected: edit.leak.kind, title: \.label,
                         enabled: { $0.isMade(on: camera) }, id: { "v5.develop.leak." + $0.rawValue }) { kind in
                 guard kind != edit.leak.kind else { return }
@@ -107,10 +106,19 @@ struct LeakSection: View {
                 .accessibilityIdentifier("v5.develop.leak.amount")
             if EngineFeatures.offers(.leakEdge) { edgeBurn }
         }
-        .padding(.horizontal, 16).padding(.bottom, 10)
-        .rowEnabled(edit.appliesFilm)
+        // On the column's 16, as 尺寸's rows and the effects' sliders it stands between.
+        .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 10)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("v5.develop.leak")
+    }
+
+    /// **What the section's header says at its trailing edge** (DESIGN 2.5.0 §16): folded, what is set — the kind's word,
+    /// and Edge Burn where it is on ("Band · Edge Burn", "Off"); open, only why the chosen kind is not drawn.
+    static func headerWords(_ edit: FrameEdit, folded: Bool) -> String {
+        if let reason = edit.leak.kind.reason(on: edit.leakCamera) { return reason }
+        guard folded else { return "" }
+        let parts = (edit.leak.kind != .off ? [edit.leak.kind.label] : []) + (edit.leak.edgeOn ? [L("Edge Burn", as: "a light leak")] : [])
+        return parts.isEmpty ? LeakKind.off.label : parts.joined(separator: Fmt.dot)
     }
 
     /// **边缘漏光 Edge Burn** (API-SPEC §21.9, 2026-11-16): not a kind but its own layer of the leak, so it is a switch
@@ -140,13 +148,10 @@ struct LeakSection: View {
         }
     }
 
-    /// What the heading says at its right: why the chosen kind is not drawn, else nothing.
-    private var note: String { edit.leak.kind.reason(on: camera) ?? "" }
-
     /// 随机 (API-SPEC §21.8): one button with Apple's `dice`, in the pill the Film Edge's dice wear
     /// (`DicePill`, private to FilmEdgeSteps.swift, draws its own glyph; its look is matched here). Each press draws a
     /// new non-zero seed — another place, edge and shape for this kind, and another edge burn — and develops again; one
-    /// step of Undo. Greyed while 关 with the edge burn off too (the whole section greys with the film off). Its context menu: 相机默认, the camera's own leak (seed 0)
+    /// step of Undo. Greyed while 关 with the edge burn off too (the film switched off greys nothing here: DESIGN §9). Its context menu: 相机默认, the camera's own leak (seed 0)
     /// again — the Mac's long-press.
     private var shuffle: some View {
         let on = edit.leak.isOn

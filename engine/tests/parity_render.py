@@ -73,16 +73,30 @@ sys.path.insert(0, str(ENGINE / "tests"))
 #     Python Metal core (RFC-011, already validated)   1.9e-5
 #     this C++ engine                                  2.3e-5
 #
-# So the absolute bar is set at 3e-5, just above what the validated core
-# reaches, rather than at an epsilon no GPU path meets. That alone would hide a
-# systematic shift, so it is paired with a count-level bar: essentially every
-# value must land within one 16-bit count, which is the smallest difference the
-# output format can express. A wrong constant fails the second bar long before
-# the first (the print-balance bug this harness found was 2 counts over 93 % of
-# the frame at 2e-4 absolute).
-FLOAT_TOLERANCE = 3e-5
+# So until 2026-12-23 the absolute bar was 3e-5, just above what the validated
+# core reaches, with 1e-5 of the values allowed past one 16-bit count.
+#
+# **Wider since 2026-12-23, by the owner's decision** ("the engine gate should be
+# wider, it is still good enough and I might have been too harsh in the figures on
+# accuracy"). The direct passes and the coarse blurs that made a render 2.6 to
+# 8.7 times faster cut and fit their blurs, and on this frame (--size 512) they put 20
+# of the 27 cases past those bars. Measured that day, against numba:
+#
+#     largest difference    3.09e-4, 20 counts (coupler_amount); the others 8 counts or fewer
+#     values past 1 count   0.19 % (srgb_out); the others 0.15 % or fewer
+#     mean difference       0.06 count or less, in every channel of every case
+#
+# The absolute bar is a tenth of an 8-bit step, 1/2550 = 3.9e-4 (about 26 counts):
+# no display and no 8-bit file can show it. It alone would hide a systematic
+# shift, so the count-level bar stays beside it: one value in 200 may be past one
+# 16-bit count, 2.5 times the measured worst. A wrong constant still fails that one long
+# before the first (the print-balance bug this harness found was 2 counts over 93 % of
+# the frame at 2e-4 absolute). `broken` below shows the first bar can fail.
+FLOAT_TOLERANCE = 1 / 2550
 COUNT_TOLERANCE = 1.0
-COUNT_OUTLIER_FRACTION = 1e-5
+COUNT_OUTLIER_FRACTION = 5e-3
+# The print exposure one node is given in `broken`: about one 8-bit step in the midtones.
+BROKEN_PRINT_EXPOSURE = 1.003
 
 # Deterministic by construction: no grain, no glare, no auto-exposure (which
 # would measure a different sample on each side).
@@ -249,12 +263,25 @@ def compare(case: Case, got: np.ndarray, want: np.ndarray, verbose: bool) -> boo
     if not ok:
         idx = np.unravel_index(int(np.argmax(float_delta)), float_delta.shape)
         print(f"       worst at {idx}: C++ {float_a[idx]:.9f}, numba {float_b[idx]:.9f}")
-        print(f"       bars: {FLOAT_TOLERANCE:.0e} absolute, "
+        print(f"       bars: {FLOAT_TOLERANCE:.1e} absolute, "
               f"{COUNT_OUTLIER_FRACTION:.0e} of values over {COUNT_TOLERANCE:g} count")
     if verbose:
         for q in (50, 90, 99, 99.9):
             print(f"       p{q}: {np.percentile(float_delta, q):.2e} absolute")
     return ok
+
+
+def broken(engine, frame: np.ndarray) -> bool:
+    """The absolute bar can fail: the enlarger's exposure alone put off by 0.3 % on the engine's side, about 1/255 in the
+    picture, must be past it."""
+    with engine.open(frame, {**BASE, "print_exposure": BROKEN_PRINT_EXPOSURE}) as session:
+        rgba, _ = session.render("full")
+        want = reference_render(frame, {}, session.reply["params"]["output_color_space"])
+    worst = float(np.abs(rgba[..., :3] / 65535.0 - np.clip(want, 0.0, 1.0)).max())
+    red = worst > FLOAT_TOLERANCE
+    print(f"{'ok  ' if red else 'FAIL'} broken: a print exposure of {BROKEN_PRINT_EXPOSURE} is {worst:.2e} off "
+          f"({worst * 255:.2f} of an 8-bit step), {'red' if red else 'NOT red'} against {FLOAT_TOLERANCE:.1e}")
+    return red
 
 
 def strip_axis(engine, frame: np.ndarray, base: dict, quiet: bool) -> int:
@@ -354,6 +381,8 @@ def main() -> int:
                 failures += 1
             if not args.no_strips:
                 failures += strip_axis(engine, frame, delta, args.verbose)
+        if not args.case and not broken(engine, frame):
+            failures += 1
 
     print(f"\n{len(cases)} cases, {failures} failed")
     return 1 if failures else 0

@@ -7,6 +7,10 @@
 //  after the click (the decode is made once a frame, when its repair layer is first picked: `prepareRepairs`). **自动查找**
 //  runs off the main actor and lands as one step that replaces that kind's found repairs and keeps the hand ones; a result
 //  for a frame or a layer that has gone is dropped.
+//
+//  **The page's controls are the picked repair's where one is picked, and the next one's either way**: 修复 · 仿制, 大小,
+//  and a clone's 羽化 and 不透明度 (Lightroom's rule). A repair found automatically that is changed by hand is a hand
+//  repair from then on: the next find would otherwise take the change with it.
 
 import Foundation
 import Observation
@@ -19,6 +23,11 @@ final class RepairTools {
 
     enum Tool: String, CaseIterable, Sendable { case dust, scratches }
     var tool: Tool = .dust
+    /// 修复 · 仿制: the kind the next repair by hand is made as.
+    var mode: RepairMode = .heal
+    /// A clone's soft edge and opacity, 0…1, for the next one.
+    var feather = RepairDefaults.feather
+    var opacity = RepairDefaults.opacity
     /// 大小, metric (a share of the long edge): the radius a hand spot is given, and half a hand line's width.
     var dustSize = 0.004
     var scratchSize = 0.0015
@@ -42,6 +51,12 @@ extension OpenFrameSession {
     var repairLayers: [RepairLayer] { edit.repairs }
     /// The picked repair layer.
     var pickedRepairLayer: RepairLayer? { repairPick.flatMap { id in edit.repairs.first { $0.id == id } } }
+    /// The repair picked on the canvas, where its layer's page is open.
+    var pickedRepair: (any RepairMark)? { repairSelection.flatMap { pickedRepairLayer?.mark($0) } }
+    /// The picture's cut in S, which no donor may be read past (`RepairPass.Ask.inside`, the develop's own).
+    var repairInside: [MaskPoint]? {
+        frame.flatMap { RepairPass.inside(picture: edit.pictureGeometry(source: $0.originalSize), source: $0.originalSize) }
+    }
 
     private func repairRefused() -> Bool {
         guard exportHolds() else { return false }
@@ -69,20 +84,39 @@ extension OpenFrameSession {
         let layer = RepairLayer(name: L("Repair \(n)"), madeOn: MaskMadeOn(lensCorrection: edit.decode.lensCorrection, lensWord: lensWord))
         guard repairAct(HistoryLabel("New Repair Layer"), { $0.append(layer) }) else { return nil }
         repairPick = layer.id
+        // 修复 owns the canvas now: a mask tool is not in the hand with it (DESIGN 2.5.0 §15).
+        MaskTools.shared.putDown()
         prepareRepairs()
         return layer.id
     }
 
-    /// **The 图层 panel's 新建修复图层** (DESIGN 2.5.0 §1, `layers.repair`): the frame's repair layer picked where it has
-    /// one — the column becomes its page, and no second is made — else a new one made (`makeRepairLayer`, one step).
+    /// **修复 or 仿制 pressed with an untouched empty layer picked** (DESIGN 2.5.0 §15: the owner's "+ then choose repair
+    /// or clone"): that layer becomes a repair layer — it goes and a repair layer is made in one step, New Repair Layer,
+    /// which Undo takes back whole. Only a layer with nothing in it (`MaskRules.isUntouched`): any other keeps its kind.
     @discardableResult
-    func newRepairLayerPressed() -> UUID? {
-        guard layerPiece.isSingle else { maskNote = L("Repair layers are for single photographs for now"); return nil }
-        if let layer = edit.repairs.first {
-            pick(row: .repair(layer.id))
-            return layer.id
+    func becomeRepairLayer(_ id: UUID, _ mode: RepairMode) -> UUID? {
+        guard layerPiece.isSingle, let layer = edit.layers?[id], MaskRules.isUntouched(layer) else { return nil }
+        var made: UUID?
+        recording(.develop, HistoryLabel("New Repair Layer")) {
+            removeLayer(id)
+            if edit.layers?[id] == nil { made = makeRepairLayer() }
         }
-        return makeRepairLayer()
+        if made != nil { RepairTools.shared.mode = mode }
+        return made
+    }
+
+    /// **修复 or 仿制 lit with a repair layer picked**: the kind of the next repair. A picked repair of the other kind is
+    /// let go and stays what it is: a tool never changes what is made (its own Kind of repair row does, `setRepairMode`).
+    func setRepairTool(_ mode: RepairMode) {
+        RepairTools.shared.mode = mode
+        if let mark = pickedRepair, mark.mode != mode { repairSelection = nil }
+    }
+
+    /// A repair picked on the picture (a ring or a line clicked): the tool row follows its kind, so the lit tool, the
+    /// page and the next repair agree.
+    func selectRepair(_ id: UUID) {
+        repairSelection = id
+        if let mode = pickedRepair?.mode { RepairTools.shared.mode = mode }
     }
 
     /// − and 删除图层: the layer goes (Undo restores it); the pick moves to 胶片.
@@ -128,6 +162,75 @@ extension OpenFrameSession {
         repairSelection = nil
     }
 
+    /// The picked repair changed (its kind, size, soft edge, opacity, or where a drag left it): one step, or part of the
+    /// slider's.
+    func changePickedRepair(_ mutate: (inout any RepairMark) -> Void) {
+        guard let layerID = repairPick, let id = repairSelection else { return }
+        changeRepairLayer(layerID) { l in
+            l.changeMark(id) { m in
+                let was = m
+                mutate(&m)
+                if m.found, !Self.same(m, was) { m.found = false }
+            }
+        }
+    }
+
+    private static func same<M: RepairMark>(_ a: M, _ b: any RepairMark) -> Bool { (b as? M) == a }
+
+    /// 修复 · 仿制 chosen: the picked repair's kind, and the next one's. A repair made a clone keeps its donor, or is given
+    /// one beside it.
+    func setRepairMode(_ mode: RepairMode) {
+        RepairTools.shared.mode = mode
+        guard let size = frame?.originalSize, let mark = pickedRepair, mark.mode != mode else { return }
+        let inside = repairInside
+        changePickedRepair { m in
+            m.mode = mode
+            guard mode == .clone else { return }
+            let r = RepairPass.Repair(m)
+            m.shift = m.shift.map { RepairPass.snapped($0, source: size) }
+                .flatMap { RepairPass.donorFits(r, shift: $0, source: size, inside: inside) ? $0 : nil }
+                ?? RepairPass.besideShift(r, source: size, inside: inside)
+        }
+    }
+
+    /// The picked repair given a donor beside it, to drag (a heal filled from its edge has none).
+    func setRepairSourceBeside() {
+        guard let size = frame?.originalSize else { return }
+        let inside = repairInside
+        changePickedRepair { $0.shift = RepairPass.besideShift(.init($0), source: size, inside: inside) ?? $0.shift }
+    }
+
+    /// The picked repair's donor chosen again, as when it was made.
+    func chooseRepairSource() {
+        guard let layerID = repairPick, let layer = pickedRepairLayer, let id = repairSelection, !repairRefused(),
+              let source = findSource, let size = frame?.originalSize else { return }
+        let tools = RepairTools.shared, frameID = self.frameID, inside = repairInside, was = layer.mark(id)?.shift
+        tools.placing = true
+        Task {
+            defer { tools.placing = false }
+            guard let placed = try? await RepairFinding.shared.place(id, in: layer, source: source, size: size, inside: inside),
+                  self.frameID == frameID, self.repairPick == layerID, self.repairSelection == id,
+                  self.pickedRepair?.shift == was else { return }
+            self.changePickedRepair { $0.shift = placed.shift }
+        }
+    }
+
+    /// One half of the picked repair's pair moved by whole pixels of the photograph (VoiceOver's actions): what a drag by
+    /// as much would do, one step.
+    func nudgeRepair(_ grip: RepairGrip, _ dx: Int, _ dy: Int) {
+        guard let size = frame?.originalSize, let base = pickedRepair else { return }
+        let from = MaskPoint(0.5, 0.5)
+        let to = MaskPoint(0.5 + Double(dx) / Double(max(size.width, 1)), 0.5 + Double(dy) / Double(max(size.height, 1)))
+        let (mark, allowed) = RepairMove(base: base, grip: grip, from: from, now: to).result(source: size, inside: repairInside)
+        guard allowed else { return }
+        changePickedRepair { if grip == .donor { $0.shift = mark.shift } else { $0.place(as: mark) } }
+    }
+
+    /// A slider of the page took hold of the picked repair, or let it go: one step of Undo over the drag.
+    func repairSlider(_ began: Bool) {
+        if began { beginHistoryTransaction() } else { endHistoryTransaction() }
+    }
+
     /// A spot by hand at `centre` (S), its radius the tool's size; or a line along `points`. Its patch is chosen on the
     /// canonical decode, then it lands as one step.
     func addRepair(spot centre: MaskPoint? = nil, line points: [MaskPoint]? = nil) {
@@ -142,6 +245,8 @@ extension OpenFrameSession {
         if let centre { made.spots = [RepairSpot(id: id, centre: centre, radius: tools.dustSize)] }
         else if let points, points.count >= 2 { made.lines = [RepairLine(id: id, points: points, radius: tools.scratchSize)] }
         else { return }
+        made.changeMark(id) { $0.mode = tools.mode; $0.feather = tools.feather; $0.opacity = tools.opacity }
+        let inside = repairInside
         // Its patch: chosen clear of the layer's other repairs.
         var probe = layer
         probe.spots += made.spots; probe.lines += made.lines
@@ -149,14 +254,22 @@ extension OpenFrameSession {
         tools.placing = true
         Task {
             defer { tools.placing = false }
-            let placed = (try? await RepairFinding.shared.place(probe, source: source, size: size)) ?? probe
-            guard self.frameID == frameID else { return }
-            let spot = placed.spots.first { $0.id == id }, line = placed.lines.first { $0.id == id }
-            self.changeRepairLayer(layerID) { l in
-                if let spot { l.spots.append(spot) }
-                if let line { l.lines.append(line) }
+            guard var placed = (try? await RepairFinding.shared.place(id, in: probe, source: source, size: size, inside: inside)) ?? probe.mark(id),
+                  self.frameID == frameID else { return }
+            // A clone with nowhere to copy from (its donor would leave the picture whichever way) is not made.
+            if placed.mode == .clone, placed.shift == nil {
+                guard let beside = RepairPass.besideShift(.init(placed), source: size, inside: inside) else {
+                    tools.note = L("There is no room in the picture for this clone’s source.")
+                    return
+                }
+                placed.shift = beside
             }
-            self.repairSelection = id
+            self.changeRepairLayer(layerID) { l in
+                placed.made = l.nextMade
+                if let spot = placed as? RepairSpot { l.spots.append(spot) }
+                if let line = placed as? RepairLine { l.lines.append(line) }
+            }
+            if self.repairPick == layerID { self.repairSelection = id }
         }
     }
 

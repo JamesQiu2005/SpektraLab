@@ -58,12 +58,7 @@ enum MacHistoryPageCheck {
         return p?.frameID == id ? p : nil
     }
 
-    static func layoutWindows() {
-        for w in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows) {
-            w.setNeedsLayout()
-            w.layoutIfNeeded()
-        }
-    }
+    static func layoutWindows() { MacWindowCapture.layOutAll() }
 
     static func closePage(_ m: AppServices) async {
         m.router.dismissAllSheets()

@@ -14,7 +14,7 @@
 //  B. **Moved on disk**: `Trip`, `Fail`, `Crash` and `Many` moved to `New Disk/` (one picture of Trip deleted first);
 //     Other stays. The rows read not connected; the menu's item is offered on them and not on Other's.
 //  C. **Refused before the sheet**: during Develop with Defaults (the rule between jobs), a Capture One source.
-//  D. **The sheet**: one row for Trip (Day 2 is inside it); the chosen folder looked in: an empty folder (none found,
+//  D. **The window**: one row for Trip (Day 2 is inside it); the chosen folder looked in: an empty folder (none found,
 //     refused), the old place, a folder inside it, a folder that is another location of the catalog (each refused before
 //     the helper is asked), then the right one: 4 of 5 found, 1 will stay missing. Drawn.
 //  E. **Relinked**: Trip and Day 2 moved, Other not (the helper's `all_matching` default would have moved it); every
@@ -298,7 +298,7 @@ enum MacRelinkCheck {
             r.check(MacRelink.refusal(for: c1) == L("Locate these pictures in Capture One, then choose Read Again."),
                     "C: a Capture One catalog is sent to Capture One's Locate")
 
-            // D. The sheet.
+            // D. The window.
             relink.ask(chosen: tripRows + otherRows, store: store, model: model)
             _ = await until(20) { relink.asking != nil }
             var locs = await locations(store, s)
@@ -307,7 +307,7 @@ enum MacRelinkCheck {
                     && relink.rows.first?.chosen == Set(tripRows.map(\.id.image)).count,
                     "D: one row, Trip, for the missing pictures in Trip and Trip/Day 2 (\(relink.rows.map(\.location.dir)))")
             await pause(0.8)
-            if let page = MacExportPreviewCheck.drawnPage() { MacExportPreviewCheck.write(page, out.appending(path: "sheet-asked.png")) }
+            if let page = MacExportPreviewCheck.drawnPage(of: MacLocateWindow.window) { MacExportPreviewCheck.write(page, out.appending(path: "sheet-asked.png")) }
             func look(_ url: URL) async -> MacRelink.Row.State? {
                 relink.look(tripLoc.uuid, in: url)
                 _ = await until(30, every: 20) { settled(tripLoc.uuid) }
@@ -328,14 +328,14 @@ enum MacRelinkCheck {
                     "D: the right folder: 4 of 5 found, the deleted one will stay missing (\(String(describing: found)))")
             r.check(relink.relinkable == 1, "D: Relink 1 Folder is enabled")
             await pause(0.8)
-            if let page = MacExportPreviewCheck.drawnPage() { MacExportPreviewCheck.write(page, out.appending(path: "sheet-found.png")) }
+            if let page = MacExportPreviewCheck.drawnPage(of: MacLocateWindow.window) { MacExportPreviewCheck.write(page, out.appending(path: "sheet-found.png")) }
 
             // E. Relinked.
             await relink.relinkAll()
             r.check(rowState(tripLoc.uuid).map { if case .relinked = $0 { true } else { false } } == true && relink.isDone,
                     "E: the row reads Relinked and the button Done (\(String(describing: rowState(tripLoc.uuid))))")
             await pause(0.8)
-            if let page = MacExportPreviewCheck.drawnPage() { MacExportPreviewCheck.write(page, out.appending(path: "sheet-relinked.png")) }
+            if let page = MacExportPreviewCheck.drawnPage(of: MacLocateWindow.window) { MacExportPreviewCheck.write(page, out.appending(path: "sheet-relinked.png")) }
             relink.close()
             await pause(0.5)
             locs = await locations(store, s)
@@ -412,9 +412,9 @@ enum MacRelinkCheck {
             _ = await until(10) { model.router.cover == nil }
             open(s.id, MacWatchedFolder(id: "x", url: many, collectionID: nil, isOnline: false, imageCount: manyCount, syncedAt: nil))
             _ = await until(20) { relink.asking != nil }
-            r.check(relink.asking?.place == .settings && relink.rows.map(\.id) == [manyLoc.uuid], "H: Settings' Locate… opens the sheet on its folder")
+            r.check(relink.asking?.place == .settings && relink.rows.map(\.id) == [manyLoc.uuid], "H: Settings' Locate… opens the window on its folder")
             relink.look(manyLoc.uuid, in: nMany)
-            relink.close()   // half way: cancelled with the sheet
+            relink.close()   // half way: cancelled with the window
             await pause(1)
             let afterClose = await locations(store, s)
             r.check(loc(afterClose, many)?.relinked == false && relink.asking == nil, "H: closed while it looks, nothing changes")

@@ -205,7 +205,8 @@ enum MacHDRChoiceCheck {
                 "B's variant never chose, and shows on")
 
         model.router.toLibrary()
-        _ = await until(10) { model.openSession(d) == nil }
+        // Judged since 2026-12-23: a page that took the frame up as it went left it held for good, and this only took 10 s.
+        r.check(await until(10) { [a, b, c, d].allSatisfy { model.openSession($0) == nil } }, "Back to the library: no frame's session is held")
         r.note("end", ["a": state(model, a), "b": state(model, b), "c": state(model, c), "d": state(model, d),
                        "default": defaultState(model).settings])
         let kept = Recorded(a: a, b: b, c: c, d: d, variantA: va, variantB: vb)

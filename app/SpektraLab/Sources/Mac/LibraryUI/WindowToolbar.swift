@@ -64,7 +64,10 @@ struct WindowToolbar<Controls: View, Mode: View, Actions: View>: View {
     /// The browser, there or not: its icon mirrors the column's (`sidebar.right`, as the old column
     /// toggle had it). ⌘B, with ⌥⌘B retained as an alias; ⌘T folds the column.
     private var browserToggle: some View {
-        Button { withAnimation(.smooth(duration: 0.2)) { browser.viewerShown.toggle() } } label: {
+        Button {
+            // In 冲洗/编辑 the canvas moves with it (`Transaction.railMoves`).
+            CanvasMotion.rail(CanvasMotion.browser, page: MacShellBar.shared.develop != nil) { browser.viewerShown.toggle() }
+        } label: {
             Image(systemName: browser.viewerShown ? "sidebar.right" : "sidebar.squares.right")
                 .font(MacMetric.font(14))
                 .foregroundStyle(browser.viewerShown ? Theme.text : Theme.secondaryText)

@@ -51,7 +51,7 @@
 //      notifyutil -p com.spektralab.mac.drive.histogram.fold  # the histogram folded (.histogram.open)
 //      notifyutil -p com.spektralab.mac.drive.rows.film.fold  # the Film strip folded (.rows.paper.fold; .rows.open: both open)
 //      notifyutil -p com.spektralab.mac.drive.fold.filmedge  # Format's 片边 folded (.fold.dateback, .fold.decode;
-//.fold.effects; .fold.open: all four open)
+//.fold.effects, .fold.leak; .fold.open: all five open)
 //      notifyutil -p com.spektralab.mac.drive.applyfilm.off   # the open page's Apply Film Emulation (.applyfilm.on)
 //      notifyutil -p com.spektralab.mac.drive.hdr.on     # the open page's Enable HDR (.hdr.off), through its session
 //      notifyutil -p com.spektralab.mac.drive.edr.on     # …its print's EDR (.edr.off); .hdr.peak.1/.2/.3: HDR Peak Brightness;
@@ -105,8 +105,8 @@ enum MacDriver {
     /// `zoom.100` / `zoom.fit`: the develop page's picture at 100 % about its middle, or fitted (its object
     /// true for 100 %).
     static let zoomHundred = Notification.Name("spk.drive.zoom")
-    /// The 图层 panel's 新建修复图层 disc pressed, through its own action (`MaskHeadButtons`; `--repair-check`): heard only
-    /// while the disc is drawn and enabled.
+    /// The 图层 panel's 修复 tool pressed, through its own cell's action (`MaskToolRow`, DESIGN 2.5.0 §15; it was the
+    /// head's 新建修复图层 disc; `--repair-check`): heard only while the tool row is drawn.
     static let repairLayer = Notification.Name("spk.drive.layers.repair")
 
     static func startIfAsked(model: AppServices, arguments: [String] = CommandLine.arguments) {
@@ -311,9 +311,14 @@ enum MacDriver {
             ("fold.dateback", { _ in DevelopPanelPrefs.shared.dateBackCollapsed = true }),
             ("fold.decode", { _ in DevelopPanelPrefs.shared.decodeCollapsed = true }),
             ("fold.effects", { _ in DevelopPanelPrefs.shared.effectsCollapsed = true }),
+            ("fold.leak", { _ in DevelopPanelPrefs.shared.leakCollapsed = true }),
+            // The film grid's makers (DESIGN 2.5.0 §17): a maker's header set to Edge Print, or back to All (.edge.all: every one).
+            ("edge.kodak.print", { _ in DevelopPanelPrefs.shared.setEdgeFilter(.print, for: "Kodak") }),
+            ("edge.fujifilm.print", { _ in DevelopPanelPrefs.shared.setEdgeFilter(.print, for: "Fujifilm") }),
+            ("edge.all", { _ in DevelopPanelPrefs.shared.edgePrintBrands = [] }),
             ("fold.open", { _ in
                 let p = DevelopPanelPrefs.shared
-                p.filmEdgeCollapsed = false; p.dateBackCollapsed = false; p.decodeCollapsed = false; p.effectsCollapsed = false
+                p.filmEdgeCollapsed = false; p.dateBackCollapsed = false; p.decodeCollapsed = false; p.effectsCollapsed = false; p.leakCollapsed = false
             }),
             // PRD-D (2026-11-11): 片幅's filter, 135 Full Width, the 120 keyholes, 漏光, 镜头, 孔间数据 — each through the
             // open page's session (one step of Undo), as its control makes it.

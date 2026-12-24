@@ -80,6 +80,33 @@ if "$py" engine/tests/grain_softness_checks.py --dylib engine/build/libspektrala
 else
   echo "engine_check: FAIL  grain_softness_checks ($(( $(date +%s) - t0 )) s): $(tail -1 "$here/build/engine-check-grain_softness.log")"; status=1
 fi
+# A region of the frame (API-SPEC §26, 2026-12-22): a part of a render made alone is the whole render's there, at four
+# places, on every blur and draw the wire has. Shown red by its own three broken rules (too little context, the region's own
+# pitch, the draws a pixel over). Needs only numpy and the dylib built above.
+t0=$(date +%s)
+if "$py" engine/tests/region_checks.py > "$here/build/engine-check-region.log" 2>&1; then
+  code=0
+  for rule in halo short pitch draws; do
+    "$py" engine/tests/region_checks.py --break $rule --case defaults --case exact > "$here/build/engine-check-region-$rule.log" 2>&1 && { echo "engine_check: FAIL  region_checks --break $rule passed"; code=1; }
+  done
+  [[ $code -eq 0 ]] && echo "engine_check: ok    region_checks, and red under its four broken rules ($(( $(date +%s) - t0 )) s)" || status=1
+else
+  echo "engine_check: FAIL  region_checks ($(( $(date +%s) - t0 )) s): $(grep FAIL "$here/build/engine-check-region.log" | head -1)"; status=1
+fi
+# The direct passes and the coarse blurs against the nodes they stand for; it shows itself red on a 0.2 % exposure.
+t0=$(date +%s)
+if "$py" engine/tests/direct_pass_checks.py > "$here/build/engine-check-direct_pass.log" 2>&1; then
+  echo "engine_check: ok    direct_pass_checks ($(( $(date +%s) - t0 )) s)"
+else
+  echo "engine_check: FAIL  direct_pass_checks ($(( $(date +%s) - t0 )) s): $(grep FAIL "$here/build/engine-check-direct_pass.log" | head -1)"; status=1
+fi
+# The 场景 layers' own gates (API-SPEC §23), a region's masks among them.
+t0=$(date +%s)
+if engine/build/scene_layers_checks engine/resources gates > "$here/build/engine-check-scene_layers.log" 2>&1; then
+  echo "engine_check: ok    scene_layers_checks ($(( $(date +%s) - t0 )) s)"
+else
+  echo "engine_check: FAIL  scene_layers_checks ($(( $(date +%s) - t0 )) s): $(grep FAIL "$here/build/engine-check-scene_layers.log" | head -1)"; status=1
+fi
 engine/build/gpu_smoke engine/resources/spektralab.metallib > "$here/build/engine-check-gpu_smoke.log" 2>&1 \
   && echo "engine_check: ok    gpu_smoke" || { echo "engine_check: FAIL  gpu_smoke"; status=1; }
 engine/tests/check_math_guard.sh > "$here/build/engine-check-math_guard.log" 2>&1 \

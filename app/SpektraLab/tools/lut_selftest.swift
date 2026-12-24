@@ -39,6 +39,11 @@ import Foundation
         try! FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
 
+        // LUTs are held back in 2.5.0 (`FeatureFlags.luts`, DESIGN 2.5.0 §18): first what holding them back means,
+        // then the flag on for this run, so everything hidden stays held to its rules.
+        heldBack()
+        FeatureFlags.luts = true
+
         tolerated()
         refused(scratch)
         fuzz()
@@ -408,6 +413,34 @@ import Foundation
         let combo = SettingsClip(groups: [.lut, .light], settings: e, sourceName: "a").transferable
         expect(!combo.groups.contains(.lut) && combo.settings.adjustments.lut == nil, "an Edit Combination never carries the LUT")
         expect(ClipboardGroup.offered.contains(.lut) && ClipboardGroup.defaultSelection.contains(.lut), "Copy Settings offers it, ticked with Edit's tools")
+    }
+
+    /// **The flag off, as 2.5.0 ships** (DESIGN 2.5.0 §18): nothing offers a LUT, nothing new puts one on a picture, and
+    /// what is kept is kept. `broken`: the rule's own check, a flag that hides nothing (`--self-test`).
+    @MainActor static func heldBack() {
+        let hidesNothing = CommandLine.arguments.contains("--self-test")
+        expect(!FeatureFlags.luts, "2.5.0: LUTs are not offered (FeatureFlags.luts is off until a check turns it on)")
+        if hidesNothing { FeatureFlags.luts = true }
+        defer { FeatureFlags.luts = false }
+        let before = failed.count
+        expect(!ClipboardGroup.offered.contains(.lut) && !ClipboardGroup.defaultSelection.contains(.lut), "held back: Copy Settings has no LUT group")
+        expect(EditPresetGroup.marks == [.light, .curve, .colour], "held back: a preset's row has three marks, Save Preset three groups")
+        var a = Adjustments(); a.exposure = 0.5
+        a.lut = LUTReference(id: "table", name: "Kept on disk", intensity: 60)
+        let p = EditPreset(name: "Warm LUT", groups: [.light, .lut], from: a)
+        var target = Adjustments(); target.lut = LUTReference(id: "own", name: "Its own")
+        let applied = p.applied(to: target)
+        expect(applied.exposure == 0.5 && applied.lut?.id == "own", "held back: a preset's LUT group is not applied, and the picture's own LUT stays")
+        expect(p.groups.contains(.lut) && p.adjustments.lut == a.lut && p.replacesLine == "Replaces Light", "held back: the preset keeps its group, and its words do not name it")
+        var e = FrameEdit(); e.adjustments = a; e.adjustments.enabled = true
+        expect(e.adjustments.lut == a.lut && !e.changedText.contains("LUT"), "held back: an edit keeps its LUT, and Info's Changed row does not name it (\(e.changedText))")
+        if hidesNothing {
+            // Every one of the above must have failed with the flag hiding nothing.
+            let caught = failed.count - before
+            failed.removeLast(caught)
+            print("LUT held-back self-test: \(caught) of 5 rules caught with the flag hiding nothing")
+            if caught != 5 { failed.append("held back: only \(caught) of 5 rules caught a flag that hides nothing") }
+        }
     }
 
     @MainActor static func presets() {

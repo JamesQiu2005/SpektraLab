@@ -2,7 +2,7 @@
 // (API-SPEC §23), through the C ABI on this Mac's own device, as the app calls
 // it: the planes are real `MTLBuffer`s handed to `spk_set_scene_layers`.
 //
-//   scene_layers_checks <resources> gates          gates 1, 2, 3, 4, 5, the stamp, the negative, §11's paths
+//   scene_layers_checks <resources> gates [ONE]    gates 1, 2, 3, 4, 5, the stamp, the negative, §11's paths, a region (API-SPEC §26)
 //   scene_layers_checks <resources> hashes         gate 2's no-layer renders, sha256 (build with -DSPK_BASELINE
 //                                                  against another engine to hold the two to the bit)
 //   scene_layers_checks <resources> cost W H N     gate 6: one develop of a W x H frame with N layers; one case
@@ -11,8 +11,7 @@
 // Every render is the full tier of a synthetic frame (no file decode), Portra
 // 400 -> Portra Endura, product defaults, grain and glare off unless a gate
 // says otherwise, auto-exposure off except for the meter's gate. Output is the
-// engine's rgba16; "counts" are its 16-bit codes (1 count = 1.5e-5, half the
-// parity suite's 3e-5 bar).
+// engine's rgba16; "counts" are its 16-bit codes (1 count = 1.5e-5).
 #include <Foundation/Foundation.hpp>
 #include <Metal/Metal.hpp>
 #include <CommonCrypto/CommonDigest.h>
@@ -20,6 +19,7 @@
 #include <spektralab/spk_engine.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdarg>
@@ -981,6 +981,55 @@ void cost(uint32_t W, uint32_t H, uint32_t n) {
 }
 #endif
 
+// --- a region of the frame (API-SPEC §26) --------------------------------------
+
+// Two layers, one with a colour, their masks cut off square and running out in a ramp: a region's render with the whole
+// frame's set is the same rectangle of the whole render, to one code. `off`: the region told it lies a pixel over, which
+// must not be.
+void region_case() {
+    std::printf("\n== a region reads the masks at the frame's pixel ==\n");
+    const uint32_t W = 1500, H = 1000;
+    const std::vector<float> frame = ramp_frame(W, H);
+    MTL::Buffer* square = plane(1024, 683, [](double s, double t) { return s > 0.31 && s < 0.62 && t > 0.37 && t < 0.66 ? 1.0 : 0.0; });
+    MTL::Buffer* ramp = plane(512, 341, [](double s, double t) { return 0.5 * (s + t); });
+    const double warm[3] = {0.3, 0.0, -0.4};
+    const std::vector<spk_scene_layer> set = {layer(square, 1024, 683, 1.5), layer(ramp, 512, 341, -0.5, 0.8, warm)};
+    std::string delta = base_delta("\"scene_layers\": \"r\", \"grain_seed\": 7");
+    const std::string without = "\"grain_active\": false";
+    delta.replace(delta.find(without), without.size(), "\"grain_active\": true");
+    spk_session* a = open(frame, W, H, delta);
+    hand(a, set, "r");
+    Frame whole;
+    check(render(a, whole) == SPK_OK, "the whole frame renders");
+    for (const auto& k : {std::array<uint32_t, 4>{0, 0, 400, 300}, std::array<uint32_t, 4>{413, 337, 500, 340}, std::array<uint32_t, 4>{1100, 700, 400, 300}}) {
+        for (const bool off : {false, true}) {
+            if (off && k[0] != 413) continue;     // at a corner the engine refuses the wrong place itself
+            spk_region r{};
+            r.keep_x = k[0]; r.keep_y = k[1]; r.keep_width = k[2]; r.keep_height = k[3]; r.seed = 1;
+            if (spk_region_plan(a, W, H, &r, nullptr) != SPK_OK) { check(false, "the plan", spk_last_error(g_engine)); continue; }
+            std::vector<float> part(size_t(r.width) * r.height * 3);
+            for (uint32_t y = 0; y < r.height; ++y)
+                std::memcpy(&part[size_t(y) * r.width * 3], &frame[(size_t(y + r.y) * W + r.x) * 3], size_t(r.width) * 12);
+            if (off) {
+                r.x -= 1; r.keep_x -= 1;
+            }
+            spk_session* s = open(part, r.width, r.height, delta);
+            Frame got, cut;
+            if (spk_set_region(s, &r) != SPK_OK || hand(s, set, "r") != SPK_OK || render(s, got) != SPK_OK) {
+                check(false, "the region renders", spk_last_error(g_engine)); spk_session_release(s); continue;
+            }
+            cut.w = k[2]; cut.h = k[3];
+            for (uint32_t y = 0; y < k[3]; ++y)
+                cut.px.insert(cut.px.end(), &whole.px[3 * (size_t(y + k[1]) * W + k[0])], &whole.px[3 * (size_t(y + k[1]) * W + k[0])] + 3 * k[2]);
+            const Diff d = diff(got, cut);
+            check(off ? d.max > 1 : d.max <= 1, fmt("%s at %u, %u: %u x %u of %u x %u", off ? "control: told a pixel over it differs," : "the region", k[0], k[1], k[2], k[3], r.width, r.height), describe(d));
+            spk_session_release(s);
+        }
+    }
+    spk_session_release(a);
+    square->release(); ramp->release();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1002,6 +1051,7 @@ int main(int argc, char** argv) {
         if (only.empty() || only == "4") gate4();
         if (only.empty() || only == "5") gate5();
         if (only.empty() || only == "paths") other_paths();
+        if (only.empty() || only == "region") region_case();
         std::printf("\n%d failed, %.1f s\n", failures, std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
     } else if (mode == "cost" && argc == 6) cost(uint32_t(std::atoi(argv[3])), uint32_t(std::atoi(argv[4])), uint32_t(std::atoi(argv[5])));
 #endif

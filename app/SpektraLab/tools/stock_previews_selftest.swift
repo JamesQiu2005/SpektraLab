@@ -109,6 +109,14 @@ enum Broken: String, CaseIterable {
     case favouritesGreyPapers = "favourites-grey-papers"
     /// The pill's Favourites row offered, and kept, on No Paper alone: the last star off never sends the row back.
     case favouritesCountNoPaper = "favourites-count-no-paper"
+    /// All | Edge Print on every maker's header, one whose films are all alike too: a control that does nothing.
+    case edgeControlEverywhere = "edge-control-everywhere"
+    /// A maker's Edge Print applied where its header carries no control: the maker gone, with no way back.
+    case edgeEmptiesMaker = "edge-empties-a-maker"
+    /// The chosen film narrowed away with the rest: the strip hides what the picture is developed on.
+    case edgeHidesChosen = "edge-hides-chosen"
+    /// A push card asked for its own edge print, apart from its film's.
+    case edgePushApart = "edge-push-apart"
 }
 
 func run(_ broken: Broken, catalog: StockCatalog, quiet: Bool) -> Checker {
@@ -178,6 +186,25 @@ func run(_ broken: Broken, catalog: StockCatalog, quiet: Bool) -> Checker {
         StockPreviewRules.wearsCinePill(card, catalog) && !(broken == .cinePrintsUnmarked && card.strip == .paper)
     }
     func columns(_ width: Double) -> Int { broken == .threeAcross ? 3 : StockGridRule.columns(width: width) }
+    // Each maker's All | Edge Print (DESIGN 2.5.0 §17), with one rule broken.
+    func edgeChoices(_ cards: [StockPreviewCard], _ has: @escaping (String) -> Bool) -> Set<String> {
+        if broken == .edgeControlEverywhere { return Set(cards.compactMap { catalog.stock($0.stock)?.brand }) }
+        return StockPreviewRules.edgeChoices(cards, hasPrint: has, catalog)
+    }
+    func edgeFiltered(_ cards: [StockPreviewCard], _ only: Set<String>, chosen: String, _ has: @escaping (String) -> Bool) -> [StockPreviewCard] {
+        switch broken {
+        case .edgeEmptiesMaker:
+            return cards.filter { c in !(catalog.stock(c.stock).map { only.contains($0.brand) } ?? false) || c.stock == chosen || has(catalog.push(of: c.stock).base) }
+        case .edgeHidesChosen:
+            return StockPreviewRules.edgeFiltered(cards, printOnly: only, selected: "", hasPrint: has, catalog)
+        case .edgePushApart:
+            let apart = cards.filter { catalog.push(of: $0.stock).level > 0 }.map(\.stock)
+            return StockPreviewRules.edgeFiltered(cards, printOnly: only, selected: chosen, hasPrint: { has($0) }, catalog)
+                .filter { !apart.contains($0.stock) || !only.contains(catalog.stock($0.stock)?.brand ?? "") }
+        default:
+            return StockPreviewRules.edgeFiltered(cards, printOnly: only, selected: chosen, hasPrint: has, catalog)
+        }
+    }
     func resolve(_ room: StripSplit.Room) -> StripSplit {
         var r = room
         if broken == .heightsAsDragged {
@@ -338,6 +365,42 @@ func run(_ broken: Broken, catalog: StockCatalog, quiet: Bool) -> Checker {
     let cineShelved = cineFilms.filter { catalog.stock($0.film)?.isMonochrome != true }
     c.expect(StockShelf.cine.cards(films, catalog) == cineShelved && cineShelved.count == 25 && groups(cineShelved).map(\.brand) == ["Fujifilm", "Kodak"],
              "cine: the Cine shelf holds them alone, the silver one aside, under their makers -- \(groups(cineShelved).map(\.brand))")
+    // Each maker's All | Edge Print (DESIGN 2.5.0 §17). Which films have an edge print is the app's to say
+    // (`EdgeLook`); here a table of this check's own over the catalogue's films: three of Kodak's and one of
+    // Fujifilm's have one, every one of Ilford's, none of CineStill's.
+    do {
+        let printed: Set<String> = ["kodak_portra_400", "kodak_portra_800", "kodak_gold_200", "fujifilm_c200"]
+        let has: (String) -> Bool = { printed.contains($0) || catalog.stock($0)?.brand == "Ilford" }
+        func brand(_ card: StockPreviewCard) -> String { catalog.stock(card.stock)?.brand ?? "" }
+        c.expect(edgeChoices(films, has) == ["Fujifilm", "Kodak"],
+                 "edge print: the control is on the makers with films of both kinds, and on no other -- \(edgeChoices(films, has).sorted())")
+        // Kodak narrowed, with a film of Kodak's that has no edge print chosen.
+        let kodak = edgeFiltered(films, ["Kodak"], chosen: "kodak_ektar_100", has)
+        let pushes = films.filter { catalog.push(of: $0.stock).level > 0 }.map(\.stock)
+        let kodakLeft = kodak.filter { brand($0) == "Kodak" }.map(\.stock)
+        c.expect(Set(kodakLeft) == Set(["kodak_portra_400", "kodak_portra_800", "kodak_gold_200", "kodak_ektar_100"] + pushes),
+                 "edge print: Kodak keeps its films with one, a push card with its film, and the chosen film -- \(kodakLeft)")
+        c.expect(kodak.filter { brand($0) != "Kodak" } == films.filter { brand($0) != "Kodak" } && films.filter(kodak.contains) == kodak,
+                 "edge print: every other maker is as it was, and the strip's order is kept")
+        c.expect(edgeFiltered(films, ["Kodak"], chosen: "kodak_portra_400", has).filter { brand($0) == "Kodak" }.count == 3 + pushes.count,
+                 "edge print: a film without one stays only while it is the chosen film")
+        // A choice is applied only where the header carries the control: a maker never vanishes and never stands empty.
+        let every = edgeFiltered(films, Set(films.map(brand)), chosen: "", has)
+        c.expect(Set(every.map(brand)) == Set(films.map(brand))
+                 && every.filter { brand($0) == "CineStill" || brand($0) == "Ilford" } == films.filter { brand($0) == "CineStill" || brand($0) == "Ilford" },
+                 "edge print: every maker set to Edge Print, every maker is still there, those of one kind whole")
+        // A shelf where Kodak's cards all have one: no control there, and Kodak's choice is not applied.
+        let shelf = films.filter { printed.contains($0.stock) || $0.stock == "fujifilm_velvia_100" }
+        c.expect(edgeChoices(shelf, has) == ["Fujifilm"] && edgeFiltered(shelf, ["Kodak"], chosen: "", has) == shelf,
+                 "edge print: on a shelf where a maker's films are all alike its header has no control and it is not narrowed")
+        c.expect(edgeFiltered(films, [], chosen: "", has) == films, "edge print: All is every film")
+        // The layout is the rule's on the cards that are left: a strip narrowed is no taller than its cards.
+        func content(_ cards: [StockPreviewCard]) -> Double {
+            StockGridRule.contentHeight(groups: groups(cards).map { (headed: !$0.brand.isEmpty, count: $0.cards.count) }, width: 393)
+        }
+        c.expect(content(kodak) < content(films) && groups(kodak).map(\.brand) == groups(films).map(\.brand),
+                 "edge print: the narrowed strip is shorter, under the same makers' names")
+    }
     for card in films {
         guard let film = catalog.stock(card.film) else { continue }
         if film.isPositive {

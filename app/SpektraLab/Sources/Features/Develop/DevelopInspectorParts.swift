@@ -57,11 +57,25 @@ extension DevelopWorkspace {
                      placementOpen: .constant(false), flat: true)
     }
 
-    /// Develop › Format under 片边 and 日期后背 (2026-11-11): Remove anti-halation layer as a 32 pt row with the
-    /// small switch, then the effects under their own folding header, the fold kept (`DevelopPanelPrefs`).
+    /// Develop › Format under 片边 and 日期后背: 漏光 under its own folding header (2026-12-23), Remove anti-halation layer
+    /// as a 32 pt row with the small switch, then the effects under theirs (2026-11-11), each fold kept
+    /// (`DevelopPanelPrefs`).
     var wideFormatTail: some View {
         let prefs = DevelopPanelPrefs.shared
         return VStack(spacing: 0) {
+            // 漏光, a section of its own since DESIGN 2.5.0 §16 (the owner, 2026-12-23; it was the last part of 效果), after
+            // 日期后背 and before the effects, its fold kept apart from theirs (PRD-D §3.3: light on the film; a single
+            // frame's or a double's, on an engine that has it).
+            if pair == nil, frame.pair == nil, EngineFeatures.offers(.leaks) {
+                ColumnSectionHeader(title: L("Light Leak"), folded: prefs.leakCollapsed, id: "leak",
+                                    toggleFold: { prefs.leakCollapsed.toggle() }) {
+                    Text(LeakSection.headerWords(session.edit, folded: prefs.leakCollapsed))
+                        .font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.secondaryText)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .accessibilityIdentifier("v5.develop.leak.summary")
+                }
+                if !prefs.leakCollapsed { LeakSection(session: session) }
+            }
             FoldRule()
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 1) {
@@ -77,13 +91,10 @@ extension DevelopWorkspace {
             }
             .padding(.horizontal, 16).padding(.vertical, 5)
             .frame(minHeight: FoldHeader<EmptyView, EmptyView>.height)
+            .rowEnabled(session.appliesFilm)
             ColumnSectionHeader(title: L("Effects"), folded: prefs.effectsCollapsed, id: "effects",
                                 toggleFold: { prefs.effectsCollapsed.toggle() })
-            if !prefs.effectsCollapsed {
-                wideEffects
-                // 漏光 (PRD-D §3.3): light on the film, beside its other effects; a single frame's, on an engine that has it.
-                if pair == nil, frame.pair == nil, EngineFeatures.offers(.leaks) { LeakSection(session: session) }
-            }
+            if !prefs.effectsCollapsed { wideEffects.rowEnabled(session.appliesFilm) }
         }
     }
 
@@ -106,7 +117,7 @@ extension DevelopWorkspace {
     var histogramPanel: HistogramPanel { HistogramPanel(session: session, exposure: frame.exposure) }
 
     /// The status line at the foot of a Develop panel: none with Apply Film Emulation off.
-    var developStatusFoot: DevelopStatus? { session.edit.appliesFilm ? status : nil }
+    var developStatusFoot: DevelopStatus? { session.appliesFilm ? status : nil }
 }
 
 /// The page's status line as the column's panels end with it (`StatusLine`, a row of its own).
@@ -143,10 +154,12 @@ final class DevelopPanelPrefs {
     private static let hdrFoldKey = "develop.wide.hdr.collapsed"
     private static let enlargerFoldKey = "develop.wide.enlarger.collapsed"
     private static let effectsFoldKey = "develop.wide.effects.collapsed"
+    private static let leakFoldKey = "develop.wide.leak.collapsed"
     private static let filmSizeFoldKey = "develop.wide.filmSize.collapsed"
     private static let layersFoldKey = "develop.wide.layers.collapsed"
     private static let sideUnitKey = "develop.wide.filmSize.sideUnit"
     static let filmEdgeFilterKey = "develop.filmEdge.formatFilter"
+    static let edgePrintBrandsKey = "develop.filmGrid.edgePrintBrands"
 
     var histogramCollapsed: Bool { didSet { defaults.set(histogramCollapsed, forKey: Self.histogramFoldKey) } }
     /// 图层, the card under the histogram, folds to its head (LAYERS-SPEC §3): open until folded.
@@ -164,6 +177,8 @@ final class DevelopPanelPrefs {
     var enlargerCollapsed: Bool { didSet { defaults.set(enlargerCollapsed, forKey: Self.enlargerFoldKey) } }
     /// Format's 效果 Effects folds as the others (2026-11-11): open until folded.
     var effectsCollapsed: Bool { didSet { defaults.set(effectsCollapsed, forKey: Self.effectsFoldKey) } }
+    /// Format's 漏光 Light Leak folds on its own (DESIGN 2.5.0 §16, 2026-12-23): open until folded.
+    var leakCollapsed: Bool { didSet { defaults.set(leakCollapsed, forKey: Self.leakFoldKey) } }
     /// 格式 › 尺寸 Size folds as the others (2026-11-11): open until folded.
     var filmSizeCollapsed: Bool { didSet { defaults.set(filmSizeCollapsed, forKey: Self.filmSizeFoldKey) } }
     /// The unit Custom's Side Length is typed and read in: a reading, not the frame's (the wire is
@@ -172,8 +187,20 @@ final class DevelopPanelPrefs {
     /// 片边's 片幅 filter over the format cards (PRD-D §3.1): All until chosen, the flow's and the column's alike.
     var filmEdgeFilter: FilmEdgeFormat.Filter { didSet { defaults.set(filmEdgeFilter.rawValue, forKey: Self.filmEdgeFilterKey) } }
 
+    /// The film grid's makers set to Edge Print (DESIGN 2.5.0 §17): each maker's header narrows its own films to those
+    /// with an edge print. Empty until one is set: every maker shows all its films, and nothing is written for All.
+    var edgePrintBrands: Set<String> { didSet { defaults.set(edgePrintBrands.sorted(), forKey: Self.edgePrintBrandsKey) } }
+
+    /// A maker's choice: `.print` puts it among `edgePrintBrands`, `.all` takes it out.
+    func setEdgeFilter(_ filter: StockEdgeFilter, for brand: String) {
+        var next = edgePrintBrands
+        if filter == .print { next.insert(brand) } else { next.remove(brand) }
+        if next != edgePrintBrands { edgePrintBrands = next }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        edgePrintBrands = Set(defaults.stringArray(forKey: Self.edgePrintBrandsKey) ?? [])
         histogramCollapsed = defaults.bool(forKey: Self.histogramFoldKey)
         filmRowCollapsed = defaults.bool(forKey: Self.filmFoldKey)
         paperRowCollapsed = defaults.bool(forKey: Self.paperFoldKey)
@@ -183,6 +210,7 @@ final class DevelopPanelPrefs {
         hdrCollapsed = defaults.bool(forKey: Self.hdrFoldKey)
         enlargerCollapsed = defaults.bool(forKey: Self.enlargerFoldKey)
         effectsCollapsed = defaults.bool(forKey: Self.effectsFoldKey)
+        leakCollapsed = defaults.bool(forKey: Self.leakFoldKey)
         filmSizeCollapsed = defaults.bool(forKey: Self.filmSizeFoldKey)
         layersCollapsed = defaults.bool(forKey: Self.layersFoldKey)
         sideUnit = defaults.string(forKey: Self.sideUnitKey).flatMap(SideUnit.init(rawValue:)) ?? .mm

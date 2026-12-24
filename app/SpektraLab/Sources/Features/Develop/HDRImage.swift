@@ -116,7 +116,7 @@ final class HDRScreen {
     /// The front scene's key window: whose screen the canvas is drawn on.
     private var window: UIWindow? {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }
+            .first { $0.activationState == .foregroundActive && $0 !== MacLocateWindow.scene }
         return scene?.windows.first { $0.isKeyWindow } ?? scene?.windows.first
     }
 
@@ -159,7 +159,10 @@ final class HDRScreen {
         // each step — until it read 1 again and the share jumped back to the potential's: a loop
         // (`HDRScreen.read`), seen on a Mac. So the share is the potential's; the picture is
         // marked with its peak H^w (`HDRRendition.show`), so where the moment's headroom is under it the system maps
-        // the top of it into what the panel has. That is the only place a second roll-off can happen, and only where
+        // it into what the panel has. **Not only the top of it** (2026-12-23, Core Animation's own renderer with no headroom,
+        // the curve at its full share, H 4): white came to 1.0, and mid-tones and shadows went down with it: 0.63 of the SDR
+        // picture's light at 50 %, 0.72 at 18 %, 0.82 at 5 %, 0.90 at 1 %. With the layer's `toneMapMode` `.never` they stayed
+        // (0.98-1.00). Not measured on the panel. That is the only place a second roll-off can happen, and only where
         // the panel cannot show the curve's own. `--hdr-headroom-from current|auto` keep the two others for a
         // measurement.
         let from: Double
@@ -258,8 +261,11 @@ struct HDRImage: View {
     let image: CGImage
     /// Nil stretches the picture to the frame it is given.
     var contentMode: ContentMode? = .fit
+    /// On the canvas: the frame's develop (0), or Edit's pass over it (1) (`CanvasPictures`).
+    var level = 0
 
     @Environment(\.hdrLook) private var look
+    @Environment(\.canvasPictures) private var pictures
     @State private var screen = HDRScreen.shared
     @State private var showing = HDRShowing()
     @State private var watching = false
@@ -280,15 +286,17 @@ struct HDRImage: View {
         let _ = HDRImageProbe.drew(showing, given: image, renditionOf: rendition == nil ? nil : showing.shownSource,
                                    hdr: rendition != nil, look: look != nil, weight: weight)
         #endif
-        Group {
+        let _ = pictures?.drew(rendition.map { Image(decorative: $0, scale: 1).allowedDynamicRange(.high) } ?? Image(decorative: image, scale: 1), level: level)
+        // A new picture comes in over the last on the canvas (`CanvasDissolve`); anywhere else it is the picture alone.
+        CanvasDissolve(source: rendition == nil ? image : showing.shownSource ?? image, content: Group {
             if let rendition {
-                fitted(Image(decorative: rendition, scale: 1).resizable()).allowedDynamicRange(.high)
+                GlassPicture(image: rendition, high: true, contentMode: contentMode)
             } else {
-                fitted(Image(decorative: image, scale: 1).resizable())
+                GlassPicture(image: image, contentMode: contentMode)
             }
-        }
+        })
         // The heavy part, once a picture and a look: never for a screen or a headroom.
-        .task(id: HDRTaskKey(image: image, look: look, tables: look?.tables)) {
+        .followsTask(HDRTaskKey(image: image, look: look, tables: look?.tables)) {
             guard let look else { showing.clear(); return }
             guard FeatureFlags.screenShowsHDR else { showing.clear(); return }
             #if DEBUG
@@ -299,14 +307,15 @@ struct HDRImage: View {
             await showing.request(image, look: look)
         }
         // The light part: the screen's share, eased (`HDRScreen.shown`).
-        .onChange(of: (weight * 1000).rounded()) { _, _ in
+        .follows((weight * 1000).rounded()) { _ in
             guard look != nil else { return }
             Task { await showing.show(weight: weight) }
         }
-        .onChange(of: look != nil, initial: true) { _, on in watch(on) }
+        .follows(look != nil) { on in watch(on) }
         .onAppear { watch(look != nil) }
         .onDisappear {
             watch(false)
+            if level > 0 { pictures?.gone(level: level) }
             #if DEBUG
             HDRImageProbe.gone(showing)
             #endif
@@ -360,10 +369,6 @@ extension HDRImage {
         Log.note(.develop, message, fields)
     }
 
-    @ViewBuilder fileprivate func fitted(_ i: Image) -> some View {
-        if let contentMode { i.aspectRatio(contentMode: contentMode) } else { i }
-    }
-
     init(_ image: UIImage, contentMode: ContentMode = .fit) {
         self.init(image: image.cgImage ?? HDRImage.blank, contentMode: contentMode)
     }
@@ -402,26 +407,38 @@ struct HDRPlacedImage: View {
         GeometryReader { g in
             if let look, FeatureFlags.screenShowsHDR, weight > 0.001 {
                 if let shown = showing.image, let r = showing.place, HDRLook.keeps(showing.look, for: look) {
-                    Image(decorative: shown, scale: 1).resizable().allowedDynamicRange(.high)
-                        .frame(width: r.width * g.size.width, height: r.height * g.size.height)
-                        .position(x: r.midX * g.size.width, y: r.midY * g.size.height)
+                    CanvasDissolve(source: showing.shownSource ?? shown, seconds: CanvasMotion.detail, anyShape: true,
+                                   content: PlacedPart(image: shown, high: true, rect: r))
                 }
             } else {
-                Image(decorative: image, scale: 1).resizable()
-                    .frame(width: rect.width * g.size.width, height: rect.height * g.size.height)
-                    .position(x: rect.midX * g.size.width, y: rect.midY * g.size.height)
+                CanvasDissolve(source: image, seconds: CanvasMotion.detail, anyShape: true, content: PlacedPart(image: image, high: false, rect: rect))
             }
         }
-        .task(id: HDRTaskKey(image: image, look: look, tables: look?.tables)) {
+        .followsTask(HDRTaskKey(image: image, look: look, tables: look?.tables)) {
             guard let look, FeatureFlags.screenShowsHDR else { showing.clear(); return }
             await showing.request(image, look: look, place: rect)
         }
-        .onChange(of: (weight * 1000).rounded()) { _, _ in
+        .follows((weight * 1000).rounded()) { _ in
             guard look != nil else { return }
             Task { await showing.show(weight: weight) }
         }
-        .onChange(of: look != nil, initial: true) { _, on in watch(on) }
+        .follows(look != nil) { on in watch(on) }
         .onAppear { watch(look != nil) }
         .onDisappear { watch(false) }
+    }
+}
+
+/// A part of a picture at its place on it, whatever size the picture is this frame: the canvas's zoom moves the part with
+/// the picture, and one part can lie over the last at another place while it comes in (`CanvasDissolve`).
+private struct PlacedPart: View {
+    let image: CGImage
+    let high: Bool
+    let rect: CGRect
+    var body: some View {
+        GeometryReader { g in
+            GlassPicture(image: image, high: high)
+                .frame(width: rect.width * g.size.width, height: rect.height * g.size.height)
+                .position(x: rect.midX * g.size.width, y: rect.midY * g.size.height)
+        }
     }
 }

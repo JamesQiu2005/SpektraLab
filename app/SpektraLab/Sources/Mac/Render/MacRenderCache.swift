@@ -30,6 +30,14 @@
 //    was made beside would be work thrown away;
 //  - **only while inspecting**: a person who never zooms past the preview pays for nothing.
 //
+//  **The neighbours' decodes, before they are stepped to** (`considerOpens`, 2026-12-22). A RAW's first open decodes its
+//  file, 0.55–1.1 s of the 1.5–1.75 s until its first picture; every later one reads the decode kept on disk (`RawProxy`)
+//  in 20 ms. So while the develop page rests on a frame, the decodes of the frames beside it are made and kept: +1, −1 (+1
+//  alone on a Mac of 16 GB or less), one at a time, only with the scheduler idle and only with room on the host
+//  (`PrefetchPolicy.allows`), and given up between two bands (25–50 ms) the moment anything is asked of the engine. Nothing
+//  is developed (the owner, 2026-10-24: a develop is a person's act); what stays is 22–31 MB of disk a frame, under the
+//  working copies' own limit, the one read longest ago going first (Settings › Storage).
+//
 //  **The Light Table's films** (`attach`): a film shown larger than its kept develop, or with none, is read
 //  from its full render where one is kept (`fullRef`), and otherwise one `fullView` job is asked for it,
 //  once (`tableWants`); a frame with no more to it than its preview and nothing kept has its preview
@@ -60,6 +68,19 @@ final class MacRenderCache {
     private(set) var inspecting = false
     /// The one prefetch under way or queued.
     private(set) var prefetch: (frame: LibraryFrame.ID, job: UUID)?
+    /// The decode being made ahead (`considerOpens`), and the word that stops it.
+    private var opening: (frame: LibraryFrame.ID, stop: Locked<Bool>)?
+    private var opens: Task<Void, Never>?
+    /// The frames whose decodes were made ahead, and those that could not be: not asked again this launch.
+    private(set) var openedAhead: Set<LibraryFrame.ID> = []
+    private var opensGivenUp: Set<LibraryFrame.ID> = []
+    /// How long the page rests before a neighbour's decode is begun.
+    static let opensAfter = 0.4
+    #if DEBUG
+    /// `--perf-check-break cold-neighbours`: no decode is made ahead, as before.
+    static var opensNone = false
+    #endif
+
     /// How far each side the neighbours are made, where the Mac's memory allows (`policy`).
     var reach = 2
     /// Which of them, by this Mac's memory, and whether the host has room for one now (`PrefetchPolicy`).
@@ -138,6 +159,8 @@ final class MacRenderCache {
         }
         guard let id else {
             if let p = prefetch { cancelPrefetch(p, why: "Develop closed") }
+            opens?.cancel(); opens = nil
+            opening?.stop.withLock { $0 = true }
             if current != nil { event("Develop closed", current) }
             current = nil
             inspecting = false
@@ -145,7 +168,7 @@ final class MacRenderCache {
             return
         }
         stripOf = strip
-        guard id != current else { consider(); return }
+        guard id != current else { consider(); considerOpens(); return }
         let ids = strip()
         if let old = current, let i = ids.firstIndex(of: old), let j = ids.firstIndex(of: id) { direction = j >= i ? 1 : -1 }
         current = id
@@ -159,6 +182,65 @@ final class MacRenderCache {
             }
         }
         consider()
+        considerOpens()
+    }
+
+    /// The decodes of the frames beside the current one, made ahead (the header's note).
+    func considerOpens() {
+        #if DEBUG
+        if Self.opensNone { return }
+        #endif
+        guard opens == nil, current != nil else { return }
+        opens = Task { [weak self] in
+            var rested = 0.0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard let self, let model = self.model, let current = self.current, !Task.isCancelled else { return }
+                rested = model.scheduler.isIdle && model.openSession(current)?.isDragging != true ? rested + 0.05 : 0
+                guard rested >= Self.opensAfter else { continue }
+                // The zoom's own pass, once a launch: its kernels were compiled in the first zoom's wait (0.6 s of it).
+                FullDetail.prepare(model.darkroom)
+                guard let next = self.nextOpen(beside: current) else { self.opens = nil; return }
+                let price = model.scheduler.costModel.estimate(
+                    RenderJob(frameID: next.id, kind: .importDevelop, tier: .preview, canvas: next.canvas(next.edit), decodesOriginal: true,
+                              original: model.darkroom.decodeSize(next), rawDecode: true), mode: .whole).phoneBytes
+                guard self.policy.allows(cost: price, headroom: model.scheduler.readMemory().phoneHeadroom) else {
+                    self.event("decode ahead skipped: no room on the host", next.id)
+                    self.opens = nil
+                    return
+                }
+                let stop = Locked<Bool>(false)
+                self.opening = (next.id, stop)
+                // Anything asked of the engine meanwhile has the GPU: the decode is given up, and begun again at the next rest.
+                let watch = Task { [weak self] in
+                    while !Task.isCancelled {
+                        if model.scheduler.isIdle == false || self?.current != current { stop.withLock { $0 = true }; return }
+                        try? await Task.sleep(for: .milliseconds(10))
+                    }
+                }
+                let made = await model.darkroom.makeProxy(next) { stop.withLock { $0 } }
+                watch.cancel()
+                self.opening = nil
+                if made {
+                    self.openedAhead.insert(next.id)
+                    self.event("decode made ahead", next.id)
+                } else if !stop.withLock({ $0 }) {
+                    self.opensGivenUp.insert(next.id)
+                }
+                rested = 0
+            }
+        }
+    }
+
+    /// The nearest frame beside `id` whose first open would decode its RAW.
+    private func nextOpen(beside id: LibraryFrame.ID) -> LibraryFrame? {
+        guard let model, let i = strip.firstIndex(of: id) else { return nil }
+        for d in policy.offsets(direction: direction, reach: 1) where strip.indices.contains(i + d) {
+            guard let f = model.library.frame(strip[i + d]), !opensGivenUp.contains(f.id), !f.isComposite, f.edit.appliesFilm,
+                  model.darkroom.decodesRAW(f, edit: f.edit) else { continue }
+            return f
+        }
+        return nil
     }
 
     /// The frames beside `id` in the strip that are made ahead, nearest first, the way the person is going

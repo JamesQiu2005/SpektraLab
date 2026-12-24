@@ -180,7 +180,7 @@ func apart(_ a: Picture, _ b: Picture) -> (max: Double, mean: Double) {
         let sb = try await develop(f, wire: wired(wire(pb), sa), ask: sa)
         let ds = apart(a, sb)
         print(String(format: "   (a coverage one count short of full, 65534/65535: max %.0f counts, mean %.3f — the identity is exact in k, not near it)", ds.max, ds.mean))
-        print(String(format: "gate 1: worst %.0f counts (bar: the parity suite's 3e-5 = %.1f counts) -> %@", worst, 3e-5 * 65535, worst <= 3e-5 * 65535 && d.max > 2 ? "PASS" : "FAIL"))
+        print(String(format: "gate 1: worst %.0f counts (bar: 3e-5 = %.1f counts) -> %@", worst, 3e-5 * 65535, worst <= 3e-5 * 65535 && d.max > 2 ? "PASS" : "FAIL"))
     }
 
     // MARK: gate 2: neutral is today's, to the bit

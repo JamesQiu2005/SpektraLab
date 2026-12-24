@@ -7,16 +7,21 @@ import Foundation
 //    pre-flash, the film edge (on, its format, view, gate, fog, leaks, turn) and the date back (on, its face and
 //    place), the leak, the lens's soft filter, Edit's Layer 2, the decode — then off, then on: the edit is exactly the
 //    edit it was;
-//  - while off, nothing of them is lost: only the film edge's and the date back's own switches are off (the engine
-//    draws them and no engine runs), and what they were is kept; a JSON round trip while off (a relaunch) changes
-//    nothing, and on again after it gives the same edit back;
+//  - while off, nothing of them moves: the film edge, the date back and the leak stay on (the owner, 2026-12-23: the
+//    switch decides the film's colour, blur and grain alone); a JSON round trip while off (a relaunch) changes nothing,
+//    and on again after it gives the same edit back;
+//  - an edit switched off by 2.4.2 or before, whose edge and date were put away and whose leak was not drawn, opens with
+//    none of them on, stays so across a relaunch, and gives them back when the film is on again; what was switched on
+//    meanwhile is kept;
 //  - off twice, or on while on, changes nothing;
+//  - an edit read as a double's or a pair's (`onFilm`) is on the film with nothing else moved;
 //  - the name: with the film off the pair's line is *No Film Simulation*, wherever it stands (the develop line,
 //    Copy Settings' Film & Paper); on, it is the pair's.
 //
 //   film_off_selftest
 //
-// `-D FILM_OFF_BROKEN_forget` (in Model/FrameEdit.swift's `setAppliesFilm`: the film edge not given back) and
+// `-D FILM_OFF_BROKEN_forget` (in Model/FrameEdit.swift's `setAppliesFilm`: an old edit's prints not given back),
+// `-D FILM_OFF_BROKEN_edge` (there too: the film edge put away with the film, as before 2.5.0) and
 // `-D FILM_OFF_BROKEN_name` (in Model/Stock.swift: the pair's name with the film off): how this test was shown red.
 
 @main struct FilmOffSelftest {
@@ -40,18 +45,19 @@ import Foundation
         e.params.effects.scatter = 0.4; e.params.effects.couplers = 0.6; e.params.effects.couplersActive = false
         e.filmEdge.active = true; e.filmEdge.format = .f6x7; e.filmEdge.fog = 2; e.filmEdge.leaks = 1.5; e.filmEdge.turn = 2
         e.dateBack.active = true; e.dateBack.style = .lcd; e.dateBack.corner = .tl; e.dateBack.size = 1.6
-        e.leak.amount = 1.2
+        e.leak.kind = .band; e.leak.amount = 1.2
         e.adjustments.exposure = 0.3; e.adjustments.temperature = 10
         e.decode.setCustom(temperature: 4800, tint: 5)
         let was = e
 
         var off = e
         off.setAppliesFilm(false)
-        expect(!off.appliesFilm && off.filmOff == FrameEdit.FilmOff(filmEdgeActive: true, dateBackActive: true),
-               "off: the switch is off and keeps what the film edge's and the date back's switches were")
-        expect(!off.filmEdge.active && !off.dateBack.active, "off: the film edge and the date back are not drawn (no engine runs)")
+        expect(!off.appliesFilm && off.filmOff == FrameEdit.FilmOff(filmEdgeActive: true, dateBackActive: true, stays: true),
+               "off: the switch is off, and writes the two switches a 2.4.2 build reads")
+        expect(off.filmEdge.active && off.dateBack.active && off.leak.isOn && off.filmShows,
+               "off: the film edge, the date back and the leak stay as they are set")
         var fieldsKept = off
-        fieldsKept.filmEdge.active = true; fieldsKept.dateBack.active = true; fieldsKept.filmOff = nil
+        fieldsKept.filmOff = nil
         expect(fieldsKept == was, "off: every other setting is where it was, unused (\(diff(fieldsKept, was)))")
 
         var twice = off
@@ -72,6 +78,32 @@ import Foundation
         var readBack = read
         readBack.setAppliesFilm(true)
         expect(readBack == was, "and on after the relaunch: the edit it was (\(diff(readBack, was)))")
+
+        // An edit 2.4.2 switched off: its edge and date put away under `filmOff`, its leak set and not drawn.
+        var old = was
+        old.filmEdge.active = false; old.dateBack.active = false
+        old.filmOff = FrameEdit.FilmOff(filmEdgeActive: true, dateBackActive: true)
+        let opened = try! JSONDecoder().decode(FrameEdit.self, from: JSONEncoder().encode(old))
+        expect(!opened.appliesFilm && !opened.filmEdge.active && !opened.dateBack.active && !opened.leak.isOn,
+               "an edit an earlier build switched off opens as it looked: no edge, no date, no leak")
+        let openedAgain = try! JSONDecoder().decode(FrameEdit.self, from: JSONEncoder().encode(opened))
+        expect(openedAgain == opened, "and is the same edit after another relaunch (\(diff(openedAgain, opened)))")
+        var givenBack = openedAgain
+        givenBack.setAppliesFilm(true)
+        expect(givenBack == was, "on: what that build put away is given back (\(diff(givenBack, was)))")
+        var plainOld = old
+        plainOld.filmOff = FrameEdit.FilmOff(filmEdgeActive: false, dateBackActive: false)
+        plainOld.leak = LeakSettings()
+        plainOld.filmEdge.active = true
+        plainOld.setAppliesFilm(true)
+        expect(plainOld.filmEdge.active && !plainOld.dateBack.active, "a film edge switched on since stays on, and nothing else comes on")
+
+        // A double or a pair, always the film's: its edit read with the switch on, and nothing else of it moved.
+        var asSaved = opened
+        asSaved.filmOff = nil
+        expect(opened.onFilm.appliesFilm && opened.onFilm == asSaved && !opened.onFilm.filmEdge.active && was.onFilm == was,
+               "a double's edit is read as on the film, what an earlier build put away left away (\(diff(opened.onFilm, asSaved)))")
+        expect(StockCatalog.shared.pairText(off.onFilm) == StockCatalog.shared.pairText(was), "and names its film and paper")
 
         // An edit of 2.4.2's, the switch never moved: on.
         var plain = FrameEdit()

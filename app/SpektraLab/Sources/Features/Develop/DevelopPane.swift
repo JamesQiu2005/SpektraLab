@@ -111,7 +111,10 @@ struct DevelopPane: View {
         // Another frame on the same page (2.4.0 A2b, `DevelopController.made`): the next frame's session taken, then
         // the last one's let go — the order a page made again had (the next page appeared before the last one went),
         // the letting go and the next develop once the next frame is on the screen.
+        // Beside it `follows`: two steps inside one display frame have the second's `onChange` dropped, and the page stayed on
+        // the first one's frame. A switch already made is none (`switchSession`).
         .onChange(of: frameID) { _, next in switchSession(to: next) }
+        .follows(frameID) { switchSession(to: $0) }
         // The page is gone (a cover over it is not a disappearance): it lets
         // go of the session, which closes when nothing else holds it.
         .onDisappear {
@@ -221,10 +224,10 @@ private struct LensGeometry: Equatable {
 }
 
 extension OpenFrameSession {
-    /// A control's binding: it reads the session's edit and writes through
-    /// `change`, so the session sees every value the finger passes.
+    /// A control's binding: it reads the edit as the page shows it and writes through `move`, so the session sees every
+    /// value the finger passes: under a held slider the develop follows it and the edit takes it at the lift.
     func binding<T: Equatable>(_ path: WritableKeyPath<FrameEdit, T>) -> Binding<T> {
-        Binding(get: { self.edit[keyPath: path] }, set: { v in self.change { $0[keyPath: path] = v } })
+        Binding(get: { self.shownEdit[keyPath: path] }, set: { v in self.move { $0[keyPath: path] = v } })
     }
 
     /// A ruler's `onEditingChanged`: the finger landing on a control of

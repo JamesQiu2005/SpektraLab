@@ -160,6 +160,7 @@ NOT_PAGES = {
     "Mac/Library/MacVariantCheck.swift": "a debug build's variants check (PRD-G): its step names go to its JSON report and the log",
     "Mac/Library/MacVariantActsCheck.swift": "a debug build's variants check, part 2 (PRD-G): its step names go to its JSON report and the log",
     "Mac/Export/MacHDRChoiceCheck.swift": "a debug build's check that Enable HDR is remembered (2.4.0): its step names go to its JSON report and the log",
+    "Mac/Render/MacPerfCheck.swift": "a debug build's performance check: its row names go to its JSON report and the log",
     "Mac/Render/MacEditRefreshCheck.swift": "a debug build's check that the canvas draws the edit as it stands (issue #123): its step names go to its JSON report and the log",
     "Mac/Export/MacExportPreviewCheck.swift": "a debug build's check that the Export page's preview is the file it writes (issue #148): its step names go to its JSON report and the log",
     "Mac/Export/MacExportPreviewRawCheck.swift": "a debug build's check that the Export page's preview of a RAW follows Settings' RAW decoder: its step names go to its JSON report and the log",

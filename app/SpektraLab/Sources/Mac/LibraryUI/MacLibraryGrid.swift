@@ -427,15 +427,16 @@ struct MacLibraryGrid: View {
         MacVariantItems(chosen: chosen)
         // 从 SpektraLab 中移除 for every picture, edited or not: it goes into its source's 回收站 (an edited
         // one's frame asked about first, `MacLibraryActions.removeFromSpektraLab`). In 回收站, and only
-        // there, 放回 and 移到废纸篓 instead. Offered where the page has the library's dialogs.
+        // there, 放回原处 and 删除… instead (the owner, 2026-12-24: it is in the 废纸篓 already, so not 移到废纸篓). Offered where the page has the library's dialogs.
         if confirmRemoval != nil {
             let actions = MacLibraryActions.shared
             Divider()
             if image.isTrashed || store.tree.find(store.selectedCollectionID)?.kind == .trash {
                 Button { actions.putBack(chosen, store: store) } label: { Label(L("Put Back"), systemImage: "arrow.uturn.backward") }
                 Button(role: .destructive) { actions.askDiscard(chosen, store: store) } label: {
-                    Label(L("Move to Trash"), systemImage: "trash")
+                    Label(L("Delete…"), systemImage: "trash")
                 }
+                .disabled(store.selectedSource?.deletesFiles != true)
             } else {
                 // Capture One's own pictures with nothing of SpektraLab's: greyed, the reason under it (2026-11-16).
                 let made = Set(frames.filter { library.frame($0) != nil })

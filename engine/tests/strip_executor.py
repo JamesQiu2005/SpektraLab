@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import hashlib
+import os
 import sys
 from pathlib import Path
 
@@ -42,6 +43,9 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import spk_ctypes  # noqa: E402
 from pool_invariants import frame  # noqa: E402
+
+# The strip executor runs what the direct passes do not take (2026-12-23), so these ask for the nodes.
+os.environ["SPK_FILM_NODES"] = os.environ["SPK_PRINT_NODES"] = "1"
 
 
 # The table's classes, pinned. A stage whose class moves is a code change, and

@@ -83,10 +83,10 @@ enum FilmLayout {
             L.gateT0 = 0.5 * (L.filmW - L.gateAcross) + tOff
         }
         L.gateS0 = 0.0
-        for _ in 0..<4 {
-            for _ in 0..<3 {
-                _ = rc.normal()                     // the gate's wobble: drawn, not kept
-                _ = rc.uni(0.0, 2.0 * .pi)
+        for side in 0..<4 {
+            for k in 0..<3 {
+                L.wobbleA[side * 3 + k] = rc.normal() * 0.012 / Double(k + 1)
+                L.wobblePhase[side * 3 + k] = rc.uni(0.0, 2.0 * .pi)
             }
         }
         var gateGap = rc.uni(0.18, 0.40)
@@ -106,7 +106,12 @@ enum FilmLayout {
             // the aperture plate at the gauge's scale: its radii x `mech`; no nicks under 35 mm
             for i in 0..<4 { L.gateR[i] *= cine.mech }
             if cine.mech < 0.5 { L.quads.removeAll() }
+            L.roughAmp *= cine.mech
+            for i in 0..<12 { L.wobbleA[i] *= cine.mech }
         }
+        // The holes' tolerances: the first draw of the scan's own stream.
+        var rl = Rng(Rng.stream(frm ^ (cam << 32), .frame, 3))
+        L.perfSeed = UInt32(rl.next() & 0xFFFFFF)
 
         // --- perforations: the frame's place on the grid is the camera's
         if L.perforated {
@@ -307,6 +312,9 @@ enum FilmLayout {
             }
         }
         L.quads = quads
+        L.roughAmp = rc.uni(0.003, 0.009)
+        L.roughPeriod = rc.uni(0.08, 0.20)
+        L.roughSeed = UInt32(rc.next() & 0xFFFFFF)
     }
 
     // MARK: the imprints: the edge print and the date

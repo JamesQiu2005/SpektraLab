@@ -12,20 +12,24 @@
 //  So the scroll is read where AppKit has it whole: one local monitor of the app's scroll
 //  events (`NSEvent`, reached through the Objective-C runtime — Catalyst links AppKit but its
 //  headers are not ours), each event with its scroll phase, its momentum phase and its
-//  precise or line delta. A **scroll session** runs from the first event to the end of its
-//  momentum (or to 0.1 s after its scroll phase ends with no momentum after it, or 0.2 s after
-//  the last of a plain wheel's clicks, which have no phases; momentum with no scroll phase
-//  before it starts a session of its own; 0.5 s after any other event whose end never comes, and at
-//  a new gesture's start, 2026-11-05), and goes to the one registered
-//  view under the pointer — the pointer as UIKit's own hover has it, in the window's points —
-//  where nothing is presented over it and no other scroll view is on top (the side panel keeps
-//  its own scrolling: the monitor consumes only what a row of cards takes, `MacWheelRow.swift`). If the monitor cannot be made, the
-//  old scroll-type pan recogniser is used instead.
+//  precise or line delta. What a scroll is — a trackpad's two fingers **pan**, a mouse's wheel **zooms**, any scroll begun with Command **zooms** —
+//  and whose it is are decided once, where it begins (`ScrollSorter`, CanvasGesture.swift): the registered view under
+//  the pointer, where nothing is presented over it and no other scroll view is on top, or nobody's to its end. The
+//  monitor consumes only what a row of cards takes (`MacWheelRow.swift`). If the monitor cannot be made, the
+//  old scroll-type pan recognisers are used instead.
 //
-//  The view tells its owner the session's vertical travel since it began, in the window's
-//  points (a line of a plain wheel is 24 of them), and where the pointer is in the view's own
-//  space; the owner turns it into a zoom (`DevelopCanvas`, the crop page, the film-edge flow,
-//  the Light Table). A trackpad's pinch is not a scroll: it stays the window's pinch.
+//  **Where the pointer is** is the event's own place in the window. Until 2026-12-23 it was the last place UIKit's hover
+//  had told, and the event's only where there was none: a hover that has gone quiet (it says nothing while the app is not
+//  in front) left it over the picture, and every scroll over the column, the browser and the bar then moved the canvas.
+//  An event of another window (a popover's own) is no picture's.
+//
+//  The view tells its owner what the scroll is and its travel since it began, both ways (a pan's in the view's own
+//  points, so the picture stays under the fingers at any interface scale; a zoom's in the window's, a line of a plain
+//  wheel 24 of them), and where the pointer is in the view's own space. **A trackpad's pinch is read here
+//  too** (`NSEventTypeMagnify`, since 2026-12-24), in AppKit's order beside the scroll, and told as a zoom's travel, so that
+//  which of the two the fingers make is settled once (`ScrollSorter`) and the picture moves with the first event of it.
+//  Until then it was SwiftUI's `MagnifyGesture`, which asked here whether it might have the picture. The pages keep theirs
+//  for a Mac whose monitor could not be made (`hearsPinch`).
 //  Mac only, `#if targetEnvironment(macCatalyst)`: PAGES.md.
 
 import ObjectiveC
@@ -34,66 +38,80 @@ import UIKit
 
 struct MacScrollZoom: UIViewRepresentable {
     enum Phase { case began, changed, ended }
-    /// (phase, vertical travel since it began in points — positive is a wheel rolled away
-    /// from the user, or two fingers pushed up with "natural" scrolling off —, the pointer).
-    var onScroll: (Phase, CGFloat, CGPoint) -> Void
+    /// A scroll as its picture is told of it.
+    struct Scroll {
+        /// Two fingers on a trackpad pan; a mouse's wheel zooms, so does any scroll begun with Command, and so does a pinch.
+        var kind: ScrollSorter.Kind
+        /// A plain wheel's whole clicks, not a smooth roll: `DevelopCanvas` chases a click and follows a roll.
+        var clicks = false
+        /// Since it began, in points. Positive: the content goes right and down with the fingers; a zoom's `height`, in.
+        var travel = CGSize.zero
+    }
+    typealias Handler = (Phase, Scroll, CGPoint) -> Void
+    /// (phase, the scroll, the pointer).
+    var onScroll: Handler
+    /// Told the view it is, for an owner who asks where the pointer is over it (a key's zoom).
+    var place: Place? = nil
+
+    /// Where the pointer is over a picture, in the picture's points: nil where it is not over it.
+    @MainActor final class Place {
+        fileprivate(set) weak var view: UIView?
+        var pointer: CGPoint? { view.flatMap { MacScrollMonitor.shared.pointer(over: $0) } }
+        /// Whether a pinch of UIKit's that began at `p` is the picture's.
+        func open(at p: CGPoint) -> Bool { view.map { MacScrollZoom.open($0, at: p) } ?? true }
+    }
 
     func makeUIView(context: Context) -> Probe {
         let v = Probe()
+        place?.view = v
         v.isUserInteractionEnabled = false      // it is never hit: the monitor (or the window's recogniser) does the work
         v.onScroll = onScroll
         return v
     }
 
-    func updateUIView(_ v: Probe, context: Context) { v.onScroll = onScroll }
+    func updateUIView(_ v: Probe, context: Context) { v.onScroll = onScroll; place?.view = v }
 
     static func dismantleUIView(_ v: Probe, coordinator: ()) { v.detach() }
 
     final class Probe: UIView, UIGestureRecognizerDelegate {
-        var onScroll: ((Phase, CGFloat, CGPoint) -> Void)?
-        private var recognizer: UIPanGestureRecognizer?
+        var onScroll: Handler?
+        private var recognizers: [UIPanGestureRecognizer] = []
         private weak var host: UIView?
+        /// The scroll under way began with Command held: it zooms to its end.
+        private var commanded = false
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
             detach()
             guard let window else { return }
             if MacScrollMonitor.shared.start(in: window) {
-                MacScrollMonitor.shared.register(self, accepts: { [weak self] p in self?.takes(p) ?? false }) { [weak self] phase, dy, p in
-                    self?.onScroll?(phase, dy, p)
+                MacScrollMonitor.shared.register(self, accepts: { [weak self] p in self?.takes(p) ?? false }) { [weak self] phase, scroll, p in
+                    self?.onScroll?(phase, scroll, p)
                 }
                 return
             }
-            // No monitor: the scroll phase alone, through UIKit.
-            let r = UIPanGestureRecognizer(target: self, action: #selector(scrolled(_:)))
-            r.allowedScrollTypesMask = .all          // the wheel's clicks and the trackpad's glide
-            r.allowedTouchTypes = []                 // no finger and no click: those are the picture's
-            r.cancelsTouchesInView = false
-            r.delaysTouchesBegan = false
-            r.delaysTouchesEnded = false
-            r.delegate = self
-            window.addGestureRecognizer(r)
-            recognizer = r
+            // No monitor: the scroll phase alone, through UIKit: a wheel's clicks, and a trackpad's glide.
+            recognizers = [UIScrollTypeMask.discrete, .continuous].map { type in
+                let r = UIPanGestureRecognizer(target: self, action: #selector(scrolled(_:)))
+                r.allowedScrollTypesMask = type
+                r.allowedTouchTypes = []                 // no finger and no click: those are the picture's
+                r.cancelsTouchesInView = false
+                r.delaysTouchesBegan = false
+                r.delaysTouchesEnded = false
+                r.delegate = self
+                window.addGestureRecognizer(r)
+                return r
+            }
             host = window
         }
 
         func detach() {
             MacScrollMonitor.shared.unregister(self)
-            if let recognizer { host?.removeGestureRecognizer(recognizer) }
-            recognizer = nil
+            for r in recognizers { host?.removeGestureRecognizer(r) }
+            recognizers = []
         }
 
-        /// Only over this view, only while it is shown, and only with nothing presented over it.
-        func takes(_ p: CGPoint) -> Bool {
-            guard let w = window, !isHiddenOrUnder, bounds.contains(p) else { return false }
-            // Something drawn over this point in the same window (a menu, a cover) takes it.
-            let top = w.hitTest(convert(p, to: w), with: nil)
-            if let top, let scroll = sequence(first: top, next: { $0.superview }).first(where: { $0 is UIScrollView }),
-               !scroll.isDescendant(of: self), !self.isDescendant(of: scroll) {
-                return false
-            }
-            return true
-        }
+        func takes(_ p: CGPoint) -> Bool { MacScrollZoom.open(self, at: p) }
 
         override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {   // also the delegate's
             takes(g.location(in: self))
@@ -101,27 +119,40 @@ struct MacScrollZoom: UIViewRepresentable {
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
-        private var isHiddenOrUnder: Bool {
-            var v: UIView? = self
-            while let u = v { if u.isHidden || u.alpha < 0.01 { return true }; v = u.superview }
-            var r: UIResponder? = self
-            while let n = r { if let vc = n as? UIViewController { return vc.presentedViewController != nil }; r = n.next }
-            return false
-        }
-
         @objc private func scrolled(_ g: UIPanGestureRecognizer) {
             let p = g.location(in: self)
-            let dy = g.translation(in: self).y
+            let t = g.translation(in: self), dy = t.y
+            if g.state == .began { commanded = g.modifierFlags.contains(.command) }
+            let scroll = Scroll(kind: g.allowedScrollTypesMask == .discrete || commanded ? .zoom : .pan, travel: CGSize(width: t.x, height: t.y))
             #if DEBUG
             if MacScrollZoom.logs { NSLog("macscroll pan %@ dy %.1f at %.0f,%.0f", MacScrollZoom.name(g.state), dy, p.x, p.y) }
             #endif
             switch g.state {
-            case .began: onScroll?(.began, dy, p)
-            case .changed: onScroll?(.changed, dy, p)
-            case .ended, .cancelled, .failed: onScroll?(.ended, dy, p)
+            case .began: onScroll?(.began, scroll, p)
+            case .changed: onScroll?(.changed, scroll, p)
+            case .ended, .cancelled, .failed: onScroll?(.ended, scroll, p)
             default: break
             }
         }
+    }
+
+    /// Whether a gesture beginning at `p` of `view` is its own: only over it, only while it is shown, and only with nothing
+    /// presented over it or drawn over that point.
+    static func open(_ view: UIView, at p: CGPoint) -> Bool {
+        guard let w = view.window, view.bounds.contains(p) else { return false }
+        var v: UIView? = view
+        while let u = v { if u.isHidden || u.alpha < 0.01 { return false }; v = u.superview }
+        // A page, a sheet or a popover presented anywhere in the window: what is under it is not touched.
+        var front = w.rootViewController
+        while let over = front?.presentedViewController { front = over }
+        if let front, front !== w.rootViewController, !view.isDescendant(of: front.view) { return false }
+        let own = sequence(first: view as UIResponder, next: { $0.next }).lazy.compactMap { $0 as? UIViewController }.first
+        if own?.presentedViewController != nil { return false }
+        // Something that scrolls, over this point in the same window, takes it.
+        if let top = w.hitTest(view.convert(p, to: w), with: nil),
+           let scroll = sequence(first: top, next: { $0.superview }).first(where: { $0 is UIScrollView }),
+           !scroll.isDescendant(of: view), !view.isDescendant(of: scroll) { return false }
+        return true
     }
 }
 
@@ -130,7 +161,7 @@ struct MacScrollZoom: UIViewRepresentable {
 final class MacScrollMonitor {
     static let shared = MacScrollMonitor()
 
-    typealias Handler = (MacScrollZoom.Phase, CGFloat, CGPoint) -> Void
+    typealias Handler = MacScrollZoom.Handler
     struct Entry {
         weak var view: UIView?
         let accepts: (CGPoint) -> Bool
@@ -144,16 +175,70 @@ final class MacScrollMonitor {
     fileprivate weak var pointerWindow: UIWindow?
     private var hovered: Set<ObjectIdentifier> = []
 
-    /// The session under way: its view, its travel, and whether it has begun for the view.
+    /// The scroll under way: whose and what (`ScrollSorter`), the view it is told to, and its travel so far.
+    private var sorter = ScrollSorter()
     private struct Session {
         let entry: Entry
         let window: UIWindow
-        var travel: CGFloat = 0
-        var momentum = false
+        var scroll = MacScrollZoom.Scroll(kind: .zoom)
     }
-    private var session: Session?
+    /// The one that has the picture; and whose the scroll and the pinch under way are, as each began.
+    private var session: Session?, scrollAt: Session?, pinchAt: Session?
+    /// The windows the pointer has left (its last place in them is kept for a scroll, and is no longer where it is).
+    private var away: Set<ObjectIdentifier> = []
+
+    /// Where the pointer is over `view` now, in its points; nil outside it.
+    func pointer(over view: UIView) -> CGPoint? {
+        guard let w = view.window, !away.contains(ObjectIdentifier(w)), let at = pointer[ObjectIdentifier(w)] else { return nil }
+        let p = w.convert(at, to: view)
+        return view.bounds.contains(p) ? p : nil
+    }
     private var ending: DispatchWorkItem?
-    private var lastPhaseEnd = Date.distantPast
+
+    /// AppKit has told of a pinch here: every picture's pinch is then told by `onScroll`, and UIKit's of the same fingers is
+    /// not asked. False until the first, and for good where the monitor could not be made: the pages' own then have it.
+    private(set) var hearsPinch = false
+
+    /// When AppKit says the event happened, on the clock of `systemUptime`: a main thread that was busy reads two gestures
+    /// of a moment apart as one. Now, for an event that says nothing of it (a check's).
+    private static func time(of e: NSObject?) -> Double {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let at = (e?.value(forKey: "timestamp") as? NSNumber)?.doubleValue, at <= now, now - at < 5 else { return now }
+        return at
+    }
+
+    /// A pinch's event, before UIKit has it: told to the picture under the pointer as it comes. Nothing is taken: a page with
+    /// no scroll of its own (the pair's placing, 摆放) has its pinch from UIKit.
+    private func magnified(_ event: AnyObject) {
+        let e = event as? NSObject
+        func number(_ key: String) -> NSNumber? { e?.value(forKey: key) as? NSNumber }
+        let pinch = PinchEvent(phase: number("phase")?.uintValue ?? 0, by: CGFloat(number("magnification")?.doubleValue ?? 0), time: Self.time(of: e))
+        hearsPinch = true
+        #if DEBUG
+        if MacScrollZoom.logs { NSLog("macscroll magnify phase %lu by %.4f", pinch.phase, pinch.by) }
+        magnifies.append(pinch.phase)
+        #endif
+        let window = locate(e)
+        tell(sorter.pinch(pinch) {
+            pinchAt = begin(in: window)
+            return pinchAt != nil
+        })
+        wait()
+    }
+
+    /// The gesture that has the picture is over if no event comes for a while.
+    private func wait() {
+        ending?.cancel(); ending = nil
+        guard let waits = sorter.waits else { return }
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self.map { $0.tell($0.sorter.rested()) } } }
+        ending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + waits, execute: work)
+    }
+
+    #if DEBUG
+    /// The phases of the pinches heard, for a check.
+    var magnifies: [UInt] = []
+    #endif
 
     /// A line of a wheel with no precise deltas, in window points: one click is about ×1.15.
     static let pointsPerLine: CGFloat = 24
@@ -188,10 +273,14 @@ final class MacScrollMonitor {
         let block: @convention(block) (AnyObject) -> AnyObject? = { event in
             // Never consumed, so a scroll view under the pointer still scrolls — but for a row of cards
             // moved by it (`MacWheelRows`, 2026-10-24), whose column must not scroll with it.
+            if (event as? NSObject)?.value(forKey: "type") as? UInt == 30 {      // NSEventTypeMagnify
+                MainActor.assumeIsolated { MacScrollMonitor.shared.magnified(event) }
+                return event
+            }
             let taken = MainActor.assumeIsolated { MacScrollMonitor.shared.scrolled(event) }
             return taken ? nil : event
         }
-        monitor = add(cls, NSSelectorFromString("addLocalMonitorForEventsMatchingMask:handler:"), 1 << 22, block)   // NSEventMaskScrollWheel
+        monitor = add(cls, NSSelectorFromString("addLocalMonitorForEventsMatchingMask:handler:"), 1 << 22 | 1 << 30, block)   // NSEventMaskScrollWheel, NSEventMaskMagnify
         if monitor == nil { failed = true }
         return monitor != nil
     }
@@ -203,89 +292,77 @@ final class MacScrollMonitor {
 
     func unregister(_ view: UIView) {
         entries.removeAll { $0.view == nil || $0.view === view }
-        if let s = session, s.entry.view == nil || s.entry.view === view { session = nil; ending?.cancel() }
+        if let s = session, s.entry.view == nil || s.entry.view === view { session = nil }
+        if [scrollAt, pinchAt].contains(where: { $0.map { $0.entry.view == nil || $0.entry.view === view } ?? false }) { scrollAt = nil; pinchAt = nil; sorter.drop() }
     }
 
     @objc private func hovering(_ g: UIHoverGestureRecognizer) {
         guard let w = g.view as? UIWindow else { return }
+        // An end has no place of its own (it says 0, 0): the last one stays, and is not where the pointer is any more.
+        guard g.state == .began || g.state == .changed else { away.insert(ObjectIdentifier(w)); return }
+        away.remove(ObjectIdentifier(w))
         pointer[ObjectIdentifier(w)] = g.location(in: w)
         pointerWindow = w
     }
-
-    // NSEventPhase
-    private static let began: UInt = 1, changed: UInt = 4, ended: UInt = 8, cancelled: UInt = 16, mayBegin: UInt = 32
 
     /// Whether a row of cards took the event (`MacWheelRows`), which is then the row's alone — or the column did, from
     /// over a strip that scrolls up and down inside it (`MacNestedScrolls`).
     private func scrolled(_ event: AnyObject) -> Bool {
         let e = event as? NSObject
         for entry in entries { if let w = entry.view?.window { watchPointer(in: w) } }
-        // Where the event is, from AppKit, for a window whose hover has not yet seen the pointer:
-        // the window's content fills its frame (the title bar is drawn over it), y runs upward.
-        if let w = entries.lazy.compactMap({ $0.view?.window }).first(where: { self.pointer[ObjectIdentifier($0)] == nil }),
-           let at = (e?.value(forKey: "locationInWindow") as? NSValue)?.cgPointValue,
-           let frame = ((e?.value(forKey: "window") as? NSObject)?.value(forKey: "frame") as? NSValue)?.cgRectValue, frame.width > 0 {
-            let k = w.bounds.width / frame.width
-            pointer[ObjectIdentifier(w)] = CGPoint(x: at.x * k, y: (frame.height - at.y) * k)
-            if pointerWindow == nil { pointerWindow = w }
-        }
-        if let w = pointerWindow, let at = pointer[ObjectIdentifier(w)], MacWheelRows.shared.take(event, window: w, at: at) {
+        // Where the event is, from AppKit; the hover's last word only for an event that says no window (a check's).
+        let window = locate(e)
+        let at = window.flatMap { pointer[ObjectIdentifier($0)] }
+        let sorted = read(e, in: window)
+        // A row's, a strip's or the column's from over a strip that scrolls inside it (`MacNestedScrolls`): theirs to the end.
+        if let window, let at, MacWheelRows.shared.take(event, window: window, at: at) || MacNestedScrolls.shared.take(event, window: window, at: at) {
+            tell(sorter.elsewhere(sorted))
             return true
         }
-        // …or a strip's or the column's, from over a strip that scrolls inside the column (`MacNestedScrolls`), at the
-        // event's own place in the window where it has one (round 4, 2026-11-16: the hover's last place can be stale).
-        if let w = pointerWindow, let at = Self.place(of: e, in: w) ?? pointer[ObjectIdentifier(w)],
-           MacNestedScrolls.shared.take(event, window: w, at: at) {
-            return true
-        }
-        let phase = (e?.value(forKey: "phase") as? NSNumber)?.uintValue ?? 0
-        let momentum = (e?.value(forKey: "momentumPhase") as? NSNumber)?.uintValue ?? 0
-        let delta = CGFloat((e?.value(forKey: "scrollingDeltaY") as? NSNumber)?.doubleValue ?? 0)
-        let precise = (e?.value(forKey: "hasPreciseScrollingDeltas") as? NSNumber)?.boolValue ?? false
-        // AppKit's points are larger than the window's: "scaled Catalyst mode" draws the window at 0.77.
-        var scale: CGFloat = 1 / 0.77
-        if let window = pointerWindow,
-           let frame = ((e?.value(forKey: "window") as? NSObject)?.value(forKey: "frame") as? NSValue)?.cgRectValue, frame.width > 0 {
-            scale = window.bounds.width / frame.width
-        }
-        let step = precise ? delta * scale : delta * Self.pointsPerLine
         #if DEBUG
         if MacScrollZoom.logs {
-            NSLog("macscroll event phase %lu momentum %lu delta %.2f precise %d -> %.1f", phase, momentum, delta, precise ? 1 : 0, step)
+            NSLog("macscroll event phase %lu momentum %lu precise %d -> %.1f, %.1f", sorted.phase, sorted.momentum, sorted.precise ? 1 : 0, sorted.step.width, sorted.step.height)
         }
         #endif
-        if phase == Self.mayBegin { return false }                  // fingers resting on a trackpad: nothing yet
-
-        if phase == Self.ended || phase == Self.cancelled { lastPhaseEnd = Date() }
-        // A new gesture while the last is still open (its end never came): the last is ended first.
-        if session != nil, phase == Self.began { finish() }
-        if session == nil {
-            // A momentum tail of a scroll that began elsewhere (over the side panel, or given away)
-            // starts nothing; momentum with no scroll before it (a mouse's smooth scrolling) does.
-            let tail = momentum != 0 && (momentum != Self.began || Date().timeIntervalSince(lastPhaseEnd) < 0.3)
-            guard !tail, step != 0 || phase == Self.began, let s = begin() else { return false }
-            session = s
-            session?.travel = step
-            deliver(.began)
-        } else {
-            session?.travel += step
-            if momentum != 0 { session?.momentum = true }
-            if step != 0 { deliver(.changed) }
-        }
-
-        ending?.cancel()
-        if momentum == Self.ended || momentum == Self.cancelled || phase == Self.cancelled {
-            finish()
-        } else if phase == Self.ended {
-            schedule(after: 0.1)                                    // momentum may follow
-        } else if phase == 0 && momentum == 0 {
-            schedule(after: 0.2)                                    // a plain wheel: no phases, ends when it rests
-        } else {
-            // A stream whose end never comes (a smooth-scrolling mouse utility, an event lost): it ends when
-            // it rests (2026-11-05: measured, the picture stayed unsettled below fit and would not pan).
-            schedule(after: 0.5)
-        }
+        tell(sorter.take(sorted) {
+            scrollAt = begin(in: window)
+            return scrollAt != nil
+        })
+        wait()
         return false
+    }
+
+    /// The window an event is in, and the pointer with it. Nil for another window's event: a popover's own, a panel's.
+    private func locate(_ e: NSObject?) -> UIWindow? {
+        guard let host = e?.value(forKey: "window") as? NSObject else { return pointerWindow }
+        var seen: [UIWindow] = []
+        for case let w? in entries.map({ $0.view?.window }) + [pointerWindow] where !seen.contains(where: { $0 === w }) { seen.append(w) }
+        for w in seen {
+            if let at = Self.place(of: e, in: w) {
+                pointer[ObjectIdentifier(w)] = at
+                away.remove(ObjectIdentifier(w))
+                pointerWindow = w
+                return w
+            }
+        }
+        // The window, in a shape that is not its content's: the hover's word.
+        return seen.first { MacDisplay.nsWindow(for: $0) === host }
+    }
+
+    /// The event's phases, and its travel in the window's points.
+    private func read(_ e: NSObject?, in window: UIWindow?) -> ScrollEvent {
+        func number(_ key: String) -> NSNumber? { e?.value(forKey: key) as? NSNumber }
+        let precise = number("hasPreciseScrollingDeltas")?.boolValue ?? false
+        // AppKit's points are larger than the window's: "scaled Catalyst mode" draws the window at 0.77.
+        var scale: CGFloat = 1 / 0.77
+        if let window, let frame = ((e?.value(forKey: "window") as? NSObject)?.value(forKey: "frame") as? NSValue)?.cgRectValue, frame.width > 0 {
+            scale = window.bounds.width / frame.width
+        }
+        let k = precise ? scale : Self.pointsPerLine
+        return ScrollEvent(phase: number("phase")?.uintValue ?? 0, momentum: number("momentumPhase")?.uintValue ?? 0,
+                           step: CGSize(width: CGFloat(number("scrollingDeltaX")?.doubleValue ?? 0) * k, height: CGFloat(number("scrollingDeltaY")?.doubleValue ?? 0) * k),
+                           precise: precise, time: Self.time(of: e),
+                           command: (number("modifierFlags")?.uintValue ?? 0) & (1 << 20) != 0)      // NSEventModifierFlagCommand
     }
 
     /// Where `event` is in `window`'s points, from AppKit (its window's content fills its frame, y runs up), when it is
@@ -293,13 +370,16 @@ final class MacScrollMonitor {
     static func place(of e: NSObject?, in window: UIWindow) -> CGPoint? {
         guard let e, let at = (e.value(forKey: "locationInWindow") as? NSValue)?.cgPointValue,
               let frame = ((e.value(forKey: "window") as? NSObject)?.value(forKey: "frame") as? NSValue)?.cgRectValue, frame.width > 0,
-              abs(frame.width / max(frame.height, 1) - window.bounds.width / max(window.bounds.height, 1)) < 0.03 else { return nil }
+              abs(frame.width / max(frame.height, 1) - window.bounds.width / max(window.bounds.height, 1)) < 0.03,
+              // Of its size too: another window of the app (Locate Missing Originals') may have the same shape.
+              abs(frame.width / max(window.bounds.width, 1) / CGFloat(MacMetric.scale) - 1) < 0.05 else { return nil }
         let k = window.bounds.width / frame.width
         return CGPoint(x: at.x * k, y: (frame.height - at.y) * k)
     }
 
-    private func begin() -> Session? {
-        guard let window = pointerWindow, let at = pointer[ObjectIdentifier(window)] else { return nil }
+    /// The picture under the pointer, if one is and nothing is on it.
+    private func begin(in window: UIWindow?) -> Session? {
+        guard let window, let at = pointer[ObjectIdentifier(window)] else { return nil }
         entries.removeAll { $0.view == nil }
         for entry in entries.reversed() {
             guard let view = entry.view, view.window === window else { continue }
@@ -308,23 +388,32 @@ final class MacScrollMonitor {
         return nil
     }
 
+    /// What the sorter says, to the picture it says it of.
+    private func tell(_ acts: [ScrollSorter.Act]) {
+        for act in acts {
+            switch act {
+            case .begin(let kind, let clicks):
+                session = kind == .pinch ? pinchAt : scrollAt
+                session?.scroll = MacScrollZoom.Scroll(kind: kind, clicks: clicks)
+                deliver(.began)
+            case .move(let step):
+                guard let view = session?.entry.view else { session = nil; continue }
+                // A pan is in the picture's own points: the page may be drawn larger than the window's (`InterfaceScale`).
+                let drawn = session?.scroll.kind == .pan ? view.convert(view.bounds, to: session?.window).width / max(view.bounds.width, 1) : 1
+                session?.scroll.travel.width += step.width / max(drawn, 0.01)
+                session?.scroll.travel.height += step.height / max(drawn, 0.01)
+                deliver(.changed)
+            case .end:
+                deliver(.ended)
+                session = nil
+            }
+        }
+    }
+
     private func deliver(_ phase: MacScrollZoom.Phase) {
         guard let s = session, let view = s.entry.view else { session = nil; return }
         let at = pointer[ObjectIdentifier(s.window)].map { s.window.convert($0, to: view) } ?? CGPoint(x: view.bounds.midX, y: view.bounds.midY)
-        s.entry.handler(phase, s.travel, at)
-    }
-
-    private func schedule(after seconds: Double) {
-        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.finish() } }
-        ending = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
-    }
-
-    private func finish() {
-        ending?.cancel(); ending = nil
-        guard session != nil else { return }
-        deliver(.ended)
-        session = nil
+        s.entry.handler(phase, s.scroll, at)
     }
 }
 
@@ -385,7 +474,7 @@ extension MacScrollZoom {
 
 extension View {
     /// Mac only: a wheel or a two-finger scroll over this view, as `MacScrollZoom` tells it.
-    func macScrollZoom(_ onScroll: @escaping (MacScrollZoom.Phase, CGFloat, CGPoint) -> Void) -> some View {
-        background(MacScrollZoom(onScroll: onScroll))
+    func macScrollZoom(at place: MacScrollZoom.Place? = nil, _ onScroll: @escaping MacScrollZoom.Handler) -> some View {
+        background(MacScrollZoom(onScroll: onScroll, place: place))
     }
 }

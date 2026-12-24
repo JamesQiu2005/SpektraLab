@@ -207,7 +207,7 @@ struct EditPresetRow: View {
 
     /// The preset names a LUT the app no longer has (DESIGN §6): its mark says so, and applying it applies the other
     /// groups and leaves the LUT's missing state (§7).
-    private var missingLUT: Bool { preset.groups.contains(.lut) && LUTLibrary.shared.isMissing(preset.adjustments.lut) }
+    private var missingLUT: Bool { FeatureFlags.luts && preset.groups.contains(.lut) && LUTLibrary.shared.isMissing(preset.adjustments.lut) }
     private var help: String {
         guard missingLUT, let name = preset.adjustments.lut?.name else { return preset.replacesLine }
         return LUTWords.sentences([preset.replacesLine + (Language.shared.current == .english ? "." : "。"), L("Missing: \(name)")])
@@ -300,61 +300,104 @@ struct EditPresetSavePopover: View {
     @State private var started = false
     /// A save under way: a second press waits for it rather than adding the preset twice.
     @State private var writing = false
+    @FocusState private var typing: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(L("Save Preset")).font(Theme.Font.ui(13, .semibold)).foregroundStyle(Theme.text)
-            TextField(L("Name"), text: $name)
-                .textFieldStyle(.roundedBorder)
-                // Return is the popover's own confirm (`macPageActions`, through the field too): no `onSubmit` beside it,
-                // which made one Return two saves.
-                .accessibilityIdentifier("edit.presets.name")
-            ForEach(EditPresetGroup.marks) { g in
-                Button { if picked.contains(g) { picked.remove(g) } else { picked.insert(g) } } label: {
-                    HStack(alignment: .top, spacing: 8) {
-                        TickBox(on: picked.contains(g), side: 16)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(g.title).font(Theme.Font.ui(12.5)).foregroundStyle(Theme.text)
-                            Text(session.adjustments.summary(g.tool)).font(Theme.Font.note).foregroundStyle(Theme.dim)
-                                // Whole, wrapped: never cut to "…" (PAGES.md).
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .contentShape(Rectangle())
+        let check = store.check(name: name)
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L("Save Preset")).font(Theme.Font.ui(14, .semibold)).foregroundStyle(Theme.text)
+            VStack(alignment: .leading, spacing: 6) {
+                TextField("", text: $name, prompt: Text(L("Name")).foregroundColor(Theme.dim))
+                    .textFieldStyle(.plain)
+                    .font(Theme.Font.ui(13)).foregroundStyle(Theme.text)
+                    .focused($typing)
+                    // The field's own edge says the focus: the system's ring is a thick capsule over a square field.
+                    .focusEffectDisabled()
+                    // Return is the popover's own confirm (`macPageActions`, through the field too): no `onSubmit` beside it,
+                    // which made one Return two saves.
+                    .accessibilityLabel(L("Name"))
+                    .accessibilityIdentifier("edit.presets.name")
+                    .padding(.horizontal, 10)
+                    .frame(height: 32)
+                    .background(Theme.field, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(typing ? Theme.secondaryText : Color.clear, lineWidth: 1))
+                if case .replaces = check { taken(Theme.secondaryText) } else if check == .heldName { taken(Theme.danger) }
+            }
+            VStack(spacing: 0) {
+                ForEach(EditPresetGroup.marks) { g in
+                    if g != EditPresetGroup.marks.first { Rectangle().fill(Theme.rule).frame(height: 0.5).padding(.leading, 38) }
+                    row(g)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(g.title)
-                .accessibilityValue(picked.contains(g) ? L("On") : L("Off"))
-                .accessibilityIdentifier("edit.presets.group.\(g.rawValue)")
             }
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.Metric.cardRadius, style: .continuous))
             Text(L("Masks, repairs and crop are not saved."))
-                .font(Theme.Font.note).foregroundStyle(Theme.secondaryText)
+                .font(Theme.Font.note).foregroundStyle(Theme.dim)
                 .fixedSize(horizontal: false, vertical: true)
-            if case .replaces = store.check(name: name) {
-                Text(L("A preset with this name already exists")).font(Theme.Font.note).foregroundStyle(Theme.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if store.check(name: name) == .heldName {
-                Text(L("A preset with this name already exists")).font(Theme.Font.note).foregroundStyle(Theme.danger)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
-                Spacer()
-                TextButton(title: L("Cancel"), font: Theme.Font.ui(12.5), action: close)
-                TextButton(title: replaces ? L("Replace") : L("Save"),
-                           color: canSave ? Theme.accent : Theme.dim, font: Theme.Font.ui(12.5, .semibold), action: save)
-                    .disabled(!canSave)
+            HStack(spacing: 8) {
+                button(L("Cancel"), primary: false, action: close)
+                button(replaces ? L("Replace") : L("Save"), primary: true, action: save)
+                    .rowEnabled(canSave)
                     .accessibilityIdentifier("edit.presets.confirm")
             }
         }
-        .padding(14)
-        .frame(width: 280)
+        .padding(16)
+        .frame(width: 300)
+        .presentationBackground(Theme.sheet)
+        .presentationCompactAdaptation(.popover)
+        .task { typing = true }
         .onAppear {
             guard !started else { return }
             started = true
             picked = Set(EditPresetGroup.marks.filter { !session.editGroupAtRest($0) })
         }
         .macPageActions(confirmTitle: replaces ? L("Replace") : L("Save"), confirmEnabled: canSave, confirm: save, cancel: close)
+    }
+
+    /// One group: ticked or not, its name, and what of it would be saved at the row's end.
+    private func row(_ g: EditPresetGroup) -> some View {
+        let on = picked.contains(g)
+        return Button { if on { picked.remove(g) } else { picked.insert(g) } } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                TickBox(on: on, side: 16).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+                Text(g.title).font(Theme.Font.ui(13)).foregroundStyle(Theme.text)
+                Spacer(minLength: 12)
+                Text(Self.unbroken(session.adjustments.summary(g.tool))).font(Theme.Font.note).foregroundStyle(on ? Theme.secondaryText : Theme.dim)
+                    // Whole, wrapped: never cut to "…" (PAGES.md).
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .frame(minHeight: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(g.title)
+        .accessibilityValue(on ? L("On") : L("Off"))
+        .accessibilityIdentifier("edit.presets.group.\(g.rawValue)")
+    }
+
+    /// A summary that wraps between its settings, never between one and its value.
+    static func unbroken(_ summary: String) -> String {
+        summary.components(separatedBy: "·")
+            .map { $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: " ", with: "\u{00A0}").replacingOccurrences(of: "−", with: "\u{2060}−\u{2060}") }
+            .joined(separator: "\u{00A0}· ")
+    }
+
+    private func taken(_ colour: Color) -> some View {
+        Text(L("A preset with this name already exists")).font(Theme.Font.note).foregroundStyle(colour)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The panels' button: a capsule 28 high (DESIGN §15's grid), the two sharing the row.
+    private func button(_ title: String, primary: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(Theme.Font.ui(12.5, .semibold)).foregroundStyle(primary ? Theme.onSelection : Theme.text)
+                .frame(maxWidth: .infinity, minHeight: 28)
+                .background(primary ? Theme.accent : Theme.card, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle(scale: 0.98))
     }
 
     private var replaces: Bool { if case .replaces = store.check(name: name) { true } else { false } }
@@ -397,7 +440,7 @@ struct EditPresetsShown: Equatable {
         self.frame = frame
         rows = listed.map { p in
             Row(id: p.id, name: p.name, marks: EditPresetGroup.marks.map(p.groups.contains), favourite: p.favourite != nil,
-                help: p.replacesLine, missingLUT: p.groups.contains(.lut) && LUTLibrary.shared.isMissing(p.adjustments.lut))
+                help: p.replacesLine, missingLUT: FeatureFlags.luts && p.groups.contains(.lut) && LUTLibrary.shared.isMissing(p.adjustments.lut))
         }
         held = store.held.map { ($0.name ?? "") + " · " + $0.line }
         empty = store.loaded && store.presets.isEmpty && store.held.isEmpty

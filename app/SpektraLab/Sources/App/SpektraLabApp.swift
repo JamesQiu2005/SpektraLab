@@ -40,6 +40,13 @@ struct SpektraLabApp: App {
             // The Image menu: New, Clone and Delete Variant (Mac/LibraryUI/MacVariantActions.swift).
             MacImageMenu(model: model)
         }
+        // Locate Missing Originals, the one other window (Mac/LibraryUI/MacLocateWindow.swift). A file opened from Finder is
+        // never its.
+        WindowGroup(id: MacLocateWindow.id) {
+            MacLocateWindowRoot().appEnvironment(model)
+        }
+        .handlesExternalEvents(matching: [])
+        .defaultSize(width: 810, height: 430)
     }
 }
 

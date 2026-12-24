@@ -44,11 +44,20 @@ struct StockGrid: View {
     var serves: (StockPreviewCard) -> Bool = { _ in true }
     /// False with Apply Film Emulation off: every card is still and grey.
     var active = true
+    /// False where the cards answer and show no picture (`StockCardButton.pictured`).
+    var pictured = true
+    /// **Each maker's All | Edge Print** (DESIGN 2.5.0 §17; the film grid's — the papers' has none): the makers whose
+    /// header carries the control, those set to Edge Print (`cards` are already narrowed by them,
+    /// `StockPreviewRules.edgeFiltered`), and the press.
+    var edgeChoices: Set<String> = []
+    var edgePrintOnly: Set<String> = []
+    var setEdge: (String, StockEdgeFilter) -> Void = { _, _ in }
 
     /// Where the strip is scrolled to and how tall its window is, as they are now. Not view state: they change
     /// with every step of a scroll and draw nothing (what they draw is `shown`, which changes row by row).
     /// And the card last tapped in this strip: its choice is revealed as a tap's, any other as one made elsewhere.
-    private final class Scrolled { var offset = 0.0; var window = 0.0; var tapped = "" }
+    /// And the makers' choices the strip was last laid for: the one that changed is kept in front as its rows change.
+    private final class Scrolled { var offset = 0.0; var window = 0.0; var tapped = ""; var printOnly: Set<String> = [] }
     @State private var scrolled = Scrolled()
     /// What the strip shows where it is: the maker's name held at its top, the rows not drawn, the rows asked for
     /// (`StockGridLayout.Shown`). Nil until the strip has told where it is: its top.
@@ -125,7 +134,7 @@ struct StockGrid: View {
                     ForEach(Self.placed(named.map(\.brand), layout: layout, rows: Self.laid(now, layout: layout, window: window))) { line in
                         Group {
                             switch line.kind {
-                            case .brand(let brand): StockBrandHeader(name: brand)
+                            case .brand(let brand): header(brand)
                             case .row(let at):
                                 // A card goes under the held name as one thing: a row whose pictures are wholly under
                                 // it is not drawn, so its names never show without them (`StockGridLayout.Shown.gone`).
@@ -160,11 +169,26 @@ struct StockGrid: View {
                                      shown: { next in show(next, layout: layout) }))
             .onAppear {
                 scrolled.window = window
+                scrolled.printOnly = edgePrintOnly
                 rest(on: selected, layout: layout, window: window)
             }
             // The cards are others (another shelf's, another film's papers), or laid in other rows.
             .onChange(of: layout) { _, next in
-                show(next.shown(at: scrolled.offset, window: scrolled.window > 0 ? scrolled.window : window), layout: next)
+                let tall = scrolled.window > 0 ? scrolled.window : window
+                // A maker's All | Edge Print changed (DESIGN 2.5.0 §17): the makers above keep their rows, so its header
+                // has not moved; where the strip was scrolled into its cards, it goes to that maker's rest.
+                let changed = edgePrintOnly.symmetricDifference(scrolled.printOnly)
+                scrolled.printOnly = edgePrintOnly
+                if changed.count == 1, let brand = changed.first {
+                    if let i = named.firstIndex(where: { $0.brand == brand }), i < next.names.count {
+                        let rest = min(i == 0 && !next.rows.isEmpty && next.rows[0].headed ? 0 : next.names[i], next.foot(window: tall))
+                        if scrolled.offset > rest + 0.5 {
+                            scrolled.offset = rest
+                            ask = StripScrollAsk(y: rest, animated: false, serial: (ask?.serial ?? 0) + 1)
+                        }
+                    }
+                }
+                show(next.shown(at: scrolled.offset, window: tall), layout: next)
             }
             .onChange(of: viewport.size.height) { _, tall in
                 show(layout.shown(at: scrolled.offset, window: Double(tall)), layout: layout)
@@ -185,7 +209,7 @@ struct StockGrid: View {
             // scroll over it is still the strip's (`MacNestedScrolls` decides by the strip's place, not the hit view).
             .overlay(alignment: .top) {
                 if let held = now.held, held < named.count {
-                    StockBrandHeader(name: named[held].brand).padding(.horizontal, CGFloat(StockGridRule.margin))
+                    header(named[held].brand).padding(.horizontal, CGFloat(StockGridRule.margin))
                         .background(Theme.background)
                         .contentShape(Rectangle())
                         .onTapGesture {}
@@ -231,6 +255,13 @@ struct StockGrid: View {
         ask = StripScrollAsk(y: to, animated: true, serial: (ask?.serial ?? 0) + 1)
     }
 
+    /// A maker's header, with its All | Edge Print where the maker has films of both kinds.
+    private func header(_ brand: String) -> StockBrandHeader {
+        StockBrandHeader(name: brand, grid: name,
+                         filter: edgeChoices.contains(brand) ? (edgePrintOnly.contains(brand) ? .print : .all) : nil,
+                         set: { filter in setEdge(brand, filter) })
+    }
+
     /// A row of cards, each as wide as the rule's card.
     private func rowLine(_ row: StockGridLayout.Row, cell: CGFloat, live: @escaping (StockPreviewCard) -> Bool) -> some View {
         HStack(alignment: .top, spacing: CGFloat(StockGridRule.gap)) {
@@ -243,7 +274,7 @@ struct StockGrid: View {
     /// One card's button. Its own function, as `StockPreviewRow`'s is (Xcode 26's type checker, 2026-11-08).
     private func cell(_ card: StockPreviewCard, live: Bool) -> some View {
         let chosen = card.stock == selected
-        return StockCardButton(session: session, strip: strip, card: card, selected: chosen, live: live,
+        return StockCardButton(session: session, strip: strip, card: card, selected: chosen, live: live, pictured: pictured,
                                tapped: { scrolled.tapped = card.stock }) { state, starred in
             StockGridCard(card: card, state: state, starred: starred, selected: chosen, live: live,
                           imageHeight: CGFloat(StockGridRule.imageHeight(width: Double(width))))
@@ -253,23 +284,56 @@ struct StockGrid: View {
 
 /// A maker's name over its cards: small capitals and a hairline to the strip's edge. It stays at the strip's top
 /// while its cards scroll under it, so it is drawn on the column's ground.
+///
+/// **All | Edge Print** at its trailing end, where the maker has films of both kinds (DESIGN 2.5.0 §17; `filter` nil:
+/// none): a two-way 18 high in the header's 22, a `Theme.card` capsule with the white capsule on the side in force.
 struct StockBrandHeader: View {
     let name: String
+    /// "film" or "paper": the control's identifier's stem.
+    var grid = "film"
+    var filter: StockEdgeFilter? = nil
+    var set: (StockEdgeFilter) -> Void = { _ in }
 
     var body: some View {
         HStack(spacing: 8) {
             Text(name.uppercased()).font(Theme.Font.ui(10, .semibold)).tracking(0.8)
                 .foregroundStyle(Theme.secondaryText).lineLimit(1).fixedSize()
-            Rectangle().fill(Theme.rule).frame(height: 0.5)
+                .accessibilityLabel(name)
+                .accessibilityAddTraits(.isHeader)
+            Rectangle().fill(Theme.rule).frame(height: 0.5).accessibilityHidden(true)
+            if let filter { edgeSwitch(filter) }
         }
         .frame(height: CGFloat(StockGridRule.brandHeader))
         // Past the cards' edges by the ring's width, so a chosen card's ring is covered with its card.
         .padding(.horizontal, 3)
         .background(Theme.background)
         .padding(.horizontal, -3)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(name)
-        .accessibilityAddTraits(.isHeader)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func edgeSwitch(_ now: StockEdgeFilter) -> some View {
+        HStack(spacing: 0) {
+            ForEach(StockEdgeFilter.allCases, id: \.self) { side in
+                let on = side == now
+                let says = side == .all ? L("All films") : L("Films with an edge print")
+                Button { if !on { set(side) } } label: {
+                    Text(side == .all ? L("All") : L("Edge Print", as: "a film filter"))
+                        .font(Theme.Font.ui(11.5, on ? .semibold : .medium))
+                        .foregroundStyle(on ? Theme.onSelection : Theme.secondaryText)
+                        .lineLimit(1).fixedSize()
+                        .padding(.horizontal, 8)
+                        .frame(height: 18)
+                        .background { if on { Capsule().fill(Theme.selection).padding(1) } }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(says)
+                .accessibilityLabel(says)
+                .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                .accessibilityIdentifier("v5.develop.grid.\(grid).edge.\(name).\(side.rawValue)")
+            }
+        }
+        .background(Theme.card, in: Capsule())
     }
 }
 

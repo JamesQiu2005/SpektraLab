@@ -80,9 +80,13 @@ bool Pipeline::node_scene_layers(const Image& in, Image& out, std::string& error
         if (b == "scale_y") { g[2] *= 1.01f; g[3] *= 1.01f; }
     }
 #endif
-    const uint32_t frame_h = strip_plane_h_ ? strip_plane_h_ : in.h;
-    if (gm[2] != frame_h || gm[3] != in.w || band_row0_ + in.h > frame_h) {
-        error = "scene_layers: the image (" + std::to_string(in.w) + " x " + std::to_string(frame_h) +
+    // A region's image is a rectangle of the frame (region.cpp): the mask is read at the frame's own pixel, by the same
+    // arithmetic on the same integers.
+    const uint32_t frame_h = region_ ? region_->frame_h : strip_plane_h_ ? strip_plane_h_ : in.h;
+    const uint32_t frame_w = region_ ? region_->frame_w : in.w;
+    const uint32_t row0 = region_ ? region_y_ : band_row0_, col0 = region_ ? region_x_ : 0u;
+    if (gm[2] != frame_h || gm[3] != frame_w || row0 + in.h > frame_h || col0 + in.w > frame_w) {
+        error = "scene_layers: the image (" + std::to_string(frame_w) + " x " + std::to_string(frame_h) +
                 ") is not the frame the cut made (" + std::to_string(gm[3]) + " x " + std::to_string(gm[2]) + ")";
         return false;
     }
@@ -106,13 +110,18 @@ bool Pipeline::node_scene_layers(const Image& in, Image& out, std::string& error
         q[2] = float(L.log_gain[0]); q[3] = float(L.log_gain[1]); q[4] = float(L.log_gain[2]);
         q[5] = float(L.width); q[6] = float(L.height);
     }
-    const uint32_t meta[11] = {uint32_t(in.pixels()), in.w, band_row0_, gm[0], gm[1], gm[2], gm[3],
-                               gm[4], gm[5], count, set.colour ? 1u : 0u};
+#ifdef __APPLE__
+    constexpr size_t kMeta = 12;   // the last is the region's first column, which the Vulkan kernel has no word for
+#else
+    constexpr size_t kMeta = 11;
+#endif
+    const uint32_t meta[12] = {uint32_t(in.pixels()), in.w, row0, gm[0], gm[1], gm[2], gm[3],
+                               gm[4], gm[5], count, set.colour ? 1u : 0u, col0};
     gpu::BufferRef g_buf = gpu_->upload(g, sizeof g, error);
     gpu::BufferRef p_buf = gpu_->upload(p, sizeof p, error);
     if (!g_buf || !p_buf || !alloc_like(in, out, error)) return false;
     std::vector<gpu::Arg> args = {gpu::Arg::buf(in.buf), gpu::Arg::buf(g_buf),
-                                  gpu::Arg::inline_bytes(meta, 11), gpu::Arg::buf(p_buf)};
+                                  gpu::Arg::inline_bytes(meta, kMeta), gpu::Arg::buf(p_buf)};
     // Eight plane slots; the ones past `count` name the first plane, which the
     // kernel never reads through them.
     for (uint32_t l = 0; l < SceneLayerSet::kMaxLayers; ++l)

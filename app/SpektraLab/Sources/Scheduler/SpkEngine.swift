@@ -105,11 +105,30 @@ struct RenderedPixels {
     /// Enable HDR's curve of the session that made this (`spk_session_hdr_curve`), or the engine's refusal.
     /// Only for a job whose host asked (`FrameSource.hdrCurveRequest`); nil otherwise.
     var hdrCurve: HDRSessionCurve.Answer? = nil
+    /// Where a part of the frame is on it (`SpkEngine.renderRegion`): what was asked, or more of it.
+    var at: PixelRect? = nil
+}
+
+/// A part of a frame at full size, for the zoom (`SpkEngine.renderRegion`).
+struct RegionAsk: Equatable, Sendable {
+    /// The picture wanted, in the frame's pixels.
+    var keep: PixelRect
+    /// The whole frame the engine would be handed, which is also its full render's size.
+    var frame: PixelSize
+    /// Nothing is expected after it (the pans' margin, made at rest): the render's buffers go back with it, not 60 s later.
+    var last = false
+    /// The draws a whole render takes afresh each time (grain, glare): one for every part, so that parts side by side, and
+    /// a part before and after an edit, are of one grain.
+    static let seed: UInt32 = 1
+    /// The wire reads the whole frame, or the part could not be placed: the whole render makes it.
+    static func isRefusal(_ message: String) -> Bool { message.contains("region: ") }
 }
 
 /// What the engine asks its host for. Every call arrives on the engine's own
 /// queue, inside the job's autorelease pool.
 protocol FrameSource: AnyObject {
+    /// No part of a frame is asked next: what is held open for the next one goes.
+    func partsOver()
     /// The frame's pixels at the size this job renders from: the engine never
     /// enlarges, so a tier is rendered at its own long edge or the frame's,
     /// whichever is smaller. For a full-tier job that `decodesOriginal` this is
@@ -174,6 +193,10 @@ protocol FrameSource: AnyObject {
     /// PRD-E's 场景 layers for this job (`SceneLayerWire.Ask`, captured at submit): handed to the session by
     /// `spk_set_scene_layers` before it renders, under the stamp its wire names. Nil: none, and the wire names none.
     func sceneLayers(_ job: RenderJob) -> SceneLayerWire.Ask?
+    /// The part of the frame this job renders (`SpkEngine.renderRegion`); nil, the frame.
+    func region(_ job: RenderJob) -> RegionAsk?
+    /// The pixels of that part, with the context `part` asks for: answered with the whole decode's size.
+    func decodeRegion(_ job: RenderJob, part: @escaping (PixelSize) throws -> PixelRect) throws -> DecodedFrame
 }
 
 extension FrameSource {
@@ -191,6 +214,11 @@ extension FrameSource {
     func hdrRenditionFailed(_ job: RenderJob, _ message: String) {}
     func leavesEditingAlone(_ job: RenderJob) -> Bool { false }
     func sceneLayers(_ job: RenderJob) -> SceneLayerWire.Ask? { nil }
+    func region(_ job: RenderJob) -> RegionAsk? { nil }
+    func partsOver() {}
+    func decodeRegion(_ job: RenderJob, part: @escaping (PixelSize) throws -> PixelRect) throws -> DecodedFrame {
+        throw EngineError.failed("region: this host decodes no part of a frame")
+    }
 }
 
 final class SpkEngine: DevelopEngine, @unchecked Sendable {
@@ -228,6 +256,29 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
         var sceneStamp = ""
     }
     private var editing: Editing?
+
+    /// The part of a frame last rendered (`renderRegion`): its session, whose source is a rectangle of the frame and whose
+    /// negative is the part's. An edit on it decodes nothing, and a print-side one reprints. One, of the page's frame, held
+    /// while its zoom is (`dropRegion`); it goes before anything a person waits longer for needs the memory (a full-size
+    /// job, a reclaim). Its bytes are the engine's own report's (`spk_memory_report`, `persistent.sessions`). Touched on `work`.
+    private struct RegionHeld {
+        let frame: UUID
+        let session: OpaquePointer
+        let source: String
+        var applied: [String: ParamValue]
+        /// The source, in the frame.
+        let part: PixelRect
+        let whole: PixelSize
+        var region: spk_region
+        var sceneStamp = ""
+        /// Its negative is of `region`'s picture: a print edit reprints it.
+        var developed = false
+    }
+    private var regionHeld: RegionHeld?
+    #if DEBUG
+    /// The regions rendered, and of them the ones that decoded (a check's counts). Touched on `work`.
+    private(set) var regionCounts = (renders: 0, decodes: 0)
+    #endif
     /// The Digital Intermediate's view (`CineonView`), made the first time a DI is rendered. Touched on `work`.
     private var cineonView: CineonView?
 
@@ -270,6 +321,7 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
 
     deinit {
         if let e = editing { spk_session_release(e.session) }
+        if let h = regionHeld { spk_session_release(h.session) }
         spk_engine_destroy(engine)
     }
 
@@ -331,6 +383,20 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
         }
     }
 
+    /// The open frame drawn once as it stands, and nothing kept: a GPU that has rested, and buffers given back meanwhile, make
+    /// the next picture take what this one took. Not where another frame is open. A job asked meanwhile is behind it on
+    /// `work` for what is left of it, which it would have spent itself.
+    func wake(_ frameID: UUID, film: Bool) {
+        work.async {
+            guard let e = self.editing, e.frame == frameID else { return }
+            autoreleasepool {
+                var out = spk_result()
+                let rc = film ? spk_render(e.session, RenderTier.live.rawValue, &out) : spk_reprint(e.session, RenderTier.live.rawValue, &out)
+                if Int(rc) == Int(SPK_OK), let t = out.texture { Unmanaged<AnyObject>.fromOpaque(t).release() }
+            }
+        }
+    }
+
     /// The frame's page closed, or the frame was deleted: its session, with
     /// its source and cached negatives, is given back.
     func closeEditing(frameID: UUID? = nil) async {
@@ -340,9 +406,53 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
                     spk_session_release(e.session)
                     self.editing = nil
                 }
+                if frameID == nil || self.regionHeld == nil || self.regionHeld?.frame == frameID { self.releaseRegion(over: true) }
                 done.resume()
             }
         }
+    }
+
+    /// The zoom is over: the part's session goes, and what the pool peaked at for it.
+    func dropRegion(frameID: UUID) {
+        work.async {
+            // A part given up between its file's opening and its session leaves the file open and no region.
+            guard self.regionHeld?.frame == frameID else { if self.regionHeld == nil { self.source.partsOver() }; return }
+            self.releaseRegion(over: true)
+        }
+    }
+
+    /// How far a part of `frame` reaches past itself under `params`, in pixels a side (`spk_region_plan`): what a part is
+    /// priced by before it is asked for. Of a session of a few pixels: 9 ms, no decode. Throws the engine's refusal.
+    func regionHalo(_ params: [String: ParamValue], frame: PixelSize) async throws -> Int {
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Int, Error>) in
+            work.async {
+                done.resume(with: Result {
+                    guard let few = self.device.makeBuffer(length: 16 * 16 * 16, options: .storageModeShared) else { throw EngineError.resource("no buffer") }
+                    var small = spk_device_image(buffer: Unmanaged.passUnretained(few as AnyObject).toOpaque(), width: 16, height: 16, channels: 4)
+                    guard let planner = spk_open_device(self.engine, &small, try Self.json(params), nil) else {
+                        throw EngineError.failed(String(cString: spk_last_error(self.engine)))
+                    }
+                    defer { spk_session_release(planner) }
+                    var r = spk_region()
+                    r.keep_width = 1; r.keep_height = 1
+                    var reply: UnsafeMutablePointer<CChar>?
+                    guard Int(spk_region_plan(planner, UInt32(frame.width), UInt32(frame.height), &r, &reply)) == Int(SPK_OK), let reply else {
+                        throw EngineError.failed(String(cString: spk_last_error(self.engine)))
+                    }
+                    defer { spk_string_free(reply) }
+                    guard let halo = Self.object(String(cString: reply))["halo"] as? Double else { throw EngineError.failed("region: the plan has no halo") }
+                    return Int(halo)
+                })
+            }
+        }
+    }
+
+    /// `over`: no part is asked next, so the file its source was decoded from is let go too (`FrameSource.partsOver`).
+    private func releaseRegion(over: Bool = false) {
+        if over { source.partsOver() }
+        guard let h = regionHeld else { return }
+        spk_session_release(h.session)
+        regionHeld = nil
     }
 
     /// The frame whose session is open between canvas jobs (`editing`), if any: for a check that a
@@ -363,6 +473,7 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
                     spk_session_release(e.session)
                     self.editing = nil
                 }
+                self.releaseRegion(over: true)
                 done.resume()
             }
         }
@@ -407,6 +518,8 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
     }
 
     #if DEBUG
+    /// `--perf-check-break shifted-part`: a part is decoded a row off the place it is said to be of.
+    nonisolated(unsafe) static var shiftsParts = false
     static let logsHDRCurve = CommandLine.arguments.contains("--log-hdr-curve")
     #endif
 
@@ -526,6 +639,77 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
         return ev
     }
 
+    /// **For a `FrameSource`, inside its own callbacks**: what prints on the film with no picture in it (`FilmPlate`) — a
+    /// black frame of `frame`'s size developed under `ask`'s wire, and where something is exposed inside the gate too,
+    /// developed again with no grain, with the bare film's black beside it. In a session of its own, gone when this returns;
+    /// at the full tier the pool goes back with it, so the picture's own decode starts from what the renders left.
+    func platesOnQueue(_ job: RenderJob, ask: FilmPlate.Ask, frame: PixelSize) throws -> FilmPlate.Plates {
+        // A render of the whole frame at full size needs the room more than the zoom's part does (as `render`).
+        if job.tier == .full { releaseRegion(over: true) }
+        let watch = RunWatch { [weak self] in self?.cancelAgain(job.id) }
+        defer { watch.cancel(); setInFlight(nil, nil) }
+        var plates = FilmPlate.Plates()
+        func open(_ size: PixelSize, _ wire: [String: ParamValue]) throws -> OpaquePointer {
+            try autoreleasepool {
+                try throwIfCancelled(job.id)
+                let bytes = size.width * size.height * 12
+                guard let black = device.makeBuffer(length: bytes, options: .storageModeShared) else {
+                    throw EngineError.resource("no \(bytes >> 20) MB for the film's plate")
+                }
+                memset(black.contents(), 0, bytes)
+                var image = spk_device_image(buffer: Unmanaged.passUnretained(black as AnyObject).toOpaque(),
+                                             width: UInt32(size.width), height: UInt32(size.height), channels: 3)
+                guard let session = spk_open_device(engine, &image, try Self.json(wire), nil) else {
+                    let said = String(cString: spk_last_error(engine))
+                    throw said.contains("too large") ? EngineError.resource(said) : EngineError.failed(said)
+                }
+                return session
+            }
+        }
+        func render(_ session: OpaquePointer) throws -> RenderedPixels {
+            try throwIfCancelled(job.id)
+            setInFlight(job.id, session)
+            var out = spk_result()
+            let rc = spk_render(session, job.tier.rawValue, &out)
+            setInFlight(nil, nil)
+            if Int(rc) == Int(SPK_ERR_CANCELLED) { throw EngineError.cancelled }
+            guard Int(rc) == Int(SPK_OK), let texturePointer = out.texture, let rgba16 = out.rgba16 else {
+                let message = String(cString: spk_last_error(engine))
+                throw Int(rc) == Int(SPK_ERR_RESOURCE) ? EngineError.resource(message) : EngineError.failed(message)
+            }
+            let texture = Unmanaged<AnyObject>.fromOpaque(texturePointer).takeRetainedValue() as! MTLTexture
+            let made = RenderedPixels(texture: texture, rgba16: rgba16, size: PixelSize(width: Int(out.width), height: Int(out.height)),
+                                      rowStridePixels: Int(out.row_stride_px))
+            guard Self.wantsCineonView(ask.wire) else { return made }
+            if cineonView == nil { cineonView = try CineonView(device: device) }
+            return try cineonView?.decode(made) ?? made
+        }
+        do {
+            let session = try open(frame, ask.wire)
+            defer { spk_session_release(session) }
+            if ask.hasEdge {
+                plates.edge = try render(session)
+                plates.geometry = filmGeometry(session)
+            }
+            if ask.hasLight {
+                _ = try setParams(session, FilmPlate.quiet)
+                plates.light = try render(session)
+            }
+        }
+        if ask.hasLight {
+            let session = try open(PixelSize(width: 64, height: 64), FilmPlate.bare(ask.wire))
+            defer { spk_session_release(session) }
+            let bare = try render(session)
+            for c in 0..<3 {
+                var sum = 0.0
+                for y in 0..<bare.size.height { for x in 0..<bare.size.width { sum += FilmPlate.linear(bare.rgba16[(y * bare.rowStridePixels + x) * 4 + c]) } }
+                plates.black[c] = Float(sum / Double(bare.size.width * bare.size.height))
+            }
+        }
+        if job.tier == .full { _ = spk_trim_pool(engine, 0) }
+        return plates
+    }
+
     /// The parameters this engine knows, each with its range where it has one,
     /// from the engine's own schema (`spk_params_schema`). A host holds its
     /// wire against these before it opens a frame: an unknown name, or a value
@@ -574,6 +758,9 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
         try throwIfCancelled(job.id)
         if let kept = try deliverKept(job, progress) { return kept }
         if let made = try deliverDigital(job, bandCount: bandCount, progress) { return made }
+        if let region = source.region(job) { return try renderRegion(job, region, progress) }
+        // A render of the whole frame at full size needs the room more than the zoom's part does.
+        if job.tier == .full { releaseRegion(over: true) }
 
         let started = Self.now()
         let idleBefore = memory().idlePool
@@ -766,6 +953,166 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
             nodeMilliseconds: nil, autoExposureEV: nil, opened: pixels.size, layerSeconds: nil,
             decodedBy: "the full render kept on disk")
         return RenderResult(seconds: 0, peakBytes: 0, reprint: false, size: pixels.size, bands: nil, measured: measured)
+    }
+
+    /// **A part of the frame, at full size** (API-SPEC §26): what the zoom looks at, equal to the same part of the whole
+    /// render within the parity bar (`engine/tests/region_checks.py`). The part's source is decoded with the context the
+    /// wire's blurs reach for, once: an edit, and a pan that stays within it, render from it. Refused by name where the wire
+    /// reads the whole frame ("region: ...", `RegionAsk.isRefusal`): the caller renders the whole one.
+    private func renderRegion(_ job: RenderJob, _ ask: RegionAsk,
+                              _ progress: @escaping @Sendable (RenderProgress) -> Void) throws -> RenderResult {
+        let started = Self.now()
+        let before = MemoryProbe.footprint()
+        let watch = RunWatch { [weak self] in self?.cancelAgain(job.id) }
+        defer { watch.cancel(); lastEnded = Self.now() }
+        let key = source.sourceKey(job), params = source.params(job)
+        var decodeSeconds = 0.0, openSeconds = 0.0
+
+        func plan(_ session: OpaquePointer, _ whole: PixelSize) throws -> spk_region {
+            let k = ask.keep
+            var r = spk_region()
+            r.keep_x = UInt32(k.x); r.keep_y = UInt32(k.y); r.keep_width = UInt32(k.width); r.keep_height = UInt32(k.height)
+            r.seed = RegionAsk.seed
+            guard Int(spk_region_plan(session, UInt32(whole.width), UInt32(whole.height), &r, nil)) == Int(SPK_OK) else {
+                throw EngineError.failed(String(cString: spk_last_error(engine)))
+            }
+            return r
+        }
+        func keep(_ r: spk_region) -> PixelRect { PixelRect(x: Int(r.keep_x), y: Int(r.keep_y), width: Int(r.keep_width), height: Int(r.keep_height)) }
+        let scene = source.sceneLayers(job)
+        func part(_ r: spk_region) -> PixelRect { PixelRect(x: Int(r.x), y: Int(r.y), width: Int(r.width), height: Int(r.height)) }
+        func same(_ a: spk_region, _ b: spk_region) -> Bool {
+            a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height && a.keep_x == b.keep_x && a.keep_y == b.keep_y
+                && a.keep_width == b.keep_width && a.keep_height == b.keep_height && a.frame_width == b.frame_width && a.frame_height == b.frame_height
+        }
+
+        // What to develop where the picture held cannot be printed again: the one asked for, whose context the source was seen
+        // to hold. (The one held may be wider, and its context under a print edit's longer reach past the source.)
+        var asked: spk_region?
+        // The part held, where it is of these pixels and holds this picture and its context.
+        if var h = regionHeld {
+            var fits = false
+            if h.frame == job.frameID, h.source == key {
+                let delta = FilmParams.step(from: &h.applied, to: params)
+                if !delta.isEmpty {
+                    // Refused halfway, the session is no longer what `applied` says: it goes.
+                    do { if try setParams(h.session, delta) { h.developed = false } } catch { releaseRegion(); throw error }
+                }
+                do {
+                    var r = try plan(h.session, h.whole)
+                    if h.part.contains(part(r)) {
+                        r.x = UInt32(h.part.x); r.y = UInt32(h.part.y); r.width = UInt32(h.part.width); r.height = UInt32(h.part.height)
+                        asked = r
+                        // The film side as it was, and its picture holds the one asked for: printed again whole, 14-50 ms, where
+                        // the smaller one would be developed first.
+                        if h.developed, ask.keep.width > 0, keep(h.region).contains(ask.keep), (scene?.stamp ?? "") == h.sceneStamp {
+                            // as it is
+                        } else if !same(r, h.region) {
+                            h.developed = false
+                            guard Int(spk_set_region(h.session, &r)) == Int(SPK_OK) else { throw EngineError.failed(String(cString: spk_last_error(engine))) }
+                            h.region = r
+                        }
+                        fits = true
+                        regionHeld = h
+                    }
+                } catch { releaseRegion(); throw error }
+            }
+            if !fits { releaseRegion() }
+        }
+        if regionHeld == nil {
+            try autoreleasepool {
+                let json = try Self.json(params)
+                // The plan is the wire's: asked of a session of a few pixels, before anything is decoded.
+                guard let few = device.makeBuffer(length: 16 * 16 * 16, options: .storageModeShared) else { throw EngineError.resource("no buffer") }
+                var small = spk_device_image(buffer: Unmanaged.passUnretained(few as AnyObject).toOpaque(), width: 16, height: 16, channels: 4)
+                guard let planner = spk_open_device(engine, &small, json, nil) else { throw EngineError.failed(String(cString: spk_last_error(engine))) }
+                var planned: Result<spk_region, Error>?
+                var whole = ask.frame
+                defer { spk_session_release(planner) }
+                _ = try plan(planner, ask.frame)            // a refusal costs no decode
+                let decoding = Self.now()
+                let frame = try source.decodeRegion(job) { size in
+                    // The picture was placed on the frame the plan says; another size is another place.
+                    guard size == ask.frame else { throw EngineError.failed("region: the decode is \(size.width) x \(size.height), not \(ask.frame.width) x \(ask.frame.height)") }
+                    whole = size
+                    let r = try plan(planner, size)
+                    planned = .success(r)
+                    #if DEBUG
+                    if Self.shiftsParts {
+                        var off = part(r)
+                        off.y += off.y > 0 ? -1 : (off.y + off.height < size.height ? 1 : 0)
+                        return off
+                    }
+                    #endif
+                    return part(r)
+                }
+                decodeSeconds = Self.since(decoding)
+                try throwIfCancelled(job.id)
+                guard case .success(var r)? = planned else { throw EngineError.failed("region: nothing was planned") }
+                let opening = Self.now()
+                var image = spk_device_image(buffer: Unmanaged.passUnretained(frame.buffer as AnyObject).toOpaque(),
+                                             width: UInt32(frame.size.width), height: UInt32(frame.size.height), channels: UInt32(frame.channels))
+                guard let session = spk_open_device(engine, &image, json, nil) else { throw EngineError.failed(String(cString: spk_last_error(engine))) }
+                guard Int(spk_set_region(session, &r)) == Int(SPK_OK) else {
+                    let said = String(cString: spk_last_error(engine))
+                    spk_session_release(session)
+                    throw EngineError.failed(said)
+                }
+                openSeconds = Self.since(opening)
+                regionHeld = RegionHeld(frame: job.frameID, session: session, source: key, applied: params, part: part(r), whole: whole, region: r)
+                #if DEBUG
+                regionCounts.decodes += 1
+                #endif
+            }
+        }
+        guard var h = regionHeld else { throw EngineError.failed("region: no session") }
+        try throwIfCancelled(job.id)
+        // PRD-E's 场景 layers, as any job's (`render`): the whole frame's set, read at the frame's own pixels.
+        if (scene?.stamp ?? "") != h.sceneStamp {
+            try handSceneLayers(scene, to: h.session)
+            h.sceneStamp = scene?.stamp ?? ""
+            h.developed = false
+            regionHeld = h
+        }
+        setInFlight(job.id, h.session)
+        var out = spk_result()
+        let rendering = Self.now()
+        // The negative kept where only the print moved: the engine drops it itself for anything else.
+        var rc = spk_reprint(h.session, RenderTier.full.rawValue, &out)
+        if Int(rc) == Int(SPK_ERR_GPU), String(cString: spk_last_error(engine)).contains("another reach") {
+            // A print edit that widened the scanner's blur: the negative was cut closer than it now needs.
+            if let asked { h.region = asked }
+            guard Int(spk_set_region(h.session, &h.region)) == Int(SPK_OK) else { throw EngineError.failed(String(cString: spk_last_error(engine))) }
+            rc = spk_reprint(h.session, RenderTier.full.rawValue, &out)
+        }
+        let renderSeconds = Self.since(rendering)
+        setInFlight(nil, nil)
+        if Int(rc) == Int(SPK_ERR_CANCELLED) { throw EngineError.cancelled }
+        guard Int(rc) == Int(SPK_OK), let texturePointer = out.texture, let rgba16 = out.rgba16 else {
+            let message = String(cString: spk_last_error(engine))
+            throw Int(rc) == Int(SPK_ERR_RESOURCE) ? EngineError.resource(message) : EngineError.failed(message)
+        }
+        let texture = Unmanaged<AnyObject>.fromOpaque(texturePointer).takeRetainedValue() as! MTLTexture
+        let size = PixelSize(width: Int(out.width), height: Int(out.height))
+        #if DEBUG
+        regionCounts.renders += 1
+        #endif
+        h.developed = true
+        regionHeld = h
+        var made = RenderedPixels(texture: texture, rgba16: rgba16, size: size, rowStridePixels: Int(out.row_stride_px))
+        made.at = keep(h.region)
+        source.deliver(job, made)
+        if ask.last { _ = spk_trim_pool(engine, 0) }
+        let seen = watch.stop()
+        // No peak and no time for the cost model: a part's is not a frame's (as `deliverKept`).
+        let measured = RunMeasurement(
+            footprintBefore: before, peakFootprint: max(seen.peak, before), openPeakFootprint: before,
+            idlePoolBefore: 0, poolHighWater: 0, fromRest: false, engineHeldAfter: memory().held,
+            decodeSeconds: decodeSeconds, openSeconds: openSeconds, renderSeconds: renderSeconds, deliverSeconds: 0,
+            phoneHeadroomBefore: 0, lowestPhoneHeadroom: 0, lowestPhoneFree: 0, highestWired: 0, lowestAppAvailable: 0,
+            nodeMilliseconds: nil, autoExposureEV: nil, opened: h.part.size, layerSeconds: nil,
+            decodedBy: decodeSeconds > 0 ? "a part of the frame" : "the part held")
+        return RenderResult(seconds: 0, peakBytes: 0, reprint: out.reprint == 1, size: size, bands: nil, measured: measured)
     }
 
     /// A frame with Apply Film Emulation off (`FrameSource.digital`): Apple's decode, delivered as a
@@ -1040,11 +1387,15 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
         }
     }
 
-    private func setParams(_ session: OpaquePointer, _ delta: [String: ParamValue]) throws {
+    /// Whether the change was the film's: the session's negatives are gone with it.
+    @discardableResult
+    private func setParams(_ session: OpaquePointer, _ delta: [String: ParamValue]) throws -> Bool {
         var reply: UnsafeMutablePointer<CChar>?
         let rc = spk_set_params(session, try Self.json(delta), &reply)
+        let film = reply.map { Self.object(String(cString: $0))["invalidated"] as? String != "print" } ?? true
         if let reply { spk_string_free(reply) }
         guard Int(rc) == Int(SPK_OK) else { throw EngineError.failed(String(cString: spk_last_error(engine))) }
+        return film
     }
 
     /// `spk_progress` after the render: the bands, present only when it ran in

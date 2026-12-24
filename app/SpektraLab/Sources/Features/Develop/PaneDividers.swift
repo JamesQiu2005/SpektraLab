@@ -182,6 +182,8 @@ enum MacKeys {
 enum MacCursor {
     static func resize(sideways: Bool) { set(sideways ? "resizeLeftRightCursor" : "resizeUpDownCursor") }
     static func arrow() { set("arrowCursor") }
+    /// Over the picture while Space gives its drag back to the canvas from a tool (`DevelopCanvas.spacePans`).
+    static func hand(closed: Bool) { set(closed ? "closedHandCursor" : "openHandCursor") }
     /// Over the Mac's colour wheel's disc (`MacColourWheel.swift`, 2026-10-24).
     static func crosshair() { set("crosshairCursor") }
     /// Over the picture while a neutral-grey eyedropper is out (`NeutralPick`, 2026-11-11). AppKit has no

@@ -97,28 +97,33 @@ final class LightTableGestures: NSObject, UIGestureRecognizerDelegate {
             r.delegate = g
             view.addGestureRecognizer(r)
         }
-        // Mac: a mouse is one finger, so the table's only zoom was the double click. A wheel or a
-        // two-finger scroll, and a trackpad's pinch (which reaches UIKit as a pinch, never as
-        // touches, so `Fingers` cannot see it), zoom the table about the pointer (`MacTableZoom`).
-        // The scroll is read whole, momentum included, by `MacScrollMonitor` (MacScrollZoom.swift);
-        // UIKit's scroll-type pan, which never sees the momentum, only where the monitor cannot be had.
+        // Mac: a mouse is one finger, so the table's only zoom was the double click. A mouse's wheel, and a
+        // trackpad's pinch (which reaches UIKit as a pinch, never as touches, so `Fingers` cannot see it),
+        // zoom the table about the pointer; a trackpad's two fingers side by side pan it, over a film too,
+        // as they do on every picture (2.5.0 DESIGN §13). The scroll is read by `MacScrollMonitor`
+        // (MacScrollZoom.swift); UIKit's scroll-type pans only where the monitor cannot be had.
         // The pointer with no button down: a film in the Click tool's hand follows it, the loupe looks where it is.
         let hover = UIHoverGestureRecognizer(target: g, action: #selector(macHovered(_:)))
         var recognizers: [UIGestureRecognizer] = [UIPinchGestureRecognizer(target: g, action: #selector(macPinched(_:))),
                                                   UIRotationGestureRecognizer(target: g, action: #selector(macRotated(_:))), hover]
         if MacScrollMonitor.shared.install() {
             MacScrollMonitor.shared.register(view, accepts: { [weak view] p in
-                guard let view, view.window != nil, !view.isHidden else { return false }
-                return view.bounds.contains(p)
-            }) { [weak g] phase, dy, p in
+                view.map { MacScrollZoom.open($0, at: p) } ?? false
+            }) { [weak g] phase, scroll, p in
+                if scroll.kind == .pan { g?.macPan(phase, travel: scroll.travel); return }
+                if scroll.kind == .pinch { g?.macPinch(phase, travel: Double(scroll.travel.height), at: p); return }
+                // A mouse's clicks move where the zoom goes; a smooth roll has the table under it.
+                if scroll.clicks { g?.macClicks(phase, travel: Double(scroll.travel.height), at: p); return }
                 let state: UIGestureRecognizer.State = switch phase { case .began: .began; case .changed: .changed; case .ended: .ended }
-                g?.macZoomStep(state, scale: exp(Double(dy) * 0.006), at: p)
+                g?.macZoomStep(state, scale: exp(Double(scroll.travel.height) * Double(ScrollSorter.perPoint)), at: p)
             }
         } else {
-            let scroll = UIPanGestureRecognizer(target: g, action: #selector(macScrolled(_:)))
-            scroll.allowedScrollTypesMask = .all
-            scroll.allowedTouchTypes = []
-            recognizers.append(scroll)
+            for type in [UIScrollTypeMask.discrete, .continuous] {
+                let scroll = UIPanGestureRecognizer(target: g, action: #selector(macScrolled(_:)))
+                scroll.allowedScrollTypesMask = type
+                scroll.allowedTouchTypes = []
+                recognizers.append(scroll)
+            }
         }
         for r in recognizers {
             r.cancelsTouchesInView = false
@@ -133,6 +138,38 @@ final class LightTableGestures: NSObject, UIGestureRecognizerDelegate {
     /// settle are the fingers' own. 100 pt of scroll is ×1.8, as on the develop page.
     private static let macSpread = 100.0
     private var macZoom: (began: Bool, at: CGPoint)?
+
+    private var macTaken = 0.0
+
+    /// Two fingers side by side: the view goes with them while it is zoomed, and stops at the table's edges, as the develop
+    /// canvas's picture does. The travel taken so far; nil, no pan has the view.
+    private var macPanned: CGSize?
+
+    private func macPan(_ phase: MacScrollZoom.Phase, travel: CGSize) {
+        guard let view else { return }
+        let c = view.controller
+        switch phase {
+        case .began:
+            guard !loupeMode(), macZoom == nil, c.viewport.isZoomed || !c.viewport.isSettled else { return }
+            macPanned = .zero
+            c.fingers(down: true)
+        case .changed:
+            guard let was = macPanned else { return }
+            macPanned = travel
+            c.pan(by: CGSize(width: travel.width - was.width, height: travel.height - was.height))
+        case .ended:
+            guard macPanned != nil else { return }
+            macPanned = nil
+            c.fingers(down: false)
+        }
+    }
+
+    fileprivate func macClicks(_ phase: MacScrollZoom.Phase, travel: Double, at p: CGPoint) {
+        if phase == .began { macTaken = 0 }
+        guard phase != .ended, let view, !loupeMode() else { return }
+        view.controller.wheel(by: exp((travel - macTaken) * Double(ScrollSorter.perPoint)), around: p)
+        macTaken = travel
+    }
 
     private func macZoomStep(_ state: UIGestureRecognizer.State, scale k: Double, at p: CGPoint) {
         guard let view else { return }
@@ -160,12 +197,50 @@ final class LightTableGestures: NSObject, UIGestureRecognizerDelegate {
 
     @objc private func macScrolled(_ r: UIPanGestureRecognizer) {
         guard let view else { return }
-        macZoomStep(r.state, scale: exp(Double(r.translation(in: view).y) * 0.006), at: r.location(in: view))
+        let t = r.translation(in: view)
+        if r.allowedScrollTypesMask == .continuous {
+            let phase: MacScrollZoom.Phase = switch r.state { case .began: .began; case .changed: .changed; default: .ended }
+            macPan(phase, travel: CGSize(width: t.x, height: t.y))
+            return
+        }
+        macZoomStep(r.state, scale: exp(Double(t.y) * Double(ScrollSorter.perPoint)), at: r.location(in: view))
     }
 
-    @objc private func macPinched(_ r: UIPinchGestureRecognizer) {
+    /// A trackpad's pinch, from AppKit (`MacScrollMonitor`). Over a film in the Click tool the fingers may be turning it
+    /// (`macRotated`), which spreads them a little too: there it zooms once it is meant, and never while a film turns.
+    private func macPinch(_ phase: MacScrollZoom.Phase, travel: Double, at p: CGPoint) {
         guard let view else { return }
-        macZoomStep(r.state, scale: Double(r.scale), at: r.location(in: view))
+        if phase == .began { macPinchTurns = clickMode() && view.controller.film(at: p) != nil; macPinchFrom = nil }
+        if phase == .ended { if macPinchFrom != nil { macPinchFrom = nil; macZoomStep(.ended, scale: exp(macTaken), at: p) }; return }
+        let gone = travel * Double(ScrollSorter.perPoint)
+        guard let from = macPinchFrom else {
+            guard macTurn == nil, macZoom == nil, !macPinchTurns || abs(gone) >= Double(ScrollSorter.meant) else { return }
+            macPinchFrom = macPinchTurns ? gone : 0
+            macTaken = 0
+            macZoomStep(.began, scale: 1, at: p)
+            return
+        }
+        macTaken = gone - from
+        macZoomStep(.changed, scale: exp(macTaken), at: p)
+    }
+    private var macPinchTurns = false
+
+    /// The pinch's zoom (UIKit's: its scale) as it took the table. Nil, it has not.
+    private var macPinchFrom: Double?
+
+
+    /// UIKit's pinch, for a Mac whose AppKit monitor could not be made.
+    @objc private func macPinched(_ r: UIPinchGestureRecognizer) {
+        guard let view, !MacScrollMonitor.shared.hearsPinch else { return }
+        var state = r.state
+        if macPinchFrom == nil, state == .began || state == .changed {
+            guard macZoom == nil else { return }
+            macPinchFrom = Double(r.scale)
+            state = .began
+        }
+        guard let from = macPinchFrom else { return }
+        if state != .began, state != .changed { macPinchFrom = nil }
+        macZoomStep(state, scale: Double(r.scale) / max(from, 0.01), at: r.location(in: view))
     }
 
     /// The pointer over the table with no button down (the website's `pointermove`): a film picked up follows
@@ -191,7 +266,7 @@ final class LightTableGestures: NSObject, UIGestureRecognizerDelegate {
         let c = view.controller
         switch r.state {
         case .began:
-            guard clickMode(), !loupeMode(), c.held == nil, let id = c.film(at: r.location(in: view)), let it = c.model.item(id) else { macTurn = nil; return }
+            guard clickMode(), !loupeMode(), macZoom == nil, c.held == nil, let id = c.film(at: r.location(in: view)), let it = c.model.item(id) else { macTurn = nil; return }
             macTurn = (id, it.rot)
             c.beginTurn(id)
         case .changed:

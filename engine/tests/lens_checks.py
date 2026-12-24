@@ -414,10 +414,12 @@ def structural(base_dylib):
             check(np.array_equal(a, b), f"[{tag}] lens off with every field set = no field sent, byte for byte")
             s = e.open(img, dict(BASE, **zeros)); z, _ = s.render("full"); s.close()
             check(np.array_equal(z, b), f"[{tag}] lens on with every size 0 = off, byte for byte")
+            os.environ["SPK_FILM_NODES"] = "1"   # the plan is the strip executor's, which runs what the direct pass does not take
             s = e.open(img, dict(BASE, striped=True, strip_rows=100, **off)); s.render("full"); st = s.progress(); s.close()
             names = [(x["name"], x["class"]) for seg in st.get("strip_segments", []) for x in seg["stages"]]
             s = e.open(img, dict(BASE, striped=True, strip_rows=100, **ALL)); s.render("full"); st = s.progress(); s.close()
             on = [(x["name"], x["class"]) for seg in st.get("strip_segments", []) for x in seg["stages"]]
+            os.environ.pop("SPK_FILM_NODES")
             check(on == names and names and not any("lens" in n for n, _ in on),
                   f"[{tag}] the film plan is the same with the lens on: the lens is a pass on the source",
                   json.dumps(on))

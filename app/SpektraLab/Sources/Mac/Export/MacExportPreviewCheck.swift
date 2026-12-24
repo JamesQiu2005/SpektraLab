@@ -96,9 +96,9 @@ enum MacExportPreviewCheck {
     // MARK: - pictures
 
     /// The page in front, as the window holds it (`MacExportCheck.snapshot`'s way), and its scale.
-    static func drawnPage() -> CGImage? {
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
-              let window = scene.windows.first(where: \.isKeyWindow) ?? scene.windows.first else { return nil }
+    /// `own`: a window other than the main one (Locate Missing Originals').
+    static func drawnPage(of own: UIWindow? = nil) -> CGImage? {
+        guard let window = own ?? MacWindow.main?.windows.first(where: \.isKeyWindow) ?? MacWindow.main?.windows.first else { return nil }
         var top = window.rootViewController
         while let next = top?.presentedViewController { top = next }
         guard let view = top?.view, view.bounds.width > 0 else { return nil }

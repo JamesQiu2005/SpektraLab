@@ -1,8 +1,8 @@
 //  MacRelink.swift — Locate Missing Originals (design/2.5.0/DESIGN.md §3; docs/prd/2026-11-21-library.md, "Relink
 //  missing originals"; docs/rfc/2026-11-22-library-lifecycle-and-relink.md): a folder of originals moved, or a disk
 //  mounted under another name, is shown where it is now, **by folder**, through the helper's own `location.relink`.
-//  The rules are `MacRelinkPlan`; this file asks the helper and moves the frames. The sheet is
-//  `Mac/LibraryUI/MacLocateSheet.swift`.
+//  The rules are `MacRelinkPlan`; this file asks the helper and moves the frames. The window is
+//  `Mac/LibraryUI/MacLocateWindow.swift`.
 //
 //  What a relink rewrites, and what it never touches:
 //  - **The helper's row keeps its identity.** `location.relink` changes SpektraLab's own column of the folder's location
@@ -331,7 +331,7 @@ extension CatalogSourcesStore {
 final class MacRelink {
     static let shared = MacRelink()
 
-    /// Which window's sheet: the library's (the grid and the develop browser) or Settings'.
+    /// Where it was asked for: the library (the grid and the develop browser) or Settings.
     enum Place: Equatable { case library, settings }
 
     struct Asking: Identifiable, Equatable {
@@ -459,7 +459,7 @@ final class MacRelink {
             actions.refusalTitle = L("These pictures cannot be located here")
             actions.refusal = why
         }
-        guard !running, asking == nil else { return }
+        guard !running else { MacLocateWindow.front(); return }
         let missing = chosen.filter { $0.isOffline && $0.kind != .pair }
         guard !missing.isEmpty, let store = store as? CatalogSourcesStore,
               let s = store.sources.first(where: { $0.id == missing[0].id.source }) else { return }
@@ -495,7 +495,8 @@ final class MacRelink {
 
     /// Settings › Library's Locate… on one kept folder that is not connected (`MacLocateMissingOriginals.openFolder`).
     func ask(source id: MacSource.ID, folder: MacWatchedFolder) {
-        guard let model, !running, asking == nil, let store = Optional(model.macLibrary),
+        guard !running else { MacLocateWindow.front(); return }
+        guard let model, let store = Optional(model.macLibrary),
               let s = store.sources.first(where: { $0.id == id }) else { return }
         if let why = Self.refusal(for: s) ?? Self.jobRefusal(model: model) { settingsRefusal = why; return }
         Task {
@@ -522,11 +523,16 @@ final class MacRelink {
                    blocked: root.online ? Self.fileAlone : (!root.absolute ? Self.words(.inLibrary) : nil))
     }
 
+    /// Asked again while the window is open, it is about what was asked last.
     private func open(_ a: Asking, rows: [Row], locations: [MacRelinkPlan.Location]) {
+        guard !running else { MacLocateWindow.front(); return }
+        for t in looking.values { t.cancel() }
+        looking = [:]
         self.rows = rows
         self.locations = locations
         pictures = [:]
         asking = a
+        MacLocateWindow.front()
         Log.note(.library, "relink: asked", ["rows": rows.count, "place": a.place == .library ? "library" : "settings"])
     }
 
@@ -550,7 +556,7 @@ final class MacRelink {
                 return
             }
             #endif
-            guard let url = await MacOpenPanel.chooseFolder() else { return }
+            guard let url = await MacOpenPanel.chooseFolder(over: MacLocateWindow.window) else { return }
             look(rowID, in: url)
         }
     }

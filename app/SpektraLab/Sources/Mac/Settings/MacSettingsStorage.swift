@@ -138,7 +138,7 @@ struct MacSettingsStorage: View {
     private var parts: [Part] {
         let s = library.storage
         let budgets = Self.budgets(model)
-        return [
+        let parts = [
             Part(title: L("Copied-in originals"), bytes: max(0, s.copiedInOriginals - full.inOriginals), budget: nil,
                  line: L("The only copy of shares and files copied in. Never cleared."), keys: ["Copied-in originals"]),
             Part(title: L("Working copies"), bytes: max(0, s.workingCopies - full.inWorkingCopies), budget: budgets[0],
@@ -155,7 +155,11 @@ struct MacSettingsStorage: View {
                  keys: ["Full-size renders"]),
             Part(title: L("Thumbnails and cache"), bytes: max(0, s.cache - full.inCache), budget: nil, line: L("Rebuilt whenever needed."),
                  keys: ["Thumbnails and cache"]),
-            // The managed LUTs (DESIGN 2.5.0 §7): `<root>/LUTs`, measured by their library at each change.
+        ]
+        // The managed LUTs (DESIGN 2.5.0 §7): `<root>/LUTs`, measured by their library at each change. A row only while
+        // LUTs are offered (`FeatureFlags.luts`, off in 2.5.0: §18).
+        guard FeatureFlags.luts else { return parts }
+        return parts + [
             Part(title: L("LUTs"), bytes: LUTLibrary.shared.bytes, budget: nil,
                  line: L("The LUTs you imported, as SpektraLab keeps them. Remove them in Edit Combinations, on its LUTs side."),
                  keys: ["LUTs"]),
@@ -166,7 +170,7 @@ struct MacSettingsStorage: View {
     /// previews in SpektraLab's own libraries (which no part of the library's report holds).
     private var total: Int64 {
         library.storage.total + max(0, full.bytes - full.inWorkingCopies - full.inPreviews - full.inOriginals - full.inCache)
-            + ownPreviews.bytes + LUTLibrary.shared.bytes
+            + ownPreviews.bytes + (FeatureFlags.luts ? LUTLibrary.shared.bytes : 0)
     }
 
     var body: some View {

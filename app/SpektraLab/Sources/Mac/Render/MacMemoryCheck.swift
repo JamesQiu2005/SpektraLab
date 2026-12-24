@@ -18,7 +18,10 @@
 //
 //  1. **Browse**: the copies opened in Develop on the first, and stepped through one by one as → does, each
 //     page's develop waited for and the queue let settle before the next step.
-//  2. **Inspect at full size**, two steps back from the last (←): its zoom's full render, then the neighbours the prefetch makes
+//  2. **Inspect at full size**, two steps back from the last (←), as the canvas zooms to 100 %: the part on screen and the
+//     pans' margin (2.5.0 DESIGN §14), no render written and no neighbour made; then the canvas fitted again, and what is
+//     left once the part's 10 seconds are over (`inspect`). Then **the whole render** (`inspect_whole`), what a zoom still
+//     makes where the edit reads the whole frame, asked of the page directly: with it the neighbours the prefetch makes
 //     (`MacRenderCache`), until the queue settles. The physical memory the prefetch is planned for is the
 //     machine's, or `SPK_SIMULATE_RAM_GB` (a debug build's; `PrefetchPolicy`).
 //  3. **A memory-pressure warning**, delivered where the operating system's is (`SchedulerSignals`): the
@@ -75,9 +78,11 @@ enum MacMemoryCheck {
                 try? data.write(to: out.appending(path: "report.json"))
             }
             print("memory-check: wrote \(out.appending(path: "report.json").path)")
+            let failed = report["failures"] as? [String] ?? []
+            for f in failed { print("memory-check: FAIL \(f)") }
             if exits {
                 await model.macLibrary.host.shutdown()
-                exit(0)
+                exit(failed.isEmpty ? 0 : 1)
             }
         }
     }
@@ -274,12 +279,34 @@ enum MacMemoryCheck {
         _ = await until(120) { model.openSession(inspected)?.developed != nil }
         await settle(scheduler, sampler)
         let cache = model.renderCache
+        report["inspected"] = model.library.frame(inspected)?.fileName ?? "?"
+        if let s = model.openSession(inspected) {
+            let before = Set(scheduler.records.map(\.jobID)), base = sampler.settled, submitted = cache.events.count
+            sampler.mark()
+            let t = Date()
+            NotificationCenter.default.post(name: MacDriver.zoomHundred, object: true)
+            let shown = await until(120, every: 10) { s.fullView.detail != nil && s.fullView.state == .ready }
+            let after = Date().timeIntervalSince(t)
+            if !shown { failures.append("2: the zoom shows the frame's own pixels (\(s.fullView.state))") }
+            await settle(scheduler, sampler)
+            await settle(scheduler, sampler)
+            let high = sampler.high, zoomed = sampler.settled
+            let parts = scheduler.records.filter { !before.contains($0.jobID) }
+            let written = model.library.frame(inspected).flatMap { FullRenderJobs.made($0, darkroom: model.darkroom) }.map { FullRenderJobs.reader($0) != nil } ?? false
+            let ahead = cache.events.dropFirst(submitted).filter { $0.what == "prefetch submitted" }.count
+            if written || ahead > 0 { failures.append("2: a zoom writes no full render and makes no neighbour's (written \(written), \(ahead) neighbours)") }
+            NotificationCenter.default.post(name: MacDriver.zoomHundred, object: false)
+            try? await Task.sleep(for: .seconds(FullView.holdsPartFor + 1))
+            await settle(scheduler, sampler)
+            report["inspect"] = ["footprint_before_mb": mb(base), "peak_mb": mb(high), "peak_over_before_mb": mb(high > base ? high - base : 0),
+                                 "shown_s": (after * 100).rounded() / 100, "zoomed_mb": mb(zoomed), "fitted_again_mb": mb(sampler.settled),
+                                 "jobs": parts.map(record)]
+        }
         let eventsBefore = cache.events.count
         let fullRecordsBefore = Set(scheduler.records.map(\.jobID))
         let inspectBase = sampler.settled
         sampler.mark()
         let t0 = Date()
-        report["inspected"] = model.library.frame(inspected)?.fileName ?? "?"
         if let s = model.openSession(inspected) {
             s.fullView.want()
             let ready = await until(300) { s.fullView.state == .ready || s.fullView.state == .failed }
@@ -303,7 +330,7 @@ enum MacMemoryCheck {
             ["what": e.what, "frame": e.frame.flatMap { model.library.frame($0)?.fileName } ?? "", "after_s": ((e.at.timeIntervalSince(t0)) * 100).rounded() / 100]
         }
         let fullJobs = scheduler.records.filter { !fullRecordsBefore.contains($0.jobID) }
-        report["inspect"] = ["footprint_before_mb": mb(inspectBase), "peak_mb": mb(inspectHigh), "kernel_lifetime_peak_mb": mb(kernelPeak()),
+        report["inspect_whole"] = ["footprint_before_mb": mb(inspectBase), "peak_mb": mb(inspectHigh), "kernel_lifetime_peak_mb": mb(kernelPeak()),
                              "peak_over_before_mb": mb(inspectHigh > inspectBase ? inspectHigh - inspectBase : 0),
                              "seconds": (Date().timeIntervalSince(t0) * 10).rounded() / 10,
                              "prefetch_submitted": cache.events.dropFirst(eventsBefore).filter { $0.what == "prefetch submitted" }.count,

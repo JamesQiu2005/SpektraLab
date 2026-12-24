@@ -81,7 +81,7 @@ struct DecodeSection: View {
         }()
     }
 
-    private var appliesFilm: Bool { session.edit.appliesFilm }
+    private var appliesFilm: Bool { session.appliesFilm }
 
     /// **Decoded by Apple** (2.5.0): with LibRaw chosen, a RAW LibRaw refused (`LibRawVerdicts`) is decoded by Apple's
     /// decoder, said once, here, under Decode's title, where what is done to the scene before the film is shown. No alert,

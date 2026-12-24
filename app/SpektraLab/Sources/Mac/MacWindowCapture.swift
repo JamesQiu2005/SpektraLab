@@ -48,6 +48,28 @@ enum MacWindowCapture {
     }
     private static var named: String?
 
+    /// The windows given laid out now, by the commit Core Animation makes of them itself: for a window behind others or on
+    /// another Space, which the display link does not lay out.
+    ///
+    /// **Never `layoutIfNeeded` on a window** (2026-12-22). With a popover open its layout resizes the `NSPopover`, and AppKit
+    /// animates that in a run loop of its own (`-[NSMoveHelper _doAnimation]`); that loop commits, the commit frees the
+    /// layers the resize took away, and the layout outside it goes on through them: QuartzCore reads and writes a freed
+    /// `CA::Layer`. That was the "memory corruption of free block" at 完善蒙版…'s capture (2026-11-13 to 2026-12-22, found
+    /// by `tools/layer_guard_check.sh`, which holds it). A commit keeps what it is laying out until it ends.
+    static func layOut(_ windows: [UIWindow]) {
+        for w in windows { w.setNeedsLayout() }
+        if ProcessInfo.processInfo.environment["SPK_LAYOUT_IN_PLACE"] != nil {      // `layer_guard_check.sh --self-test`
+            for w in windows { w.layoutIfNeeded() }
+            return
+        }
+        CATransaction.flush()
+    }
+
+    /// Every window of the app's, laid out now (`layOut`).
+    static func layOutAll() {
+        layOut(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).filter { !$0.isHidden })
+    }
+
     static func capture() {
         guard let directory else { return }
         count += 1
@@ -58,8 +80,7 @@ enum MacWindowCapture {
         for w in windows {
             // A window on another Space or behind others is not redrawn by the display link: what changed
             // since is laid out now, so the capture is the window's state, not its last frame (2026-10-23).
-            w.setNeedsLayout()
-            w.layoutIfNeeded()
+            layOut([w])
             let image = UIGraphicsImageRenderer(bounds: w.bounds).image { _ in
                 w.drawHierarchy(in: w.bounds, afterScreenUpdates: true)
             }

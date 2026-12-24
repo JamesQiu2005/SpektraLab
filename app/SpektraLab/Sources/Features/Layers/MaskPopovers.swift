@@ -10,8 +10,9 @@
 
 import SwiftUI
 
-/// "画笔 · 大小 120", "减去 · 画笔 · 大小 120": 24 high, a capsule on `Theme.card`, shown while a tool with settings or a
-/// join other than its own is lit. A click opens the brush's settings.
+/// "画笔 · 大小 120", "减去 · 画笔 · 大小 120": the lit tool's chip at the tool row's trailing end (DESIGN 2.5.0 §15), 28 high,
+/// a capsule on `Theme.card`, shown while a tool with settings or a join other than its own is lit. A click opens the
+/// brush's settings. 修复 and 仿制 have none: their values are on the layer's page.
 struct MaskToolPill: View {
     let session: OpenFrameSession
     let longEdge: Int
@@ -22,9 +23,13 @@ struct MaskToolPill: View {
         let lines = tool.map { MaskRules.pillLines($0, join: tools.join ?? $0.join,
                                                    sizePixels: $0.isBrush ? tools.settings($0).sizePixels(longEdge: longEdge) : nil) } ?? []
         if let tool, let words = lines.first {
+            // The chip's glyph is the join's where 组合蒙版 lit the tool with another than its own (DESIGN 2.5.0 §15): the
+            // words may then give the join up for room and nothing is lost.
+            let join = tools.join ?? tool.join
             Button { if tool.isBrush { tools.popover.toggle() } } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "slider.horizontal.3").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.text)
+                    Image(systemName: join != tool.join ? MaskRules.symbol(join) : "slider.horizontal.3")
+                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.text)
                     // The longest line that fits the row; a part left off whole where it does not.
                     ViewThatFits(in: .horizontal) {
                         ForEach(lines, id: \.self) { line in
@@ -35,7 +40,7 @@ struct MaskToolPill: View {
                         Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.dim)
                     }
                 }
-                .padding(.horizontal, 10).frame(height: 24)
+                .padding(.horizontal, 10).frame(height: LayerButton.height)
                 .background(Theme.card, in: Capsule())
                 .contentShape(Capsule())
             }

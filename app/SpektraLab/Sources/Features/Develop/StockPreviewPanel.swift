@@ -48,6 +48,15 @@ struct StockPreviewPanel: View {
     @State private var client = UUID()
 
     private var filmCards: [StockPreviewCard] { filmShelf.cards(strip.filmCards) }
+    /// **The film grid's cards** (DESIGN 2.5.0 §17): the shelf's, less what a maker's Edge Print leaves out. The grid's
+    /// alone: the rows that scroll sideways have no makers' headers to carry the control, and are not narrowed.
+    /// Whether a film has an edge print is `EdgeLook`'s to say, and nobody else's.
+    private static let hasEdgePrint: (String) -> Bool = { EdgeLook.of($0).print }
+    private var edgeChoices: Set<String> { StockPreviewRules.edgeChoices(filmCards, hasPrint: Self.hasEdgePrint) }
+    private var gridFilmCards: [StockPreviewCard] {
+        StockPreviewRules.edgeFiltered(filmCards, printOnly: prefs.edgePrintBrands, selected: session.edit.params.filmStock,
+                                       hasPrint: Self.hasEdgePrint)
+    }
     /// Every paper, those that cannot print the film greyed (`StockPreviewRules.paperShelf`);
     /// live are `strip.paperCards` that also print a film on the film row's shelf.
     private var paperCards: [StockPreviewCard] { paperShelf.cards(allPaperCards) }
@@ -58,16 +67,25 @@ struct StockPreviewPanel: View {
     private func serves(_ card: StockPreviewCard) -> Bool {
         card.strip == .film || StockPreviewRules.paperServes(card.stock, filmShelf: filmShelf)
     }
-    private var cards: [StockPreviewCard] { (filmCards + paperCards).filter { strip.isLive($0) && serves($0) } }
+    /// What may be asked for: in the grid, the film cards its makers' choices leave (a card narrowed away is not on
+    /// screen, and is not rendered).
+    private var cards: [StockPreviewCard] {
+        ((room != nil && foldable ? gridFilmCards : filmCards) + paperCards).filter { strip.isLive($0) && serves($0) }
+    }
     private var chosenPaper: String { StockPreviewRules.chosenPaper(session.edit.params) }
     /// Under a foldable strip's cards, before the next header.
     static let stripGap: CGFloat = 8
     /// Apply Film Emulation's row in the foldable column: its hairline and its 32 pt line.
     static var switchHeight: CGFloat { FoldRule.height + FoldHeader<EmptyView, EmptyView>.height }
 
-    /// Apply Film Emulation (`FrameEdit.appliesFilm`): off, the film and the paper are greyed and the
+    /// Apply Film Emulation (`OpenFrameSession.appliesFilm`): off, the film and the paper are greyed and the
     /// frame is Apple's own decode. A half-frame pair is a piece of film: it has no switch.
-    private var appliesFilm: Bool { session.edit.appliesFilm }
+    private var appliesFilm: Bool { session.appliesFilm }
+    /// A photograph's alone: a double and a pair are always the film's (the owner, 2026-12-23: hidden on a double).
+    private var hasSwitch: Bool { session.frame?.isComposite != true }
+    /// The film's cards answer where the film shows: applied, or printed round or over a digital picture (its edge, a
+    /// date, a leak), whose stock decides the print. The paper's answer with the film applied alone.
+    private var filmLive: Bool { session.filmedEdit.filmShows }
 
     var body: some View {
         StockPerf.tally.panelBodies += 1
@@ -75,9 +93,11 @@ struct StockPreviewPanel: View {
             if room != nil, foldable { gridColumn } else { rowsColumn }
         }
         .onChange(of: session.edit, initial: true) { _, edit in strip.edit = edit }
+        .follows(session.edit) { _ in if strip.edit != session.edit { strip.edit = session.edit } }
         .onChange(of: visible) { _, _ in show() }
         .onChange(of: strip.paperCards) { _, _ in show() }
         .onChange(of: filmShelf) { _, _ in show() }
+        .onChange(of: prefs.edgePrintBrands) { _, _ in show() }
         .onChange(of: session.edit.params.filmStock) { _, _ in show() }
         .onChange(of: appliesFilm) { _, _ in show() }
         .onChange(of: paperShelf) { _, _ in show() }
@@ -105,7 +125,7 @@ struct StockPreviewPanel: View {
     private var rowsColumn: some View {
         VStack(spacing: foldable ? 0 : (compact ? 6 : 10)) {
             // A foldable strip greys its pill and cards itself: its fold still works with the film off.
-            Group { strips }.rowEnabled(appliesFilm || foldable)
+            Group { strips }.rowEnabled(filmLive || foldable)
             rest
         }
         .padding(.top, foldable ? 0 : 8)
@@ -121,7 +141,7 @@ struct StockPreviewPanel: View {
                 .padding(.horizontal, 16)
                 .rowEnabled(appliesFilm)
         }
-        if session.pair == nil { filmSwitch }
+        if hasSwitch { filmSwitch }
         if let status { StatusFoot(status: status) }
     }
 
@@ -140,10 +160,10 @@ struct StockPreviewPanel: View {
         let header = ColumnSectionHeader<EmptyView>.height
         let grips = (filmFolded ? 0 : StripSplitGrip.height) + (paperFolded ? 0 : StripSplitGrip.height)
         let decodeLeast: CGFloat = decode == nil ? 60 : prefs.decodeCollapsed ? DecodeSection.foldedHeight : DecodeSection.stackedHeight
-        let foot = (session.pair == nil ? Self.switchHeight : 0) + (status == nil ? 0 : StatusFoot.height)
+        let foot = (hasSwitch ? Self.switchHeight : 0) + (status == nil ? 0 : StatusFoot.height)
         return StripSplit.Room(room: Double(room ?? 0), chrome: Double(2 * header + grips), lead: Double(header + StripSplitGrip.height),
                                restMin: Double(decodeLeast + foot),
-                               film: section(filmCards, folded: filmFolded, dragged: heights.film, standard: StockGridRule.defaultFilm(width: w)),
+                               film: section(gridFilmCards, folded: filmFolded, dragged: heights.film, standard: StockGridRule.defaultFilm(width: w)),
                                paper: section(paperCards, folded: paperFolded, dragged: heights.paper, standard: StockGridRule.defaultPaper(width: w)))
     }
 
@@ -153,11 +173,11 @@ struct StockPreviewPanel: View {
         return VStack(spacing: 0) {
             ColumnSectionHeader(title: L("Film"), folded: filmFolded, id: "film",
                                 toggleFold: { prefs.filmRowCollapsed.toggle() }) {
-                filmPill(small: true).rowEnabled(appliesFilm)
+                filmPill(small: true).rowEnabled(filmLive)
                 if let crop { cropButton(crop).rowEnabled(appliesFilm) }
             }
             if !filmFolded {
-                filmGrid.frame(height: split.film).rowEnabled(appliesFilm)
+                filmGrid.frame(height: split.film).rowEnabled(filmLive)
                 grip(.film, layout, shown: split.film)
             }
             ColumnSectionHeader(title: L("Paper"), folded: paperFolded, id: "paper",
@@ -174,8 +194,10 @@ struct StockPreviewPanel: View {
 
     // A new shelf is a new grid: it starts at its chosen card, or at its first.
     private var filmGrid: some View {
-        StockGrid(session: session, strip: strip, cards: filmCards, selected: session.edit.params.filmStock,
-                  width: width, name: "film", visible: $visible, active: appliesFilm).id(filmShelf)
+        StockGrid(session: session, strip: strip, cards: gridFilmCards, selected: session.edit.params.filmStock,
+                  width: width, name: "film", visible: $visible, active: filmLive, pictured: appliesFilm,
+                  edgeChoices: edgeChoices, edgePrintOnly: prefs.edgePrintBrands,
+                  setEdge: { brand, filter in prefs.setEdgeFilter(filter, for: brand) }).id(filmShelf)
     }
     private var paperGrid: some View {
         StockGrid(session: session, strip: strip, cards: paperCards, selected: chosenPaper,
@@ -199,7 +221,7 @@ struct StockPreviewPanel: View {
     /// The owner, 2026-10-21: "a on / off switch under film exposure called 'apply film emulation'".
     /// In the foldable column a 32 pt row under the hairline, its switch small (2026-11-11, Edit's size).
     @ViewBuilder private var filmSwitch: some View {
-        let toggle = SpkToggle(isOn: Binding(get: { session.edit.appliesFilm },
+        let toggle = SpkToggle(isOn: Binding(get: { session.appliesFilm },
                                              set: { on in session.change { $0.setAppliesFilm(on) } }),
                                size: foldable ? .compact : .regular)
             .accessibilityLabel(L("Apply Film Emulation"))
@@ -233,10 +255,10 @@ struct StockPreviewPanel: View {
                 // shelf's small pill at the right. The pill greys with the film off; the fold still works.
                 ColumnSectionHeader(title: L("Film"), folded: filmFolded, id: "film",
                                     toggleFold: { prefs.filmRowCollapsed.toggle() }) {
-                    filmPill(small: true).rowEnabled(appliesFilm)
+                    filmPill(small: true).rowEnabled(filmLive)
                     if let crop { cropButton(crop).rowEnabled(appliesFilm) }
                 }
-                if !filmFolded { filmRow.rowEnabled(appliesFilm).padding(.bottom, Self.stripGap) }
+                if !filmFolded { filmRow.rowEnabled(filmLive).padding(.bottom, Self.stripGap) }
                 ColumnSectionHeader(title: L("Paper"), folded: paperFolded, id: "paper",
                                     toggleFold: { prefs.paperRowCollapsed.toggle() }) {
                     paperPill(small: true).rowEnabled(appliesFilm)
@@ -278,7 +300,7 @@ struct StockPreviewPanel: View {
     // A new shelf is a new row: it starts at its chosen card, or at its first.
     private var filmRow: some View {
         StockPreviewRow(session: session, strip: strip, cards: filmCards, selected: session.edit.params.filmStock,
-                        compact: compact, rows: rows, visible: $visible, active: appliesFilm).id(filmShelf)
+                        compact: compact, rows: rows, visible: $visible, active: filmLive, pictured: appliesFilm).id(filmShelf)
     }
     // Always there: under a slide, or a film shelf no paper serves, every card greyed.
     private var paperRow: some View {
@@ -338,9 +360,10 @@ struct EnlargerPaperRow: View {
 
     var body: some View {
         StockPreviewRow(session: session, strip: strip, cards: cards, selected: StockPreviewRules.chosenPaper(session.edit.params),
-                        compact: compact, visible: $visible, active: session.edit.appliesFilm)
+                        compact: compact, visible: $visible, active: session.appliesFilm)
             .id(shelf)
             .onChange(of: session.edit, initial: true) { _, edit in strip.edit = edit }
+        .follows(session.edit) { _ in if strip.edit != session.edit { strip.edit = session.edit } }
             .onChange(of: visible) { _, _ in show() }
             .onChange(of: strip.paperCards) { _, _ in show() }
             .onChange(of: shelf) { _, _ in show() }
@@ -353,7 +376,7 @@ struct EnlargerPaperRow: View {
 
     private func show() {
         // None while the film is off (Apply Film Emulation): pictures of a film not applied.
-        guard session.edit.appliesFilm else { StripClients.release(strip, by: client); return }
+        guard session.appliesFilm else { StripClients.release(strip, by: client); return }
         StripClients.show(cards.filter { strip.isLive($0) && visible.contains($0.slot) }, on: strip, by: client)
     }
 }
@@ -477,6 +500,8 @@ struct StockPreviewRow: View {
     /// False with Apply Film Emulation off: every card is still and grey — no picture asked for, no
     /// spinner (the owner, 2026-10-21: "It still says it's rotating and that's causing a lot of confusion").
     var active = true
+    /// False where the cards answer and show no picture (`StockCardButton.pictured`).
+    var pictured = true
     @ScaledMetric(relativeTo: .caption) private var labelSize: CGFloat = 11
 
     /// The row's height: its cards', 8 pt between them, and the 3 pt either side the selection frame needs.
@@ -505,7 +530,7 @@ struct StockPreviewRow: View {
                              }) { stock in
             if let card = byStock[stock] {
                 let chosen = card.stock == selected
-                StockCardButton(session: session, strip: strip, card: card, selected: chosen, live: live(card)) { state, starred in
+                StockCardButton(session: session, strip: strip, card: card, selected: chosen, live: live(card), pictured: pictured) { state, starred in
                     cardView(card, state: state, starred: starred, selected: chosen, live: live(card))
                 }
             }
@@ -559,6 +584,9 @@ struct StockCardButton<Face: View>: View {
     let selected: Bool
     /// False: greyed, never chosen and never rendered (a paper that cannot print the film, the film not applied).
     let live: Bool
+    /// False: chosen as ever and drawn in the stock's colour alone, no picture and no spinner — the film of a digital
+    /// picture's edge print (`FrameEdit.filmShows`): a card's picture would be of a film not applied.
+    var pictured = true
     /// Told as a live card is tapped, before what the tap chooses: the grid tells a card chosen under the pointer
     /// from one chosen elsewhere (`StockGridLayout.reveal`).
     var tapped: () -> Void = {}
@@ -570,11 +598,11 @@ struct StockCardButton<Face: View>: View {
         // Each asked once a body: the star is a catalogue lookup and a pattern match on the id (`favouriteID`), which
         // the face, the menu and the VoiceOver name each asked again (a Release `sample`, 2026-11-24).
         let starred = isStarred, state = strip.state(card), stockable = card.canBeStarred()
-        return Button(action: pick) { face(live ? state : nil, starred) }
+        return Button(action: pick) { face(live && pictured ? state : nil, starred) }
             .buttonStyle(.plain)
             .accessibilityLabel(accessibilityName(starred: starred))
             .accessibilityIdentifier("stock-preview." + card.slot)
-            .accessibilityValue(live && state.isRendering ? L("Developing") : "")
+            .accessibilityValue(live && pictured && state.isRendering ? L("Developing") : "")
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityActions {
                 if stockable { Button(favouriteWord(starred)) { toggleFavourite() } }

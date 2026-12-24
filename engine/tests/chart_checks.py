@@ -36,7 +36,7 @@ from portra_nc_vc_checks import overlay  # noqa: E402  (the product's profiles o
 
 REFERENCE = Path(__file__).resolve().parent / "fixtures" / "chart_reference.json"
 # Of 255. The engine is float32 on the GPU: one Mac repeats to the bit, and two GPU families differ in the last digits
-# (the parity bar is 3e-5 of the output, 0.008 of 255). 0.10 leaves an order of magnitude for that, and 1/50 of a stop
+# (under 3e-5 of the output, 0.008 of 255). 0.10 leaves an order of magnitude for that, and 1/50 of a stop
 # is still over it on every pair (the `sensitive` case).
 BAR = 0.10
 NUDGE_EV = 0.02

@@ -95,13 +95,27 @@ struct DevelopCanvas: View {
         return UIDevice.current.userInterfaceIdiom == .pad ? displayScale * 0.77 : displayScale
     }
 
-    @State private var zoom: CGFloat
-    @State private var offset = CGSize.zero
-    /// The zoom the picture is decoded for: steps of two, set when a gesture lifts.
+    /// Where the picture is, moved a display frame at a time (`CanvasClock`): its zoom and offset are one value there, and
+    /// the picture and everything over it are laid by the one rect it gives.
+    @State private var clock: CanvasClock
+    /// The zoom the picture is decoded for: steps of two, raised when a zoom is asked for, lowered once it has landed.
     @State private var decodeZoom: CGFloat
-    @State private var pinchBase: (zoom: CGFloat, offset: CGSize)?
-    /// The Mac scroll's travel dropped past the zoom band's stops (`CanvasZoom.heldTravel`).
+    /// The fit the picture is decoded for: the canvas's own once its size rests (a rail on its way asks for no decodes).
+    @State private var decodeFit: CGSize?
+    /// How this canvas's pictures take each other's place (`CanvasPictures`).
+    @State private var pictures = CanvasPictures()
+    /// The last frame's picture, until this frame's has pixels (`CanvasHandover`).
+    @State private var handed: CanvasHandover.Last?
+    /// The canvas's view in its window: where the pointer is over it, for a zoom asked by a key.
+    @State private var place = MacScrollZoom.Place()
+    @Environment(\.accessibilityReduceMotion) private var calm
+    @State private var pinchBase: CanvasViewport?
+    /// UIKit's pinch's magnification as it took the picture.
+    @State private var pinchFrom: CGFloat = 1
+    /// The Mac scroll has the picture; its travel dropped past the zoom band's stops (`CanvasZoom.heldTravel`), and taken so far.
+    @State private var scrollHas = false
     @State private var scrollOrigin: CGFloat = 0
+    @State private var scrollTaken = CGSize.zero
     /// A picture from the library's browser dragged over a half-frame pair's half (`MacPairDrop.swift`).
     @State private var pairDrop: MacPairDropHover?
     @GestureState private var pinchIsActive = false
@@ -128,7 +142,8 @@ struct DevelopCanvas: View {
         self.initialZoom = initialZoom
         self.developed = developed
         self.progress = progress
-        _zoom = State(initialValue: initialZoom)
+        _clock = State(initialValue: CanvasClock(CanvasViewport(zoom: initialZoom)))
+        _handed = State(initialValue: allowsOriginalHold ? CanvasHandover.shared.last(before: frame.id) : nil)
         _decodeZoom = State(initialValue: Self.decodeStep(initialZoom))
     }
 
@@ -145,52 +160,64 @@ struct DevelopCanvas: View {
 
     private var canvas: some View {
         GeometryReader { geo in
-            let area = geo.size
+          CanvasRoomed(size: geo.size) { area in
             let fit = fitSize(in: area)
+            let room = CanvasRoom(area: area, fit: fit)
             let hundred = hundredZoom(fit: fit)
-            let size = CGSize(width: fit.width * zoom, height: fit.height * zoom)
-            let centre = CGPoint(x: area.width / 2 + offset.width, y: area.height / 2 + offset.height)
-            let shown = CGRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2,
-                               width: size.width, height: size.height)
+            let session = model.openSession(frame.id)
+            let size = decodeFit ?? fit
+            let _ = pictures.follow(session, still: showsSplit || displaysOriginal || clock.held, calm: calm, page: allowsOriginalHold)
+            let _ = allowsOriginalHold ? CanvasHandover.shared.keep(frame.id, clock: clock, room: room, pictures: pictures) { picture in AnyView(cut(pointSize: 0) { _ in picture }) } : ()
             #if DEBUG
             // The page's canvas as drawn, for the transitions case's state-leak rows (`MacTransitionsCheck.leaks`).
-            let _ = allowsOriginalHold ? (Self.probe = Probe(frame: frame.id, zoom: zoom, offset: offset, stamp: developed?.stamp)) : ()
+            let _ = allowsOriginalHold ? (Self.seen = Seen(frame: frame.id, stamp: developed?.stamp, clock: clock, room: room, own: ownZoom(fit: fit))) : ()
             #endif
             ZStack {
                 Theme.background
-                printCropped(size: size, pointSize: max(fit.width, fit.height) * min(decodeZoom, decodeCap(fit: fit)))
-                    .frame(width: size.width, height: size.height)
-                    .position(centre)
+                CanvasPlaced(clock: clock, room: room,
+                             content: printCropped(pointSize: max(size.width, size.height) * min(decodeZoom, decodeCap(fit: size))))
+                if let handed {
+                    HandedPicture(last: handed, pictures: pictures, seconds: CanvasMotion.fade(CanvasMotion.frame, reduce: calm)) { self.handed = nil }
+                }
             }
             .frame(width: area.width, height: area.height)
             .clipped()
             .contentShape(Rectangle())
-            // Mac: the wheel and the trackpad's two-finger scroll zoom about the pointer (Sources/Mac/MacScrollZoom.swift).
-            .macScrollZoom { phase, dy, at in scrollZoom(phase, travel: dy, at: at, fit: fit, area: area, hundred: hundred) }
+            // Mac: two fingers drag the picture, a mouse's wheel zooms about the pointer (Sources/Mac/MacScrollZoom.swift).
+            .macScrollZoom(at: place) { phase, scroll, at in scrolled(phase, scroll, at: at, room: room, hundred: hundred) }
             .background {
                 if MacShellPath.develop(model.router.path) != nil {
                     let free = MacShellPath.split(model.router.path).stacked.isEmpty && model.router.cover == nil
                         && model.router.sheets.isEmpty && model.router.inlineCrop == nil && !MacLibraryBrowser.shared.modal
-                    MacShortcutButton(.fit, enabled: free) { changeZoom(to: 1, fit: fit, area: area, hundred: hundred) }
-                    MacShortcutButton(.actualSize, enabled: free) { changeZoom(to: hundred, fit: fit, area: area, hundred: hundred) }
-                    MacShortcutButton(.zoomIn, enabled: free) { changeZoom(to: zoom * 1.5, fit: fit, area: area, hundred: hundred) }
-                    MacShortcutButton(.zoomOut, enabled: free) { changeZoom(to: zoom / 1.5, fit: fit, area: area, hundred: hundred) }
+                    let own = ownZoom(fit: fit), top = maxZoom(room.fit, hundred: hundred)
+                    MacShortcutButton(.fit, enabled: free) { changeZoom(to: 1, about: pointer(in: room), room: room, hundred: hundred) }
+                    MacShortcutButton(.actualSize, enabled: free) { changeZoom(to: hundred, about: pointer(in: room), room: room, hundred: hundred) }
+                    MacShortcutButton(.zoomIn, enabled: free) {
+                        changeZoom(to: CanvasZoom.next(from: clock.rest.zoom, up: true, own: own, top: top), about: pointer(in: room), room: room, hundred: hundred)
+                    }
+                    MacShortcutButton(.zoomOut, enabled: free) {
+                        changeZoom(to: CanvasZoom.next(from: clock.rest.zoom, up: false, own: own, top: top), about: pointer(in: room), room: room, hundred: hundred)
+                    }
                 }
             }
-            .gesture(doubleTap(area: area, fit: fit, hundred: hundred))
+            .gesture(doubleTap(room: room, hundred: hundred))
             #if DEBUG
             .onReceive(NotificationCenter.default.publisher(for: MacDriver.zoomHundred)) { note in
-                changeZoom(to: (note.object as? Bool) == true ? hundred : 1, fit: fit, area: area, hundred: hundred)
+                // A share of the original's pixels (`CanvasZoom`'s stops), or 100 % and the fit.
+                let share = note.object is Bool ? nil : note.object as? Double
+                changeZoom(to: share.map { $0 * ownZoom(fit: fit) } ?? ((note.object as? Bool) == true ? hundred : 1), room: room, hundred: hundred)
             }
             // The transitions case's pan (`MacTransitionsCheck.leaks`): the picture moved by this much, as a drag leaves it.
             .onReceive(NotificationCenter.default.publisher(for: Self.checkPan)) { note in
                 if let by = note.object as? CGSize {
-                    offset = clamped(CGSize(width: offset.width + by.width, height: offset.height + by.height), zoom: zoom, fit: fit, area: area)
+                    let v = clock.rest
+                    clock.go(to: room.clamped(CanvasViewport(zoom: v.zoom, offset: CGSize(width: v.offset.width + by.width, height: v.offset.height + by.height))),
+                             nil, about: .zero, in: room)
                 }
             }
             #endif
-            .simultaneousGesture(drag(area: area, fit: fit))
-            .simultaneousGesture(pinch(area: area, fit: fit, hundred: hundred))
+            .simultaneousGesture(drag(room: room, hundred: hundred))
+            .simultaneousGesture(pinch(room: room, hundred: hundred))
             .simultaneousGesture(
                 LongPressGesture(minimumDuration: 0.25, maximumDistance: 8)
                     .sequenced(before: DragGesture(minimumDistance: 0))
@@ -201,6 +228,11 @@ struct DevelopCanvas: View {
                         }
                     }
             )
+            // The hand over the picture while Space gives it back from a tool (`spacePans`): set again at every move, since
+            // UIKit sets its own.
+            .onContinuousHover { phase in
+                if case .active = phase, spacePans { MacCursor.hand(closed: dragBase != nil) }
+            }
             .overlay(alignment: .topLeading) {
                 if displaysOriginal || (requestsOriginal && allowsOriginalHold) {
                     Text(displaysOriginal ? L("Original", as: "the picture") : (sourceLoading ? L("Loading original") : L("Original unavailable")))
@@ -215,6 +247,7 @@ struct DevelopCanvas: View {
             // the film picks the film (the desktop's click on its canvas). At once, and
             // beside the double tap: a frame tapped twice is picked, then looked at closer.
             .simultaneousGesture(SpatialTapGesture().onEnded { tap in
+                let shown = clock.shown(in: room)
                 // A click off the picked watermark puts its handles away; its row stays picked. (A click on a mark is
                 // the stage's, which takes the pointer there.)
                 if let session = model.openSession(frame.id), session.watermarkPick != nil, session.watermarkSelected,
@@ -225,77 +258,35 @@ struct DevelopCanvas: View {
                 let n = CGPoint(x: (tap.location.x - shown.minX) / shown.width, y: (tap.location.y - shown.minY) / shown.height)
                 piece.pick(piece.layer(at: n))
             })
-            .overlay {
-                if let piece, !showsSplit { PieceFrame(marks: piece, picture: shown).allowsHitTesting(false) }
-            }
             // A picture dragged from the library's browser onto the pair's empty half (2.5.0 DESIGN §4): the half under
             // the pointer, as a click picks it; the page's canvas only (`allowsOriginalHold`), never Compare's split.
             .onDrop(of: [MacPictureDragging.type],
                     delegate: MacPairDropDelegate(pairID: frame.id, model: model, enabled: piece != nil && allowsOriginalHold && frame.isPair,
                                                   side: { p in
+                                                      let shown = clock.shown(in: room)
                                                       guard let piece, !showsSplit, shown.width > 1, shown.height > 1 else { return nil }
                                                       return piece.layer(at: CGPoint(x: (p.x - shown.minX) / shown.width,
                                                                                      y: (p.y - shown.minY) / shown.height)).side
                                                   }, hover: $pairDrop))
+            // Everything laid by the picture's rect, made from it every frame of a move (`CanvasLaid`). What does not hang on
+            // the rect is made here, once: the matrix to S and the marks' canvases cost more than a frame has.
             .overlay {
-                if let hover = pairDrop, let n = piece?.rects?[hover.side] {
-                    let r = CGRect(x: shown.minX + n.minX * shown.width, y: shown.minY + n.minY * shown.height,
-                                   width: n.width * shown.width, height: n.height * shown.height)
-                    MacPairDropMark(hover: hover, turned: frame.pair?.turned ?? false)
-                        .frame(width: max(r.width, 0), height: max(r.height, 0))
-                        .position(x: r.midX, y: r.midY)
+                let stage = stages(session)
+                let toS = stage.mask || stage.repair ? maskViewMatrix : nil
+                let canvases = stage.watermark ? model.watermarkCanvases(frame, edit: edit, finished:
+                    DevelopedFrameView.finishedSize(frame: frame, edit: edit, model: model, developed: developed)) : nil
+                CanvasLaid(clock: clock, room: room) { shown in
+                    ZStack(alignment: .topLeading) {
+                        laid(over: shown, area: area, stage: stage, session: session, toS: toS, canvases: canvases)
+                    }
+                    .frame(width: area.width, height: area.height, alignment: .topLeading)
                 }
-            }
-            // The neutral-grey eyedropper (`NeutralPick`): while one is out a click on the picture is its, and the
-            // line under the picture says what to do, then what it found.
-            .overlay {
-                if let session = model.openSession(frame.id), session.neutralPick != nil, !showsSplit {
-                    Color.clear.contentShape(Rectangle())
-                        .gesture(SpatialTapGesture().onEnded { tap in
-                            guard shown.width > 1, shown.height > 1 else { return }
-                            session.pickNeutral(at: CGPoint(x: (tap.location.x - shown.minX) / shown.width,
-                                                            y: (tap.location.y - shown.minY) / shown.height))
-                        })
-                        // The pointer is the eyedropper over the picture (the owner, 2026-11-11), set again at
-                        // every move since UIKit sets its own; the arrow back when it leaves or is put away.
-                        .onContinuousHover { phase in
-                            if case .active(let p) = phase, shown.contains(p) { MacCursor.eyedropper() } else { MacCursor.arrow() }
-                        }
-                        .onDisappear { MacCursor.arrow() }
-                        .accessibilityIdentifier("neutral.canvas")
-                }
-            }
-            // The mask tools over the picture (MASKS-SPEC §6; `MaskStage`): the overlay, the mask alone, a gradient's
-            // handles, the brush's cursor and the pointer, through the view's one matrix to S. The page's canvas only, a
-            // single photograph's, while the picture is the develop (not the original, not Compare's split).
-            .overlay {
-                if FeatureFlags.maskLayers, allowsOriginalHold, !showsSplit, !displaysOriginal,
-                   let session = model.openSession(frame.id), session.neutralPick == nil, LayerRules.takesMasks(session.layerPiece),
-                   let toS = maskViewMatrix {
-                    MaskStage(session: session, frameID: frame.id, source: frame.originalSize, shown: shown, area: area, toS: toS)
-                }
-            }
-            // A picked repair layer's stage (修复, `RepairStage`): its repairs' outlines over the picture, a click to add, to
-            // pick, a drag along a scratch; through the same view → S matrix as the mask tools.
-            .overlay {
-                if allowsOriginalHold, !showsSplit, !displaysOriginal, let session = model.openSession(frame.id),
-                   session.repairPick != nil, session.neutralPick == nil, LayerRules.takesMasks(session.layerPiece),
-                   let toS = maskViewMatrix {
-                    RepairStage(session: session, source: frame.originalSize, shown: shown, area: area, toS: toS)
-                }
-            }
-            // A picked watermark's stage (PRD-8 on the Mac; `WatermarkCanvasStage`): its marks drawn live over the cut picture,
-            // taking the pointer only over a mark and the picked mark's handles — the canvas keeps every other drag.
-            .overlay {
-                if allowsOriginalHold, !showsSplit, !displaysOriginal, let session = model.openSession(frame.id),
-                   session.watermarkPick != nil, session.neutralPick == nil {
-                    WatermarkCanvasStage(session: session, shown: shown,
-                                         canvases: model.watermarkCanvases(frame, edit: edit, finished:
-                                            DevelopedFrameView.finishedSize(frame: frame, edit: edit, model: model, developed: developed)))
-                }
+                .environment(\.canvasStir, CanvasStir(stirs: !clock.atRest, rest: clock.moving && !clock.held ? clock.restShown(in: room) : nil))
+                // A pinch over a stage zooms too: what lies over the picture is beside it, not in it.
+                .simultaneousGesture(pinch(room: room, hundred: hundred), including: stage.any ? .all : .subviews)
             }
             .overlay(alignment: .bottom) {
-                if let session = model.openSession(frame.id), session.neutralPick != nil || session.neutralNote != nil {
+                if let session, session.neutralPick != nil || session.neutralNote != nil {
                     Text(session.neutralPick != nil ? L("Click a neutral grey in the picture") : (session.neutralNote ?? ""))
                         .font(Theme.Font.ui(12, .medium)).padding(.horizontal, 10).padding(.vertical, 6)
                         .foregroundStyle(Color.white)
@@ -308,29 +299,18 @@ struct DevelopCanvas: View {
                             try? await Task.sleep(for: .seconds(4))
                             if session.neutralNote == note { session.neutralNote = nil }
                         }
+                } else {
+                    ZoomReadout(clock: clock, own: ownZoom(fit: fit), top: maxZoom(fit, hundred: hundred))
                 }
             }
-            .overlay {
-                if showsSplit {
-                    CompareLine(picture: shown, area: area, split: $split)
-                }
-            }
-            // `picture()`: the develop bar is on the picture's bottom edge and
-            // as wide as the picture — a 3:2 frame's, or an upright one's, not
-            // the room's. Zoomed past the room, that is the room's own edge.
-            .overlay(alignment: .topLeading) {
-                let x0 = max(shown.minX, 0), x1 = min(shown.maxX, area.width)
-                DevelopProgressBar(progress: progress)
-                    .frame(width: max(x1 - x0, 0))
-                    .offset(x: x0, y: min(shown.maxY, area.height) - 2)
-                    .allowsHitTesting(false)
-            }
-            // The area changed under the picture (the panel folded), or its
-            // shape did (Original, a crop, a film edge on or off): what was
-            // fitted stays fitted, what was zoomed stays inside.
-            .onChange(of: area) { _, now in
-                let f = fitSize(in: now)
-                withAnimation(.easeOut(duration: 0.2)) { offset = clamped(offset, zoom: zoom, fit: f, area: now) }
+            // The room changed under the picture (a rail folded, the window resized), or the picture's shape did (Original,
+            // a crop, a film edge on or off): what was fitted stays fitted, what was zoomed stays inside. A rail's own motion
+            // hands the canvas its size frame by frame (`railMotion`), so there is nothing more to animate here.
+            .onChange(of: room) { _, now in clock.refit(in: now) }
+            .follows(room) { clock.refit(in: $0) }
+            .followsTask(fit) {
+                if decodeFit != nil { try? await Task.sleep(for: .seconds(CanvasMotion.sizeRests)) }
+                if !Task.isCancelled, decodeFit != fit { decodeFit = fit }
             }
             #if DEBUG
             .onAppear {
@@ -340,67 +320,80 @@ struct DevelopCanvas: View {
                       max(previewOverFit(fit: fit), 1) * 1.02, max(long / max(fitLong * displayScale * cropZoom, 1), 1) * 1.02)
             }
             #endif
-            .onChange(of: fit) { _, now in
-                withAnimation(.easeOut(duration: 0.2)) { offset = clamped(offset, zoom: zoom, fit: now, area: area) }
-            }
             .onChange(of: pinchIsActive) { _, active in
                 // GestureState resets on cancellation too; onEnded does not.
                 guard !active, pinchBase != nil else { return }
-                pinchBase = nil
-                dragBase = nil
-                settle(fit: fit, area: area, hundred: hundred)
+                letGo(room: room, hundred: hundred)
             }
-            .onChange(of: zoom <= 1.001 && pinchBase == nil, initial: true) { _, fitted in
+            .onChange(of: clock.rest.zoom <= 1.001 && !clock.held, initial: true) { _, fitted in
                 onPageable?(fitted)
             }
             .onChange(of: dragIsActive) { _, active in
                 guard !active, dragOwner != nil else { return }
                 dragOwner = nil
-                dragBase = nil
-                settle(fit: fit, area: area, hundred: hundred)
+                guard dragBase != nil else { return }
+                letGo(room: room, hundred: hundred)
             }
             .onChange(of: scenePhase) { _, phase in
                 guard phase != .active else { return }
                 dragOwner = nil
-                pinchBase = nil
-                dragBase = nil
-                settle(fit: fit, area: area, hundred: hundred)
+                guard clock.held else { return }
+                letGo(room: room, hundred: hundred)
             }
+            // Landed: the decode comes down to the size it landed at. (Up, it was asked for as the zoom was.)
+            .follows(clock.atRest) { _ in
+                let step = min(Self.decodeStep(clock.rest.zoom), maxZoom(room.fit, hundred: hundred))
+                if clock.atRest, decodeZoom > step { decodeZoom = step }
+            }
+            .onDisappear { CanvasHandover.shared.leave(frame.id, clock: clock) }
             #if SPK_ENGINE
-            // Past the preview's pixels: the render at full size, the part on screen of it.
-            .task(id: DetailKey(zoom: zoom, offset: offset, area: area, adjustments: edit.adjustments, layers: edit.layers, marks: detailMarks,
-                                ready: fullView?.state == .ready, moving: pinchBase != nil || dragBase != nil,
+            // Past the preview's pixels: the render at full size, the part on screen of it. Asked for where the picture is
+            // going, so it is on its way before the picture is there; the part shown stays on the picture until then, and
+            // is let go once a zoom back to the preview has landed.
+            .followsTask(DetailKey(at: clock.rest, area: area, adjustments: edit.adjustments, layers: edit.layers, marks: detailMarks,
+                                ready: fullView?.state == .ready, held: clock.held, moving: clock.moving,
                                 showsOriginal: displaysOriginal)) {
-                guard let fullView, pinchBase == nil, dragBase == nil else { return }
-                guard !displaysOriginal, zoom > max(previewOverFit(fit: fit), 1) * 1.02 else { fullView.unwant(); return }
-                try? await Task.sleep(nanoseconds: 120_000_000)
-                guard !Task.isCancelled else { return }
-                fullView.want()
-                if let ask = detailAsk(area: area, fit: fit) { fullView.show(ask) }
+                guard let fullView, !clock.held else { return }
+                guard !displaysOriginal, clock.rest.zoom > max(previewOverFit(fit: fit), 1) * 1.02 else {
+                    if !clock.moving { fullView.unwant() }
+                    return
+                }
+                let ask = detailAsk(room: room)
+                // From pixels already here (a pan within the part, Edit's layer moved) it is a pass of a few milliseconds, asked
+                // now. A render is asked once the canvas's size has held for two frames: a rail's motion hands it one a frame.
+                if ask.map(fullView.holds) != true {
+                    try? await Task.sleep(nanoseconds: 17_000_000)
+                    guard !Task.isCancelled else { return }
+                }
+                if let ask { fullView.look(at: ask) } else { fullView.want() }
+            }
+            // In a hand, past the preview: the part goes with the picture, as far as its pixels are here.
+            .followsTask(clock.held) {
+                while clock.held, !Task.isCancelled {
+                    if let fullView, fullView.detail != nil, let ask = detailAsk(room: room, at: clock.shown(in: room)) { fullView.follow(ask) }
+                    try? await Task.sleep(nanoseconds: 8_000_000)
+                }
             }
             .overlay(alignment: .topLeading) {
-                if let words = fullSizeWords {
-                    Text(words)
-                        .font(Theme.Font.ui(12, .medium)).padding(8)
-                        // White on the dark capsule whatever the appearance (Light Mode, the Mac's and window's).
-                        .foregroundStyle(Color.white)
-                        .background(.black.opacity(0.7), in: Capsule()).padding(8)
-                        .allowsHitTesting(false)
-                }
+                if let words = fullSizeWords { FullSizeNote(words: words, leaves: fullView?.state == .ready) }
             }
             #endif
             .accessibilityAction(named: L("Zoom in")) {
-                changeZoom(to: zoom * 2, fit: fit, area: area, hundred: hundred)
+                changeZoom(to: CanvasZoom.next(from: clock.rest.zoom, up: true, own: ownZoom(fit: fit), top: maxZoom(room.fit, hundred: hundred)), room: room, hundred: hundred)
             }
             .accessibilityAction(named: L("Fit picture")) {
-                changeZoom(to: 1, fit: fit, area: area, hundred: hundred)
+                changeZoom(to: 1, room: room, hundred: hundred)
             }
+          }
         }
+        // The canvas's place is its parent's to move, and its size `CanvasRoomed`'s: the picture is laid in the room as it
+        // is this frame.
+        .geometryGroup()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(displaysOriginal ? L("The original, as decoded")
                             : (showsSplit ? L("Original and developed, split") : L("The developed picture")))
         .accessibilityValue(zoomText)
-        .task(id: originalKey) {
+        .followsTask(originalKey) {
             guard allowsOriginalHold else { return }
             sourceReady = false; sourceLoading = true
             if let pair = frame.pair {
@@ -421,6 +414,73 @@ struct DevelopCanvas: View {
         .onChange(of: holdingOriginal) { _, active in if !active { holdCancelled = false } }
         .onChange(of: pinchBase != nil) { _, active in if active { holdCancelled = true } }
         .onChange(of: scenePhase) { _, phase in if phase != .active { holdCancelled = true } }
+    }
+
+    // MARK: what lies over it
+
+    /// Which stage has the canvas: the page's canvas only, a single photograph's, while the picture is the develop (not
+    /// the original, not Compare's split).
+    private struct Stages { var mask = false, repair = false, watermark = false; var any: Bool { mask || repair || watermark } }
+    private func stages(_ session: OpenFrameSession?) -> Stages {
+        guard allowsOriginalHold, !showsSplit, !displaysOriginal, let session, session.neutralPick == nil else { return Stages() }
+        let takes = LayerRules.takesMasks(session.layerPiece)
+        return Stages(mask: FeatureFlags.maskLayers && takes, repair: session.repairPick != nil && takes, watermark: session.watermarkPick != nil)
+    }
+
+    /// Everything over the picture, laid by `shown`: the picture's rect this frame of a move, the same the picture has.
+    @ViewBuilder private func laid(over shown: CGRect, area: CGSize, stage: Stages, session: OpenFrameSession?, toS: MaskMatrix?,
+                                   canvases: WatermarkCanvases?) -> some View {
+        if let piece, !showsSplit { PieceFrame(marks: piece, picture: shown).allowsHitTesting(false) }
+        if let hover = pairDrop, let n = piece?.rects?[hover.side] {
+            let r = CGRect(x: shown.minX + n.minX * shown.width, y: shown.minY + n.minY * shown.height,
+                           width: n.width * shown.width, height: n.height * shown.height)
+            MacPairDropMark(hover: hover, turned: frame.pair?.turned ?? false)
+                .frame(width: max(r.width, 0), height: max(r.height, 0))
+                .position(x: r.midX, y: r.midY)
+        }
+        // The neutral-grey eyedropper (`NeutralPick`): while one is out a click on the picture is its, and the
+        // line under the picture says what to do, then what it found.
+        if let session, session.neutralPick != nil, !showsSplit {
+            Color.clear.contentShape(Rectangle())
+                .gesture(SpatialTapGesture().onEnded { tap in
+                    guard shown.width > 1, shown.height > 1 else { return }
+                    session.pickNeutral(at: CGPoint(x: (tap.location.x - shown.minX) / shown.width,
+                                                    y: (tap.location.y - shown.minY) / shown.height))
+                })
+                // The pointer is the eyedropper over the picture (the owner, 2026-11-11), set again at
+                // every move since UIKit sets its own; the arrow back when it leaves or is put away.
+                .onContinuousHover { phase in
+                    if case .active(let p) = phase, shown.contains(p) { MacCursor.eyedropper() } else { MacCursor.arrow() }
+                }
+                .onDisappear { MacCursor.arrow() }
+                .accessibilityIdentifier("neutral.canvas")
+        }
+        // The mask tools over the picture (MASKS-SPEC §6; `MaskStage`): the overlay, the mask alone, a gradient's
+        // handles, the brush's cursor and the pointer, through the view's one matrix to S.
+        if stage.mask, let session, let toS {
+            MaskStage(session: session, frameID: frame.id, source: frame.originalSize, shown: shown, area: area, toS: toS)
+        }
+        // A picked repair layer's stage (修复, `RepairStage`): its repairs' outlines over the picture, a click to add, to
+        // pick, a drag along a scratch; through the same view → S matrix as the mask tools.
+        if stage.repair, let session, let toS {
+            RepairStage(session: session, source: frame.originalSize, shown: shown, area: area, toS: toS)
+        }
+        // A picked watermark's stage (PRD-8 on the Mac; `WatermarkCanvasStage`): its marks drawn live over the cut picture,
+        // taking the pointer only over a mark and the picked mark's handles — the canvas keeps every other drag.
+        if stage.watermark, let session {
+            WatermarkCanvasStage(session: session, shown: shown, canvases: canvases)
+        }
+        if showsSplit {
+            CompareLine(picture: shown, area: area, split: $split)
+        }
+        // `picture()`: the develop bar is on the picture's bottom edge and
+        // as wide as the picture — a 3:2 frame's, or an upright one's, not
+        // the room's. Zoomed past the room, that is the room's own edge.
+        let x0 = max(shown.minX, 0), x1 = min(shown.maxX, area.width)
+        DevelopProgressBar(progress: progress)
+            .frame(width: max(x1 - x0, 0))
+            .offset(x: x0, y: min(shown.maxY, area.height) - 2)
+            .allowsHitTesting(false)
     }
 
     // MARK: the picture
@@ -459,34 +519,35 @@ struct DevelopCanvas: View {
     /// the canvas draws — the develop, Edit's live layer on it, the original
     /// in its gate and Compare's split — so they are cut alike. Nothing is
     /// rendered for it: the whole picture is drawn larger, through the cut.
-    @ViewBuilder private func printCropped(size: CGSize, pointSize: CGFloat) -> some View {
+    ///
+    /// It is made without the picture's size: it fills whatever rect it is laid in, so a zoom moves it and never makes it again.
+    @ViewBuilder private func printCropped(pointSize: CGFloat) -> some View {
         if showsSplit {
             // Each half cut alike, then split on the cut picture's own width.
             ZStack {
-                cut(size: size, pointSize: pointSize) { developedPicture(pointSize: $0) }
-                cut(size: size, pointSize: pointSize) { originalPicture(pointSize: $0) }
+                cut(pointSize: pointSize) { developedPicture(pointSize: $0) }
+                cut(pointSize: pointSize) { originalPicture(pointSize: $0) }
                     .mask(alignment: .leading) {
-                        Rectangle().frame(width: max(0, size.width * CGFloat(split)))
+                        GeometryReader { g in Rectangle().frame(width: max(0, g.size.width * CGFloat(split))) }
                     }
             }
         } else if displaysOriginal {
-            cut(size: size, pointSize: pointSize) { originalPicture(pointSize: $0) }
+            cut(pointSize: pointSize) { originalPicture(pointSize: $0) }
         } else {
-            cut(size: size, pointSize: pointSize) { developedPicture(pointSize: $0) }
+            cut(pointSize: pointSize) { developedPicture(pointSize: $0) }
         }
     }
 
     /// One of the canvas's pictures through Edit's crop, where it has one.
-    @ViewBuilder private func cut<V: View>(size: CGSize, pointSize: CGFloat,
-                                           @ViewBuilder _ content: @escaping (CGFloat) -> V) -> some View {
+    @ViewBuilder private func cut<V: View>(pointSize: CGFloat, @ViewBuilder _ content: @escaping (CGFloat) -> V) -> some View {
         if frame.isPair || edit.printCrop.isIdentity || (!allowsOriginalHold && showsOriginal && !showsSplit) {
             content(pointSize)
         } else {
             let base = DevelopedFrameView.finishedSize(frame: frame, edit: edit, model: model, developed: developed)
-            GeometryPicture(geometry: edit.printCrop.onFinished(base), imageSize: base) { points in
-                // The decode keeps the canvas's own ratio of pixels to points.
-                content(points * pointSize / max(size.width, size.height, 1))
-            }
+            let g = edit.printCrop.onFinished(base), out = g.outputSize(for: base)
+            // The decode keeps the canvas's own ratio of pixels to points: the whole picture's long edge to the cut's.
+            let whole = pointSize * max(base.width, base.height) / max(out.width, out.height, 1)
+            GeometryPicture(geometry: g, imageSize: base) { _ in content(whole) }
         }
     }
 
@@ -505,8 +566,9 @@ struct DevelopCanvas: View {
         .overlay {
             // The part on screen of the render at full size, where it is of the edit as it stands — in HDR where
             // the frame's look is, and then never shown before its HDR is made (`HDRPlacedImage`).
+            // It lies on the picture and moves with it; a zoom back to the fit keeps it until it has landed.
             if let d = fullView?.detail, d.adjustments == edit.adjustments, d.layers?.key == detailLayers?.key, d.marks == detailMarks,
-               zoom > 1.01, model.openSession(frame.id)?.cleanUnderGesture != true {
+               !(clock.atRest && clock.rest.zoom <= 1.01), model.openSession(frame.id)?.cleanUnderGesture != true {
                 // (Not under a gesture on a 底片 mark: the full render carries the mark at its old place.)
                 HDRPlacedImage(image: GamutProof.shared.proofed(d.image, gamutProof), rect: d.rect)
                     .allowsHitTesting(false)
@@ -515,7 +577,8 @@ struct DevelopCanvas: View {
         #endif
         // The frame's Enable HDR, on every picture of the develop drawn here (`HDRImage`): its
         // session's curve, as the engine said it with the develop (`OpenFrameSession.hdr`). The original is never HDR.
-        .environment(\.hdrLook, HDRLook.of(edit, model.openSession(frame.id)?.hdr))
+        .environment(\.hdrLook, HDRLook.of(frame.filmed(edit), model.openSession(frame.id)?.hdr))
+        .environment(\.canvasPictures, pictures)
         #if DEBUG && SPK_ENGINE
         .environment(\.pageCanvas, allowsOriginalHold)
         #endif
@@ -527,20 +590,20 @@ struct DevelopCanvas: View {
 
     /// What the full render's detail is made again for, once the picture rests.
     private struct DetailKey: Equatable {
-        var zoom: CGFloat
-        var offset: CGSize
+        var at: CanvasViewport
         var area: CGSize
         var adjustments: Adjustments
         var layers: LocalLayers?
         var marks: WatermarkComposite.Laid?
         var ready: Bool
+        var held: Bool
         var moving: Bool
         var showsOriginal: Bool
     }
 
     /// The label over the picture while the zoom waits on the full render.
     private var fullSizeWords: String? {
-        guard let fullView, !displaysOriginal, zoom > 1.01 else { return nil }
+        guard let fullView, !displaysOriginal, clock.rest.zoom > 1.01 else { return nil }
         switch fullView.state {
         case .rendering(let f):
             let done = "\(Int((f * 100).rounded()))%"
@@ -554,10 +617,8 @@ struct DevelopCanvas: View {
 
     /// The part of the finished picture on screen, and the screen's pixels it
     /// covers: normalised, top-left origin, through Edit's crop where there is one.
-    private func detailAsk(area: CGSize, fit: CGSize) -> FullView.Ask? {
-        let size = CGSize(width: fit.width * zoom, height: fit.height * zoom)
-        let shown = CGRect(x: area.width / 2 + offset.width - size.width / 2, y: area.height / 2 + offset.height - size.height / 2,
-                           width: size.width, height: size.height)
+    private func detailAsk(room: CanvasRoom, at rect: CGRect? = nil) -> FullView.Ask? {
+        let area = room.area, shown = rect ?? clock.restShown(in: room)
         let visible = shown.intersection(CGRect(origin: .zero, size: area))
         guard !visible.isNull, visible.width >= 1, visible.height >= 1, shown.width > 0, shown.height > 0 else { return nil }
         // On the picture as shown: Edit's crop's cut, or the finished picture itself.
@@ -605,10 +666,12 @@ struct DevelopCanvas: View {
         // viewer's 12 Mac points (its `pt(12)` on a Mac-point page), in this page's scene points.
         let inset = (12 * 10 / 9 / InterfaceScale.padTarget).rounded()
         let area = CGSize(width: max(whole.width - inset * 2, 1), height: max(whole.height - inset * 2, 1))
+        // The picture's own shape, not whole points of it: a side rounded to a point put what is laid by the picture's
+        // rect a fraction of a point off at the fit, and as many times that as the zoom.
         let a = max(aspect, 0.0001)
         return area.width / max(area.height, 1) > a
-            ? CGSize(width: (area.height * a).rounded(), height: area.height)
-            : CGSize(width: area.width, height: (area.width / a).rounded())
+            ? CGSize(width: area.height * a, height: area.height)
+            : CGSize(width: area.width, height: area.width / a)
     }
 
     /// How much more of the source a cut needs decoded than a whole frame:
@@ -630,11 +693,18 @@ struct DevelopCanvas: View {
 
     /// 100 %: one of the original's pixels per pixel of the screen, where the
     /// page can show them (`FullView`: an export's size at Full, so never past
-    /// this device's cap); else one of the preview copy's. Never under 1.5×,
-    /// so the double tap always goes somewhere.
+    /// this device's cap); else one of the preview copy's. Where the canvas is already
+    /// there at the fit, 1.5×, so the double tap always goes somewhere.
     private func hundredZoom(fit: CGSize) -> CGFloat {
         if stopsAtPreviewPixels { return max(1, previewOverFit(fit: fit)) }
-        return max(1.5, previewOverFit(fit: fit) * fullOverPreview)
+        return CanvasZoom.actual(own: previewOverFit(fit: fit) * fullOverPreview)
+    }
+
+    /// The zoom at which one of the original's own pixels is one of the screen's: what the readout and the stops count by,
+    /// whether or not this canvas can show those pixels. An Export proof's original is the file it proves.
+    private func ownZoom(fit: CGSize) -> CGFloat {
+        let own = CGFloat(frame.originalSize.longEdge) / CGFloat(max(frame.previewDevelopLongEdge(edit), 1))
+        return max(previewOverFit(fit: fit) * (stopsAtPreviewPixels ? 1 : own), 0.0001)
     }
 
     /// How many of the original's pixels — as an export at Full has them —
@@ -655,7 +725,8 @@ struct DevelopCanvas: View {
     /// into it). Past that the picture is drawn larger than it was decoded.
     private func decodeCap(fit: CGSize) -> CGFloat { max(0.5, previewOverFit(fit: fit)) }
 
-    private func maxZoom(hundred: CGFloat) -> CGFloat { stopsAtPreviewPixels ? hundred : max(3, hundred) }
+    /// The largest zoom: 200 % of the original's pixels (`CanvasZoom.top`), or the preview's own where it stops there.
+    private func maxZoom(_ fit: CGSize, hundred: CGFloat) -> CGFloat { stopsAtPreviewPixels ? hundred : CanvasZoom.top(own: ownZoom(fit: fit)) }
 
     /// Decoded in steps of two, so a pinch does not ask for a decode at every size.
     private static func decodeStep(_ z: CGFloat) -> CGFloat {
@@ -663,160 +734,244 @@ struct DevelopCanvas: View {
     }
 
     private var zoomText: String {
-        abs(zoom - 1) < 0.01 ? L("Fitted") : L("Zoomed \(Int((zoom * 100).rounded())) percent of fit")
+        let zoom = clock.rest.zoom
+        return abs(zoom - 1) < 0.01 ? L("Fitted") : L("Zoomed \(Int((zoom * 100).rounded())) percent of fit")
     }
 
-    // MARK: the clamp
+    // MARK: the gestures
 
-    /// The one clamp: centred where the picture is smaller than the area,
-    /// edges outside where it is larger.
-    private func clamped(_ o: CGSize, zoom z: CGFloat, fit: CGSize, area: CGSize) -> CGSize {
-        let w = fit.width * z, h = fit.height * z
-        var o = o
-        o.width = w <= area.width + 0.5 ? 0 : o.width.clamped(to: -(w - area.width) / 2 ... (w - area.width) / 2)
-        o.height = h <= area.height + 0.5 ? 0 : o.height.clamped(to: -(h - area.height) / 2 ... (h - area.height) / 2)
-        return o
+    /// The canvas's way home, or none under Reduce Motion: a cut.
+    private var curve: CanvasCurve? { calm ? nil : CanvasMotion.settle }
+
+    /// Where the pointer is, for a zoom asked by a key: over the picture, there; else nil, the canvas's middle.
+    private func pointer(in room: CanvasRoom) -> CGPoint? {
+        guard let p = place.pointer, clock.shown(in: room).contains(p) else { return nil }
+        return p
     }
 
-    /// The offset that keeps the picture point under `anchor` where it is
-    /// when the zoom goes from `from` to `to`.
-    private func offsetKeeping(_ anchor: CGPoint, from: (zoom: CGFloat, offset: CGSize), to z: CGFloat,
-                               area: CGSize) -> CGSize {
-        let c = CGPoint(x: area.width / 2, y: area.height / 2)
-        let k = z / max(from.zoom, 0.0001)
-        return CGSize(width: anchor.x - c.x - (anchor.x - c.x - from.offset.width) * k,
-                      height: anchor.y - c.y - (anchor.y - c.y - from.offset.height) * k)
+    /// The decode for a zoom asked for: up at once, so the sharper picture is on its way before the zoom lands; down only
+    /// once it has (`onChange(of: atRest)`), so nothing goes soft while it is still large.
+    private func decode(for z: CGFloat, top: CGFloat) {
+        let step = min(Self.decodeStep(z), top)
+        if step > decodeZoom { decodeZoom = step }
     }
 
-    /// A gesture lifted: back inside the bounds, and the decode for this size.
-    private func settle(fit: CGSize, area: CGSize, hundred: CGFloat, about anchor: CGPoint? = nil) {
-        let top = maxZoom(hundred: hundred)
-        var z = zoom, o = offset
+    /// A gesture lifted: back inside the bounds with the speed it had, and the decode for this size. A pinch and a drag
+    /// stay where they are put: their speed counts only past an edge, where it is on its way back already. (A pinch ran on by up
+    /// to ×1.13 until 2026-12-24: AppKit gives a scroll a momentum and a magnification none.)
+    private func letGo(room: CanvasRoom, hundred: CGFloat, about anchor: CGPoint? = nil) {
+        pinchBase = nil
+        dragBase = nil
+        let top = maxZoom(room.fit, hundred: hundred)
+        let lifted = clock.release()
+        let at = clock.now, middle = CGPoint(x: room.area.width / 2, y: room.area.height / 2), point = anchor ?? middle
+        var to = at
         // A pinch let go a hair past fit looks fitted, and would keep the
         // pager's swipe from turning the page: it is fit.
-        if z < 1.05 { z = 1; o = .zero }
-        if z > top {
-            if let anchor { o = offsetKeeping(anchor, from: (zoom, offset), to: top, area: area) }
-            z = top
-        }
-        o = clamped(o, zoom: z, fit: fit, area: area)
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-            zoom = z
-            offset = o
-        }
-        decodeZoom = min(Self.decodeStep(z), top)
+        if to.zoom < 1.05 { to = .fit }
+        to.zoom = min(to.zoom, top)
+        if to.zoom != at.zoom, to.zoom > 1 { to.offset = room.keeping(point, from: at, to: to.zoom) }
+        to = room.clamped(to)
+        // What of the speed goes home; none of it goes further out.
+        clock.go(to: to, curve, about: point, in: room, speed: CanvasLift.homing(lifted, from: at, to: to))
+        decode(for: to.zoom, top: top)
     }
 
-    // MARK: gestures
+    /// The picture in a hand that zooms it: about `anchor`, from where it is, and never off its bounds on the way. (Until
+    /// 2026-12-24 only the end was held inside: a pinch out from a corner took the picture off to a side, and it jumped home
+    /// as the fingers lifted.)
+    private func zoomed(to z: CGFloat, about anchor: CGPoint, room: CanvasRoom) {
+        clock.put(room.clamped(CanvasViewport(zoom: z, offset: room.keeping(anchor, from: clock.now, to: z))))
+    }
 
-    private func pinch(area: CGSize, fit: CGSize, hundred: CGFloat) -> some Gesture {
-        MagnifyGesture(minimumScaleDelta: 0.01)
-            .updating($pinchIsActive) { _, active, _ in active = true }
+    /// UIKit's pinch, for a Mac whose AppKit monitor could not be made.
+    private func pinch(room: CanvasRoom, hundred: CGFloat) -> some Gesture {
+        MagnifyGesture()
+            .updating($pinchIsActive) { _, active, _ in active = !MacScrollMonitor.shared.hearsPinch }
             .onChanged { v in
+                let area = room.area
                 if pinchBase == nil {
+                    // Over the picture itself; and only where AppKit's own events of it cannot be had (`scrolled` has those).
+                    guard !MacScrollMonitor.shared.hearsPinch, place.open(at: v.startLocation) else { return }
+                    pinchFrom = v.magnification
                     if dragOwner != nil { dragOwner = .picture }
-                    pinchBase = (zoom, offset)
+                    clock.hold()
+                    pinchBase = clock.now
                     dragBase = nil
                 }
                 guard let base = pinchBase else { return }
-                let z = CanvasZoom.scale(base: base.zoom, magnification: v.magnification, limit: maxZoom(hundred: hundred))
+                let z = CanvasZoom.scale(base: base.zoom, magnification: v.magnification / max(pinchFrom, 0.01), limit: maxZoom(room.fit, hundred: hundred))
                 let anchor = CGPoint(x: v.startAnchor.x * area.width, y: v.startAnchor.y * area.height)
-                zoom = z
-                offset = offsetKeeping(anchor, from: base, to: z, area: area)
+                zoomed(to: z, about: anchor, room: room)
             }
             .onEnded { v in
-                pinchBase = nil
-                let anchor = CGPoint(x: v.startAnchor.x * area.width, y: v.startAnchor.y * area.height)
-                settle(fit: fit, area: area, hundred: hundred, about: anchor)
+                // UIKit tells of an end late: by then `pinchBase` may be the next pinch's, AppKit's.
+                guard !MacScrollMonitor.shared.hearsPinch, pinchBase != nil else { return }
+                let anchor = CGPoint(x: v.startAnchor.x * room.area.width, y: v.startAnchor.y * room.area.height)
+                letGo(room: room, hundred: hundred, about: anchor)
             }
     }
 
     /// A drag pans once there is more picture than area; fitted, it is left
     /// to the pager (or, with no pager, simply ignored: nothing else lives on
     /// the picture).
-    private func drag(area: CGSize, fit: CGSize) -> some Gesture {
+    private func drag(room: CanvasRoom, hundred: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 3)
             .updating($dragIsActive) { _, active, _ in active = true }
             .onChanged { v in
                 if dragOwner == nil {
                     dragOwner = pinchBase != nil ? .picture
-                        : (zoom <= 1.001 && onPageable != nil ? .page : .picture)
+                        : (clock.now.zoom <= 1.001 && onPageable != nil ? .page : .picture)
                 }
                 guard pinchBase == nil else {
                     dragOwner = .picture
                     return
                 }
-                guard dragOwner == .picture, zoom > 1.001 else { return }
-                if dragBase == nil { dragBase = (offset, v.translation) }
+                guard dragOwner == .picture, clock.now.zoom > 1.001 else { return }
+                if dragBase == nil {
+                    clock.hold()
+                    dragBase = (clock.now.offset, v.translation)
+                    if spacePans { MacCursor.hand(closed: true); MacSpaceKey.pans() }
+                }
                 guard let base = dragBase else { return }
                 let free = CGSize(width: base.offset.width + v.translation.width - base.translation.width,
                                   height: base.offset.height + v.translation.height - base.translation.height)
-                let held = clamped(free, zoom: zoom, fit: fit, area: area)
+                let held = room.clamped(free, zoom: clock.now.zoom)
                 // Past an edge the picture follows at a third: the rubber band.
-                offset = CGSize(width: held.width + (free.width - held.width) * 0.3,
-                                height: held.height + (free.height - held.height) * 0.3)
+                clock.put(CanvasViewport(zoom: clock.now.zoom, offset: CGSize(width: held.width + (free.width - held.width) * 0.3,
+                                                                              height: held.height + (free.height - held.height) * 0.3)))
             }
-            .onEnded { v in
+            .onEnded { _ in
                 dragOwner = nil
                 guard dragBase != nil else { return }
-                dragBase = nil
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                    offset = clamped(offset, zoom: zoom, fit: fit, area: area)
-                }
+                letGo(room: room, hundred: hundred)
             }
+    }
+
+    /// Space held over a picture whose plain drag is a tool's (a brush, 修复, a watermark's handles): Space shows the
+    /// original, and with it the tool stands aside, so the drag is the canvas's — it pans, and once it does the develop is
+    /// back under the hand (`MacSpaceKey.pans`).
+    private var spacePans: Bool {
+        guard allowsOriginalHold, MacSpaceKey.held, model.settings.spaceOriginal == .hold, clock.now.zoom > 1.001,
+              let session = model.openSession(frame.id) else { return false }
+        return MaskTools.shared.lit != nil || session.repairPick != nil || session.watermarkPick != nil
     }
 
     /// Fit ↔ 100 %, about the tap (the desktop's double click, `Z`).
-    private func doubleTap(area: CGSize, fit: CGSize, hundred: CGFloat) -> some Gesture {
+    private func doubleTap(room: CanvasRoom, hundred: CGFloat) -> some Gesture {
         SpatialTapGesture(count: 2)
             .onEnded { v in
-                changeZoom(to: zoom > 1.01 ? 1 : hundred, about: v.location,
-                           fit: fit, area: area, hundred: hundred)
+                changeZoom(to: clock.rest.zoom > 1.01 ? 1 : hundred, about: v.location, room: room, hundred: hundred)
             }
     }
 
-    /// Mac: a scroll zooms as a pinch does — about the pointer, held as the pinch's base so the
-    /// full render waits for it to rest, and settled when it ends. 100 pt of travel is ×1.8.
-    private func scrollZoom(_ phase: MacScrollZoom.Phase, travel: CGFloat, at anchor: CGPoint,
-                            fit: CGSize, area: CGSize, hundred: CGFloat) {
-        switch phase {
-        case .began, .changed:
-            if pinchBase == nil { pinchBase = (zoom, offset); dragBase = nil; scrollOrigin = 0 }
-            guard let base = pinchBase else { return }
-            let top = maxZoom(hundred: hundred)
-            // The travel spun past the band's stops is not kept: a turn back answers at once.
-            let held = CanvasZoom.heldTravel(travel, origin: scrollOrigin, base: base.zoom, limit: top)
-            scrollOrigin = held.origin
-            let z = CanvasZoom.scale(base: base.zoom, magnification: exp(held.travel * 0.006), limit: top)
-            zoom = z
-            offset = offsetKeeping(anchor, from: base, to: z, area: area)
-        case .ended:
-            pinchBase = nil
-            settle(fit: fit, area: area, hundred: hundred, about: anchor)
+    /// Mac: two fingers moving side by side drag the picture; a pinch, and a mouse's wheel, zoom it about the pointer
+    /// (`MacScrollZoom` says which; the owner, 2026-12-23).
+    private func scrolled(_ phase: MacScrollZoom.Phase, _ scroll: MacScrollZoom.Scroll, at anchor: CGPoint, room: CanvasRoom, hundred: CGFloat) {
+        // A drag has the picture: a scroll that begins under it is not taken up in the middle either, nor a pinch (a finger
+        // that drags beside a thumb that rests is one, to the trackpad).
+        if phase == .began { scrollHas = pinchBase == nil && dragOwner == nil }
+        guard scrollHas else { return }
+        if phase == .ended { scrollHas = false }
+        switch scroll.kind {
+        case .pan: scrollPan(phase, travel: scroll.travel, room: room)
+        case .zoom, .pinch: scrollZoom(phase, travel: scroll.travel.height, clicks: scroll.clicks, at: anchor, room: room, hundred: hundred)
         }
         #if DEBUG
-        if MacScrollZoom.logs { NSLog("macscroll canvas zoom %.3f", zoom) }
+        if MacScrollZoom.logs { NSLog("macscroll canvas zoom %.3f at %.1f,%.1f", clock.now.zoom, clock.now.offset.width, clock.now.offset.height) }
         #endif
     }
 
-    /// Double tap and accessibility actions share the same bounded viewport.
-    private func changeZoom(to requested: CGFloat, about anchor: CGPoint? = nil,
-                            fit: CGSize, area: CGSize, hundred: CGFloat) {
+    /// The picture goes with the fingers, point for point, and stops at its edges: no band past them, and travel against an
+    /// edge is dropped as it comes, so a turn back answers at once. Fitted, it has nowhere to go and is not touched.
+    private func scrollPan(_ phase: MacScrollZoom.Phase, travel: CGSize, room: CanvasRoom) {
+        switch phase {
+        case .began:
+            scrollTaken = .zero
+        case .changed:
+            let step = CGSize(width: travel.width - scrollTaken.width, height: travel.height - scrollTaken.height)
+            scrollTaken = travel
+            // A zoom on its way is not stopped half way: it lands, and the fingers have the picture on the way there.
+            guard clock.now.zoom == clock.rest.zoom else { clock.carry(step, in: room); return }
+            guard clock.now.zoom > 1.001 else { return }
+            if !clock.held { clock.hold() }
+            let at = clock.now
+            clock.put(room.clamped(CanvasViewport(zoom: at.zoom, offset: CGSize(width: at.offset.width + step.width, height: at.offset.height + step.height))))
+        case .ended:
+            guard clock.held else { return }
+            let speed = clock.release(), lift = CanvasLift.pan(clock.now, speed: calm ? .zero : speed.offset, in: room)
+            clock.go(to: lift.to, calm ? nil : CanvasMotion.lift, about: CGPoint(x: room.area.width / 2, y: room.area.height / 2), in: room, speed: lift.speed)
+        }
+    }
+
+    /// 100 pt of travel is ×1.8. **A wheel's clicks** move where the picture is going, and the picture follows on its own
+    /// short curve, taken up again at every click with the speed it has, so a spun wheel is one zoom. It has no band past the
+    /// ends: a click there goes nowhere. **A smooth roll** (a mouse's driver that sends precise deltas) has the picture on it,
+    /// event by event, and it settles when they end. **A pinch** is the same.
+    private func scrollZoom(_ phase: MacScrollZoom.Phase, travel: CGFloat, clicks: Bool, at anchor: CGPoint, room: CanvasRoom, hundred: CGFloat) {
+        let top = maxZoom(room.fit, hundred: hundred)
+        if clicks {
+            if phase == .began { scrollTaken = .zero; clock.holdForWheel() }
+            guard phase != .ended else {
+                _ = clock.release()
+                if clock.rest.zoom < 1.05, clock.rest != .fit { clock.go(to: .fit, curve, about: anchor, in: room) }
+                decode(for: clock.rest.zoom, top: top)
+                return
+            }
+            let step = travel - scrollTaken.height
+            scrollTaken.height = travel
+            guard step != 0 else { return }
+            let z = min(max(clock.rest.zoom * exp(step * ScrollSorter.perPoint), 1), top)
+            clock.go(to: room.zoomed(clock.now, to: z, about: anchor), calm ? nil : CanvasMotion.chase, about: anchor, in: room)
+            return
+        }
+        switch phase {
+        case .began, .changed:
+            // From here, whatever it has travelled before (nothing, as it begins).
+            if pinchBase == nil { clock.hold(); pinchBase = clock.now; dragBase = nil; scrollOrigin = travel }
+            guard let base = pinchBase else { return }
+            // The travel spun past the band's stops is not kept: a turn back answers at once.
+            let held = CanvasZoom.heldTravel(travel, origin: scrollOrigin, base: base.zoom, limit: top)
+            scrollOrigin = held.origin
+            let z = CanvasZoom.scale(base: base.zoom, magnification: exp(held.travel * ScrollSorter.perPoint), limit: top)
+            zoomed(to: z, about: anchor, room: room)
+        case .ended:
+            guard pinchBase != nil else { return }
+            letGo(room: room, hundred: hundred, about: anchor)
+        }
+    }
+
+    /// Double tap, the keys and accessibility actions share the same bounded viewport.
+    private func changeZoom(to requested: CGFloat, about anchor: CGPoint? = nil, room: CanvasRoom, hundred: CGFloat) {
         if dragOwner != nil { dragOwner = .picture }
-        let top = maxZoom(hundred: hundred), z = min(max(requested, 1), top)
-        let point = anchor ?? CGPoint(x: area.width / 2, y: area.height / 2)
-        let o = z == 1 ? CGSize.zero
-            : clamped(offsetKeeping(point, from: (zoom, offset), to: z, area: area), zoom: z, fit: fit, area: area)
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { zoom = z; offset = o }
-        decodeZoom = min(Self.decodeStep(z), top)
+        let top = maxZoom(room.fit, hundred: hundred), z = min(max(requested, 1), top)
+        let point = anchor ?? CGPoint(x: room.area.width / 2, y: room.area.height / 2)
+        clock.go(to: room.zoomed(clock.now, to: z, about: point), curve, about: point, in: room)
+        decode(for: z, top: top)
     }
 }
 
 #if DEBUG
 extension DevelopCanvas {
-    /// The page's canvas as last drawn: its frame, zoom, pan and the develop it was handed (`MacTransitionsCheck.leaks`).
-    struct Probe { var frame: UUID; var zoom: CGFloat; var offset: CGSize; var stamp: String? }
-    @MainActor static var probe: Probe?
+    /// The page's canvas as it is on the screen now: its frame, zoom and pan **as presented**, whether they are at rest, and
+    /// the develop it was handed (`MacTransitionsCheck.leaks`). A check that asks where a zoom went waits for `atRest`.
+    struct Probe { var frame: UUID; var zoom: CGFloat; var offset: CGSize; var atRest: Bool; var stamp: String? }
+    @MainActor static var probe: Probe? {
+        guard let s = seen, let clock = s.clock else { return nil }
+        let v = clock.atRest ? s.room.clamped(clock.now) : clock.now
+        return Probe(frame: s.frame, zoom: v.zoom, offset: v.offset, atRest: clock.atRest, stamp: s.stamp)
+    }
+    /// The page's canvas as its body was last made.
+    struct Seen { var frame: UUID; var stamp: String?; weak var clock: CanvasClock?; var room: CanvasRoom; var own: CGFloat }
+    @MainActor static var seen: Seen?
+    /// The zoom at which one of the original's pixels is one of the screen's.
+    @MainActor static var own: CGFloat? { seen?.own }
+    /// The canvas on the screen has landed, for a check that then reads it.
+    @MainActor static func landed(_ seconds: Double = 5) async {
+        let end = Date().addingTimeInterval(seconds)
+        try? await Task.sleep(for: .milliseconds(20))
+        while probe?.atRest == false, Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
+    }
     static let checkPan = Notification.Name("spk.check.pan")
 }
 #endif
@@ -864,13 +1019,13 @@ private struct PieceFrame: View {
 /// The split's line, grip and labels, drawn in the area's own points so they
 /// stay one point and 30 pt at any zoom (the desktop's `CompareOverlay`).
 /// The line and the grip take the drag; the rest of the picture still pans.
-private struct CompareLine: View {
+struct CompareLine: View {
     /// Where the picture is, in the area.
     let picture: CGRect
     let area: CGSize
     @Binding var split: Double
 
-    private static let grip: CGFloat = 15
+    static let grip: CGFloat = 15
 
     var body: some View {
         let x = picture.minX + CGFloat(split) * picture.width

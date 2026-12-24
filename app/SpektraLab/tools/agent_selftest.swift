@@ -166,6 +166,11 @@ struct AgentSelfTest {
         expect(refusal("render_preview", ["image": "a", "max_edge": 1024, "quality": 85, "include_base64": true]) == nil, "render_preview call is taken")
         expect(refusal("render_preview", ["image": "a", "include_base64": false]) == nil, "metadata-only preview is allowed")
         expect(refusal("render_preview", ["image": "a", "path": "preview.jpg"])?.contains("takes no argument path") == true, "render_preview will not take a destination path")
+        for t in AgentTools.all where t.touchesFrames {
+            // Rule 1 of the safety rules: a call that renders or changes a picture names no file. Only export_images has a folder.
+            let named = t.properties.keys.filter { ["path", "file", "folder", "destination", "output"].contains($0) }
+            expect(named.isEmpty || t.name == "export_images", "\(t.name) takes no place to write to (\(named.sorted()))")
+        }
         expect(refusal("render_preview", ["image": "a", "max_edge": 4096])?.contains("at most 2048") == true, "preview max_edge > 2048 is refused")
         expect(refusal("create_catalog", ["name": "  ", "folder": "/tmp"])?.contains("empty") == true, "a blank name is refused")
         expect(refusal("trash_images", ["images": .array(Array(repeating: "a", count: 501))]) != nil, "501 pictures are refused")

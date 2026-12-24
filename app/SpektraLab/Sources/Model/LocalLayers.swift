@@ -442,7 +442,16 @@ struct FoundMask: Codable, Equatable, Hashable, Sendable {
 //  kept as data: every tier heals from the same place, so the canvas and the export agree) or, where no patch matched,
 //  by membrane interpolation from its edge. It acts on the scene before the film (`RepairPass`, laid in at
 //  `EngineHost.decode` before the 底片 marks and before any 场景 layer), so the film's grain develops over the healed
-//  pixels. No stage, no opacity, no feather; it does not count against `LocalLayers.perStage`.
+//  pixels. No stage; it does not count against `LocalLayers.perStage`.
+//
+//  **Two kinds** (`RepairMode`, 2026-12-22): 修复 Heal, the blend above, and 仿制 Clone, the donor's own pixels copied as
+//  they are through a soft edge (`feather`, a share of the repair's own radius) at an `opacity`. A clone always has a
+//  donor, and it is the person's. Everything is in S: a repair's place normalised, its radius and its `shift` metric.
+//
+//  **The order repairs are made in is data** (`made`, `RepairRules.inOrder`): a repair reads the frame as the repairs
+//  before it left it, so a clone laid over dust already healed copies clean pixels, and a heal laid over a clone's edge
+//  heals that edge. What 自动查找 finds carries no number and comes first; a repair made by hand is numbered one past the
+//  layer's last. A layer written before the number existed keeps the order it had: its spots, then its lines.
 //
 //  **What was found automatically is part of the edit** (`RepairFinding`): the finder runs once, on one canonical
 //  decode, and its spots and lines are stored here with `found` set; 自动查找 again replaces the found ones of its kind
@@ -518,6 +527,21 @@ struct RepairLayer: Codable, Equatable, Sendable, Identifiable {
     /// Whether another repair may be added by hand.
     var canAdd: Bool { count < Self.maxRepairs }
 
+    /// The number the next repair made by hand is given (`made`).
+    var nextMade: Int { ((spots.compactMap(\.made) + lines.compactMap(\.made)).max() ?? 0) + 1 }
+
+    /// The repair `id`, whichever shape it is.
+    func mark(_ id: UUID) -> (any RepairMark)? { spots.first { $0.id == id } ?? lines.first { $0.id == id } }
+
+    /// The repair `id` changed in place, whichever shape it is.
+    mutating func changeMark(_ id: UUID, _ mutate: (inout any RepairMark) -> Void) {
+        if let i = spots.firstIndex(where: { $0.id == id }) {
+            var m: any RepairMark = spots[i]; mutate(&m); if let s = m as? RepairSpot { spots[i] = s }
+        } else if let i = lines.firstIndex(where: { $0.id == id }) {
+            var m: any RepairMark = lines[i]; mutate(&m); if let l = m as? RepairLine { lines[i] = l }
+        }
+    }
+
     /// The layer as a paste or a copy lays it on another photograph: the same repairs where they lie, every id new.
     static func pasted(_ l: RepairLayer) -> RepairLayer {
         var out = l
@@ -526,6 +550,36 @@ struct RepairLayer: Codable, Equatable, Sendable, Identifiable {
         for i in out.lines.indices { out.lines[i].id = UUID() }
         return out
     }
+}
+
+/// How a repair fills its hole: 修复 or 仿制.
+enum RepairMode: String, Codable, CaseIterable, Sendable {
+    /// The donor blended into the hole's edge (`RepairPass`'s Poisson blend); with no donor, filled from the edge.
+    case heal = "heal"
+    /// The donor's pixels as they are, through a soft edge.
+    case clone = "clone"
+}
+
+/// What a spot and a line have in common: everything about a repair but its shape.
+protocol RepairMark: Identifiable, Equatable, Sendable where ID == UUID {
+    var id: UUID { get }
+    var radius: Double { get set }
+    var shift: RepairShift? { get set }
+    var found: Bool { get set }
+    var mode: RepairMode { get set }
+    var feather: Double { get set }
+    var opacity: Double { get set }
+    var made: Int? { get set }
+    /// The repair moved by a metric offset, its donor with it.
+    mutating func move(by d: RepairShift, metric: (x: Double, y: Double))
+    /// The repair put where `other` (one of the same shape) is.
+    mutating func place(as other: any RepairMark)
+}
+
+/// A clone's look when nothing says otherwise (what a repair that has no such key reads as).
+enum RepairDefaults {
+    static let feather = 0.5
+    static let opacity = 1.0
 }
 
 /// A shift in S, metric (units of the long edge): where a repair's patch is taken from, relative to the repair.
@@ -537,8 +591,11 @@ struct RepairShift: Codable, Equatable, Hashable, Sendable {
 }
 
 /// 除尘: one spot, a disc in S.
-struct RepairSpot: Codable, Equatable, Hashable, Sendable, Identifiable {
-    enum CodingKeys: String, CodingKey { case id = "id", centre = "centre", radius = "radius", shift = "shift", found = "found" }
+struct RepairSpot: Codable, Equatable, Hashable, Sendable, Identifiable, RepairMark {
+    enum CodingKeys: String, CodingKey {
+        case id = "id", centre = "centre", radius = "radius", shift = "shift", found = "found", mode = "mode",
+            feather = "feather", opacity = "opacity", made = "made"
+    }
     var id = UUID()
     var centre: MaskPoint
     /// Metric: the healed disc's radius, its margin included.
@@ -547,10 +604,24 @@ struct RepairSpot: Codable, Equatable, Hashable, Sendable, Identifiable {
     var shift: RepairShift? = nil
     /// Found by 自动查找 (replaced by the next find of dust), or made by hand (kept).
     var found = false
+    var mode: RepairMode = .heal
+    /// A clone's soft edge: the share of the radius it falls over, inwards, 0…1. Nothing to a heal.
+    var feather = RepairDefaults.feather
+    /// A clone's opacity, 0…1. Nothing to a heal.
+    var opacity = RepairDefaults.opacity
+    /// Its place in the order repairs are made in (`RepairRules.inOrder`); nil: before every numbered one.
+    var made: Int? = nil
 
-    init(id: UUID = UUID(), centre: MaskPoint, radius: Double, shift: RepairShift? = nil, found: Bool = false) {
+    init(id: UUID = UUID(), centre: MaskPoint, radius: Double, shift: RepairShift? = nil, found: Bool = false,
+         mode: RepairMode = .heal, feather: Double = RepairDefaults.feather, opacity: Double = RepairDefaults.opacity, made: Int? = nil) {
         self.id = id; self.centre = centre; self.radius = radius; self.shift = shift; self.found = found
+        self.mode = mode; self.feather = feather; self.opacity = opacity; self.made = made
     }
+
+    mutating func move(by d: RepairShift, metric: (x: Double, y: Double)) {
+        centre = MaskPoint(centre.x + d.dx / metric.x, centre.y + d.dy / metric.y)
+    }
+    mutating func place(as other: any RepairMark) { if let o = other as? RepairSpot { centre = o.centre } }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -559,6 +630,11 @@ struct RepairSpot: Codable, Equatable, Hashable, Sendable, Identifiable {
         radius = try c.decode(Double.self, forKey: .radius)
         shift = try c.decodeIfPresent(RepairShift.self, forKey: .shift)
         found = try c.decodeIfPresent(Bool.self, forKey: .found) ?? false
+        // A kind this build does not know refuses the layer, which the shelf then keeps as it was (`ShelfItem`).
+        mode = try c.decodeIfPresent(RepairMode.self, forKey: .mode) ?? .heal
+        feather = try c.decodeIfPresent(Double.self, forKey: .feather) ?? RepairDefaults.feather
+        opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? RepairDefaults.opacity
+        made = try c.decodeIfPresent(Int.self, forKey: .made)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -568,23 +644,43 @@ struct RepairSpot: Codable, Equatable, Hashable, Sendable, Identifiable {
         try c.encode(radius, forKey: .radius)
         try c.encodeIfPresent(shift, forKey: .shift)
         if found { try c.encode(found, forKey: .found) }
+        // Only where they say something: a heal written by the build before clones is the same JSON.
+        if mode != .heal { try c.encode(mode, forKey: .mode) }
+        if feather != RepairDefaults.feather { try c.encode(feather, forKey: .feather) }
+        if opacity != RepairDefaults.opacity { try c.encode(opacity, forKey: .opacity) }
+        try c.encodeIfPresent(made, forKey: .made)
     }
 }
 
 /// 除划痕: one scratch or hair, a polyline in S of a width. Its points are packed as a brush stroke's are
 /// (`BrushStroke.pack`: 16-bit x then y, little-endian, base64 in JSON).
-struct RepairLine: Codable, Equatable, Hashable, Sendable, Identifiable {
-    enum CodingKeys: String, CodingKey { case id = "id", points = "points", radius = "radius", shift = "shift", found = "found" }
+struct RepairLine: Codable, Equatable, Hashable, Sendable, Identifiable, RepairMark {
+    enum CodingKeys: String, CodingKey {
+        case id = "id", points = "points", radius = "radius", shift = "shift", found = "found", mode = "mode",
+            feather = "feather", opacity = "opacity", made = "made"
+    }
     var id = UUID()
     var points: Data
     /// Metric: half the healed band's width, its margin included.
     var radius: Double
     var shift: RepairShift? = nil
     var found = false
+    // As a spot's.
+    var mode: RepairMode = .heal
+    var feather = RepairDefaults.feather
+    var opacity = RepairDefaults.opacity
+    var made: Int? = nil
 
-    init(id: UUID = UUID(), points: [MaskPoint], radius: Double, shift: RepairShift? = nil, found: Bool = false) {
+    init(id: UUID = UUID(), points: [MaskPoint], radius: Double, shift: RepairShift? = nil, found: Bool = false,
+         mode: RepairMode = .heal, feather: Double = RepairDefaults.feather, opacity: Double = RepairDefaults.opacity, made: Int? = nil) {
         self.id = id; self.points = BrushStroke.pack(points); self.radius = radius; self.shift = shift; self.found = found
+        self.mode = mode; self.feather = feather; self.opacity = opacity; self.made = made
     }
+
+    mutating func move(by d: RepairShift, metric: (x: Double, y: Double)) {
+        points = BrushStroke.pack(unpacked.map { MaskPoint($0.x + d.dx / metric.x, $0.y + d.dy / metric.y) })
+    }
+    mutating func place(as other: any RepairMark) { if let o = other as? RepairLine { points = o.points } }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -593,6 +689,11 @@ struct RepairLine: Codable, Equatable, Hashable, Sendable, Identifiable {
         radius = try c.decode(Double.self, forKey: .radius)
         shift = try c.decodeIfPresent(RepairShift.self, forKey: .shift)
         found = try c.decodeIfPresent(Bool.self, forKey: .found) ?? false
+        // A kind this build does not know refuses the layer, which the shelf then keeps as it was (`ShelfItem`).
+        mode = try c.decodeIfPresent(RepairMode.self, forKey: .mode) ?? .heal
+        feather = try c.decodeIfPresent(Double.self, forKey: .feather) ?? RepairDefaults.feather
+        opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? RepairDefaults.opacity
+        made = try c.decodeIfPresent(Int.self, forKey: .made)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -602,6 +703,11 @@ struct RepairLine: Codable, Equatable, Hashable, Sendable, Identifiable {
         try c.encode(radius, forKey: .radius)
         try c.encodeIfPresent(shift, forKey: .shift)
         if found { try c.encode(found, forKey: .found) }
+        // Only where they say something: a heal written by the build before clones is the same JSON.
+        if mode != .heal { try c.encode(mode, forKey: .mode) }
+        if feather != RepairDefaults.feather { try c.encode(feather, forKey: .feather) }
+        if opacity != RepairDefaults.opacity { try c.encode(opacity, forKey: .opacity) }
+        try c.encodeIfPresent(made, forKey: .made)
     }
 
     var unpacked: [MaskPoint] { BrushStroke.unpack(points) }

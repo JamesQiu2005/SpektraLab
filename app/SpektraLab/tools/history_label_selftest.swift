@@ -61,7 +61,8 @@ import Foundation
         e.filmEdge.framing = framing
         e.filmEdge.perforation = .ks65
         e.dateBack.customText = "x"
-        e.filmOff = .init(filmEdgeActive: true, dateBackActive: false)
+        var away = LeakSettings(); away.kind = .band; away.seed = 5; away.edge = 1
+        e.filmOff = .init(filmEdgeActive: true, dateBackActive: false, stays: true, leak: Boxed(away))
         e.hdrChoice = true
         e.hdrPeakStops = 3
         e.params.edrChoice = false      // the one state that writes `edrOff`
@@ -110,8 +111,10 @@ import Foundation
         // 修复: one layer, every field set (a found spot with its shift, a line, a find of each kind), its eye off.
         var repair = RepairLayer(name: "Repair 1", madeOn: MaskMadeOn(lensCorrection: true, lensWord: "w"))
         repair.on = false
-        repair.spots = [RepairSpot(centre: MaskPoint(0.2, 0.3), radius: 0.003, shift: RepairShift(0.01, 0.02), found: true)]
-        repair.lines = [RepairLine(points: [MaskPoint(0.1, 0.1), MaskPoint(0.4, 0.2)], radius: 0.001, shift: RepairShift(0, 0.01), found: true)]
+        repair.spots = [RepairSpot(centre: MaskPoint(0.2, 0.3), radius: 0.003, shift: RepairShift(0.01, 0.02), found: true, mode: .clone,
+                                    feather: 0.3, opacity: 0.7, made: 2)]
+        repair.lines = [RepairLine(points: [MaskPoint(0.1, 0.1), MaskPoint(0.4, 0.2)], radius: 0.001, shift: RepairShift(0, 0.01), found: true, mode: .clone,
+                                    feather: 0.3, opacity: 0.7, made: 3)]
         repair.dust = RepairFind(sensitivity: 40, found: 1, capped: true, finder: 1)
         repair.scratches = RepairFind(sensitivity: 60, found: 1, capped: true, finder: 1)
         e.repairs = [repair]
@@ -275,6 +278,8 @@ import Foundation
         "edit.layers.items[].parts[].found.what": ["subject", "people"],
         // A stroke's packed points (base64): another valid packing.
         "edit.layers.items[].parts[].brush.strokes[].points": [BrushStroke.pack([MaskPoint(0.5, 0.5)]).base64EncodedString()],
+        // A repair's kind: the one other value (an unknown one leaves the layer unread).
+        "edit.repairs[].spots[].mode": ["heal"], "edit.repairs[].lines[].mode": ["heal"],
         // A repair line's packed points, the same.
         "edit.repairs[].lines[].points": [BrushStroke.pack([MaskPoint(0.5, 0.5), MaskPoint(0.6, 0.6)]).base64EncodedString()],
     ]

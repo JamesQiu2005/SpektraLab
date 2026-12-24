@@ -169,6 +169,18 @@ struct CostModel: Sendable {
         if job.kind == .thumbnail {
             return CostEstimate(peakBytes: 24 << 20, phoneBytes: 24 << 20, seconds: 0.02)
         }
+        if let heals = job.partHeals {
+            // **A part of the full render: priced by what it opens.** The film's side is made of the part and its context,
+            // so a window of 1 MP at 100 % costs what 30-40 MP do. Measured in the app (M3 Max, a 45 MP NEF, 2026-12-22,
+            // `tools/perf_check.sh --parts zoom`), the job's peak over the footprint before it: 2,582 MB with 30.2 MP open,
+            // 3,304-3,539 with 39.4 — 90 B a pixel opened. The decode's own moment is under it: the frame handed over, 修复's
+            // plane beside it, and what the decoder holds of the original. Until then it was priced by the 1-5 MP kept.
+            let decoded = max(job.original.map { Double($0.width) * Double($0.height) } ?? opened, opened)
+            let peak = max(90 * opened, 150 * Self.mb + 16 * (opened + Double(heals)) + 5 * decoded) + Double(job.scenePlaneBytes)
+            let t = Self.lerp(0.69, 2.28, megapixels: opened / 1_000_000) + Self.lerp(0.060, 0.137, megapixels: opened / 1_000_000)
+            return CostEstimate(peakBytes: UInt64(peak), phoneBytes: UInt64(peak + 12 * opened),
+                                seconds: max(t * policy.timeRatio, 0.05) + 0.009 * opened / 1_000_000)
+        }
         var peak: Double, seconds: Double
         if job.tier != .full {
             // A canvas session, measured on the host at 2,560 px and scaled by pixels.
@@ -378,7 +390,8 @@ struct CostModel: Sendable {
         }
         // A slide's two renditions are learned apart: their peak and time are not one render's. So is a
         // double exposure's open of two decodes (RFC-048 §5): what it teaches is not a photograph's.
-        return "\(job.tier.rawValue)|\(size)|\(how)" + (job.hdrRendition ? "|hdr" : "")
+        // A part's figures are of what it opens, and are no whole render's.
+        return "\(job.tier.rawValue)|\(size)|\(how)" + (job.hdrRendition ? "|hdr" : "") + (job.partHeals != nil ? "|part" : "")
             + (job.decodesOriginal && job.composition != nil ? "|double" : "")
             // A RAW's decode is not a HEIF's: learned apart, so a HEIF's lower peaks never teach the
             // model to price a RAW's under.

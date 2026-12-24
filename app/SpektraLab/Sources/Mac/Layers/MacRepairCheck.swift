@@ -31,6 +31,13 @@ enum MacRepairCheck {
     struct Truth: Decodable { var width: Int; var height: Int; var spots: [[String: Double]]; var lines: [[[Double]]] }
 
     static func run(_ model: AppServices, arguments: [String] = CommandLine.arguments) {
+        // Where a clone lands (tools/repair_check.sh's part 3).
+        #if targetEnvironment(macCatalyst)
+        if let i = arguments.firstIndex(of: "--repair-place"), i + 1 < arguments.count {
+            let broken = arguments.firstIndex(of: "--repair-place-break").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
+            return MacRepairPlaceCheck.run(model, out: URL(fileURLWithPath: arguments[i + 1], isDirectory: true), broken: broken)
+        }
+        #endif
         guard let i = arguments.firstIndex(of: "--repair-check"), i + 1 < arguments.count else { return }
         let out = URL(fileURLWithPath: arguments[i + 1], isDirectory: true)
         var truth: Truth?
@@ -70,8 +77,9 @@ enum MacRepairCheck {
         guard let before = s.developedCGImage else { return step("the develop", false, "none") }
         write(before, out.appendingPathComponent("0-before.png"))
 
-        // 新建修复图层: the 图层 panel's own disc, pressed through its own action (DESIGN 2.5.0 §1). The model's
-        // `makeRepairLayer` is not called here: driven directly it stayed green while the feature had no way in.
+        // 修复: the 图层 panel's own tool, pressed through its own cell's action (DESIGN 2.5.0 §15; it was the head's
+        // 新建修复图层 disc). The model's `makeRepairLayer` is not called here: driven directly it stayed green while the
+        // feature had no way in.
         let made = await pressRepairButton(s)
         let label = await MacMasksCheck.lastLabel(m, id)
         step("a repair layer from its own button", made != nil && s.layerPick == .repair(made ?? UUID()) && label == "New Repair Layer",
@@ -206,8 +214,8 @@ enum MacRepairCheck {
 
     // MARK: helpers
 
-    /// The 图层 panel's 新建修复图层 disc pressed (`MacDriver.repairLayer`, heard by the disc itself while it is drawn and
-    /// enabled): the picked repair layer's id once the column is its page, nil when nothing answered in 10 s.
+    /// The 图层 panel's 修复 tool pressed (`MacDriver.repairLayer`, heard by the tool row itself while it is drawn): the
+    /// picked repair layer's id once the column is its page, nil when nothing answered in 10 s.
     static func pressRepairButton(_ s: OpenFrameSession) async -> UUID? {
         NotificationCenter.default.post(name: MacDriver.repairLayer, object: nil)
         _ = await MacMasksCheck.until(10, every: 50) { s.layerPick.repairID != nil && s.pickedRepairLayer != nil }

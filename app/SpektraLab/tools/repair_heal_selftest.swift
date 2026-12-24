@@ -13,8 +13,15 @@
 //   - **texture kept**: a spot healed from a patch keeps the local spread of the clean picture (a membrane would not);
 //   - **two tiers**: the full frame healed and made smaller against the preview healed, inside the holes;
 //   - **the cut**: no pixel outside the picture's cut is changed, nor read (a patch that would read outside is refused);
-//   - **outside the holes nothing moves**, to the bit.
+//   - **outside the holes nothing moves**, to the bit;
+//   - **clones** (`cloneChecks`, 2026-12-22), of a marked patch (a red disc with a blue dot off its middle) on soft ground:
+//     at full size the copy is the donor's own values; its edge falls as `coverage` says, its opacity mixes; at two sizes
+//     it is in the same place; **in the frame an export is handed** (`HostCut`'s own cut: a crop, a turn, a flip, a
+//     straighten, a perspective) it is the picture that cutting the cloned photograph gives; a donor that leaves the cut
+//     is refused at every size alike, one within a preview's pixel of the cut is used at every size alike; and what a
+//     clone reads is the frame as repaired so far, in the order the repairs were made.
 import CoreGraphics
+import CoreImage
 import Foundation
 import ImageIO
 import simd
@@ -239,6 +246,14 @@ struct Rules {
     var previewRadius = 1.0
     /// The radius the heal is given against the defect's (a broken rule heals without the margin).
     var radiusScale = 1.0
+    /// A clone's repairs as the pass is given them for a frame of `scale` of S's size.
+    var clones: ([RepairPass.Repair], Double) -> [RepairPass.Repair] = { r, _ in r }
+    /// The handed frame's map to S as the pass is given it.
+    var node: (MaskMatrix) -> MaskMatrix = { $0 }
+    /// The cut a pass at `scale` of S's size decides a donor by.
+    var decided: ([MaskPoint]?, Double) -> [MaskPoint]? = { q, _ in q }
+    /// The order a layer's repairs are made in.
+    var order: (RepairLayer) -> [any RepairMark] = { RepairRules.inOrder($0) }
 
     static var broken: [Rules] {
         var a = Rules(name: "the cut is not handed to the pass")
@@ -249,7 +264,23 @@ struct Rules {
         c.previewRadius = 0.5
         var d = Rules(name: "repairs healed without their margin")
         d.radiusScale = 1 / Defect.margin * 0.8
-        return [a, b, c, d]
+        var e = Rules(name: "a clone's donor kept in pixels, not in S")
+        e.clones = { r, k in r.map { var x = $0; x.shift = x.shift.map { RepairShift($0.dx / k, $0.dy / k) }; return x } }
+        var f = Rules(name: "a clone blended as a heal is")
+        f.clones = { r, _ in r.map { var x = $0; x.mode = .heal; return x } }
+        var g = Rules(name: "the handed frame taken for the whole photograph")
+        g.node = { _ in .identity }
+        var h = Rules(name: "a donor decided by this size's pixels")
+        h.decided = { q, k in
+            // Held off the cut by one of this size's pixels, as a test of each pixel's footprint would.
+            let d = 1 / (k * 1200)
+            return q.map { [MaskPoint($0[0].x + d, $0[0].y + d), MaskPoint($0[1].x - d, $0[1].y + d), MaskPoint($0[2].x - d, $0[2].y - d), MaskPoint($0[3].x + d, $0[3].y - d)] }
+        }
+        var i = Rules(name: "repairs made spots first, then lines, whatever their number")
+        i.order = { $0.spots + $0.lines }
+        var j = Rules(name: "half a pixel of the handed frame off")
+        j.node = { $0.after(MaskMatrix([1, 0, 1.0 / 400, 0, 1, 0, 0, 0, 1])) }
+        return [a, b, c, d, e, f, g, h, i, j]
     }
 }
 
@@ -359,6 +390,153 @@ func checks(_ c: inout Checker, _ r: Rules, quiet: Bool) {
     c.expect(worst < 1.0, "on each thumbnail's texture what is left is within its spread: \(worst)")
 }
 
+// MARK: clones
+
+/// Soft ground with a marked patch: a red disc of radius 30 px (of 1200) at (0.3, 0.35) with a blue dot off its middle.
+func marked(_ w: Int = 1200, _ h: Int = 800) -> Picture {
+    var px = [Float](repeating: 1, count: w * h * 4)
+    let k = Double(w) / 1200
+    for y in 0..<h { for x in 0..<w {
+        let u = (Double(x) + 0.5) / k, v = (Double(y) + 0.5) / k
+        let g = 0.2 + 0.05 * sin(u / 90) + 0.04 * cos(v / 70)
+        func inside(_ cx: Double, _ cy: Double, _ r: Double) -> Double { min(max((r - hypot(u - cx, v - cy)) * k + 0.5, 0), 1) }
+        let disc = inside(360, 280, 30), dot = inside(372, 272, 9)
+        var c = SIMD3(g, g * 1.02, g * 0.97)
+        c = c * (1 - disc) + SIMD3(0.7, 0.05, 0.04) * disc
+        c = c * (1 - dot) + SIMD3(0.03, 0.08, 0.75) * dot
+        for i in 0..<3 { px[(y * w + x) * 4 + i] = Float(c[i]) }
+    } }
+    return Picture(w: w, h: h, px: px)
+}
+
+/// The centroids of what is red and of what is blue within `r` px of `at` (px).
+func marks(_ p: Picture, at c: SIMD2<Double>, within r: Double) -> (red: SIMD2<Double>, blue: SIMD2<Double>, mass: Double) {
+    var s = [SIMD2<Double>.zero, .zero], n = [0.0, 0.0]
+    for y in max(0, Int(c.y - r))..<min(p.h, Int(c.y + r) + 1) { for x in max(0, Int(c.x - r))..<min(p.w, Int(c.x + r) + 1) {
+        let i = (y * p.w + x) * 4, red = Double(max(p.px[i] - p.px[i + 1] - 0.1, 0)), blue = Double(max(p.px[i + 2] - p.px[i] - 0.1, 0))
+        let q = SIMD2(Double(x) + 0.5, Double(y) + 0.5)
+        guard simd_length(q - c) <= r else { continue }
+        s[0] += q * red; n[0] += red; s[1] += q * blue; n[1] += blue
+    } }
+    return (n[0] > 0 ? s[0] / n[0] : .init(-1e3, -1e3), n[1] > 0 ? s[1] / n[1] : .init(-1e3, -1e3), n[0] + n[1])
+}
+
+let cutContext = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull(), .cacheIntermediates: false, .workingFormat: CIFormat.RGBAf])
+
+/// The frame an export hands the pass: the app's own cut of the decode (`HostCut.image`).
+func handed(_ p: Picture, by g: Geometry) -> Picture {
+    let data = p.px.withUnsafeBufferPointer { Data(buffer: $0) }
+    let image = CIImage(bitmapData: data, bytesPerRow: p.w * 16, size: CGSize(width: p.w, height: p.h), format: .RGBAf, colorSpace: nil)
+    let cut = HostCut.image(image, by: g), box = cut.extent.integral
+    var out = Picture(w: Int(box.width), h: Int(box.height), px: [])
+    out.px = [Float](repeating: 0, count: out.w * out.h * 4)
+    out.px.withUnsafeMutableBytes { cutContext.render(cut, toBitmap: $0.baseAddress!, rowBytes: out.w * 16, bounds: box, format: .RGBAf, colorSpace: nil) }
+    return out
+}
+
+/// The largest and the mean difference of two pictures of one size, over the pixels `within` px of `at`.
+func apart(_ a: Picture, _ b: Picture, at c: SIMD2<Double>, within r: Double) -> (max: Double, mean: Double) {
+    var worst = 0.0, sum = 0.0, n = 0.0
+    for y in max(0, Int(c.y - r))..<min(a.h, Int(c.y + r) + 1) { for x in max(0, Int(c.x - r))..<min(a.w, Int(c.x + r) + 1) {
+        for k in 0..<3 { let e = Double(abs(a.px[(y * a.w + x) * 4 + k] - b.px[(y * b.w + x) * 4 + k])); worst = max(worst, e); sum += e; n += 1 }
+    } }
+    return (worst, n > 0 ? sum / n : .infinity)
+}
+
+func cloneChecks(_ c: inout Checker, _ r: Rules, quiet: Bool) {
+    let full = marked(), source = PixelSize(width: full.w, height: full.h), L = 1200.0
+    var clone = RepairPass.Repair(shape: .spot(MaskPoint(0.65, 0.6)), radius: 40 / L, shift: RepairShift((360 - 780) / L, (280 - 480) / L))
+    clone.mode = .clone; clone.feather = 0.2
+    func run(_ p: Picture, _ repairs: [RepairPass.Repair], inside: [MaskPoint]? = nil, node: MaskMatrix = .identity, scale: Double = 1) -> (Picture, RepairPass.Stats) {
+        healed(p, r.clones(repairs, scale), source: source, inside: r.decided(inside, scale), frameToSource: r.node(node))
+    }
+    // 1. At full size: the donor's own values where the coverage is whole, the edge as `coverage`, the opacity mixed.
+    let (made, stats) = run(full, [clone])
+    var worst = 0.0, edge = 0.0
+    var half = clone; half.opacity = 0.5
+    let (halved, _) = run(full, [half])
+    var mix = 0.0
+    for y in 430..<530 { for x in 730..<830 {
+        let d = hypot(Double(x) + 0.5 - 780, Double(y) + 0.5 - 480), a = RepairPass.coverage(d, radius: 40, feather: 0.2)
+        let i = (y * full.w + x) * 4, j = ((y - 200) * full.w + x - 420) * 4
+        for k in 0..<3 {
+            let was = Double(full.px[i + k]), donor = Double(full.px[j + k]), now = Double(made.px[i + k])
+            if a >= 1 { worst = max(worst, abs(now - donor)) } else { edge = max(edge, abs(now - (a * donor + (1 - a) * was))) }
+            mix = max(mix, abs(Double(halved.px[i + k]) - (0.5 * a * donor + (1 - 0.5 * a) * was)))
+        }
+    } }
+    c.expect(stats.cloned == 1 && stats.healed == 0 && worst < 1e-6, "at full size a clone is its donor's own values: \(worst) apart, \(stats)")
+    c.expect(edge < 1e-5, "its edge falls as coverage says: \(edge)")
+    c.expect(mix < 1e-5, "its opacity mixes: \(mix)")
+    // 2. At two sizes: the marks in the same place.
+    let want = SIMD2(780.0, 480.0), a = marks(made, at: want, within: 45)
+    let small = marked(600, 400), (madeSmall, _) = run(small, [clone], scale: 0.5), b = marks(madeSmall, at: want / 2, within: 22)
+    let off = max(simd_length(a.red - b.red * 2), simd_length(a.blue - b.blue * 2))
+    c.expect(off < 0.25, "a clone at half the size is in the same place: \(off) px of the full size apart")
+    let half2 = apart(smaller(made, by: 2), madeSmall, at: want / 2, within: 24)
+    c.expect(half2.mean < 0.002, "and the same picture: mean \(half2.mean), worst \(half2.max)")
+    // 3. In the frame an export is handed: cloned then cut against cut then cloned, for every cut the host makes.
+    func g(_ crop: CropRect = .full, angle: Double = 0, turns: Int = 0, flipH: Bool = false, flipV: Bool = false, vertical: Double = 0) -> Geometry {
+        var g = Geometry(); g.crop = crop; g.angle = angle; g.quarterTurns = turns; g.flipH = flipH; g.flipV = flipV; g.vertical = vertical; return g
+    }
+    let crop = CropRect(x: 0.15, y: 0.12, width: 0.7, height: 0.75)
+    let cuts: [(String, Geometry)] = [("a crop", g(crop)), ("a crop and a quarter turn", g(crop, turns: 1)), ("a flip", g(crop, flipH: true)),
+                                      ("a half turn and a flip v", g(crop, turns: 2, flipV: true)), ("a straighten", g(crop, angle: 7)),
+                                      ("a perspective", g(crop, vertical: 6))]
+    var line = RepairPass.Repair(shape: .line([MaskPoint(0.55, 0.72), MaskPoint(0.62, 0.7), MaskPoint(0.7, 0.74)]), radius: 14 / L,
+                                 shift: RepairShift((360 - 744) / L, (280 - 560) / L))
+    line.mode = .clone; line.feather = 0.3
+    var said: [String] = []
+    for (name, cut) in cuts {
+        let node = MaskFrame.engineNode(hostCut: cut, decode: CGSize(width: full.w, height: full.h))
+        let inside = RepairPass.inside(picture: cut, source: source)
+        for (what, repair) in [("spot", clone), ("line", line)] {
+            let (whole, _) = healed(full, [repair], source: source, inside: inside)
+            let truth = handed(whole, by: cut)
+            let (got, s) = run(handed(full, by: cut), [repair], inside: inside, node: node)
+            let map = RepairPass.Map(frameToSource: node, source: source, inside: inside, width: truth.w, height: truth.h)
+            let at = map.px(repair.points[repair.points.count / 2])
+            let e = apart(got, truth, at: at, within: 60), m = marks(got, at: at, within: 60), t = marks(truth, at: at, within: 60)
+            let moved = max(simd_length(m.red - t.red), simd_length(m.blue - t.blue))
+            said.append(String(format: "%@ %@ %.2f px", name, what, moved))
+            // A perspective's spot is a disc of the handed frame, an ellipse of S: held to a pixel, the others to a quarter.
+            c.expect(s.cloned == 1 && moved < (cut.hasPerspective ? 1 : 0.25) && e.mean < (cut.hasPerspective ? 0.01 : 0.003),
+                     "a cloned \(what) through \(name): \(moved) px off, mean \(e.mean) apart (\(s))")
+        }
+    }
+    if !quiet { print("  clones in the frame an export is handed, off the cloned photograph's own cut: " + said.joined(separator: ", ")) }
+    // 4. The cut decides a donor once, in S: across it, refused at every size; within a preview's pixel of it, used at every size.
+    let quad = [MaskPoint(0.2, 0.2), MaskPoint(0.8, 0.2), MaskPoint(0.8, 0.8), MaskPoint(0.2, 0.8)]
+    var over = clone; over.shift = RepairShift((240 + 39 - 780) / L, 0)
+    var near = clone; near.shift = RepairShift((240 + 40.5 - 780) / L, 0)
+    for (name, repair, used) in [("over the cut", over, 0), ("half a pixel inside it", near, 1)] {
+        let at = [run(full, [repair], inside: quad).1, run(small, [repair], inside: quad, scale: 0.5).1, run(marked(300, 200), [repair], inside: quad, scale: 0.25).1]
+        c.expect(at.allSatisfy { $0.cloned == used && $0.refused == 1 - used }, "a donor \(name) is \(used == 1 ? "used" : "refused") at three sizes alike: \(at.map(\.cloned))")
+        var heal = repair; heal.mode = .heal
+        let h = [healed(full, [heal], source: source, inside: r.decided(quad, 1)).1, healed(small, [heal], source: source, inside: r.decided(quad, 0.5)).1]
+        c.expect(h.allSatisfy { $0.fromPatch == used }, "and a heal's the same: \(h.map(\.fromPatch))")
+    }
+    let edgeSpot = RepairPass.Repair(shape: .spot(MaskPoint(0.2, 0.5)), radius: 20 / L)
+    c.expect(RepairPass.donorFits(edgeSpot, shift: RepairShift(0, 0.1), source: source, inside: quad)
+             && !RepairPass.donorFits(edgeSpot, shift: RepairShift(-0.01, 0.1), source: source, inside: quad),
+             "a repair across the cut's edge takes a donor along the edge, not over it")
+    // 5. The order: dust on the donor, healed; the clone made after it copies clean ground, the one made before copies the dust.
+    var dusty = full
+    for y in 590..<610 { for x in 290..<310 where hypot(Double(x) + 0.5 - 300, Double(y) + 0.5 - 600) < 8 { for k in 0..<3 { dusty.px[(y * full.w + x) * 4 + k] *= 0.2 } } }
+    var layer = RepairLayer()
+    // The dust healed along a line, so its place in the arrays is after the clone's (a spot).
+    layer.lines = [RepairLine(points: [MaskPoint(298 / 1200, 600 / 800), MaskPoint(302 / 1200, 600 / 800)], radius: 13 / L, shift: RepairShift(40 / L, 0), made: 1)]
+    layer.spots = [RepairSpot(centre: MaskPoint(700 / 1200, 600 / 800), radius: 20 / L, shift: RepairShift(-400 / L, 0), mode: .clone, feather: 0, made: 2)]
+    func dark(_ l: RepairLayer) -> Double {
+        let (p, _) = healed(dusty, r.order(l).map { .init($0) }, source: source)
+        return Double(p.px[(600 * full.w + 700) * 4 + 1] / full.px[(600 * full.w + 300) * 4 + 1])
+    }
+    var other = layer; other.lines[0].made = 3
+    c.expect(dark(layer) > 0.95 && dark(other) < 0.3, "a clone copies the frame as repaired so far: after the heal \(dark(layer)), before it \(dark(other))")
+    var found = layer; found.lines[0].made = nil; found.lines[0].found = true
+    c.expect(dark(found) > 0.95, "what was found is healed before what was made by hand: \(dark(found))")
+}
+
 /// 200 spots on a 45 MP frame (8256 x 5504, the scene enlarged), their patches chosen on its 4096 px canonical decode.
 func cost() {
     let here = CommandLine.arguments.count > 2 ? CommandLine.arguments[1] : "."
@@ -404,6 +582,7 @@ enum Main {
             for rule in Rules.broken {
                 var c = Checker(quiet: true)
                 checks(&c, rule, quiet: true)
+                cloneChecks(&c, rule, quiet: true)
                 if c.failed == 0 { print("  NOT CAUGHT: \(rule.name)") } else { caught += 1 }
             }
             print("repair heal self-test: \(caught) of \(Rules.broken.count) broken rules caught")
@@ -411,6 +590,7 @@ enum Main {
         }
         var c = Checker()
         checks(&c, Rules(), quiet: false)
+        cloneChecks(&c, Rules(), quiet: false)
         print("repair heal checks: \(c.passed) passed, \(c.failed) failed")
         exit(c.failed == 0 ? 0 : 1)
     }

@@ -114,7 +114,7 @@ struct CroppedPicture: View {
         }
         .background(Theme.plot)
         .clipped()
-        .task(id: "\(picture)-\(maxPixel ?? 0)") {
+        .followsTask("\(picture)-\(maxPixel ?? 0)") {
             guard !isSnapshot, let maxPixel else { return }
             // The picture shown stays until the one for this size lands.
             if let made = await PictureLoading.picture(picture, maxPixel: maxPixel) { image = made }
