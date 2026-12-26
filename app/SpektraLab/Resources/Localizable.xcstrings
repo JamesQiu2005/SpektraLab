@@ -9307,6 +9307,28 @@
         }
       }
     },
+    "Clear sample" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サンプルを消去"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清空样位"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除樣位"
+          }
+        }
+      }
+    },
     "Clear this picture's history?" : {
       "localizations" : {
         "ja" : {
@@ -27039,6 +27061,28 @@
         }
       }
     },
+    "Overwrite sample" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "光漏れを置き換える"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "替换漏光留样"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取代漏光留樣"
+          }
+        }
+      }
+    },
     "Pair" : {
       "localizations" : {
         "ja" : {
@@ -29635,6 +29679,28 @@
         }
       }
     },
+    "Recall light leak" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "光漏れを呼び出す"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "召回漏光"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "叫回漏光"
+          }
+        }
+      }
+    },
     "Recent Captures" : {
       "localizations" : {
         "ja" : {
@@ -31435,6 +31501,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "儲存預設"
+          }
+        }
+      }
+    },
+    "Save light leak" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "光漏れを保存"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存漏光"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "儲存漏光"
           }
         }
       }

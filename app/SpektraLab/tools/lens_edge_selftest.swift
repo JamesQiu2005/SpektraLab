@@ -745,6 +745,7 @@ enum Main {
             keptChecks(&c, rules)
             perforationChecks(&c, rules)
             leakSeedChecks(&c, rules)
+            sampleChecks(&c, rules)
             leakEdgeChecks(&c, rules)
             return c
         }
@@ -761,4 +762,47 @@ enum Main {
         print("lens edge checks: \(c.passed) passed, \(c.failed) failed")
         exit(c.failed == 0 ? 0 : 1)
     }
+}
+
+func sampleChecks(_ c: inout Checker, _ r: Rules) {
+    let suite = "spk.check.leak." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var samples = LeakSamples(defaults: defaults)
+    EngineFeatures.publish(edgeEngine)
+    var edit = FrameEdit.default
+    edit.leak.kind = .spot
+    edit.leak.amount = 2.25
+    edit.leak.edge = 0.75
+    edit.leak.seed = 347
+    let original = edit.leak
+    let wire = r.engineWire(edit).filter { $0.key.hasPrefix("leak_") }
+    samples[.a] = original
+    edit.leak.seed = 567
+    samples[.b] = edit.leak
+    edit.leak.kind = .off
+    edit.leak.seed = 0
+    samples[.c] = edit.leak
+    let reopened = LeakSamples(defaults: defaults)
+    c.expect(reopened[.a] == original && reopened[.b]?.seed == 567 && reopened[.c] == edit.leak,
+             "three independent samples, including edge burn alone and the camera seed")
+    edit.params.filmStock = "fujifilm_xtra_400"
+    edit.params.exposureCompensationEV = 1
+    edit.leak = LeakSettings()
+    var expected = edit
+    expected.leak = original
+    reopened.recall(.a, into: &edit)
+    c.expect(edit == expected && r.engineWire(edit).filter { $0.key.hasPrefix("leak_") } == wire,
+             "recalling after film and exposure changes restores just the original leak wire")
+    samples[.b] = original
+    samples[.a] = nil
+    let changed = LeakSamples(defaults: defaults)
+    c.expect(changed[.a] == nil && changed[.b] == original && changed[.c]?.seed == 0, "replace and clear one slot")
+    EngineFeatures.publish(seedEngine)
+    c.expect(LeakSamples.available && !samples.canRecall(.b), "a seed-only engine cannot restore an edge burn")
+    EngineFeatures.publish(laneAEngine)
+    c.expect(!LeakSamples.available, "an engine without leak_seed offers no samples")
+    edit.leak = LeakSettings()
+    reopened.recall(.a, into: &edit)
+    c.expect(edit.leak.isAtRest, "unsupported recall changes nothing")
 }
