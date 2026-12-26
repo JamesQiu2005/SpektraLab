@@ -287,6 +287,11 @@ enum MacExportPreviewCheck {
             x.tagsResolution = tag
             return x
         }
+        var capped = recipe(.jpeg, .longEdge(1024), ppi: 240, tag: true)
+        capped.quality = 30
+        capped.jpegByteLimit = 120_000
+        var refused = capped
+        refused.jpegByteLimit = 1
         // (name, recipe, the tag the file must carry; nil none)
         let cases: [(String, ExportRecipe, Int?)] = [
             ("S1: JPEG, a 2 × 1.5 in print at 300 PPI", recipe(.jpeg, .print(inches(2, 1.5))), 300),
@@ -294,6 +299,8 @@ enum MacExportPreviewCheck {
             ("S3: TIFF, a 1,024 px long edge tagged 240 PPI", recipe(.tiff, .longEdge(1024), ppi: 240, tag: true), 240),
             ("S4: HEIF, 5.08 cm wide at 300 PPI", recipe(.heif, .print(PrintSize(widthMM: 50.8, unit: .cm))), 300),
             ("S5: JPEG, a 1,024 px long edge, Resolution off", recipe(.jpeg, .longEdge(1024)), nil),
+            ("S6: JPEG within the byte limit", capped, 240),
+            ("S7: JPEG cannot fit", refused, 240),
         ]
         for (name, x, want) in cases {
             model.settings.recipe = x
@@ -303,6 +310,7 @@ enum MacExportPreviewCheck {
                 r.check(false, "\(name): the page opens"); continue
             }
             await MacMasksCheck.pause(0.6)
+            if x == capped, let p = drawnPage() { write(p, out.appending(path: "jpeg-limit.png")) }
             let plan = model.exporter.prepared(frame, x).plan
             let words = x.size.printSize.map { ExportWords.printLine(plan, box: $0) } ?? ExportWords.prints(plan, unit: .cm)
             // The Size page as the column draws it, for a person to read (the screen is not read: no capture needs it).
@@ -314,10 +322,23 @@ enum MacExportPreviewCheck {
             r.check(MacExportCheck.pressFront(recipe: x), "\(name): the page's own Export is pressed")
             _ = await MacHistoryCheck.until(5, every: 20) { MacExportRun.shared.isRunning }
             _ = await MacHistoryCheck.until(300, every: 100) { !MacExportRun.shared.isRunning }
+            if x == refused {
+                let reason = L(shown: ExportWriter.Failure.jpegLimit.text)
+                if case .failed(let why)? = MacExportRun.shared.lines.first?.state {
+                    r.check(why.contains(reason), "\(name): the row explains why it was not saved")
+                } else { r.check(false, "\(name): the oversized file is refused") }
+                model.router.dismissAllSheets()
+                await MacMasksCheck.pause(0.6)
+                continue
+            }
             var read: (w: Int, h: Int, ppi: Int?)?
             if case .saved(let url)? = MacExportRun.shared.lines.first?.state,
                let src = CGImageSourceCreateWithURL(url as CFURL, nil),
                let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] {
+                if let limit = x.byteLimitInEffect {
+                    let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                    r.check(bytes > 0 && bytes <= limit, "\(name): delivered \(bytes) bytes within \(limit)")
+                }
                 try? FileManager.default.copyItem(at: url, to: out.appending(path: "size-\(name.prefix(2))." + x.format.fileExtension))
                 read = ((p[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0, (p[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0,
                         ExportWriter.resolution(p))

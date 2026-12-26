@@ -1020,10 +1020,72 @@ struct ExportSelfTest {
         }
         var c = Checker()
         recipeChecks(&c, scratch: scratch)
+        jpegLimitChecks(&c, scratch: scratch)
         planChecks(&c, PlanRules())
         printChecks(&c, PrintRules())
         writerChecks(&c, WriterRules(), scratch: scratch)
         print("export checks: \(c.passed) passed, \(c.failed) failed")
         exit(c.failed == 0 ? 0 : 1)
     }
+}
+
+func jpegLimitChecks(_ c: inout Checker, scratch: URL) {
+    let dir = scratch.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("test.jpg")
+    do {
+        let plain = ExportRecipe()
+        var recipe = plain
+        recipe.jpegByteLimit = 2_000_000
+        let saved = try JSONDecoder().decode(ExportRecipe.self, from: JSONEncoder().encode(recipe))
+        c.expect(saved == recipe && !saved.sameSettings(as: plain), "JPEG limit survives saving and distinguishes recipes")
+        guard let image = ramp(CGColorSpace(name: CGColorSpace.displayP3)!, bits: 8, width: 2048, height: 1536)
+        else { c.expect(false, "JPEG test image"); return }
+        func write(_ quality: Int, _ limit: Int64? = nil) throws -> ExportWriter.Written {
+            try ExportWriter.write(image, format: .jpeg, quality: quality, to: url, ppi: 300, jpegByteLimit: limit)
+        }
+        let high = try write(100)
+        let low = try write(50)
+        let limit = min(2_000_000, (high.bytes + low.bytes) / 2)
+        let fitted = try write(50, limit)
+        let data = try Data(contentsOf: url)
+        c.expect(high.bytes > limit && fitted.bytes <= limit && fitted.bytes == data.count && fitted.bytes > low.bytes,
+                 "fit between the floor and 100 by measuring the whole JPEG")
+        let source = CGImageSourceCreateWithData(data as CFData, nil)!
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil)! as! [CFString: Any]
+        let decoded = CGImageSourceCreateImageAtIndex(source, 0, nil)!
+        c.expect(decoded.width == image.width && decoded.height == image.height && decoded.colorSpace?.name == image.colorSpace?.name
+                 && ExportWriter.resolution(props) == 300, "size, profile and PPI kept")
+        do {
+            _ = try write(50, low.bytes - 1)
+            c.expect(false, "cannot lower quality past the floor")
+        } catch ExportWriter.Failure.jpegLimit {
+            let kept = try Data(contentsOf: url)
+            let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+            c.expect(kept == data && names == [url.lastPathComponent], "failed fit preserves destination without debris")
+        }
+        let exact = try write(100, high.bytes)
+        c.expect(exact.bytes == high.bytes, "inclusive byte limit")
+        // A grain-heavy frame cannot always meet a submission limit at the chosen quality.
+        var random: UInt32 = 41
+        var pixels = Data(count: image.width * image.height * 4)
+        pixels.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) in
+            for i in 0..<raw.count {
+                random = random &* 1664525 &+ 1013904223
+                raw[i] = UInt8(random >> 24)
+            }
+        }
+        let grain = CGImage(width: image.width, height: image.height, bitsPerComponent: 8, bitsPerPixel: 32,
+                            bytesPerRow: image.width * 4, space: image.colorSpace!, bitmapInfo: image.bitmapInfo,
+                            provider: CGDataProvider(data: pixels as CFData)!, decode: nil, shouldInterpolate: false,
+                            intent: .defaultIntent)!
+        let rejected = dir.appendingPathComponent("grain.jpg")
+        do {
+            _ = try ExportWriter.write(grain, format: .jpeg, quality: 95, to: rejected, jpegByteLimit: 2_000_000)
+            c.expect(false, "grain at quality 95 cannot fit two million bytes")
+        } catch ExportWriter.Failure.jpegLimit {
+            c.expect(!FileManager.default.fileExists(atPath: rejected.path), "no reduced-size substitute for grain")
+        }
+        print("JPEG bytes at 50, 100, limit, delivered:", low.bytes, high.bytes, limit, fitted.bytes)
+    } catch { c.expect(false, "JPEG limit \(error)") }
 }

@@ -71,6 +71,7 @@ final class ExportService {
         /// 2.5.0 §7: the export's summary says so). Recorded as the file is ordered, never worked out later from the
         /// library as it is then (2026-11-25: a LUT removed after a batch made the summary say the batch lacked it).
         var withoutLUT: String?
+        var blockedLUT: LUTReference?
     }
 
     struct Batch: Equatable, Sendable {
@@ -289,16 +290,35 @@ final class ExportService {
     }
 
     /// `layout` lays each picture on a sheet of its own (Print Layout); nil writes the picture alone, as before 2.5.0.
-    func start(_ frameIDs: [LibraryFrame.ID], recipe: ExportRecipe, sheet layout: PrintLayout? = nil) {
+    func start(_ frameIDs: [LibraryFrame.ID], recipe: ExportRecipe, sheet layout: PrintLayout? = nil,
+               requireLUTs: Bool = false, restored: [LibraryFrame.ID: LUTReference] = [:],
+               expectedEdits: [LibraryFrame.ID: FrameEdit] = [:]) {
         // A print size with neither measure makes nothing (the Size page says why): refused here too. A sheet's picture
         // is sized by the sheet, so the recipe's own size is not asked.
         guard preview == nil, !frameIDs.isEmpty, layout != nil || !recipe.isRefused else { return }
         stop()
         discardFiles()
+        let items = plannedItems(frameIDs, recipe: recipe, sheet: layout, on: Date())
+        guard !items.isEmpty else { return }
+        let folder = wroteFiles ? Self.scratchRoot.appendingPathComponent("\(getpid())-\(UUID().uuidString)", isDirectory: true) : nil
+        batch = Batch(recipe: recipe, items: items, layout: layout?.held, folder: folder)
+        worker = Task { [weak self] in
+            await self?.run(requireLUTs: requireLUTs, restored: restored, expectedEdits: expectedEdits)
+        }
+    }
+
+    /// The matching files of a delivery must describe one edit, even when a failed file is retried later.
+    func edits(for ids: [LibraryFrame.ID]) -> [LibraryFrame.ID: FrameEdit] {
+        var result: [LibraryFrame.ID: FrameEdit] = [:]
+        for id in ids { result[id] = library.frame(id)?.edit }
+        return result
+    }
+
+    func plannedItems(_ frameIDs: [LibraryFrame.ID], recipe: ExportRecipe, sheet layout: PrintLayout? = nil,
+                      on today: Date) -> [Item] {
         var taken = Set<String>()
         // One date for the batch: a batch that runs past midnight names its files alike (issue #111).
-        let today = Date()
-        let items: [Item] = frameIDs.compactMap { id in
+        return frameIDs.compactMap { id in
             guard let f = library.frame(id) else { return nil }
             // A sheet: its picture as the sheet asks it, and the file the sheet's pixels.
             let sheet = layout.map { self.sheet(f, recipe, layout: $0) }
@@ -314,10 +334,6 @@ final class ExportService {
             return Item(id: id, fileName: Self.free(name, among: &taken), size: made.plan.output, picture: f.picture,
                         cappedFrom: made.plan.isCapped ? f.originalSize : nil, limit: limit(f, r))
         }
-        guard !items.isEmpty else { return }
-        let folder = wroteFiles ? Self.scratchRoot.appendingPathComponent("\(getpid())-\(UUID().uuidString)", isDirectory: true) : nil
-        batch = Batch(recipe: recipe, items: items, layout: layout?.held, folder: folder)
-        worker = Task { [weak self] in await self?.run() }
     }
 
     /// Two frames of one name in a batch are two files: "IMG_0001.jpg", "IMG_0001-2.jpg".
@@ -360,12 +376,17 @@ final class ExportService {
         Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: folder) }
     }
 
-    private func run() async {
+    private func run(requireLUTs: Bool, restored: [LibraryFrame.ID: LUTReference],
+                     expectedEdits: [LibraryFrame.ID: FrameEdit]) async {
         guard let count = batch?.items.count, let recipe = batch?.recipe else { return }
         let folder = batch?.folder
         for i in 0..<count {
-            guard !Task.isCancelled, let item = batch?.items[i], var frame = library.frame(item.id) else { return }
+            guard !Task.isCancelled, let item = batch?.items[i] else { return }
             batch?.index = i
+            guard var frame = library.frame(item.id) else {
+                set(i, .notSaved("Nothing to develop it from"))
+                continue
+            }
             let began = Date()
             var fetched: Double?
             // An original that stays in Photos is brought here before its export is planned from it.
@@ -392,6 +413,10 @@ final class ExportService {
             // Its lens correction resolved, as its page resolves it (`LensResolver`), so the file is the canvas's picture.
             if let darkroom { _ = await darkroom.resolveLens(frame) }
             guard !Task.isCancelled else { return }
+            if let expected = expectedEdits[item.id], frame.edit != expected {
+                set(i, .notSaved(L("The edit changed. Start a new export to use it.")))
+                continue
+            }
             // Planned afresh: what the sheet planned may be of a file that was not here then.
             planned = nil
             // Print Layout: the sheet's plan of this picture as it is now, and the picture's render as the sheet asks it.
@@ -450,8 +475,21 @@ final class ExportService {
                 // its row may be a replacement batch's by now (`MacExportCheck` F).
                 guard !Task.isCancelled else { return }
                 var adjustments = frame.edit.editPassActs ? frame.edit.drawnAdjustments : nil
-                let drawn = frame.edit.drawnAdjustments
-                if drawn.enabled, let ref = drawn.lut, ref.acts, LUTRegistry.shared.availability(ref.id) != .present {
+                let required = frame.edit.requiredExportLUT
+                if let expected = restored[item.id], required?.id != expected.id {
+                    let why = L("LUT changed since export")
+                    set(i, .notSaved(why))
+                    noted("not saved", why)
+                    continue
+                }
+                if let ref = required, LUTRegistry.shared.availability(ref.id) != .present {
+                    if requireLUTs {
+                        let why = LUTRegistry.shared.isLoading ? L("Loading LUTs") : L("Missing: \(ref.name)")
+                        batch?.items[i].blockedLUT = ref
+                        set(i, .notSaved(why))
+                        noted("not saved", why)
+                        continue
+                    }
                     adjustments?.lut = nil
                     setWithoutLUT(i, ref.name)
                 }
@@ -462,7 +500,7 @@ final class ExportService {
                                         layers: frame.edit.editPassActs ? finishedLayers(frame) : nil,
                                         printCrop: made.plan.printCrop, gainMap: hdr.map, slideHeadroom: slideHeadroom,
                                         hdrLayout: recipe.hdrLayoutInEffect, ppi: sheet?.plan.ppi ?? made.plan.resolution?.ppi,
-                                        sheet: sheet?.plan)
+                                        sheet: sheet?.plan, jpegByteLimit: recipe.byteLimitInEffect)
                 darkroom.prepareExport(job, frame: frame, source: source, isRAW: made.isRAW, plan: made.plan, order: order)
             }
             jobs[job.id] = item.id
@@ -538,5 +576,14 @@ final class ExportService {
         guard var b = batch, b.items.indices.contains(i) else { return }
         b.items[i].withoutLUT = name
         batch = b
+    }
+}
+
+extension FrameEdit {
+    /// A missing table does not draw, but its enabled reference still matters to delivery.
+    var requiredExportLUT: LUTReference? {
+        let a = drawnAdjustments
+        guard a.enabled, let ref = a.lut, ref.acts else { return nil }
+        return ref
     }
 }

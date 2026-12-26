@@ -80,6 +80,10 @@ enum MacLUTCheck {
         let luts = LUTLibrary.shared
         for _ in 0..<100 where !luts.loaded { try? await Task.sleep(for: .milliseconds(50)) }
         guard let photo = await settled(model) else { return step("a photograph", false, "the library has none developed") }
+        if CommandLine.arguments.contains("--strict-lut-check") {
+            await strictBatch(model, out: out, step: step)
+            return
+        }
         let id = photo.id
         // The page as a person opens it, on Edit, with the LUT's section open: what the captures show.
         MacDevelopCarry.shared.frames = [id]
@@ -384,6 +388,96 @@ enum MacLUTCheck {
             try? await Task.sleep(for: .milliseconds(100))
         }
         return nil
+    }
+
+    // The file set on disk is the contract. In particular, a retry cannot silently
+    // write another copy of a success, even with the same name or identical pixels.
+    private static func strictBatch(_ model: AppServices, out: URL, step: (String, Bool, String) -> Void) async {
+        let library = model.library, luts = LUTLibrary.shared, run = MacExportRun.shared
+        for _ in 0..<300 where library.frames.count < 10 { try? await Task.sleep(for: .milliseconds(100)) }
+        let ids = library.frames.filter { !$0.isDemo && !$0.isComposite }.map(\.id)
+        guard ids.count == 10 else { return step("strict: ten input photographs", false, "\(ids.count)") }
+        let fm = FileManager.default
+        let cube = out.appendingPathComponent("Swap.cube")
+        let folder = out.appendingPathComponent("delivery", isDirectory: true)
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+            try CubeParser.text(swap, title: cube.lastPathComponent).write(to: cube, atomically: true, encoding: .utf8)
+        } catch { return step("strict: own output folder", false, error.localizedDescription) }
+        let wanted = Set([ids[1], ids[8]])
+        for (n, id) in ids.enumerated() {
+            library.update(id) { f in
+                f.edit.hdr = false
+                f.edit.params.glareActive = false
+                if wanted.contains(id) || n == 2 || n == 3 {
+                    f.edit.adjustments.lut = LUTReference(id: swap.id, name: "Swap", on: n != 2, intensity: n == 3 ? 0 : 100)
+                }
+            }
+        }
+        let recipe = ExportRecipe(format: .jpeg, size: .longEdge(800), colour: .sRGB, destination: .files)
+        func waitForEnd() async {
+            for _ in 0..<1800 where run.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
+        }
+        func files() -> [URL] {
+            (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        }
+        guard run.start(ids, recipe: recipe, folder: folder, exporter: model.exporter, requireLUTs: true) else {
+            return step("strict: batch starts", false, "refused")
+        }
+        await waitForEnd()
+        let first = files()
+        let skipped = Set(run.problems.compactMap(\.frameID))
+        let ok = !run.isRunning && first.count == 8 && run.saved == 8 && skipped == wanted
+        step("strict: only the two active missing LUTs stop their files", ok,
+             "\(first.count) files, \(skipped.count) problems")
+        guard ok else { return }
+        struct FileSnapshot: Equatable {
+            let inode: UInt64
+            let modified: Date
+            let data: Data
+        }
+        func fingerprint(_ url: URL) throws -> FileSnapshot {
+            let attr = try fm.attributesOfItem(atPath: url.path)
+            guard let inode = attr[.systemFileNumber] as? NSNumber, let modified = attr[.modificationDate] as? Date
+            else { throw CocoaError(.fileReadUnknown) }
+            return FileSnapshot(inode: inode.uint64Value, modified: modified, data: try Data(contentsOf: url))
+        }
+        do {
+            let before = try first.map(fingerprint)
+            step("strict: no retry while missing", !run.retryRestoredLUTs(in: library, exporter: model.exporter), "")
+            _ = await luts.importFiles([cube], encoding: .srgb)
+            guard run.retryRestoredLUTs(in: library, exporter: model.exporter) else {
+                return step("strict: restored batch starts", false, "refused")
+            }
+            await waitForEnd()
+            let all = files()
+            let after = try first.map(fingerprint)
+            step("strict: eight successes untouched", before == after, "")
+            let added = Set(all).subtracting(first)
+            let retried = run.lines.compactMap { line -> URL? in
+                guard let id = line.frameID, wanted.contains(id), case .saved(let url) = line.state else { return nil }
+                return url
+            }
+            step("strict: only the two blocked files added", added.count == 2 && added == Set(retried)
+                 && run.saved == 10 && run.problems.isEmpty && !run.isRunning, "\(all.count) files")
+            func pixels(_ url: URL) -> [Double]? {
+                guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+                      let image = CGImageSourceCreateImageAtIndex(src, 0, nil),
+                      max(image.width, image.height) == 800 else { return nil }
+                return blocks(image)
+            }
+            let plain = first.compactMap(pixels), healed = added.compactMap(pixels)
+            step("strict: ten readable 800 px exports", plain.count == 8 && healed.count == 2, "")
+            guard let base = plain.first else { return }
+            // All ten inputs are copies. Compare the restored files with the expected red/blue swap,
+            // allowing for JPEG quantisation and chroma subsampling.
+            let swapped = base.indices.map { base[$0 - $0 % 3 + 2 - $0 % 3] }
+            for values in healed {
+                let error = zip(values, swapped).map { abs($0 - $1) }.reduce(0, +) / Double(base.count)
+                let unchanged = zip(values, base).map { abs($0 - $1) }.reduce(0, +) / Double(base.count)
+                step("strict: restored table baked into JPEG", error < 3 && error < unchanged, "\(error) vs \(unchanged)")
+            }
+        } catch { step("strict: read back files", false, error.localizedDescription) }
     }
 
     private static func settled(_ model: AppServices) async -> LibraryFrame? {

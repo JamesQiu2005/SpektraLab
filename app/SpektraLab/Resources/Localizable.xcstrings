@@ -6117,6 +6117,28 @@
         }
       }
     },
+    "Also export" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同時に書き出す"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同时导出"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同時輸出"
+          }
+        }
+      }
+    },
     "Amount {a lens}" : {
       "localizations" : {
         "ja" : {
@@ -7785,6 +7807,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "筆刷 %@"
+          }
+        }
+      }
+    },
+    "Byte limit per file" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1枚の上限（バイト）"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "单张上限（字节）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "單張上限（位元組）"
           }
         }
       }
@@ -14631,6 +14675,28 @@
         }
       }
     },
+    "Exclude photos with missing LUTs" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LUT が見つからない写真をスキップ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过缺少 LUT 的照片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "略過缺少 LUT 的照片"
+          }
+        }
+      }
+    },
     "Experimental simulation for all stocks" : {
       "localizations" : {
         "ja" : {
@@ -14759,6 +14825,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "輸出列印頁"
+          }
+        }
+      }
+    },
+    "Export details" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書き出しの詳細"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导出详情"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輸出詳情"
           }
         }
       }
@@ -19955,6 +20043,28 @@
         }
       }
     },
+    "JPEG exceeds the limit at minimum quality" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最低画質でもJPEGが上限を超えます"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JPEG 已降至最低质量，仍超出字节上限"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JPEG 已降至最低品質，仍超出位元組上限"
+          }
+        }
+      }
+    },
     "Keep As Is" : {
       "localizations" : {
         "ja" : {
@@ -20061,6 +20171,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "四邊頁邊距保持相等"
+          }
+        }
+      }
+    },
+    "Keeps dimensions. Skips files that exceed the limit at minimum quality." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像サイズを維持し、最低画質でも上限を超える写真はスキップします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保持像素尺寸。降至最低质量仍超限时，跳过该照片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留像素尺寸。降至最低品質仍超出上限時，略過該照片。"
           }
         }
       }
@@ -20369,6 +20501,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "LUT"
+          }
+        }
+      }
+    },
+    "LUT changed since export" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書き出し後に LUT が変更されました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导出后 LUT 已更改"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯出後 LUT 已變更"
           }
         }
       }
@@ -21781,6 +21935,28 @@
         }
       }
     },
+    "Loading LUTs" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LUT の読み込み待ち"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待 LUT 加载"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等候 LUT 載入"
+          }
+        }
+      }
+    },
     "Loading original" : {
       "localizations" : {
         "ja" : {
@@ -23009,6 +23185,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "中性"
+          }
+        }
+      }
+    },
+    "Minimum quality" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最低画質"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最低质量"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最低品質"
           }
         }
       }
@@ -24329,6 +24527,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "尚無編輯"
+          }
+        }
+      }
+    },
+    "No embedded ICC profile" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ICC プロファイルなし"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未嵌入 ICC 配置文件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未嵌入 ICC 描述檔"
           }
         }
       }
@@ -30999,6 +31219,50 @@
         }
       }
     },
+    "Retry unfinished files" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未完了のファイルを再試行"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重试未完成的文件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重試未完成的檔案"
+          }
+        }
+      }
+    },
+    "Retry with restored LUTs in original folder" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "復元した LUT で元のフォルダに再書き出し"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用已恢复的 LUT 补导到原文件夹"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用已還原的 LUT 補匯出至原始檔案夾"
+          }
+        }
+      }
+    },
     "Review" : {
       "localizations" : {
         "ja" : {
@@ -35813,6 +36077,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "編輯和一份預覽副本"
+          }
+        }
+      }
+    },
+    "The edit changed. Start a new export to use it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編集内容が変わりました。変更を反映するには新しく書き出してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑已更改。如需使用新版本，请重新导出整批照片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編輯已變更。如需使用新版本，請重新輸出整批照片。"
           }
         }
       }
