@@ -107,11 +107,12 @@ std::vector<double> fit(double sigma, int level) {
     return x;
 }
 
-// A fit is ~0.3 ms and a slider asks for the same sigmas again: kept, bounded.
+// A fit is ~0.3 ms and a slider asks for the same sigmas again: kept, bounded. Never destroyed, lock and all: a render
+// may still be here while a quit's `exit()` tears the statics down (colour.cpp, app/SpektraLab/tools/exit_render_check.swift:
+// 54 of 60 quits during a render aborted in this lock until 2026-12-26).
 const std::vector<double>& fitted(double sigma, int level) {
-    static std::mutex lock;
-    static std::map<std::pair<double, int>, std::vector<double>> kept;
-    static std::vector<double> scratch;
+    static std::mutex& lock = *new std::mutex;
+    static auto& kept = *new std::map<std::pair<double, int>, std::vector<double>>;
     std::lock_guard<std::mutex> guard(lock);
     auto it = kept.find({sigma, level});
     if (it != kept.end()) return it->second;
@@ -211,9 +212,10 @@ EdgeTerm edge_term(double sigma, int level, uint32_t fine_n) {
     return t;
 }
 
+// Never destroyed, as `fitted`'s.
 const EdgeTerm& edge_fitted(double sigma, int level, uint32_t n) {
-    static std::mutex lock;
-    static std::map<std::tuple<double, int, uint32_t>, EdgeTerm> kept;
+    static std::mutex& lock = *new std::mutex;
+    static auto& kept = *new std::map<std::tuple<double, int, uint32_t>, EdgeTerm>;
     std::lock_guard<std::mutex> guard(lock);
     auto it = kept.find({sigma, level, n});
     if (it != kept.end()) return it->second;

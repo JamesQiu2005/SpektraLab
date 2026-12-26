@@ -80,8 +80,13 @@ enum MacMaskFlatCheck {
     static func run(_ m: AppServices, _ r: R, flat: LibraryFrame, broken: String?) async {
         MaskStageProbe.broken = broken == "geometry-halftexel" ? "halftexel" : nil
         defer { MaskStageProbe.broken = nil }
+        // One camera body and one frame seed, not the two a fresh suite and an import draw: the film gate's place on the
+        // frame is of both, and the developed effect read 0.30–0.36 px with them against a bar of 0.35, red or green by the
+        // draw. (The body alone held, it still read 0.30, 0.32 and 0.34 over three runs.)
+        m.settings.bodySeed = 19
         guard let s = await MacMasksCheck.develop(m, flat.id) else { return r.check(false, "flat: the flat frame opens") }
         s.change { e in
+            e.frameSeed = 1; e.filmEdge.cameraSeed = 0
             e.layers = nil; e.geometry = .default; e.printCrop = .default; e.filmEdge.active = false
             e.params.effects.grain = 0; e.params.effects.halation = 0; e.params.effects.glare = 0
         }

@@ -8,7 +8,7 @@
 # copy of a picture of the tree's (a develop writes a sidecar), with a forced headroom of 16 (`--hdr-headroom`): the
 # HDR path is live on any screen. When the app says FRONT it is brought to the front by its process id (never by name:
 # the owner's SpektraLab may be running), since the screen is read only for the scene in front.
-# --self-test runs it once per 2.4.0 rule put back (`--edit-refresh-check-break address|sizes`) and passes when every
+# --self-test runs it once per old rule put back (`--edit-refresh-check-break address|sizes|forgets`) and passes when every
 # one is red; the plain run must be green.
 # A run that prints nothing new for 120 s is killed and red.
 set -euo pipefail
@@ -83,13 +83,13 @@ run() {
 start=$(date +%s)
 if [[ $selftest -eq 1 ]]; then
   caught=0; total=0
-  for broken in address sizes; do
+  for broken in address sizes forgets; do
     total=$((total + 1))
     code=0; run "$out/self-test/$broken" --edit-refresh-check-break "$broken" > "$out/self-test-$broken.txt" || code=$?
     if [[ $code -ne 0 ]]; then caught=$((caught + 1)); echo "  caught  $broken:"; grep "FAIL" "$out/self-test-$broken.txt" | sed 's/^/      /'
     else echo "  NOT CAUGHT  $broken"; fi
   done
-  echo "edit-refresh-check self-test: $caught of $total of 2.4.0's rules caught, $(( $(date +%s) - start )) s"
+  echo "edit-refresh-check self-test: $caught of $total old rules caught, $(( $(date +%s) - start )) s"
   [[ $caught -eq $total ]]; exit $?
 fi
 code=0; run "$out/run" || code=$?

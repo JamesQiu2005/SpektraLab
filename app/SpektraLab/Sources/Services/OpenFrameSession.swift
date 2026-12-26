@@ -456,6 +456,8 @@ final class OpenFrameSession {
     /// A page holds this session: `AppServices.session(for:)` hands the same one
     /// to the next page that asks for this frame.
     var isHeld: Bool { holders > 0 }
+    /// More than one page holds it: the one leaving is not the last.
+    var isHeldElsewhere: Bool { holders > 1 }
 
     /// A page has taken the session up.
     func enter() {

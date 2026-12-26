@@ -163,6 +163,16 @@ enum LibRawDecode {
             image = image.cropped(to: band).transformed(by: .init(translationX: -band.minX, y: -band.minY))
             size = (apple.width, apple.height)
         }
+        // A file that states its frame's size and not its place (a DSC-RX100M5's ARW: `inset_crops` 5472 × 3648 at
+        // 0xFFFF), which the helper then leaves whole, 5496 × 3672: past the few pixels below, so every develop was refused
+        // ("decoded 3840x2566 exceeds the priced open 3840x2560") and the canvas kept the picture before it (public #215).
+        if let apple = frame, reply["crop"].flatMap({ $0 as? [String: Any] })?["applied"] as? Bool == false,
+           abs(apple.width - size.width) > 4 || abs(apple.height - size.height) > 4,
+           let sizes = (try? run(["probe", url.path]))?["sizes"] as? [String: Any],
+           let place = middle(sizes, apple: (apple.width, apple.height), whole: size) {
+            image = image.cropped(to: place).transformed(by: .init(translationX: -place.minX, y: -place.minY))
+            size = (apple.width, apple.height)
+        }
         if let apple = frame.map({ (width: $0.width, height: $0.height) }), apple != size,
            abs(apple.width - size.width) <= 4, abs(apple.height - size.height) <= 4 {
             image = image.clampedToExtent().cropped(to: CGRect(x: 0, y: 0, width: apple.width, height: apple.height))
@@ -176,6 +186,17 @@ enum LibRawDecode {
         return Decoded(image: image, asShot: asShot, camera: camera, calibration: calibration,
                        version: "libraw " + ((reply["libraw"] as? String) ?? "?"), width: size.width, height: size.height,
                        baseline: baseline)
+    }
+
+    /// Where Core Image's frame lies in LibRaw's `whole` one, for a file whose stated frame (the probe's `inset_crops`) has a
+    /// size and no place: the middle. Nil unless the size stated is Core Image's, turned or not, and lies inside. Measured
+    /// 2026-12-24 on the two RX100M5 files of #215, LibRaw's pixels against Core Image's at six places each: 12, 12, which is
+    /// the middle, and the place other Sony files state (an A7 III's: 12, 12).
+    static func middle(_ sizes: [String: Any], apple: (width: Int, height: Int), whole: (width: Int, height: Int)) -> CGRect? {
+        guard let crop = (sizes["inset_crops"] as? [[Double]])?.first, crop.count == 4, crop[0] == 0xFFFF,
+              (Int(crop[2]), Int(crop[3])) == apple || (Int(crop[3]), Int(crop[2])) == apple,
+              apple.width > 0, apple.height > 0, whole.width >= apple.width, whole.height >= apple.height else { return nil }
+        return CGRect(x: (whole.width - apple.width) / 2, y: (whole.height - apple.height) / 2, width: apple.width, height: apple.height)
     }
 
     private struct AppleFrameVersion: Equatable {

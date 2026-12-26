@@ -23,7 +23,7 @@ struct MacLibraryPage: View {
 
     let confirmRemoval: (Set<LibraryFrame.ID>) -> Void
     let openSettings: (SettingsPage?) -> Void
-    /// The host's import banner, with its fade: `LibraryScreen.bottom`.
+    /// The host's import banner: `LibraryScreen.bottom`.
     let importBanner: AnyView
 
     @State private var dragStart: CGFloat?

@@ -159,10 +159,14 @@ enum MacFinishedLayersCheck {
             full.want()
             for _ in 0..<1800 where full.state != .ready && full.state != .failed && full.state != .off { try? await Task.sleep(for: .milliseconds(100)) }
             if full.state == .ready {
-                full.show(FullView.Ask(rect: CGRect(x: 0, y: 0, width: 1, height: 1), pixels: PixelSize(width: base.width, height: base.height),
-                                       adjustments: session.edit.adjustments, layers: expected))
+                let ask = FullView.Ask(rect: CGRect(x: 0, y: 0, width: 1, height: 1), pixels: PixelSize(width: base.width, height: base.height),
+                                       adjustments: session.edit.adjustments, layers: expected)
                 var detail: CGImage?
                 for _ in 0..<300 {
+                    // Asked every time round: the page is at the fit, and its canvas lets the zoom go (`unwant`) when the render's
+                    // arrival moves its key. Asked once, a request made before that was dropped and no detail ever came
+                    // (2.5.0's second release gate: 4 of 7 runs of the LUT check, its first LUT each time).
+                    full.want(); full.show(ask)
                     if let d = full.detail, d.layers?.key == expected.key { detail = d.image; break }
                     try? await Task.sleep(for: .milliseconds(100))
                 }

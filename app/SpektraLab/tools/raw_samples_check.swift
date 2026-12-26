@@ -74,6 +74,8 @@ enum RawSamplesCheck {
         let out = URL(fileURLWithPath: args.count > 2 ? args[2] : FileManager.default.currentDirectoryPath + "/build/raw-samples-check")
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         synthetic()
+        violet()
+        statedFrame()
         fade()
         let skipped = samples(root, out: out, disabled: disabled) ? 0 : 1
         print(String(format: "raw_samples_check: %d checks, %d failures, %d skipped%@, %.1f s", passes + failures.count, failures.count,
@@ -117,6 +119,48 @@ enum RawSamplesCheck {
         expect((0..<3).allSatisfy { p[$0] <= taken[$0] + 1e-6 }, "the pedestal is no larger than what was taken: "
                + p.map { String(format: "%.5f", $0) }.joined(separator: " "))
         expect(p[2] > taken[2] * 0.5, "… and gives back most of the channel that was lost most")
+    }
+
+    /// A correct dark frame under a violet stage light (public #215): a twelfth of its blocks bright in blue and below zero in
+    /// green and red, as a colour beyond Rec.2020 decodes, so far that their luminance is negative. Not found: nothing was
+    /// taken from it. The same frame with a pedestal taken off is found still: the light does not hide a real deficit.
+    static func violet() {
+        let n = 24_000, lit = n / 12
+        var means = [Float](repeating: 0, count: n * 3), halves = means
+        for i in 0..<n {
+            // The block noise, alternating: ±2e-4 between the halves.
+            for c in 0..<3 { halves[i * 3 + c] = i % 2 == 0 ? 2e-4 : -2e-4 }
+            if i < lit {
+                // The shape #215's light has in linear Rec.2020: (-0.003, -0.025, 0.19) and up to ten times that.
+                let k = Float(1 + 9 * Double(i) / Double(lit))
+                means[i * 3] = -0.003 * k; means[i * 3 + 1] = -0.025 * k; means[i * 3 + 2] = 0.19 * k
+            } else {
+                let level = 0.001 + 0.05 * Double(i - lit) / Double(n - lit)
+                for c in 0..<3 { means[i * 3 + c] = Float(level * [1.2, 1.0, 1.1][c]) }
+            }
+        }
+        let r = RawBlack.read(means: means, halves: halves)
+        expect(!r.found && r.pedestal.isZero, "a dark frame under a violet light is not found (its pedestal "
+               + r.pedestal.channels.map { String(format: "%.4f", $0) }.joined(separator: " ") + ")")
+        var low = means
+        for i in lit..<n { for c in 0..<3 { low[i * 3 + c] -= Float([0.002, 0.001, 0.004][c]) } }
+        expect(RawBlack.read(means: low, halves: halves).found, "… and with a pedestal taken off its shadows it is")
+    }
+
+    /// Core Image's frame in LibRaw's, where a file states a size and no place (`LibRawDecode.middle`, public #215).
+    static func statedFrame() {
+        func at(_ crop: [Double], _ apple: (Int, Int), _ whole: (Int, Int)) -> CGRect? {
+            LibRawDecode.middle(["inset_crops": [crop, [65535, 65535, 0, 0]]], apple: (width: apple.0, height: apple.1),
+                                whole: (width: whole.0, height: whole.1))
+        }
+        let none = 65535.0
+        expect(at([none, none, 5472, 3648], (5472, 3648), (5496, 3672)) == CGRect(x: 12, y: 12, width: 5472, height: 3648),
+               "a DSC-RX100M5's stated frame is the middle of LibRaw's")
+        expect(at([none, none, 5472, 3648], (3648, 5472), (3672, 5496)) == CGRect(x: 12, y: 12, width: 3648, height: 5472),
+               "… and of the picture turned")
+        expect(at([12, 12, 6000, 4000], (6000, 4000), (6024, 4024)) == nil, "a frame stated with its place is the helper's to cut")
+        expect(at([none, none, 5472, 3080], (5472, 3648), (5496, 3672)) == nil, "a stated size that is not Core Image's cuts nothing")
+        expect(at([none, none, 5472, 3648], (5472, 3648), (5460, 3640)) == nil, "a frame larger than LibRaw's cuts nothing")
     }
 
     /// The fade on a made-up ramp (`RawBlack.repair`): 2,048 pixels from Y 1e-5 to 0.2 in log steps, each a grey with a

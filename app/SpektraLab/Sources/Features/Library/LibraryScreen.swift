@@ -63,9 +63,10 @@ struct LibraryScreen: View {
         }
     }
 
-    /// The import's banner, and the fade that lets the grid run out under it.
+    /// The import's banner, floating over the page's bottom edge. No fade under it (2026-12-26): the one before ran the
+    /// grid out to black across the whole page, and behind a banner 560 pt wide it was a black box with cut sides.
     private var bottom: some View {
-        VStack(spacing: 23) {
+        VStack(spacing: 0) {
             if let banner = library.importBanner {
                 ImportBanner(banner: banner, pair: importPair(banner), progress: importProgress(banner)) {
                     changingImport = true
@@ -74,16 +75,8 @@ struct LibraryScreen: View {
                 .transition(.opacity)
             }
         }
-        .padding(.bottom, 3)
-        .background(alignment: .bottom) {
-            LinearGradient(stops: [.init(color: .black.opacity(0), location: 0),
-                                   .init(color: .black.opacity(0.85), location: 0.45),
-                                   .init(color: .black, location: 1)],
-                           startPoint: .top, endPoint: .bottom)
-                .frame(height: 76)
-                .ignoresSafeArea(edges: .bottom)
-                .allowsHitTesting(false)
-        }
+        // Clear of the page's foot: the bar, and the sidebar's Developing line over it, whose Stop it covered.
+        .padding(.bottom, MacMetric.pt(MacMetric.bottomBar + 1 + 22 + 8))
     }
 
     private func openSettings(_ page: SettingsPage?) {
@@ -179,7 +172,9 @@ private struct ImportBanner: View {
                 .padding(.trailing, 16)
         }
         .frame(height: 46)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.panel.opacity(0.96)))
+        // The shadow of the window's other floating panel (WindowToolbar), the shape's own.
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.panel)
+            .shadow(color: .black.opacity(0.28), radius: 10, y: 3))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.rule, lineWidth: 1))
     }
 }

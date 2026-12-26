@@ -202,12 +202,22 @@ final class ThumbnailStore: @unchecked Sendable {
 /// Develops the engine has just handed over, held for the page that asked:
 /// the develop page's canvas between edits. One picture per page at most (a
 /// 2,400 px canvas is 35 MB at 16 bits), put by the page's session and taken
-/// away by it; emptied with the picture cache on a memory warning — the page
-/// then shows the frame's kept develop until its next one lands.
+/// away by it. On a memory warning, and when the app leaves the front, it lets
+/// go of them all; one a page still holds itself (`OpenFrameSession.developedImage`)
+/// stays readable, for forgetting it gave nothing back and left Edit's pass
+/// with no picture to read: its sliders moved nothing on the canvas until the
+/// next develop (found by the 2.5.0 release gate, 2026-12-26).
 final class RenderedPictures: @unchecked Sendable {
     static let shared = RenderedPictures()
     private let lock = NSLock()
     private var images: [UUID: UIImage] = [:]
+    private struct Lent { weak var image: UIImage? }
+    /// Let go of here, and held by its page as long as it is.
+    private var lent: [UUID: Lent] = [:]
+    #if DEBUG
+    /// `--edit-refresh-check-break forgets`: a page's picture forgotten while the page holds it, as before 2026-12-26.
+    nonisolated(unsafe) static var forgets = false
+    #endif
 
     func put(_ image: UIImage) -> PictureRef {
         let id = UUID()
@@ -215,14 +225,22 @@ final class RenderedPictures: @unchecked Sendable {
         return .rendered(id)
     }
 
-    func image(_ id: UUID) -> UIImage? { lock.lock(); defer { lock.unlock() }; return images[id] }
+    func image(_ id: UUID) -> UIImage? { lock.lock(); defer { lock.unlock() }; return images[id] ?? lent[id]?.image }
 
     func remove(_ picture: PictureRef?) {
         guard case .rendered(let id)? = picture else { return }
-        lock.lock(); images[id] = nil; lock.unlock()
+        lock.lock(); images[id] = nil; lent[id] = nil; lock.unlock()
     }
 
-    func removeAll() { lock.lock(); images.removeAll(); lock.unlock() }
+    func removeAll() {
+        lock.lock(); defer { lock.unlock() }
+        lent = lent.filter { $0.value.image != nil }
+        for (id, image) in images { lent[id] = Lent(image: image) }
+        images.removeAll()
+        #if DEBUG
+        if Self.forgets { lent.removeAll() }
+        #endif
+    }
 
     /// How many are held, for the check (`MemoryRelease.counts`).
     var count: Int { lock.lock(); defer { lock.unlock() }; return images.count }

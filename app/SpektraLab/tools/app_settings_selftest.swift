@@ -93,7 +93,7 @@ struct AppSettingsSelfTest {
         d0.rawDecoder = .libraw
         expect(RawDecoderChoice.current == .libraw && decoder.string(forKey: "settings.rawDecoder") == "libraw",
                "raw decoder: LibRaw chosen is handed to the decode and kept")
-        expect(DecodeSettings().pixelsKey.hasSuffix("|decoder=libraw.1"), "raw decoder: LibRaw's pixels key says so")
+        expect(DecodeSettings().pixelsKey.hasSuffix("|decoder=libraw.2"), "raw decoder: LibRaw's pixels key says so")
         RawDecoderChoice.current = .system
         let d1 = AppSettings(defaults: decoder)
         expect(d1.rawDecoder == .libraw && RawDecoderChoice.current == .libraw, "raw decoder: kept across a relaunch, and handed on")

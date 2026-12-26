@@ -3,7 +3,7 @@
 // bundles (`vendor/libraw/macos/spkraw-host`, named by SPEKTRALAB_RAW_HOST).
 //
 // The bars, as checked numbers:
-// - the keys: Apple's decode keys are 2.4.1's byte for byte (no decoder word); LibRaw's add `|decoder=libraw.1` to
+// - the keys: Apple's decode keys are 2.4.1's byte for byte (no decoder word); LibRaw's add `|decoder=libraw.2` to
 //   `pixelsKey` and `exposureKey` (the develop stamp's), so one decoder's picture is never kept under the other's;
 // - every file LibRaw reads is decoded by LibRaw (its facts say `libraw …`), at the size asked, with the frame's shape
 //   and orientation: aspect within 2 % of Apple's, and the two decodes' log-luminance at 64 px correlated above
@@ -193,10 +193,10 @@ struct LibRawDecodeCheck {
         // The develop stamp adds `exposureKey` for a RAW (`DevelopStamp.of`): the word there moves it.
         if decode.exposureKey != "|raw=source-reference.2" { fail("Apple's exposureKey is \(decode.exposureKey), not 2.4.1's") }
         RawDecoderChoice.current = .libraw
-        if decode.pixelsKey != appleKey + "|decoder=libraw.1" { fail("LibRaw's pixelsKey is \(decode.pixelsKey)") }
-        if !decode.exposureKey.hasSuffix("|decoder=libraw.1") { fail("LibRaw's exposureKey (the stamp's) is \(decode.exposureKey)") }
+        if decode.pixelsKey != appleKey + "|decoder=libraw.2" { fail("LibRaw's pixelsKey is \(decode.pixelsKey)") }
+        if !decode.exposureKey.hasSuffix("|decoder=libraw.2") { fail("LibRaw's exposureKey (the stamp's) is \(decode.exposureKey)") }
         RawDecoderChoice.current = .system
-        print("keys: Apple \(appleKey) · LibRaw \(appleKey)|decoder=libraw.1")
+        print("keys: Apple \(appleKey) · LibRaw \(appleKey)|decoder=libraw.2")
 
         guard LibRawDecode.isAvailable, let version = LibRawDecode.version else {
             print("FAIL no helper at \(LibRawDecode.executable.path)"); exit(1)

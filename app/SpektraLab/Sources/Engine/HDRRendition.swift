@@ -32,6 +32,7 @@
 import CoreGraphics
 import Foundation
 import Metal
+import os
 
 enum HDRRendition {
     enum Failure: Error, CustomStringConvertible {
@@ -187,7 +188,15 @@ enum HDRRendition {
     }
 
     /// The last run's times, for the session log's `hdr picture` line (draw, GPU, the grain's measure).
-    nonisolated(unsafe) static var lastTimes: [String: Int] = [:]
+    /// Written by a run inside `gate`, read by the page's log line on the main thread, which must not wait for a run:
+    /// so they have a lock of their own (2026-12-24: unlocked, that read crashed the app during a drag with HDR on).
+    /// Plain numbers behind it, the dictionary the reader's own: nothing of a run's is shared once the lock is let go.
+    static var lastTimes: [String: Int] {
+        let t = times.withLock { $0 }
+        return ["draw_ms": t.draw, "gpu_ms": t.gpu, "sigma_ms": t.sigma].compactMapValues { $0 }
+    }
+    struct Times { var draw: Int?, gpu: Int?, sigma: Int? }
+    static let times = OSAllocatedUnfairLock(initialState: Times())
 
     /// One gain at a time, app-wide: a page's pictures and an export's map never make theirs together.
     static let gate = NSLock()
@@ -237,7 +246,7 @@ enum HDRRendition {
         wts = wts.map { $0 / sum }
         var y0 = 0
         var drawS = 0.0, gpuS = 0.0
-        defer { lastTimes["draw_ms"] = Int(drawS * 1000); lastTimes["gpu_ms"] = Int(gpuS * 1000) }
+        defer { let draw = Int(drawS * 1000), gpu = Int(gpuS * 1000); times.withLock { $0.draw = draw; $0.gpu = gpu } }
         while y0 < h {
             let t0 = Date()
             let n = min(rows, h - y0)
@@ -332,7 +341,7 @@ enum HDRRendition {
         try run(image, tables: look.tables, sigma: pageSigma(image, look),
                 into: .plane(UnsafeMutableRawBufferPointer(start: plane.contents(), count: w * h * 4)), device: device)
         heldUnderMarks?(image)?(plane.contents().assumingMemoryBound(to: Float.self), w, h)
-        pageMakes &+= 1
+        countPageMake()
         return Prepared(width: w, height: h, headroom: look.curve.headroom, src: src, plane: plane)
     }
 

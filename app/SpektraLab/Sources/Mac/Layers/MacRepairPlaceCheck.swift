@@ -167,12 +167,26 @@ enum MacRepairPlaceCheck {
             guard let now = s.pickedRepair, let sh = now.shift else { return nil }
             handle = place.shape(.init(now), by: sh).anchor
         }
-        let mid = await MacMaskToolsCheck.steps(m, s.frameID)
+        var mid = await MacMaskToolsCheck.steps(m, s.frameID)
         guard await drag(handle, donor) else { return nil }
         await MacMasksCheck.pause(0.4)
+        // The press taken part of the way along, or not carried to its end (the app left the front under the drag, as when
+        // someone uses the Mac: twice in the release gate of 2026-12-26): the source is not on the disc, and what is read there says
+        // nothing of the mapping. Dragged again from where it is, and said.
+        let made1 = mid
+        for turn in 1...2 {
+            guard let press = RepairStageProbe.press, hypot(press.from.x - handle.x, press.from.y - handle.y) > 1.5 || hypot(press.to.x - donor.x, press.to.y - donor.y) > 1.5,
+                  let now = s.pickedRepair, let sh = now.shift else { break }
+            print(String(format: "repair-place: note a drag cut short (pressed at %.1f %.1f of %.1f %.1f, let go at %.1f %.1f of %.1f %.1f): again, %d", press.from.x, press.from.y,
+                         handle.x, handle.y, press.to.x, press.to.y, donor.x, donor.y, turn))
+            handle = place.shape(.init(now), by: sh).anchor
+            mid = await MacMaskToolsCheck.steps(m, s.frameID)
+            guard await drag(handle, donor) else { return nil }
+            await MacMasksCheck.pause(0.4)
+        }
         let after = await MacMaskToolsCheck.steps(m, s.frameID)
         guard let mark = s.pickedRepair, let press = RepairStageProbe.press else { return nil }
-        return (mark, (mid - before >= 1 ? 1 : 0) + (after - mid), clicked,
+        return (mark, (made1 - before >= 1 ? 1 : 0) + (after - mid), clicked,
                 CGPoint(x: handle.x + press.to.x - press.from.x, y: handle.y + press.to.y - press.from.y))
     }
 

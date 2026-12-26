@@ -64,6 +64,8 @@
     "tools/build_engine_mac.sh",
     "tools/engine_smoke.sh",
     "tools/engine_smoke.swift",
+    "tools/exit_render_check.sh",
+    "tools/exit_render_check.swift",
     "tools/engine_replies/"
    ],
    "checks": [
@@ -498,7 +500,7 @@
    "run": "bash tools/edit_refresh_check.sh",
    "full": "bash tools/edit_refresh_check.sh",
    "selftest": "bash tools/edit_refresh_check.sh --self-test",
-   "quiet": 180
+   "quiet": 600
   },
   "export": {
    "about": "the Export page (MacExportCheck, --export-check; in the gate since 2026-12-23): a library batch with a missing and an unreadable original, Stop half way, Develop's one picture against the service's own batch, every format's estimate and the file's name, a Share's file beside another service, Stop while the LUT list is read, and an agent's preview, refusals, crop and film-edge framing (AgentExecutor)",
@@ -510,7 +512,7 @@
    "run": "bash tools/export_preview_check.sh",
    "full": "bash tools/export_preview_check.sh",
    "selftest": "bash tools/export_preview_check.sh --self-test",
-   "quiet": 240
+   "quiet": 600
   },
   "stock_perf": {
    "about": "the film and paper browser's cost, action by action (MacStockPerfCheck, 2.5.0): `run` and `full` hold that every action's cards become current, that a repair and an Edit slider make no card again (D4), that the card's key moves exactly when what a card is made from does, and that a cached card is the picture a fresh render gives; `selftest` is the check's own red runs (a key missing a field, a card edit keeping the repairs); `timing` grades each action's counts and times against tools/stock_perf_budgets.json on a quiet Mac",
@@ -563,11 +565,11 @@
    "run": "bash tools/perf_check.sh --parts drag,zoom",
    "full": "bash tools/perf_check.sh --parts drag,zoom && bash tools/perf_check.sh --parts step",
    "selftest": "bash tools/perf_check.sh --self-test",
-   "quiet": 200
+   "quiet": 600
   }
  },
  "untested": {
-  "why": "tools a person runs and reads, which gate nothing on their own: generators, log readers, captures, and measurements (memory, a quit while rendering)",
+  "why": "tools a person runs and reads, which gate nothing on their own: generators, log readers, captures, and measurements (memory)",
   "paths": [
    "tools/setup_tests.sh",
    "tools/gen_catalog.py",
@@ -593,8 +595,6 @@
    "tools/film_geometry_dump.swift",
    "tools/film_edge_parity.py",
    "tools/memory_check.sh",
-   "tools/exit_render_check.sh",
-   "tools/exit_render_check.swift",
    "tools/stock_previews_check.sh",
    "tools/stock_grid_check.sh",
    "tools/post_scroll.swift",

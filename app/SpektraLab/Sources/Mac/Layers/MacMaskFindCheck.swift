@@ -639,6 +639,10 @@ enum MacMaskFindCheck {
         r.check(pressed && carried.contains(asset) && adopted,
                 "Clone Variant (the Image menu, a catalog's cell): the clone's 主体 names the file, and its page adopts it into the clone's own folder",
                 "the menu's cells \(cells.count); carried \(carried.contains(asset)), in the clone's folder \(adopted)")
+        // The page the clone replaced goes after the clone's is up: it must not take the finder off the page on the screen
+        // (2026-12-26: it did, and 人 looked and then showed nothing there).
+        r.check(finding.frame == clone, "Clone Variant: the finder is on the clone's page once the page before it has gone",
+                "on \(finding.frame == nil ? "none" : finding.frame == clone ? "the clone" : "another frame")")
         m.router.toLibrary()
         await MacMasksCheck.pause(1.5)
         m.remove([clone])

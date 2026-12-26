@@ -111,5 +111,13 @@ engine/build/gpu_smoke engine/resources/spektralab.metallib > "$here/build/engin
   && echo "engine_check: ok    gpu_smoke" || { echo "engine_check: FAIL  gpu_smoke"; status=1; }
 engine/tests/check_math_guard.sh > "$here/build/engine-check-math_guard.log" 2>&1 \
   && echo "engine_check: ok    check_math_guard" || { echo "engine_check: FAIL  check_math_guard"; status=1; }
+# A quit while a render is running (tools/exit_render_check.swift): a static the exit destroys under the render thread is
+# "quit unexpectedly" to a person. Run by hand only until 2026-12-26, when 54 of 60 such quits crashed and no gate had said so.
+t0=$(date +%s)
+if "$here/tools/exit_render_check.sh" 60 > "$here/build/engine-check-exit_render.log" 2>&1; then
+  echo "engine_check: ok    exit_render_check ($(( $(date +%s) - t0 )) s)"
+else
+  echo "engine_check: FAIL  exit_render_check ($(( $(date +%s) - t0 )) s): $(tail -1 "$here/build/engine-check-exit_render.log")"; status=1
+fi
 echo "engine_check: $(( $(date +%s) - start )) s, $([[ $status -eq 0 ]] && echo passed || echo FAILED)"
 exit $status

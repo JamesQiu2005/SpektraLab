@@ -333,7 +333,9 @@ enum RawDecoderChoice: String, CaseIterable, Sendable {
     nonisolated(unsafe) static var current = RawDecoderChoice.system
 
     /// What it adds to a key: "" for Apple's, so those keys are 2.4.1's.
-    var keyWord: String { self == .libraw ? "|decoder=libraw.1" : "" }
+    /// `libraw.2` (2026-12-24, public #215): a file whose frame has no stated place is cut to Core Image's
+    /// (`LibRawDecode.middle`), and a proxy kept under `libraw.1` holds it uncut, which no develop accepts.
+    var keyWord: String { self == .libraw ? "|decoder=libraw.2" : "" }
 
     // MARK: a file's own decoder (2.5.0)
 

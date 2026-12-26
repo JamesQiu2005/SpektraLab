@@ -157,7 +157,10 @@ struct DevelopPane: View {
         #if DEBUG && SPK_ENGINE
         TransitionMarks.mark("release.strip")
         #endif
-        if let session { MaskFinding.shared.pageClosed(session, model: model) }
+        // Not while another page holds the frame: a route from one frame to the next makes the page again, and the old one
+        // has already switched to the next frame when it goes. Closed for it, the finder left the frame on the screen: 人
+        // looked and showed nothing, and a missing mask's mark was not kept up (2026-12-26).
+        if let session, !session.isHeldElsewhere { MaskFinding.shared.pageClosed(session, model: model) }
         #if DEBUG && SPK_ENGINE
         TransitionMarks.mark("release.finder")
         #endif

@@ -2,7 +2,7 @@
 //  stands after each change, in HDR, with nothing rebuilding the view (issue #123, 2026-11-14).
 //
 //      CFFIXED_USER_HOME=<scratch> SpektraLab --library real --import <folder> --hdr-headroom 16 \
-//          --edit-refresh-check <dir> [--edit-refresh-check-break address|sizes]
+//          --edit-refresh-check <dir> [--edit-refresh-check-break address|sizes|forgets]
 //
 //  `tools/edit_refresh_check.sh` runs it, on a copy of a picture, and brings the app to the front when it says FRONT
 //  (the screen's headroom is read only for the scene in front, `HDRScreen.read`). Writes `<dir>/report.json` and
@@ -21,12 +21,14 @@
 //  The steps:
 //  D. **Drags**: twelve slider drags (Brightness, Exposure, Contrast), each twenty steps at the display's rate and a
 //     release. Then ten taps (`changeEdit`) 30 ms apart. Each must be current within 3 s.
+//  M. **Memory given back** (`MemoryRelease.post`: a memory warning, or the app leaving the front), then a drag: current.
 //  C. **The finished crop** opened and closed (`router.show(.printCrop)`, the inline crop over the canvas), then a
 //     drag: current.
 //  S. **Compare** on and off twenty times (the bar's own `compare`), then a drag: current.
 //
 //  `--edit-refresh-check-break address` puts back 2.4.0's match by address (`HDRLatchRules`), and `sizes` its one
-//  shared display size (`Layer2DisplaySizes.sharedOnly`). The check must be red on each.
+//  shared display size (`Layer2DisplaySizes.sharedOnly`); `forgets` drops the page's picture with the memory (before 2026-12-26).
+//  The check must be red on each.
 //  Not in a release build.
 
 #if DEBUG
@@ -49,6 +51,7 @@ enum MacEditRefreshCheck {
         case "address": HDRLatchRules.broken = "address"
         case "sizes": Layer2DisplaySizes.sharedOnly = true
         case "dropped": FollowsRules.dropped = true
+        case "forgets": RenderedPictures.forgets = true
         case nil: break
         default: print("edit-refresh-check: FAIL unknown --edit-refresh-check-break \(broken!)"); exit(2)
         }
@@ -166,6 +169,13 @@ enum MacEditRefreshCheck {
             if await settled(page, within: 1) == nil { stale += 1; said = state(page) }
         }
         r.check(stale == 0, "T: each of 60 runs of ten fast taps leaves its last picture drawn (\(stale) stale\(stale > 0 ? ": " + said : ""))")
+
+        // M. the memory given back, as a warning or leaving the front gives it, then a drag with no develop between.
+        MemoryRelease.post()
+        try? await Task.sleep(for: .milliseconds(300))
+        await drag(page, 2)
+        let afterRelease = await settled(page)
+        r.check(afterRelease != nil, "M: after the memory is given back, a drag is drawn as it stands" + (afterRelease == nil ? " — \(state(page))" : ""))
 
         // C. the finished crop over the canvas, opened and closed, then a drag.
         model.router.show(.printCrop(a))

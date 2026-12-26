@@ -20,6 +20,12 @@
 //    darkness before it is counted (the share is over every block), so the darkest-blocks bias does not enter it.
 //  - What a correct file can still put below zero — a light source beyond Rec.2020 (an LED, a laser), a hot pixel —
 //    is bright, or one block: neither is 2 % of the frame's blocks sitting in its darkest quarter.
+//  - **Dark is the strongest channel's size, not the luminance** (public #215, 2026-12-24). A violet stage light's block
+//    decodes to (−0.06, −0.25, 2.18): bright, and its luminance is negative, so by luminance it was the darkest of the
+//    frame. An RX100M5 frame with 6.6 % such blocks was found, its pedestal the light's own −0.12, and the fade, whose
+//    knee ends at 64 pedestals, made the whole picture grey. A block a decoder took too much from is near zero in its
+//    strongest channel too. By the strongest channel none of that frame's negative blocks is dark, and 81 % of the DC-S1M2's blue
+//    ones are (77–92 % over 2,500–12,000 K and tint ±40): its answer, and its pedestal, do not move.
 //  - Measured 2026-11-13 over `RAW_decode_tests` (`tools/raw_samples_check.sh`): 22 files, among them a Z7 II at
 //    ISO 2,000 and two Leica Q3 frames whose median luminance is 0.002, have no block below zero in any channel but one
 //    (a Q3's single green block, 1 of 24,384); the DC-S1M2's blue has 22 %.
@@ -76,7 +82,7 @@ enum RawBlack {
         /// Per channel: the share of blocks below zero at all, before and after the pedestal.
         var belowZero: [Double] = [0, 0, 0]
         var belowZeroAfter: [Double] = [0, 0, 0]
-        /// Per channel: of the blocks counted by `negativeShare`, the share in the frame's darkest quarter.
+        /// Per channel: of the blocks counted by `negativeShare`, the share in the frame's darkest quarter (by the strongest channel).
         var darkShare: [Double] = [0, 0, 0]
         /// Per channel: one block mean's noise, from the two halves of the frame's darkest blocks.
         var noise: [Double] = [0, 0, 0]
@@ -118,7 +124,10 @@ enum RawBlack {
         }
         let ys = idx.map(y)
         let sortedY = ys.sorted()
-        let quarter = sortedY[sortedY.count / 4], tenth = sortedY[sortedY.count / 10]
+        let tenth = sortedY[sortedY.count / 10]
+        // How far from black a block is, whatever its colour: its luminance is negative under a violet light (#215).
+        let sizes = idx.map { Double(max(means[$0 * 3], means[$0 * 3 + 1], means[$0 * 3 + 2])) }
+        let quarter = sizes.sorted()[sizes.count / 4]
         let dark = zip(idx, ys).filter { $0.1 <= tenth }.map(\.0)
         let count = Double(idx.count)
         for c in 0..<3 {
@@ -132,7 +141,7 @@ enum RawBlack {
             for (k, i) in idx.enumerated() {
                 let v = Double(means[i * 3 + c])
                 if v < 0 { under += 1 }
-                if v < bar { below += 1; if ys[k] <= quarter { inDark += 1 } }
+                if v < bar { below += 1; if sizes[k] <= quarter { inDark += 1 } }
             }
             r.negativeShare[c] = Double(below) / count
             r.belowZero[c] = Double(under) / count

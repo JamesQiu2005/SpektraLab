@@ -330,9 +330,10 @@ enum MacClipboardCheck {
                 let became = view.becomeFirstResponder()
                 await settle(0.3)
                 let emptyCopier = MacEditCommands.copier
+                r.check(!MacShortcutRegistry.shared.typing, "read-only Info text does not start editing")
                 let canCopy = view.canPerformAction(#selector(UIResponder.copy(_:)), withSender: nil)
                 let copied = send(#selector(UIResponder.copy(_:)))
-                r.note("selectable text first, nothing selected", ["became_first": became,
+                r.note("selectable text first, nothing selected", ["became_first": became, "sent": copied,
                                                                    "first": UIResponder.spkFirstResponder.map { String(describing: type(of: $0)) } ?? "none",
                                                                    "can_copy": canCopy, "copier": emptyCopier.map { String(describing: type(of: $0)) } ?? "none",
                                                                    "settings_copied_from": library.clipboard?.sourceName ?? "-"])

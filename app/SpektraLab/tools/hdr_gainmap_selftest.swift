@@ -38,6 +38,7 @@ import CoreImage
 import Darwin
 import Foundation
 import ImageIO
+import Metal
 import SwiftUI
 
 extension Color { init(hexString: String) { self = .gray } }
@@ -120,12 +121,25 @@ struct HDRGainMapSelfTest {
         if let i = args.firstIndex(of: "--measure"), i + 3 < args.count, let w = Int(args[i + 1]), let h = Int(args[i + 2]) {
             return measure(w, h, args[i + 3], curve, dir)
         }
+        if args.contains("--times-race") { return timesRace(curve) }
         print("HDR gain map (the export's): curve \(curve.curve.name) (\(curve.version)), H \(curve.curve.headroom)")
         var passed = 0, failed = 0
         func expect(_ ok: Bool, _ what: String) {
             if ok { passed += 1; print("  ok: \(what)") } else { failed += 1; print("  FAILED: \(what)") }
         }
         let w = P * columns, h = P * ((patches.count + columns - 1) / columns)
+
+        // 0. the page's log line reads the run's times while another run writes them (in a child: the fault is a crash)
+        do {
+            let child = Process()
+            child.executableURL = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
+            child.arguments = ["--times-race"]
+            child.standardOutput = FileHandle.nullDevice
+            var status: Int32 = -1
+            do { try child.run(); child.waitUntilExit(); status = child.terminationStatus } catch { print("  \(error)") }
+            expect(status == 0 && child.terminationReason == .exit,
+                   "0. a run's times read while runs write them (\(child.terminationReason == .exit ? "exit" : "signal") \(status))")
+        }
 
         // 1. the map's codes are the plane's, on a grained picture
         do {
@@ -622,6 +636,31 @@ struct HDRGainMapSelfTest {
                 }
             }
         }
+    }
+
+    // MARK: --times-race
+
+    /// The session log's read of `lastTimes` on the main thread against HDR runs on another, for 3 s (2026-12-24: the
+    /// app died in that read, once in 8 runs of 120 drags). Small pictures, so the writes come often.
+    static func timesRace(_ curve: HDRSessionCurve) -> Int32 {
+        let (image, bytes) = picture(16, 16)
+        defer { bytes.deallocate() }
+        let device = MTLCreateSystemDefaultDevice()
+        let end = Date().addingTimeInterval(3)
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var runs = 0
+        nonisolated(unsafe) let picture = image
+        Thread.detachNewThread {
+            while Date() < end { if (try? HDRRendition.codes(of: picture, tables: curve.tables, sigma: 1, device: device)) != nil { runs += 1 } }
+            done.signal()
+        }
+        var reads = 0, sum = 0
+        while Date() < end {
+            for _ in 0..<200 { for (_, ms) in HDRRendition.lastTimes { sum &+= ms }; reads += 1 }
+        }
+        done.wait()
+        print("times race: \(runs) runs, \(reads) reads (\(sum))")
+        return runs > 100 && HDRRendition.lastTimes["gpu_ms"] != nil ? 0 : 1
     }
 
     // MARK: --measure

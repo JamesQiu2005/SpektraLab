@@ -14,6 +14,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import Metal
+import os
 
 /// What a picture's HDR is made of: its gain curve and the kernels' tables, the session's (`HDRSessionCurve`).
 /// One per frame on a page (`FrameEdit.hdr` and its develop's answer).
@@ -86,7 +87,7 @@ extension HDRRendition {
         let w = image.width, h = image.height
         guard w > 0, h > 0, let out = device.makeBuffer(length: w * h * 8, options: .storageModeShared) else { throw Failure.gpu("no room for a \(w) × \(h) picture") }
         let peak = pow(max(look.curve.headroom, 1), min(1, max(0, weight)))
-        if display { pageMakes &+= 1 }
+        if display { countPageMake() }
         // A page's: UIKit's HDR form made on the GPU (`hg_apply_pq`), in the space ImageIO's own decode gives.
         if display, #available(iOS 18.0, macOS 15.0, macCatalyst 18.0, *), let space = hdrSpace {
             try run(image, tables: look.tables, sigma: pageSigma(image, look), into: .pq(out, weight: weight), device: device)
@@ -175,18 +176,22 @@ extension HDRRendition {
     }
 
     /// How many page renditions (`display`) this process has made, for the log's `hdr picture` line: one a picture
-    /// and a curve, none thrown away (the 2026-11-06 review). Inside `gate`.
-    nonisolated(unsafe) static var pageMakes = 0
+    /// and a curve, none thrown away (the 2026-11-06 review). Read outside
+    /// `gate` by that line, so behind a lock of its own, as `lastTimes` is.
+    static var pageMakes: Int { made.withLock { $0 } }
+    static func countPageMake() { made.withLock { $0 &+= 1 } }
+    private static let made = OSAllocatedUnfairLock(initialState: 0)
 
     /// A page's σ, measured once for a look at a size: a slider's next picture is the same grain (2026-11-03: the
     /// measure was most of a debug build's second). Inside `gate`.
     nonisolated(unsafe) private static var sigmas: [String: Double] = [:]
     static func pageSigma(_ image: CGImage, _ look: HDRLook) -> Double {
         let key = "\(look.curve.name)/\(image.width)x\(image.height)"
-        if let s = sigmas[key] { lastTimes["sigma_ms"] = 0; return s }
+        if let s = sigmas[key] { times.withLock { $0.sigma = 0 }; return s }
         let t0 = Date()
         let s = HDRGrainGain.sigma(for: image)
-        lastTimes["sigma_ms"] = Int(Date().timeIntervalSince(t0) * 1000)
+        let ms = Int(Date().timeIntervalSince(t0) * 1000)
+        times.withLock { $0.sigma = ms }
         if sigmas.count > 32 { sigmas.removeAll() }
         sigmas[key] = s
         return s

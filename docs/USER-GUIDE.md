@@ -233,7 +233,7 @@ Importing does not develop anything. A picture is developed when you open it in 
 
 Choose **Develop** in the mode row. The column has two tabs, **Film & Paper** and **Format**, under the histogram and the **Layers** card (6.9). A few controls (the "···" menu, Undo, Compare, Export) are in the top bar. Each section of the column folds away with a click on its title, and the fold is remembered.
 
-SpektraLab does not render live. A number follows your pointer as you drag, and a picture is made when the drag rests or ends. Settings that only affect the print are re-printed quickly from the same negative. Settings that affect the film are developed again when you let go. The info strip says what it is doing.
+The picture follows a slider as you drag it. Settings that only affect the print are re-printed quickly from the same negative. Settings that affect the film develop it again, so the picture can come a moment behind the pointer. The number always follows the pointer, and when you let go the picture is made for where you stopped. The info strip says what it is doing.
 
 **Sliders.** A slider's knob stays under the pointer while you drag it. The number box beside it works too: drag sideways across it to change the value (with ⇧ in larger steps, with ⌥ in finer ones), or click it to type, then **↑** and **↓** step the number (⇧ ten steps, ⌥ a tenth), Return or Tab takes what you typed, and **Esc** puts the number back.
 
@@ -298,11 +298,12 @@ The second tab, **Format**, is the film's frame and what is exposed onto it.
 
 **Remove anti-halation layer.** A switch the page labels *Experimental simulation for all stocks*. It takes the film's anti-halation layer out of the simulation.
 
-**Effects.** Five rulers, in this order:
+**Effects.** Six rulers, in this order:
 
 | Effect | What it does |
 |---|---|
 | **Grain** | Strength of grain. 1.00× is the film's own: for a colour film, the granularity its maker publishes, or where no comparable figure is published, what a film of its speed has. |
+| **Grain Softness** | Softens the grain without softening the picture, in micrometres on the film, from 0 to 16. 0 is the film's own grain. Greyed when Grain is at 0. |
 | **Halation** | The glow around bright points, from light that passes through the film and comes back. 1.00× is the film's own. |
 | **Scatter** | How far light spreads inside the emulsion. 0 is none. |
 | **Glare** | The paper's veil: light spread across the print. Greyed when nothing is printed (a scan has none). |
