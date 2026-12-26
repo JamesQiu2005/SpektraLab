@@ -51,6 +51,8 @@ struct MacDevelopBar {
     var paste: () -> Void
     var compareOn: Bool, compareEnabled: Bool, originalOn: Bool
     var compare: () -> Void, toggleOriginal: () -> Void
+    var reference: MacReference?
+    var pinReference: () -> Void
     /// Space, down, repeated or up: the original (`DevelopWorkspace.spaceOriginal`). True where the page took it.
     var space: (KeyPress.Phases) -> Bool
     var export: () -> Void
@@ -578,6 +580,14 @@ struct MacDevelopActions: View {
                 Button(L("Copy Settings"), action: bar.copySettings)
                 Button(L("Edit Combinations"), action: bar.presets)
                 Divider()
+                if let reference = bar.reference {
+                    Button(reference.still == nil ? L("Pin as Reference") : L("Replace Reference"), action: bar.pinReference)
+                        .accessibilityIdentifier("mac.develop.reference.pin")
+                    if reference.still != nil {
+                        Button(L("Remove Reference"), action: reference.remove)
+                    }
+                    Divider()
+                }
                 // The space the canvas shows its picture in (`CanvasGamut`, 2.2.1): a proof, never an edit. This is
                 // the Mac's menu; the host's `DevelopWorkspace.moreMenu` has the same picker.
                 Picker(L("Canvas Colour Space"), selection: Binding(get: { settings.canvasGamut },

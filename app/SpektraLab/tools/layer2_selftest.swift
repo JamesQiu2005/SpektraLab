@@ -315,6 +315,18 @@ func adjustTools(_ c: Checks) {
         var b = everything()
         tool.reset(&b)
         c.expect(tool.isNeutral(in: b) && tool.isAtRest(in: b), "\(tool.rawValue)'s 🗑 leaves it at rest")
+        var preview = AdjustmentPreview()
+        let saved = everything()
+        preview.begin(tool)
+        c.expect(preview.draw(saved) == b && saved == everything(), "hold bypasses only \(tool.rawValue) on the canvas")
+        let newer = tool == .tone ? AdjustTool.curve : .tone
+        preview.begin(newer)
+        preview.end(tool)
+        var expected = saved
+        newer.reset(&expected)
+        c.expect(preview.draw(saved) == expected, "a late lift cannot cancel a newer hold")
+        preview.end(newer)
+        c.expect(preview.draw(b) == b && preview.draw(saved) == saved, "release uses the latest edit, not a snapshot")
         let others = AdjustTool.allCases.filter { $0 != tool }
         let kept = others.allSatisfy { other in
             var x = b, y = everything()

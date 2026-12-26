@@ -378,3 +378,20 @@ enum DecodeTool: String, CaseIterable, Identifiable, Sendable {
     /// The film's own: nothing to move with Apply Film Emulation off.
     var isFilms: Bool { self != .whiteBalance }
 }
+
+/// A temporary omission in the live pass. Never store or restore a copy of the recipe.
+struct AdjustmentPreview {
+    private(set) var held: AdjustTool?
+
+    mutating func begin(_ tool: AdjustTool) { held = tool }
+    mutating func end(_ tool: AdjustTool) {
+        if held == tool { held = nil }
+    }
+
+    func draw(_ current: Adjustments) -> Adjustments {
+        guard let held else { return current }
+        var preview = current
+        held.reset(&preview)
+        return preview
+    }
+}

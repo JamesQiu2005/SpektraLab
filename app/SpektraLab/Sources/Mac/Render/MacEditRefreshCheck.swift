@@ -144,6 +144,38 @@ enum MacEditRefreshCheck {
         r.check(live, "the HDR path is drawn: the canvas shows Edit's picture's rendition (headroom \(HDRScreen.shared.shown); \(state(page)))")
         guard live else { return }
 
+        // Holding one eye must leave the other adjustment in the actual HDR canvas.
+        page.changeEdit { $0.curves.blue.insert(CGPoint(x: 0.5, y: 0.28)) }
+        r.check(await settled(page) != nil, "eye: curve and brightness drawn together")
+        let saved = page.historySnapshot(), history = page.historyShape
+        let stored = model.library.frame(a)?.edit
+        var expected = page.edit.drawnAdjustments
+        expected.curves = CurveSet()
+        page.layer2.hold(.curve, down: true)
+        let withoutCurve = await MacHistoryCheck.until(3, every: 50) {
+            guard let entry = canvasEntry(page.layer2) else { return false }
+            return page.layer2.shownAdjustments == expected && entry.hdr && entry.renditionOf === entry.given
+        }
+        r.check(withoutCurve && expected.brightness != 0, "eye: the canvas keeps brightness while omitting the curve")
+        r.check(page.historySnapshot() == saved && model.library.frame(a)?.edit == stored,
+                "eye: the session and the stored export recipe are unchanged while held")
+        let heldReference = MacReference()
+        heldReference.pin(page)
+        r.check(heldReference.still == nil && heldReference.unavailable && page.layer2.finishedImage == nil,
+                "eye: a temporary preview cannot become the finished reference")
+        page.layer2.hold(.curve, down: false)
+        // A neutral tool's press must not discard the restoration already in flight.
+        page.layer2.hold(.contrast, down: true)
+        page.layer2.hold(.contrast, down: false)
+        r.check(await settled(page) != nil, "eye: releasing restores both adjustments even across a neutral hold")
+        for _ in 0..<10 {
+            page.layer2.hold(.curve, down: true)
+            page.layer2.hold(.curve, down: false)
+        }
+        try? await Task.sleep(for: .milliseconds(250))
+        r.check(await settled(page) != nil && page.historyShape == history && page.historySnapshot() == saved,
+                "eye: rapid holds leave the canvas current and create no history entries")
+
         // D. drags, then taps.
         var times: [Int] = [], behind: [String] = []
         for k in 0..<12 {
@@ -203,6 +235,31 @@ enum MacEditRefreshCheck {
         } else {
             r.check(false, "S: Compare is enabled on the page (the original is there to compare with)")
         }
+
+        // Surface agreement: pin the finished crop, not the source or an earlier live pass.
+        guard let bar = MacShellBar.shared.develop, let reference = bar.reference else {
+            r.check(false, "R: the page has a reference holder"); return
+        }
+        page.change {
+            $0.printCrop.crop = CropRect(x: 0.12, y: 0.18, width: 0.65, height: 0.7)
+            $0.printCrop.quarterTurns = 1
+        }
+        guard await MacHistoryCheck.until(15, every: 50, {
+            !page.isCatchingUp && page.layer2.finishedImage != nil && current(page)
+        }), let drawn = page.layer2.shown else {
+            r.check(false, "R: the turned crop settles on the canvas"); return
+        }
+        bar.pinReference()
+        guard let still = reference.still else { r.check(false, "R: the finished picture can be pinned"); return }
+        defer { reference.remove() }
+        let canvasSize = DevelopedFrameView.finishedSize(frame: photos[0], edit: page.edit, model: model, developed: page.developed)
+        r.check(still.id == a && still.image === drawn && still.size == canvasSize
+                && still.crop == page.edit.printCrop.onFinished(canvasSize)
+                && still.crop.quarterTurns == 1 && still.crop.crop != .full,
+                "R: the reference has the canvas pass, crop and quarter turn")
+        page.undo()
+        r.check(reference.still?.image === drawn && reference.still?.crop == still.crop && page.edit.printCrop != still.crop,
+                "R: undo on the page leaves the pinned crop and picture alone")
     }
 }
 #endif
