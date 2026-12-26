@@ -1176,6 +1176,13 @@ final class AppServices {
         // The library is written before the files go: one that still named
         // them after the app was ended would come back with frames of nothing.
         library.flush()
+        if let storage = library.persistence {
+            let libraryURL = storage.url, variants = storage.variantsURL
+            let removed = Set(frames.map(\.id))
+            Task(priority: .utility) {
+                await RawNegativeDrafts.shared.remove(removed, beside: libraryURL, variants: variants)
+            }
+        }
         originals.copies.remove(ids, proxies: proxies)
         stockPreviews.discard(Array(ids))
         Task.detached(priority: .utility) { ImportService.discard(frames) }

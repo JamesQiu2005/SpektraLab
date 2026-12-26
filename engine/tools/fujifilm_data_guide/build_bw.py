@@ -85,17 +85,8 @@ def time_for_ci(raw, ci):
     return float(np.interp(ci, a[:, 1], a[:, 0]))
 
 
-def build(stock, raw: Path, spec: dict):
-    sheet = json.loads((raw / "sheet.json").read_text())
-    sc = L(raw / "log_sensitivity.csv")
-    if spec.get("divide_blackbody"):
-        # a spectrogram to a black body (FUJIFILM's "to Daylight (5400K)"): the source divided out, as Acros II
-        T = float(spec["divide_blackbody"])
-        bb = lambda w: 1.0 / (w * 1e-9) ** 5 / (np.exp(1.4388e-2 / (w * 1e-9 * T)) - 1)
-        sc = np.column_stack([sc[:, 0], sc[:, 1] - np.log10(bb(sc[:, 0]) / bb(560.0))])
-    ls_raw, slope, w0, w1 = sensitivity(sc)
-    ls = ls_raw - np.log10(grey_scale(ls_raw))
-    assert abs(grey_scale(ls) - 1) < 1e-9
+def development(raw: Path, spec: dict, ls: np.ndarray):
+    """Build density data from the sheet at the stock's calibrated sensitivity."""
     c = spec["char"]
     if "ci" in spec and "use_ci" in c:
         c["use_time"] = round(time_for_ci(raw, c["use_ci"]), 2)
@@ -164,10 +155,7 @@ def build(stock, raw: Path, spec: dict):
                                  "sigmas": [s.tolist()] * 3},
     }
     gamma = float(np.polyfit(xr[(net > 0.3) & (net < 1.5)], net[(net > 0.3) & (net < 1.5)], 1)[0]) if ((net > 0.3) & (net < 1.5)).sum() > 3 else float("nan")
-    src = spec["source"]
     tags = {
-        "log_sensitivity": (f"SHEET {w0:.0f}-{w1:.0f} nm: {spec['sens_note']}; ASSUMED held below {w0:.0f} nm, "
-                            f"ASSUMED log-linear tail {slope:.4f} dex/nm above {w1:.0f} nm; scale MEASURED so grey 0.184 -> raw 1"),
         "density_curves": (f"SHEET for log_exposure {xr[0]:.2f}..{xr[-1]:.2f} ({spec['dev_note']}: {which}; slope 0.3-1.5 over "
                            f"base+fog {gamma:.3f}); ASSUMED flat toe below, ASSUMED straight line slope {s_hi:.3f} into a "
                            f"ceiling of gross D {ceiling:.1f} above"),
@@ -176,6 +164,29 @@ def build(stock, raw: Path, spec: dict):
         "channel_density": spec.get("channel_note", "ASSUMED: neutral silver, 1/3 per channel at every wavelength"),
         "hanatos2025_adaptation": "omitted on purpose (no fitted window/surface)",
         "density_curves_layers": f"ASSUMED: three-CDF fit of the curve (max fit error {fit_err:.4f} D), no sheet data on emulsion sub-layers",
+    }
+    return data, tags, {"bf": round(bf, 3), "mid": round(mid, 3),
+                        "gamma": round(gamma, 3), "fit_err": round(fit_err, 4),
+                        "le_range": [round(xr[0], 2), round(xr[-1], 2)], "use_time": c.get("use_time")}
+
+
+def build(stock, raw: Path, spec: dict):
+    sheet = json.loads((raw / "sheet.json").read_text())
+    sc = L(raw / "log_sensitivity.csv")
+    if spec.get("divide_blackbody"):
+        # a spectrogram to a black body (FUJIFILM's "to Daylight (5400K)"): the source divided out, as Acros II
+        T = float(spec["divide_blackbody"])
+        bb = lambda w: 1.0 / (w * 1e-9) ** 5 / (np.exp(1.4388e-2 / (w * 1e-9 * T)) - 1)
+        sc = np.column_stack([sc[:, 0], sc[:, 1] - np.log10(bb(sc[:, 0]) / bb(560.0))])
+    ls_raw, slope, w0, w1 = sensitivity(sc)
+    ls = ls_raw - np.log10(grey_scale(ls_raw))
+    assert abs(grey_scale(ls) - 1) < 1e-9
+    data, development_tags, log = development(raw, spec, ls)
+    src = spec["source"]
+    tags = {
+        "log_sensitivity": (f"SHEET {w0:.0f}-{w1:.0f} nm: {spec['sens_note']}; ASSUMED held below {w0:.0f} nm, "
+                            f"ASSUMED log-linear tail {slope:.4f} dex/nm above {w1:.0f} nm; scale MEASURED so grey 0.184 -> raw 1"),
+        **development_tags,
     }
     doc = {
         "metadata": {
@@ -196,9 +207,9 @@ def build(stock, raw: Path, spec: dict):
         },
         "data": data,
     }
-    return doc, {"stock": stock, "bf": round(bf, 3), "mid": round(mid, 3), "slope_tail": round(slope, 4),
-                 "gamma": round(gamma, 3), "fit_err": round(fit_err, 4), "le_range": [round(xr[0], 2), round(xr[-1], 2)],
-                 "use_time": c.get("use_time")}
+    # slope_tail describes the sensitivity falloff, not the highlight extrapolation.
+    return doc, {"stock": stock, "bf": log.pop("bf"), "mid": log.pop("mid"),
+                 "slope_tail": round(slope, 4), **log}
 
 
 def main():

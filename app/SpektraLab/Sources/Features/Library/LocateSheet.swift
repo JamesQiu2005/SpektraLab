@@ -45,7 +45,9 @@ struct LocateSheet: View {
             Button(L("Remove from Library"), role: .destructive) { remove() }
             Button(L("Cancel"), role: .cancel) {}
         } message: {
-            Text(L("Its edit and preview copy go with it. If the original turns up, it can be imported again."))
+            let note = L("Its edit and preview copy go with it. If the original turns up, it can be imported again.")
+            let warning = library.frame(frameID).flatMap { RemovalWords.negativeDraftWarning(for: [$0]) }
+            Text([note, warning].compactMap { $0 }.joined(separator: " "))
         }
     }
 

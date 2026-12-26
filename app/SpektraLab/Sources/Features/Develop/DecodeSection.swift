@@ -52,6 +52,25 @@ struct DecodeSection: View {
     /// A wide window's: the three parts one after another under a title line that folds them.
     var stacked = false
     @State private var channel = CurveChannel.rgb
+    #if targetEnvironment(macCatalyst)
+    @Environment(AppServices.self) private var model
+    @State private var negative: RawNegativeEditor.Input?
+
+    @ViewBuilder private var negativeButton: some View {
+        if !frame.isComposite, let url = frame.developSource, frame.isRAW || RawNegative.isTIFF(url),
+           let library = model.library.persistence?.url {
+            Button {
+                negative = RawNegativeEditor.Input(id: frame.id, name: frame.fileName, url: url, library: library)
+            } label: {
+                Label(L("Negative"), systemImage: "film")
+                    .font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.accent).lineLimit(1)
+            }
+            .buttonStyle(.plain)
+            .help(L("Open colour negative"))
+            .accessibilityIdentifier("decode.negative")
+        }
+    }
+    #endif
     private var prefs: DevelopPanelPrefs { .shared }
 
     /// The section's title line, and its chips' row.
@@ -116,6 +135,16 @@ struct DecodeSection: View {
         Group {
             if stacked { stackedBody } else { chipsBody }
         }
+        #if targetEnvironment(macCatalyst)
+        .sheet(item: $negative) { input in
+            RawNegativeEditor(input: input) { [model] in
+                guard model.library.persistence?.url == input.library,
+                      let current = model.library.frame(input.id) else { return false }
+                return !current.isComposite && current.developSource == input.url
+                    && (current.isRAW || RawNegative.isTIFF(input.url))
+            }
+        }
+        #endif
         // Another frame on the kept page (2.4.0 A2b): the curve's channel back to RGB, as a page made for it opened.
         .onChange(of: frame.id) { _, _ in channel = .rgb }
     }
@@ -124,7 +153,11 @@ struct DecodeSection: View {
     private var stackedBody: some View {
         VStack(spacing: 0) {
             ColumnSectionHeader(title: L("Decode"), folded: prefs.decodeCollapsed, id: "decode",
-                                toggleFold: { prefs.decodeCollapsed.toggle() })
+                                toggleFold: { prefs.decodeCollapsed.toggle() }) {
+                #if targetEnvironment(macCatalyst)
+                negativeButton
+                #endif
+            }
             if !prefs.decodeCollapsed {
                 appleNoteLine
                 ForEach(DecodeTool.allCases) { t in
@@ -169,6 +202,9 @@ struct DecodeSection: View {
                 Text(L("Decode")).font(Theme.Font.ui(13, .semibold)).foregroundStyle(Theme.text)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
+                #if targetEnvironment(macCatalyst)
+                negativeButton
+                #endif
             }
             .padding(.horizontal, 16)
             .frame(height: Self.header, alignment: .bottom)

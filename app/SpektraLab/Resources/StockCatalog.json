@@ -1578,9 +1578,37 @@
    "grain": 1.91
   },
   {
+   "id": "fujifilm_neopan_400_push1",
+   "name": "Fujifilm Neopan 400 +1 (Experimental)",
+   "shortName": "Neopan 400 +1 (Exp.)",
+   "kind": "b&w negative",
+   "stage": "filming",
+   "use": "still",
+   "type": "negative",
+   "targetPrint": "ilford_multigrade_iv_rc",
+   "iso": 400,
+   "swatch": "#858789",
+   "monochrome": true,
+   "grain": 1.91
+  },
+  {
    "id": "fujifilm_neopan_1600",
    "name": "Fujifilm Neopan 1600",
    "shortName": "Neopan 1600",
+   "kind": "b&w negative",
+   "stage": "filming",
+   "use": "still",
+   "type": "negative",
+   "targetPrint": "ilford_multigrade_iv_rc",
+   "iso": 1600,
+   "swatch": "#5f6163",
+   "monochrome": true,
+   "grain": 2.0
+  },
+  {
+   "id": "fujifilm_neopan_1600_pull1",
+   "name": "Fujifilm Neopan 1600 −1 (Experimental)",
+   "shortName": "Neopan 1600 −1 (Exp.)",
    "kind": "b&w negative",
    "stage": "filming",
    "use": "still",

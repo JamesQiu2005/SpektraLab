@@ -80,7 +80,61 @@ import Foundation
         return g
     }
 
+    // Map all four edges of the sampled pixel rectangle back with Geometry's forward
+    // functions, independently of the view matrix. No point may leave the drag.
+    static func checkSelection() {
+        let source = CGSize(width: 6000, height: 4000)
+        let viewport = CGRect(x: 0, y: 0, width: 1100, height: 800)
+        let drag = CGRect(x: 436, y: 341, width: 166, height: 82)
+        var count = 0
+        for zoom: CGFloat in [1, 1.55, 4.25] {
+            let shown = CGRect(x: 510 - 480 * zoom, y: 425 - 320 * zoom, width: 960 * zoom, height: 640 * zoom)
+            for t in 0..<4 {
+                var cut = Geometry()
+                cut.crop = CropRect(x: 0.1, y: 0.06, width: 0.8, height: 0.85)
+                cut.quarterTurns = (t + 1) % 4
+                for flip in 0..<4 {
+                    for angle in [-21.0, 0, 7] {
+                        for v in [-6.0, 0, 8] {
+                            let g = geometry(crop: CropRect(x: 0.08, y: 0.12, width: 0.8, height: 0.78),
+                                             angle: angle, turns: t, flipH: flip & 1 != 0, flipV: flip & 2 != 0,
+                                             vertical: v, horizontal: v / 2)
+                            let size = g.outputSize(for: source)
+                            let map = MaskFrame.view(finished: MaskFrame.finished(picture: g, source: source),
+                                                     printCrop: cut, finishedSize: size)
+                            guard let r = MaskFrame.sourcePixels(drag: drag, shown: shown, viewport: viewport,
+                                                                 toSource: map, width: 6000, height: 4000),
+                                  r == r.integral, !r.isEmpty else { continue }
+                            func inside(_ x: CGFloat, _ y: CGFloat) -> Bool {
+                                let q = CGPoint(x: x / source.width, y: y / source.height)
+                                let corrected = g.correctedPoint(forSource: q, in: source)
+                                let out = g.outputPoint(forSource: corrected, imageSize: source)
+                                let p = cut.onFinished(size).outputPoint(forSource: out, imageSize: size)
+                                return drag.insetBy(dx: -1e-5, dy: -1e-5).contains(
+                                    CGPoint(x: shown.minX + shown.width * p.x, y: shown.minY + shown.height * p.y))
+                            }
+                            if inside(r.minX, r.minY), inside(r.maxX, r.minY),
+                               inside(r.maxX, r.maxY), inside(r.minX, r.maxY) { count += 1 }
+                        }
+                    }
+                }
+            }
+        }
+        expect(count == 432, "source pixels stay inside the drag through both crops, pan, zoom and perspective")
+        func pixels(_ box: CGRect, _ map: MaskMatrix = .identity) -> CGRect? {
+            MaskFrame.sourcePixels(drag: box, shown: viewport, viewport: viewport, toSource: map, width: 1100, height: 800)
+        }
+        let backwards = CGRect(x: 330, y: 240, width: -220, height: -160)
+        expect(pixels(backwards) == backwards.standardized, "a reverse drag preserves whole pixel edges")
+        expect(pixels(.zero) == nil && pixels(.null) == nil && pixels(.infinite) == nil, "reject unusable drags")
+        expect(pixels(drag.offsetBy(dx: -450, dy: 0)) == nil && pixels(drag, .scale(3, 1)) == nil,
+               "reject a drag outside the view or the photograph")
+        expect(pixels(drag, .scale(0, 1)) == nil && pixels(drag, MaskMatrix([1,0,0,0,1,0,1,0,-0.5])) == nil,
+               "reject a collapsed or unbounded selection")
+    }
+
     static func main() {
+        checkSelection()
         let crop = CropRect(x: 0.12, y: 0.08, width: 0.7, height: 0.75)
         let cases: [(String, Geometry, Double)] = [
             ("a film edge's crop", geometry(crop: crop), 0.01),

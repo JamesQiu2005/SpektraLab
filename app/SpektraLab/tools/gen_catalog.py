@@ -85,7 +85,9 @@ NAMES = {
     "kodak_plus_x_125": ("Kodak Plus-X 125", "Plus-X 125", "b&w negative"),
     "kodak_double_x_5222": ("Kodak Double-X 5222", "Double-X 250", "b&w negative"),
     "fujifilm_neopan_400": ("Fujifilm Neopan 400", "Neopan 400", "b&w negative"),
+    "fujifilm_neopan_400_push1": ("Fujifilm Neopan 400 +1 (Experimental)", "Neopan 400 +1 (Exp.)", "b&w negative"),
     "fujifilm_neopan_1600": ("Fujifilm Neopan 1600", "Neopan 1600", "b&w negative"),
+    "fujifilm_neopan_1600_pull1": ("Fujifilm Neopan 1600 −1 (Experimental)", "Neopan 1600 −1 (Exp.)", "b&w negative"),
     "kodak_portra_endura": ("Kodak Professional Portra Endura", "Portra Endura", "colour paper"),
     "kodak_supra_endura": ("Kodak Professional Supra Endura", "Supra Endura", "colour paper"),
     "kodak_ultra_endura": ("Kodak Professional Ultra Endura", "Ultra Endura", "colour paper"),
@@ -257,7 +259,7 @@ ORDER[ORDER.index("kodak_portra_endura"):ORDER.index("kodak_portra_endura")] = [
     "kodak_tri_x_400", "kodak_tmax_100", "fujifilm_neopan_acros_100_ii", "ilford_hp5_plus_400"]
 ORDER.append("ilford_multigrade_iv_rc")
 # The product's black-and-white films from makers' data sheets (2026-11-19): after HP5 Plus.
-BW_SHEETS = ['ilford_pan_f_plus_50', 'ilford_fp4_plus_125', 'ilford_delta_100', 'ilford_delta_400', 'ilford_delta_3200', 'ilford_sfx_200', 'ilford_xp2_super_400', 'ilford_ortho_plus_80', 'kodak_tmax_400', 'kodak_tmax_p3200', 'kodak_plus_x_125', 'kodak_double_x_5222', 'fujifilm_neopan_400', 'fujifilm_neopan_1600']
+BW_SHEETS = ['ilford_pan_f_plus_50', 'ilford_fp4_plus_125', 'ilford_delta_100', 'ilford_delta_400', 'ilford_delta_3200', 'ilford_sfx_200', 'ilford_xp2_super_400', 'ilford_ortho_plus_80', 'kodak_tmax_400', 'kodak_tmax_p3200', 'kodak_plus_x_125', 'kodak_double_x_5222', 'fujifilm_neopan_400', 'fujifilm_neopan_400_push1', 'fujifilm_neopan_1600', 'fujifilm_neopan_1600_pull1']
 ORDER[ORDER.index("ilford_hp5_plus_400") + 1:ORDER.index("ilford_hp5_plus_400") + 1] = BW_SHEETS
 # The product's Fujifilm films (AF3-207U): the negatives after X-Tra 400, the slides after Velvia 100,
 # so no card that was there has moved relative to the others.
@@ -322,7 +324,7 @@ CHOSEN.update({
     "ilford_delta_400": "#7f7d7a", "ilford_delta_3200": "#4f4e4c", "ilford_sfx_200": "#8f8580",
     "ilford_xp2_super_400": "#867a76", "ilford_ortho_plus_80": "#b9b3a5", "kodak_tmax_400": "#7b7c7e",
     "kodak_tmax_p3200": "#5a5b5d", "kodak_plus_x_125": "#a3a19c", "kodak_double_x_5222": "#696866",
-    "fujifilm_neopan_400": "#858789", "fujifilm_neopan_1600": "#5f6163",
+    "fujifilm_neopan_400": "#858789", "fujifilm_neopan_400_push1": "#858789", "fujifilm_neopan_1600": "#5f6163", "fujifilm_neopan_1600_pull1": "#5f6163",
 })
 # What the Grain strength's 1 is on a black-and-white film: the desktop app's
 # `FilmParams.ownGrain` (its 0bca29da), measured there on engine renders with
@@ -344,7 +346,7 @@ OWN_GRAIN.update({
     "kodak_tmax_400": 0.93, "kodak_tmax_p3200": 1.89, "kodak_plus_x_125": 0.98, "kodak_double_x_5222": 1.30,
     # RULE
     "ilford_fp4_plus_125": 1.41, "ilford_pan_f_plus_50": 0.58, "ilford_sfx_200": 1.31, "ilford_ortho_plus_80": 0.71,
-    "fujifilm_neopan_400": 1.91, "fujifilm_neopan_1600": 2.0, "ilford_delta_100": 0.64, "ilford_delta_400": 1.24,
+    "fujifilm_neopan_400": 1.91, "fujifilm_neopan_400_push1": 1.91, "fujifilm_neopan_1600": 2.0, "fujifilm_neopan_1600_pull1": 2.0, "ilford_delta_100": 0.64, "ilford_delta_400": 1.24,
     "ilford_delta_3200": 2.0, "ilford_xp2_super_400": 1.63,
 })
 # What the Grain strength's 1 is on a colour film (2026-11-11, the owner: "each colour film, negative and

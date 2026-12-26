@@ -13,6 +13,7 @@
 //
 //   spkraw-host version
 //   spkraw-host probe   <raw>
+//   spkraw-host sample-bayer <raw> <x> <y> <width> <height>
 //   spkraw-host decode  <raw> <out.f32> [--mode compatible16|headroom] [--temperature K --tint T]
 //                                       [--rgba] [--scale s]
 //   spkraw-host neutral            (a JSON object on stdin: the decode's `calibration` + "rgb")
@@ -28,6 +29,8 @@
 
 #include <libraw/libraw.h>
 
+#include <array>
+#include <charconv>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -45,6 +48,7 @@ namespace {
 
 using spk::Json;
 constexpr int kProtocol = 1;
+constexpr unsigned kMaxBayerSites = 65536;
 
 Json num(double v) { return Json(std::isfinite(v) ? v : 0.0); }
 Json str(const std::string& s) { return Json(s); }
@@ -107,6 +111,7 @@ int cmd_version() {
     j.set("ok", Json(true));
     j.set("protocol", num(kProtocol));
     j.set("libraw", str(LibRaw::version()));
+    j.set("sample_bayer_max_sites", num(kMaxBayerSites));
     j.set("cameras", num(LibRaw::cameraCount()));
     return reply(j);
 }
@@ -132,6 +137,75 @@ int cmd_probe(const char* path) {
         crops.push(array_of(std::array<double, 4>{double(c.cleft), double(c.ctop), double(c.cwidth), double(c.cheight)}));
     sizes.set("inset_crops", crops);
     j.set("sizes", sizes);
+    return reply(j);
+}
+
+// A film border must be measured before white balance, demosaic and conversion
+// to ProPhoto. Return only the selected visible Bayer sites, never a raw plane.
+int cmd_sample_bayer(int argc, char** argv) {
+    if (argc != 7) return fail("bad_request", "sample-bayer <raw> <x> <y> <width> <height>");
+    std::array<unsigned, 4> rect{};
+    for (size_t i = 0; i < rect.size(); ++i) {
+        const char* first = argv[i + 3];
+        const char* end = first + std::strlen(first);
+        auto result = std::from_chars(first, end, rect[i]);
+        if (result.ec != std::errc{} || result.ptr != end || rect[i] % 2 != 0)
+            return fail("bad_request", "Use even, nonnegative Bayer coordinates and dimensions.");
+    }
+    const auto [x, y, w, h] = rect;
+    if (!w || !h || w > kMaxBayerSites / h)
+        return fail("bad_request", "Select between one Bayer cell and 65536 sites.");
+
+    auto raw = std::make_unique<spk::io::detail::CameraLibRaw>();
+    const int status = raw->open_file(argv[2]);
+    if (status != LIBRAW_SUCCESS) return fail("unsupported", std::string("RAW open: ") + LibRaw::strerror(status));
+    const auto& data = raw->imgdata;
+    const auto& s = data.sizes;
+    auto inside = [&] {
+        return w <= s.width && h <= s.height && x <= s.width - w && y <= s.height - h;
+    };
+    if (!inside()) return fail("outside", "Selection is outside the visible sensor area.");
+    if (raw->unpack() != LIBRAW_SUCCESS || raw->error_count())
+        return fail("decode_failed", "Could not unpack the sensor samples.");
+    const auto& c = data.rawdata.color;
+    if (!inside() || !data.rawdata.raw_image || data.idata.filters < 1000 ||
+        std::strncmp(data.idata.cdesc, "RGBG", 4) != 0 || c.cblack[4] || c.cblack[5] ||
+        s.top_margin + s.height > s.raw_height || s.left_margin + s.width > s.raw_width ||
+        s.raw_pitch % 2 || s.raw_pitch < 2u * s.raw_width)
+        return fail("unsupported", "Expected a Bayer mosaic with constant channel levels.");
+
+    std::array<int, 4> order{};
+    std::array<unsigned, 4> black{}, white{};
+    unsigned seen = 0;
+    for (int i = 0; i < 4; ++i) {
+        const int channel = raw->COLOR(i / 2, i % 2);
+        if (channel < 0 || channel > 3 || (seen & (1u << channel)))
+            return fail("unsupported", "Expected four distinct Bayer positions.");
+        seen |= 1u << channel;
+        order[i] = channel;
+        const uint64_t level = uint64_t(c.black) + c.cblack[i];
+        if (c.linear_max[i] <= 0 || c.linear_max[i] > 65535 || level >= unsigned(c.linear_max[i]))
+            return fail("unsupported", "Missing or invalid sensor black or white levels.");
+        black[i] = unsigned(level);
+        white[i] = unsigned(c.linear_max[i]);
+    }
+    Json samples = Json::array();
+    for (unsigned row = 0; row < h; ++row) {
+        const auto* line = data.rawdata.raw_image + (size_t(s.top_margin) + y + row) * (s.raw_pitch / 2)
+                          + s.left_margin + x;
+        for (unsigned col = 0; col < w; ++col) {
+            if (raw->COLOR(y + row, x + col) != order[(row % 2) * 2 + col % 2])
+                return fail("unsupported", "The mosaic does not repeat every two pixels.");
+            samples.push(num(line[col]));
+        }
+    }
+    Json j = Json::object();
+    j.set("ok", Json(true));
+    j.set("rect", array_of(rect));
+    j.set("order", array_of(order));
+    j.set("black", array_of(black));
+    j.set("white", array_of(white));
+    j.set("samples", std::move(samples));
     return reply(j);
 }
 
@@ -319,9 +393,10 @@ int main(int argc, char** argv) {
         const std::string cmd = argc > 1 ? argv[1] : "";
         if (cmd == "version") return cmd_version();
         if (cmd == "probe" && argc == 3) return cmd_probe(argv[2]);
+        if (cmd == "sample-bayer") return cmd_sample_bayer(argc, argv);
         if (cmd == "decode") return cmd_decode(argc, argv);
         if (cmd == "neutral") return cmd_neutral();
-        return fail("bad_request", "usage: spkraw-host version | probe <raw> | decode <raw> <out.f32> [...] | neutral");
+        return fail("bad_request", "usage: spkraw-host version | probe <raw> | decode <raw> <out.f32> [...] | sample-bayer <raw> <x> <y> <width> <height> | neutral");
     } catch (const std::exception& e) {
         return fail("internal", e.what());
     } catch (...) {

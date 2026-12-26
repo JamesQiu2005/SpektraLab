@@ -28,6 +28,7 @@ import CoreImage
 import Foundation
 import ImageIO
 import Metal
+import simd
 import SwiftUI
 
 extension Color { init(hexString: String) { self = .gray } }
@@ -168,9 +169,325 @@ struct LibRawDecodeCheck {
         }
     }
 
-    static func main() {
+    // No photograph required. Four Bayer positions must agree across the
+    // border, even where a repeating pattern vanishes in the block averages.
+    static func checkBorder() throws {
+        let good = SIMD4<Float>(0.62, 0.51, 0.35, 0.51)
+        let flat = [SIMD4<Float>](repeating: good, count: 81 * 21)
+        try RawNegative.validateBorder(flat, width: 81, height: 21)
+        var clipped = flat
+        clipped[clipped.count - 1].w = 1
+        do {
+            try RawNegative.validateBorder(clipped, width: 81, height: 21)
+            throw RawNegative.SampleError.invalid
+        } catch RawNegative.SampleError.clipped {}
+        let stripes = (0..<1600).map { good * ($0.isMultiple(of: 2) ? Float(0.8) : Float(1.2)) }
+        do {
+            try RawNegative.validateBorder(stripes, width: 80, height: 20)
+            throw RawNegative.SampleError.invalid
+        } catch RawNegative.SampleError.uneven {}
+        // Same region on another frame must not share a reading. A failed
+        // measurement must be retried, without evicting the last good pick.
+        let first = RawNegative.BorderMeasurement(), second = RawNegative.BorderMeasurement()
+        let a = RawNegative.Region(x: 12, y: 8, width: 80, height: 40)
+        let b = RawNegative.Region(x: 14, y: 8, width: 80, height: 40)
+        var calls = 0
+        func read() -> RawNegative.RGB {
+            calls += 1
+            return SIMD3(repeating: Float(calls))
+        }
+        let original = first.value(for: a, measure: read)
+        do {
+            _ = try first.value(for: b) { throw RawNegative.SampleError.clipped }
+            throw RawNegative.SampleError.invalid
+        } catch RawNegative.SampleError.clipped {}
+        guard first.value(for: a, measure: read) == original,
+              second.value(for: a, measure: read) != original,
+              first.value(for: b, measure: read) != original,
+              first.value(for: a, measure: read) != original, calls == 4 else {
+            throw RawNegative.SampleError.invalid
+        }
+        print("negative border reuse: frame, selection, rejection and retry passed")
+        print("negative border: odd sizes, clipped last site and periodic texture passed")
+    }
+
+    // Explicit fixtures only: a known border in the oriented camera crop.
+    // No edits or generated files beside the photograph.
+    static func checkNegative(_ args: [String]) async throws {
+        guard args.count == 7, let x = Int(args[3]), let y = Int(args[4]),
+              let w = Int(args[5]), let h = Int(args[6]) else { throw RawNegative.SampleError.invalid }
+        let frame = try RawNegative(URL(fileURLWithPath: args[2]))
+        let box = RawNegative.Region(x: x, y: y, width: w, height: h)
+        let id = UUID()
+        var session = try RawNegativeSession(frameID: id, source: frame)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        do {
+            _ = try session.stagePositiveTIFF(in: folder)
+            throw RawNegative.SampleError.outside
+        } catch RawNegative.SampleError.invalid {}
+        try session.select(box)
+        session.undo()
+        guard session.adjustment == nil, session.canRedo else { throw RawNegative.SampleError.invalid }
+        session.redo()
+        let full = try session.image()
+        guard full.extent.size == CGSize(width: frame.width, height: frame.height) else {
+            throw RawNegative.SampleError.invalid
+        }
+        func pixels(_ image: CIImage) throws -> Data {
+            guard let rendered = context.createCGImage(image, from: image.extent, format: .RGBA8,
+                                                       colorSpace: CGColorSpace(name: CGColorSpace.sRGB)),
+                  let data = rendered.dataProvider?.data else { throw RawNegative.SampleError.invalid }
+            return data as Data
+        }
+        let initial = try pixels(session.image(step: 6))
+        let original = try session.image(original: true, step: 6)
+        guard try pixels(original) != initial else { throw RawNegative.SampleError.invalid }
+        let balance = SIMD3<Float>(0.3, 0, -0.25)
+        let preview = try pixels(session.preview(gamma: 0.65, span: 60, balanceEV: balance, step: 6))
+        guard preview != initial, session.adjustment?.balanceEV == .zero else { throw RawNegative.SampleError.invalid }
+        try session.adjust(gamma: 0.65, span: 60, balanceEV: balance)
+        try session.adjust(gamma: 0.65, span: 60, balanceEV: balance)
+        session.undo()
+        do {
+            try session.select(.init(x: -1, y: y, width: w, height: h))
+            throw RawNegative.SampleError.outside
+        } catch RawNegative.SampleError.invalid {}
+        guard session.canRedo, try pixels(session.image(step: 6)) == initial else { throw RawNegative.SampleError.invalid }
+        session.redo()
+        session.turn(clockwise: true)
+        let turned = try session.image(step: 6)
+        guard turned.extent.size == CGSize(width: original.extent.height, height: original.extent.width),
+              try session.image(original: true, step: 6).extent == turned.extent else {
+            throw RawNegative.SampleError.invalid
+        }
+        let file = try session.stagePositiveTIFF(in: folder)
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              CGImageSourceGetType(source) as String? == "public.tiff",
+              let result = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              result.bitsPerComponent == 16, result.width == frame.height, result.height == frame.width,
+              result.colorSpace?.name == CGColorSpace.sRGB else {
+            throw RawNegative.SampleError.invalid
+        }
+        let saved = try session.encoded()
+        do {
+            _ = try RawNegativeSession(frameID: UUID(), source: frame, saved: saved)
+            throw RawNegative.SampleError.invalid
+        } catch RawNegativeSession.Failure.wrongFrame {}
+        var reopened = try RawNegativeSession(frameID: id, source: frame, saved: saved)
+        guard !reopened.canUndo, reopened.quarterTurns == 1, reopened.adjustment?.box == box,
+              try reopened.encoded() == saved else { throw RawNegative.SampleError.invalid }
+        reopened.turn(clockwise: false)
+        guard try pixels(reopened.image(step: 6)) == preview else { throw RawNegative.SampleError.invalid }
+        session.undo()
+        session.turn(clockwise: false)
+        guard !session.canRedo, session.quarterTurns == 3 else { throw RawNegative.SampleError.invalid }
+        let library = folder.appendingPathComponent("library.json")
+        let variants = folder.appendingPathComponent("variants.json")
+        let empty = Data(#"{"schemaVersion":1,"frames":[]}"#.utf8)
+        let present = Data(#"{"schemaVersion":1,"frames":[{"id":"\#(id)"}]}"#.utf8)
+        let drafts = RawNegativeDrafts.shared
+        let draft = RawNegativeDrafts.url(beside: library, id: id)
+        try present.write(to: library)
+        try await drafts.save(session, beside: library, replacing: nil) { true }
+        let stored = try session.encoded()
+        for (base, extra) in [(present, empty), (empty, present), (Data(), empty), (empty, Data())] {
+            try base.write(to: library)
+            try extra.write(to: variants)
+            await drafts.remove([id], beside: library, variants: variants)
+            guard try Data(contentsOf: draft) == stored else { throw RawNegative.SampleError.invalid }
+        }
+        try empty.write(to: variants)
+        await drafts.remove([id], beside: library, variants: variants)
+        do {
+            try await drafts.save(session, beside: library, replacing: nil) { false }
+            throw RawNegative.SampleError.invalid
+        } catch RawNegativeDrafts.Failure.detached {}
+        guard try await drafts.read(draft) == nil else { throw RawNegative.SampleError.invalid }
+        print("negative: persisted removal, retained frames, unreadable catalogs and stale window passed")
+        print("negative: full frame, compare, manual balance, undo, redo, turn and reopen passed", frame.width, frame.height)
+    }
+
+    // Independent stores share no actor. Both creation and replacement must
+    // accept exactly one edit of the revision that all the writers opened.
+    static func checkDraftWriters(_ original: RawNegativeSession, in folder: URL) async throws {
+        let library = folder.appendingPathComponent("library.json")
+        let file = RawNegativeDrafts.url(beside: library, id: original.frameID)
+        for round in 0..<2 {
+            let opened = try await RawNegativeDrafts.shared.read(file)
+            guard (opened == nil) == (round == 0) else { throw RawNegative.SampleError.invalid }
+            let winners = try await withThrowingTaskGroup(of: Data?.self) { group in
+                for i in 0..<4 {
+                    group.addTask {
+                        var edit = original
+                        try edit.adjust(gamma: 0.5 + Float(4 * round + i) / 10, span: 60, balanceEV: .zero)
+                        do {
+                            try await RawNegativeDrafts().save(edit, beside: library, replacing: opened) { true }
+                            return try edit.encoded()
+                        } catch RawNegativeDrafts.Failure.conflict { return nil }
+                    }
+                }
+                var saved = [Data]()
+                for try await result in group { if let result { saved.append(result) } }
+                return saved
+            }
+            guard winners.count == 1, try Data(contentsOf: file) == winners[0] else {
+                throw RawNegative.SampleError.invalid
+            }
+        }
+        print("negative draft: one writer per revision, stored bytes confirmed")
+    }
+
+    // A synthetic transmission ramp with an orange border. Check both transfer
+    // functions against known linear positives, independently of any RAW file.
+    static func checkScan() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("negative.TIFF")
+        // One RGB pixel, little-endian TIFF with no ICC tag. ImageIO may still
+        // report sRGB on the decoded image. Only the 16-bit file needs this hint.
+        for bits: UInt16 in [8, 16] {
+            let bytes = 3 * bits / 8
+            let words: [UInt16] = [
+                0x4949, 42, 8, 0, 10, // header and ten directory entries
+                256, 3, 1, 0, 1, 0, 257, 3, 1, 0, 1, 0, // width and height
+                258, 3, 3, 0, 134, 0, 259, 3, 1, 0, 1, 0, // depths and compression
+                262, 3, 1, 0, 2, 0, 273, 4, 1, 0, 140, 0, // RGB and strip offset
+                277, 3, 1, 0, 3, 0, 278, 4, 1, 0, 1, 0, // samples and rows
+                279, 4, 1, 0, bytes, 0, 284, 3, 1, 0, 1, 0, // byte count and chunky layout
+                0, 0, bits, bits, bits
+            ]
+            var tiff = words.map { $0.littleEndian }.withUnsafeBytes { Data($0) }
+            tiff.append(Data(count: Int(bytes)))
+            try tiff.write(to: url)
+            do {
+                _ = try RawNegative(url)
+                throw RawNegative.SampleError.invalid
+            } catch RawNegative.SampleError.missingScanProfile where bits == 16 {
+            } catch RawNegative.SampleError.unsupported where bits == 8 {}
+        }
+        let w = 97, h = 61
+        let linear = CGColorSpace(name: CGColorSpace.linearSRGB)!
+        let ci = CIContext(options: [.workingColorSpace: linear, .workingFormat: CIFormat.RGBAf])
+        let base = SIMD4<Float>(0.85, 0.45, 0.21, 1)
+        var negative = [SIMD4<Float>](repeating: base, count: w * h)
+        var expected = [SIMD4<Float>](repeating: SIMD4(0, 0, 0, 1), count: w * h)
+        for y in 24..<h {
+            for x in 0..<w {
+                let v = Float(x) / Float(w - 1)
+                for k in 0..<3 {
+                    let value = y < 48 ? v : v / Float(k + 1)
+                    expected[y * w + x][k] = value
+                    negative[y * w + x][k] = base[k] * pow(1 + 60 * value, -0.65)
+                }
+            }
+        }
+        func write(_ name: CFString, custom: CGColorSpace? = nil, format: CIFormat = .RGBA16) throws {
+            let image = CIImage(bitmapData: negative.withUnsafeBytes { Data($0) }, bytesPerRow: w * 16,
+                                size: CGSize(width: w, height: h), format: .RGBAf, colorSpace: linear)
+            try ci.writeTIFFRepresentation(of: image, to: url, format: format, colorSpace: custom ?? CGColorSpace(name: name)!)
+        }
+        let box = RawNegative.Region(x: 0, y: 0, width: w, height: 24)
+        // LittleCMS cmsCreate_sRGBProfile(), serialized with Pillow ImageCms.
+        // The matrix/TRC profile may have no Core Graphics name.
+        let icc = Data(base64Encoded: """
+            AAACTGxjbXMEQAAAbW50clJHQiBYWVogB+oADAAVABcAOwADYWNzcEFQUEwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+            AAAAAPbWAAEAAAAA0y1sY21zAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAL
+            ZGVzYwAAAQgAAAA2Y3BydAAAAUAAAABMd3RwdAAAAYwAAAAUY2hhZAAAAaAAAAAsclhZWgAAAcwAAAAUYlhZWgAA
+            AeAAAAAUZ1hZWgAAAfQAAAAUclRSQwAAAggAAAAgZ1RSQwAAAggAAAAgYlRSQwAAAggAAAAgY2hybQAAAigAAAAk
+            bWx1YwAAAAAAAAABAAAADGVuVVMAAAAaAAAAHABzAFIARwBCACAAYgB1AGkAbAB0AC0AaQBuAABtbHVjAAAAAAAA
+            AAEAAAAMZW5VUwAAADAAAAAcAE4AbwAgAGMAbwBwAHkAcgBpAGcAaAB0ACwAIAB1AHMAZQAgAGYAcgBlAGUAbAB5
+            WFlaIAAAAAAAAPbWAAEAAAAA0y1zZjMyAAAAAAABDEIAAAXe///zJQAAB5MAAP2Q///7of///aIAAAPcAADAblhZ
+            WiAAAAAAAABvoAAAOPUAAAOQWFlaIAAAAAAAACSfAAAPhAAAtsNYWVogAAAAAAAAYpcAALeHAAAY2XBhcmEAAAAA
+            AAMAAAACZmYAAPKnAAANWQAAE9AAAApbY2hybQAAAAAAAwAAAACj1wAAVHsAAEzNAACZmgAAJmYAAA9c
+            """, options: .ignoreUnknownCharacters)!
+        guard let other = CGColorSpace(iccData: icc as CFData) else { throw RawNegative.SampleError.invalid }
+        for (name, space) in [(CGColorSpace.linearSRGB, nil), (CGColorSpace.sRGB, nil),
+                              ("LittleCMS sRGB" as CFString, other)] {
+            try write(name, custom: space)
+            let before = try Data(contentsOf: url)
+            let id = UUID()
+            var session = try RawNegativeSession(frameID: id, source: RawNegative(url))
+            try session.select(box)
+            let saved = try session.encoded()
+            session.undo()
+            guard session.adjustment == nil else { throw RawNegative.SampleError.invalid }
+            let restored = try RawNegativeSession(frameID: id, source: RawNegative(url), saved: saved)
+            try await checkDraftWriters(restored, in: folder)
+            let original = try restored.image(original: true)
+            var sample = SIMD4<Float>.zero
+            ci.render(original, toBitmap: &sample, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                      format: .RGBAf, colorSpace: linear)
+            guard simd_abs(sample - base).max() < 0.001 else { throw RawNegative.SampleError.invalid }
+            let file = try restored.stagePositiveTIFF(in: folder)
+            guard let image = CIImage(contentsOf: file), image.extent == CGRect(x: 0, y: 0, width: w, height: h),
+                  try Data(contentsOf: url) == before else { throw RawNegative.SampleError.invalid }
+            var actual = [SIMD4<Float>](repeating: .zero, count: w * h)
+            ci.render(image, toBitmap: &actual, rowBytes: w * 16, bounds: image.extent, format: .RGBAf, colorSpace: linear)
+            let peak = zip(actual, expected).map { simd_abs($0 - $1).max() }.max()!
+            print("negative TIFF:", name, "maximum linear error", peak)
+            guard peak < 0.001 else { throw RawNegative.SampleError.invalid }
+
+            // Drafts follow identical copies, never a same-size replacement at the old path.
+            let copy = folder.appendingPathComponent("relocated.tiff")
+            try before.write(to: copy)
+            let moved = try RawNegativeSession(frameID: id, source: RawNegative(copy), saved: saved)
+            guard try moved.encoded() == saved else { throw RawNegative.SampleError.invalid }
+            let last = negative.count - 1
+            let pixel = negative[last]
+            negative[last] = base
+            try write(name, custom: space)
+            negative[last] = pixel
+            do {
+                _ = try RawNegativeSession(frameID: id, source: RawNegative(url), saved: saved)
+                throw RawNegative.SampleError.invalid
+            } catch RawNegativeSession.Failure.differentScan {}
+            try before.write(to: url)
+            let recovered = try RawNegativeSession(frameID: id, source: RawNegative(url), saved: saved)
+            guard try recovered.encoded() == saved else { throw RawNegative.SampleError.invalid }
+        }
+        // Keep the description and primaries but change the shared TRC exponent.
+        var altered = icc
+        guard let param = altered.range(of: Data("para".utf8)) else { throw RawNegative.SampleError.invalid }
+        altered.replaceSubrange((param.lowerBound + 12)..<(param.lowerBound + 16), with: [0, 2, 0x33, 0x33])
+        guard let wrongCurve = CGColorSpace(iccData: altered as CFData) else { throw RawNegative.SampleError.invalid }
+        try write(CGColorSpace.sRGB, custom: wrongCurve)
+        do {
+            _ = try RawNegative(url)
+            throw RawNegative.SampleError.invalid
+        } catch RawNegative.SampleError.unsupported {}
+        for (name, format) in [(CGColorSpace.sRGB, CIFormat.RGBA8), (CGColorSpace.displayP3, .RGBA16)] {
+            try write(name, format: format)
+            do {
+                _ = try RawNegative(url)
+                throw RawNegative.SampleError.invalid
+            } catch RawNegative.SampleError.unsupported {}
+        }
+        negative[23 * w + w - 1].x = 1
+        try write(CGColorSpace.sRGB)
+        do {
+            _ = try RawNegative(url).validate(.init(box: box))
+            throw RawNegative.SampleError.invalid
+        } catch RawNegative.SampleError.clipped {}
+        print("negative TIFF: rejected 8-bit, unsupported primaries and clipped last site")
+    }
+
+    static func main() async {
         setvbuf(stdout, nil, _IOLBF, 0)
         let args = CommandLine.arguments
+        do {
+            try checkBorder()
+            try await checkScan()
+            if args.dropFirst().first == "--negative" {
+                try await checkNegative(args)
+                return
+            }
+        } catch {
+            print("FAIL negative: \(error)")
+            exit(1)
+        }
         if args.count == 4, args[1] == "--frame-rewrite" {
             do { try checkFrameRewrite(URL(fileURLWithPath: args[2]), URL(fileURLWithPath: args[3])) }
             catch {

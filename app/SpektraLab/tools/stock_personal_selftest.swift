@@ -156,6 +156,12 @@ func run(_ broken: Broken, catalog: StockCatalog, quiet: Bool) -> Checker {
     c.expect(isStarred(s4, base) && isStarred(s4, push1) && isStarred(s4, push2), "starring a push card stars its film, and so every card of it")
     star(s4, base, false, d4)
     c.expect(!isStarred(s4, push1) && !isStarred(s4, push2) && d4.object(forKey: key) == nil, "and unstarring the film takes the pushes with it")
+    let pull = "fujifilm_neopan_1600_pull1"
+    star(s4, pull, true, d4)
+    c.expect(isStarred(s4, "fujifilm_neopan_1600") && isStarred(s4, pull), "a pull and its film share a favourite")
+    star(s4, "fujifilm_neopan_1600", false, d4)
+    c.expect(!isStarred(s4, pull) && d4.object(forKey: key) == nil, "unstarring the film clears the pull")
+
     catalog.setFavourite(StockPreviewCard.digitalIntermediate, true, s4)
     catalog.setFavourite(StockPreviewCard.noPaper, true, s4)
     catalog.setFavourite("no_such_stock", true, s4)

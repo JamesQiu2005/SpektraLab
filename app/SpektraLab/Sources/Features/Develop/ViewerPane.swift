@@ -159,16 +159,7 @@ struct ViewerPane: View {
     }
 
     private var removalMessage: String {
-        guard let frame = library.frame(frameID) else { return "" }
-        if frame.isPair { return PairWords.removalNote(pairs: 1) }
-        var said = [frame.source == .copiedIn ? L("It was copied into SpektraLab, so its original goes with it.")
-                                               : L("Its edit and preview copy go. The original stays where it is.")]
-        let leavesHole = library.frames.contains { item in
-            guard let pair = item.pair else { return false }
-            return pair.left?.frame == frame.id || pair.right?.frame == frame.id
-        }
-        if leavesHole { said.append(PairWords.removalLeavesHole(frames: 1)) }
-        return said.joined(separator: " ")
+        RemovalWords.message([frameID], library: library)
     }
 }
 
