@@ -330,6 +330,15 @@ NATIVE_ONLY = {
         "path": "enlarger.filter_shift_scale", "type": "float", "layer": "print",
         "default": 1.0, "live": True, "range": [1.0, 60.0],
     },
+    # Direct CC offsets on the preflash pack, independent of the main filter scale.
+    "preflash_y_filter_shift": {
+        "path": "enlarger.preflash_y_filter_shift", "type": "float", "layer": "print",
+        "default": 0.0, "live": True, "range": [-40.0, 40.0],
+    },
+    "preflash_m_filter_shift": {
+        "path": "enlarger.preflash_m_filter_shift", "type": "float", "layer": "print",
+        "default": 0.0, "live": True, "range": [-40.0, 40.0],
+    },
     # The lens's colour filter, by name ("" = none). The reference has no such
     # stage; `camera_filters.hpp` holds the table.
     "camera_filter": {
@@ -517,6 +526,10 @@ NATIVE_ONLY = {
     "leak_edge": {
         "path": "film_render.leak.edge", "type": "float", "layer": "shoot",
         "default": 0.0, "live": False, "range": [0.0, 4.0],
+    },
+    "negative_hue": {
+        "path": "print_render.negative_hue", "type": "bool", "layer": "print",
+        "default": True, "live": False, "range": None,
     },
 }
 

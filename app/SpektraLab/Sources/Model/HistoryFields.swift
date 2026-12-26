@@ -257,11 +257,20 @@ enum HistoryFields {
             HistoryLabel("Digital Intermediate", valueKey: on(r.edit.params.digitalIntermediate))
         },
         // Enlarger, and a pair's frames' own prints.
+        f("edit.params.negativeHue", .enlarger, { $0.edit.params.negativeHue }) { r in
+            HistoryLabel("Negative hue correction", valueKey: on(r.edit.params.negativeHue))
+        },
         f("edit.params.printBrightnessStops", .enlarger, { $0.edit.params.printBrightnessStops }) { r in
             HistoryLabel("Brightness", value: Fmt.signed(r.edit.params.printBrightnessStops))
         },
         f("edit.params.yFilterShift", .enlarger, { $0.edit.params.yFilterShift }) { r in HistoryLabel("Yellow", value: Fmt.signed(r.edit.params.yFilterShift, decimals: 2)) },
         f("edit.params.mFilterShift", .enlarger, { $0.edit.params.mFilterShift }) { r in HistoryLabel("Magenta", value: Fmt.signed(r.edit.params.mFilterShift, decimals: 2)) },
+        f("edit.params.preflashYellowCC", .enlarger, { $0.edit.params.preflashYellowCC }) { r in
+            HistoryLabel("Flash yellow", value: Fmt.signed(r.edit.params.preflashYellowCC, decimals: 0) + " CC")
+        },
+        f("edit.params.preflashMagentaCC", .enlarger, { $0.edit.params.preflashMagentaCC }) { r in
+            HistoryLabel("Flash magenta", value: Fmt.signed(r.edit.params.preflashMagentaCC, decimals: 0) + " CC")
+        },
         f("edit.params.preflashExposure", .enlarger, { $0.edit.params.preflashExposure }) { r in
             HistoryLabel("Pre-flash", value: String(format: "%.2f", r.edit.params.preflashExposure / FilmParams.preflashMax))
         },

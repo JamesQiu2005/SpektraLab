@@ -469,7 +469,8 @@ bool Pipeline::build(const Params& params, std::string& error) {
             // A colour negative on a colour paper, said positively: a black-and-white stock is
             // "bw" here, three layers that record one thing, and has no hue to read.
             std::string hue_error;
-            if (!off && !minilab_active_ && !di_active_ && !params_.io.scan_film &&
+            if (!off && (params_.print_render.negative_hue || force) &&
+                !minilab_active_ && !di_active_ && !params_.io.scan_film &&
                 !film.info.is_positive() && !print.info.is_positive() &&
                 film.info.channel_model == "color" && print.info.channel_model == "color" &&
                 // A film this cannot be set up for prints as it always did: the optical print is

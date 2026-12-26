@@ -458,6 +458,10 @@ enum MacStockPerfCheck {
         var masked = edit
         masked.layers = LocalLayers(items: [])
         judge("layers", masked)
+        // The corrected print is omitted from saved defaults, so the JSON walk can miss this switch.
+        var hue = edit
+        hue.params.negativeHue.toggle()
+        judge("params.negativeHue", hue)
         // Enable HDR, both ways (absent from the JSON while it follows the default): a slide's card is its stretched scan.
         var hdrOn = edit; hdrOn.hdrChoice = true
         judge("hdrChoice on", hdrOn)

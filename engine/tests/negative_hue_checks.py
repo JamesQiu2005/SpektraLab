@@ -81,7 +81,13 @@ def oklab_to_prophoto(lab: np.ndarray) -> np.ndarray:
 def out_to_oklab(rgba16: np.ndarray) -> np.ndarray:
     v = rgba16[..., :3].astype(np.float64) / 65535.0
     lin = np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4)
-    return np.cbrt(np.maximum(lin @ P3_TO_XYZ.T @ M1.T, 0.0)) @ M2.T
+    # Explicit three-channel contractions avoid spurious matmul overflow warnings on macOS.
+    xyz = np.einsum("...j,ij->...i", lin, P3_TO_XYZ)
+    lms = np.einsum("...j,ij->...i", xyz, M1)
+    lab = np.einsum("...j,ij->...i", np.cbrt(np.maximum(lms, 0.0)), M2)
+    if not np.isfinite(lab).all():
+        raise ValueError("non-finite Oklab output")
+    return lab
 
 
 def lch(lab):
@@ -194,6 +200,40 @@ def main() -> int:
         step_on = float(np.abs(np.diff(on, axis=0)).max()); step_off = float(np.abs(np.diff(off, axis=0)).max())
         check(step_on <= 3.0 * step_off + 1e-4, f"hue {hue:.0f}: largest step {step_on:.5f} (optical {step_off:.5f})")
 
+    print("per-print hue choice: two sessions, then change the same session")
+    sample = img[:8 * PATCH, :12 * PATCH]
+    corrected = render(engine, sample, {}, **ON)
+    optical = render(engine, sample, {}, **OFF)
+    check(not np.array_equal(corrected, optical), "the control pair distinguishes the two choices")
+    with Env(**ON):
+        first = engine.open(sample, BASE)
+        try:
+            second = engine.open(sample, dict(BASE, negative_hue=False))
+            try:
+                check(np.array_equal(first.render("full")[0], corrected), "default session keeps the correction")
+                check(np.array_equal(second.render("full")[0], optical), "optical session matches the diagnostic baseline")
+                check(first.get_params()["negative_hue"] is True, "a new session defaults to corrected hue")
+                try:
+                    first.set_params({"negative_hue": "false"})
+                except spk.EngineError:
+                    check(first.get_params()["negative_hue"] is True, "invalid type rejected without changing the session")
+                else:
+                    check(False, "accepted a string for negative_hue")
+                change = first.set_params({"negative_hue": False})
+                check(change["invalidated"] == "print", "changing hue invalidates the print layer")
+                check(np.array_equal(first.render("full")[0], optical), "disable after a cached render")
+                first.set_params({"negative_hue": True})
+                check(np.array_equal(first.render("full")[0], corrected), "restore after a cached render")
+                check(np.array_equal(second.render("full")[0], optical), "other session stays optical")
+                second.set_params({"print_stock": "kodak_portra_endura"})
+                second.set_params({"print_stock": BASE["print_stock"]})
+                check(second.get_params()["negative_hue"] is False and np.array_equal(second.render("full")[0], optical),
+                      "paper round-trip retains the optical choice")
+            finally:
+                second.close()
+        finally:
+            first.close()
+
     print("one print: fused == node by node")
     small = img[:8 * PATCH, :12 * PATCH]
     for d, tag in (({"film_stock": "kodak_gold_200"}, "hue on"), ({"film_stock": "kodak_gold_200", "y_filter_shift": 0.4, "print_exposure": 1.2}, "hue on, filters"),
@@ -208,6 +248,8 @@ def main() -> int:
                    ({"digital_intermediate": True}, "the Digital Intermediate")):
         try:
             check(np.array_equal(render(engine, small, d, **ON), render(engine, small, d, **OFF)), tag)
+            check(np.array_equal(render(engine, small, d, **ON),
+                                 render(engine, small, dict(d, negative_hue=False), **ON)), tag + " with switch off")
         except spk.EngineError as exc:
             check(False, f"{tag}: {exc}")
 

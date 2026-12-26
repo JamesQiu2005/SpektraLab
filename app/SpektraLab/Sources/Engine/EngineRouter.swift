@@ -45,6 +45,8 @@ final class EngineRouter {
     enum Purpose: Sendable {
         /// The develop page's canvas: the picture goes to the page.
         case canvas
+        /// An unsaved trial of an ordinary photograph in a separate engine session.
+        case gradeProof
         /// A frame's own develop — a shot's, an import's: the picture is kept.
         case keep
     }
@@ -539,6 +541,7 @@ final class EngineRouter {
     @discardableResult
     func prepare(_ job: RenderJob, frame: LibraryFrame, edit: FrameEdit, purpose: Purpose, longEdge: Int?,
                  keepsBaseSource: Bool = false) -> Bool {
+        if purpose == .gradeProof && frame.isComposite { return false }
         // A double exposure: the frame is its two photographs' light, added by the host (RFC-048).
         if let double = frame.double {
             return prepare(job, double: double, item: frame, look: frame.filmed(edit), purpose: purpose, longEdge: longEdge)
@@ -572,9 +575,10 @@ final class EngineRouter {
                                     longEdge: longEdge ?? frame.originalSize.longEdge, engine: identity,
                                     origin: frame.stampOrigin, lens: lens?.word ?? "", base: base?.key ?? "",
                                     repair: RepairRules.word(edit, isComposite: false))
-        var request = EngineHost.Request(frameID: frame.id, source: source, isRAW: frame.developsFromRAW,
+        let proof = purpose == .gradeProof
+        var request = EngineHost.Request(frameID: proof ? job.frameID : frame.id, source: source, isRAW: frame.developsFromRAW,
                                          decode: edit.decode, longEdge: longEdge, cut: cut, wire: wire, turnsAfter: turns,
-                                         stamp: stamp, purpose: purpose == .canvas ? .canvas : .keep, proxy: proxy)
+                                         stamp: stamp, purpose: proof ? .alone : (purpose == .canvas ? .canvas : .keep), proxy: proxy)
         request.lens = lens
         request.base = base
         // 修复's repairs, healed into this job's source before the marks (`EngineHost.decode`); their word in the stamp.
@@ -597,6 +601,36 @@ final class EngineRouter {
         #else
         return true
         #endif
+    }
+
+    /// Measure a grade without delivering the trials to the canvas, library or undo stack.
+    /// The host's one-shot path leaves the editor's cached negative in place.
+    func gradeExposure(frame: LibraryFrame, edit: FrameEdit, at point: CGPoint, target: Double,
+                       start: Double, scheduler: RenderQueue) async -> GradeExposure.Step {
+        guard makesPictures, !frame.isComposite, edit.appliesFilm, !edit.params.digitalIntermediate,
+              StockCatalog.shared.isSilverPrint(edit.params) else { return .unresolved }
+        var search = GradeExposure(target: target, start: start)
+        let edge = frame.previewDevelopLongEdge(edit)
+        while !Task.isCancelled {
+            var trial = edit
+            trial.params.printBrightnessStops = search.stops
+            let job = RenderJob(frameID: UUID(), kind: .canvasDevelop, tier: .live, canvas: frame.canvas(trial),
+                                layers: [.shoot], what: "paper grade proof", decodesOriginal: true,
+                                original: decodeSize(frame), opens: nil)
+            guard prepare(job, frame: frame, edit: trial, purpose: .gradeProof, longEdge: edge) else { return .unresolved }
+            let id = scheduler.submit(job)
+            defer { forget(id) }
+            let result = await withTaskCancellationHandler {
+                await scheduler.outcome(of: id)
+            } onCancel: {
+                Task { @MainActor in scheduler.cancel(id) }
+            }
+            guard case .finished = result, !Task.isCancelled, let image = takeAlone(id),
+                  let light = GradeExposure.lightness(image, at: point) else { return .unresolved }
+            let step = search.read(light)
+            if step != .measure { return step }
+        }
+        return .unresolved
     }
 
     // MARK: a half-frame pair

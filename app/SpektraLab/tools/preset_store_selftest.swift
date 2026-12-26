@@ -43,12 +43,29 @@ extension PresetStore { var held: [HeldPreset] { [] } }
         damaged(scratch, base)
         fileLevel(scratch, base)
         atomic(scratch, base)
+        negativeHue(scratch)
         downgrade(scratch)
         print("Preset store: \(passed) passed, \(failed.count) failed")
         exit(failed.isEmpty ? 0 : 1)
     }
 
     // MARK: the file as the store writes it
+
+    @MainActor static func negativeHue(_ dir: URL) {
+        let url = dir.appendingPathComponent("hue.json")
+        let size = PixelSize(width: 300, height: 200)
+        var e = FrameEdit()
+        let old = try! JSONEncoder().encode(e.params)
+        expect(!String(decoding: old, as: UTF8.self).contains("negativeHue")
+               && (try! JSONDecoder().decode(FilmParams.self, from: old)).negativeHue, "old edits retain the corrected print")
+        e.params.negativeHue = false
+        let optical = SettingsClip(groups: [.enlarger], settings: e, sourceName: "")
+        expect(PresetStore(url: url).save(name: "Optical", clip: optical), "save optical print")
+        let saved = PresetStore(url: url).presets.first?.clip.applied(to: FrameEdit(), picture: size)
+        expect(saved?.params.fullDelta["negative_hue"] == .bool(false), "reopened preset sends optical print")
+        expect(e.resetting(.enlarger).params.fullDelta["negative_hue"] == .bool(true), "reset sends correction even to a reused session")
+        expect(!clip(1).applied(to: e, picture: size).params.negativeHue, "exposure paste leaves optical print alone")
+    }
 
     static func clip(_ ev: Double) -> SettingsClip {
         var e = FrameEdit()

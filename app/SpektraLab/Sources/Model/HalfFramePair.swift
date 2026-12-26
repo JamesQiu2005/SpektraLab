@@ -187,17 +187,42 @@ struct HalfFramePair: Codable, Equatable, Sendable {
         var label: String { self == .frame ? L("Frame", as: "one of a pair") : L("+ Film") }
     }
 
-    /// The enlarger's four values that a frame may have for itself.
+    /// The enlarger's values that a frame may have for itself.
     struct PrintTrim: Codable, Equatable, Sendable {
         /// The keys as they are written: renaming a property must not move its key.
         enum CodingKeys: String, CodingKey {
             case brightnessStops = "brightnessStops", yFilterShift = "yFilterShift", mFilterShift = "mFilterShift",
-                preflashExposure = "preflashExposure"
+                preflashExposure = "preflashExposure", preflashYellowCC = "preflashYellowCC",
+                preflashMagentaCC = "preflashMagentaCC"
         }
         var brightnessStops = 0.0
         var yFilterShift = 0.0
         var mFilterShift = 0.0
         var preflashExposure = 0.0
+        var preflashYellowCC = 0.0
+        var preflashMagentaCC = 0.0
+        var hasFlash: Bool { preflashExposure != 0 || preflashYellowCC != 0 || preflashMagentaCC != 0 }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            brightnessStops = try c.decode(Double.self, forKey: .brightnessStops)
+            yFilterShift = try c.decode(Double.self, forKey: .yFilterShift)
+            mFilterShift = try c.decode(Double.self, forKey: .mFilterShift)
+            preflashExposure = try c.decode(Double.self, forKey: .preflashExposure)
+            preflashYellowCC = try c.decodeIfPresent(Double.self, forKey: .preflashYellowCC) ?? 0
+            preflashMagentaCC = try c.decodeIfPresent(Double.self, forKey: .preflashMagentaCC) ?? 0
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(brightnessStops, forKey: .brightnessStops)
+            try c.encode(yFilterShift, forKey: .yFilterShift)
+            try c.encode(mFilterShift, forKey: .mFilterShift)
+            try c.encode(preflashExposure, forKey: .preflashExposure)
+            // Keep legacy trims unchanged until a filter is actually set.
+            if preflashYellowCC != 0 { try c.encode(preflashYellowCC, forKey: .preflashYellowCC) }
+            if preflashMagentaCC != 0 { try c.encode(preflashMagentaCC, forKey: .preflashMagentaCC) }
+        }
 
         init() {}
         init(_ p: FilmParams) {
@@ -205,6 +230,8 @@ struct HalfFramePair: Codable, Equatable, Sendable {
             yFilterShift = p.yFilterShift
             mFilterShift = p.mFilterShift
             preflashExposure = p.preflashExposure
+            preflashYellowCC = p.preflashYellowCC
+            preflashMagentaCC = p.preflashMagentaCC
         }
         /// `p` printed with these values.
         func applied(to p: FilmParams) -> FilmParams {
@@ -213,6 +240,8 @@ struct HalfFramePair: Codable, Equatable, Sendable {
             p.yFilterShift = yFilterShift
             p.mFilterShift = mFilterShift
             p.preflashExposure = preflashExposure
+            p.preflashYellowCC = preflashYellowCC
+            p.preflashMagentaCC = preflashMagentaCC
             return p
         }
     }
@@ -866,10 +895,11 @@ extension DateBackSettings {
 
 // MARK: - a frame's own print
 
-/// The enlarger's four values, by name: what a frame of a pair may have for
+/// The enlarger's values, by name: what a frame of a pair may have for
 /// itself (the desktop's `EnlargerField`).
 enum PrintField: String, CaseIterable, Sendable {
-    case brightness, yellow, magenta, preflash
+    case brightness, yellow, magenta, preflash, flashYellow, flashMagenta
+    static let flash: [PrintField] = [.preflash, .flashYellow, .flashMagenta]
 }
 
 extension HalfFramePair.PrintTrim {
@@ -880,6 +910,8 @@ extension HalfFramePair.PrintTrim {
             case .yellow: yFilterShift
             case .magenta: mFilterShift
             case .preflash: preflashExposure
+            case .flashYellow: preflashYellowCC
+            case .flashMagenta: preflashMagentaCC
             }
         }
         set {
@@ -888,6 +920,8 @@ extension HalfFramePair.PrintTrim {
             case .yellow: yFilterShift = newValue
             case .magenta: mFilterShift = newValue
             case .preflash: preflashExposure = newValue
+            case .flashYellow: preflashYellowCC = newValue
+            case .flashMagenta: preflashMagentaCC = newValue
             }
         }
     }
@@ -898,6 +932,7 @@ extension HalfFramePair.PrintTrim {
         case .brightness: -3...3
         case .yellow, .magenta: -1...1
         case .preflash: 0...FilmParams.preflashMax
+        case .flashYellow, .flashMagenta: FilmParams.flashRange
         }
     }
 }

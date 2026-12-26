@@ -483,7 +483,7 @@ struct DevelopWorkspace: View {
             if scope == .crop { return pair[side]?.placement != HalfFramePair.Placement() }
             let trim = pair.trim(on: session.layer, look: session.edit.params)
             if scope == .enlarger { return trim.brightnessStops != 0 || trim.yFilterShift != 0 || trim.mFilterShift != 0 }
-            if scope == .preflash { return trim.preflashExposure != 0 }
+            if scope == .preflash { return trim.hasFlash }
         }
         return session.edit.resetting(scope) != session.edit
     }

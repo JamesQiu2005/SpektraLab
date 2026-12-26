@@ -26,14 +26,14 @@ extension AppServices {
             if scope == .filmExposure, pair[side]?.exposureEV == 0 { return }
             if scope == .crop, pair[side]?.placement == HalfFramePair.Placement() { return }
             if scope == .enlarger, trim.brightnessStops == 0 && trim.yFilterShift == 0 && trim.mFilterShift == 0 { return }
-            if scope == .preflash, trim.preflashExposure == 0 { return }
+            if scope == .preflash, !trim.hasFlash { return }
             changePair(session.frameID) { piece, look in
                 switch scope {
                 case .filmExposure: piece[side]?.exposureEV = 0
                 case .enlarger, .preflash:
                     var trim = piece.trim(on: layer, look: look.params)
                     if scope == .enlarger { trim.brightnessStops = 0; trim.yFilterShift = 0; trim.mFilterShift = 0 }
-                    else { trim.preflashExposure = 0 }
+                    else { for field in PrintField.flash { trim[field] = 0 } }
                     piece[side]?.print = trim
                 case .crop: piece[side]?.placement = HalfFramePair.Placement()
                 default: break
@@ -41,7 +41,8 @@ extension AppServices {
             }
         } else if side == nil, [.enlarger, .preflash].contains(scope) {
             changePair(session.frameID) { piece, look in
-                let fields: [PrintField] = scope == .enlarger ? [.brightness, .yellow, .magenta] : [.preflash]
+                if scope == .enlarger { look.params.negativeHue = FilmParams.default.negativeHue }
+                let fields: [PrintField] = scope == .enlarger ? [.brightness, .yellow, .magenta] : PrintField.flash
                 for field in fields { piece.print(field, 0, on: .film, look: &look.params) }
             }
         } else {
@@ -92,9 +93,12 @@ extension AppServices {
             guard let side else {
                 let from = HalfFramePair.PrintTrim(clip.settings.params)
                 if clip.groups.contains(.enlarger) {
+                    look.params.negativeHue = clip.settings.params.negativeHue
                     for field in [PrintField.brightness, .yellow, .magenta] { piece.print(field, from[field], on: .film, look: &look.params) }
                 }
-                if clip.groups.contains(.preflash) { piece.print(.preflash, from.preflashExposure, on: .film, look: &look.params) }
+                if clip.groups.contains(.preflash) {
+                    for field in PrintField.flash { piece.print(field, from[field], on: .film, look: &look.params) }
+                }
                 return
             }
             if clip.groups.contains(.filmExposure) {
@@ -108,7 +112,10 @@ extension AppServices {
                 trim.brightnessStops = clip.settings.params.printBrightnessStops
                 trim.yFilterShift = clip.settings.params.yFilterShift; trim.mFilterShift = clip.settings.params.mFilterShift
             }
-            if clip.groups.contains(.preflash) { trim.preflashExposure = clip.settings.params.preflashExposure }
+            if clip.groups.contains(.preflash) {
+                let source = HalfFramePair.PrintTrim(clip.settings.params)
+                for field in PrintField.flash { trim[field] = source[field] }
+            }
             if clip.groups.contains(.enlarger) || clip.groups.contains(.preflash) { piece[side]?.print = trim }
         }
         if let decodeSide { keepDecode(of: decodeSide, in: session.frameID) }

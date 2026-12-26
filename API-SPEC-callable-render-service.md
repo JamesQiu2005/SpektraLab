@@ -244,6 +244,18 @@ default in `params_schema.py`, not be re-decided by the frontend.
 
 ---
 
+### Per-print negative hue correction
+
+The optional boolean `negative_hue` maps to `print_render.negative_hue` on the
+print layer. It defaults to `true` when opening a session. It is not live.
+Changing it with `spk_set_params` invalidates the print for that session.
+On colour negatives printed on colour paper without a calibrated minilab
+table, the default corrects hue using the negative while retaining the optical
+print's lightness and chroma. Set it to `false` for the optical print.
+Calibrated pairs retain their table. Monochrome, slides, film scans and
+Digital Intermediate bypass this correction. Existing process-wide diagnostic
+overrides retain precedence.
+
 ## 5. Stock choice is not a neutral default — measured, not assumed
 
 Every render this session, across the whole dataset benchmark, used
@@ -487,7 +499,7 @@ path, because "the call succeeded" is not evidence here.
 
 `schema.LIVE_MUTABLE` is deliberately four fields — `print_exposure`,
 `m_filter_shift`, `y_filter_shift`, `preflash_exposure` — the ones §1/§3
-verified. Everything else drops the pipeline and rebuilds it on next use,
+verified. For native extensions to these four reference fields, see §14. Other reference fields drop the pipeline and rebuild it on next use,
 because construction derives state that in-place mutation would leave stale:
 the print-balance midgray reference, the `io.scan_film` topology branch, and
 the `prune_identity_nodes` set (a node pruned at `sigma == 0` does not come
@@ -1022,8 +1034,10 @@ and penumbra are inside a few tenths of a millimetre of it.
 | field | type | layer | default | range | live |
 |---|---|---|---|---|---|
 | `filter_shift_scale` | float | print | 1.0 | 1–60 | yes |
+| `preflash_y_filter_shift` | float | print | 0.0 | −40–40 CC | yes |
+| `preflash_m_filter_shift` | float | print | 0.0 | −40–40 CC | yes |
 
-The pack is `neutral + shift × filter_shift_scale` for M and Y (C has no shift). Native-only: at the default a request renders exactly as the reference does, and `parity_render`'s `filter_shift` case (which does not name it) still passes. The Digital Intermediate's live offsets (`di_live_offsets`) carry the same factor. The preflash's own shifts are not scaled.
+The pack is `neutral + shift × filter_shift_scale` for M and Y (C has no shift). Native-only: at the default a request renders exactly as the reference does, and `parity_render`'s `filter_shift` case (which does not name it) still passes. The Digital Intermediate's live offsets (`di_live_offsets`) carry the same factor. The native preflash shifts add CC directly to the neutral yellow and magenta filters for the flash alone. With zero `preflash_exposure` neither shift affects the print. Omitting both preserves the neutral flash.
 
 The macOS app sends **40** always (`FilmParams.filterShiftCC`), so its sliders' ends are ±40 CC: blue against red ±0.3 stop of the print's encoded values on the fixture, pinned by `EnlargerFilterTests` (red at a scale of 1). More filtration prints the *other* way on a negative — Yellow up is a bluer print, Magenta up a greener one — and the app's slider tracks are coloured as the print goes.
 

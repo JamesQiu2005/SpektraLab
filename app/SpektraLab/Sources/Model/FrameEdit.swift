@@ -743,6 +743,8 @@ struct FrameEdit: Codable, Equatable, Sendable {
         }
         if params.yFilterShift != d.yFilterShift { parts.append(L("Yellow ") + Fmt.signed(params.yFilterShift, decimals: 2)) }
         if params.mFilterShift != d.mFilterShift { parts.append(L("Magenta ") + Fmt.signed(params.mFilterShift, decimals: 2)) }
+        if params.preflashYellowCC != d.preflashYellowCC { parts.append(L("Flash yellow") + " " + Fmt.signed(params.preflashYellowCC, decimals: 0) + " CC") }
+        if params.preflashMagentaCC != d.preflashMagentaCC { parts.append(L("Flash magenta") + " " + Fmt.signed(params.preflashMagentaCC, decimals: 0) + " CC") }
         if params.preflashExposure != d.preflashExposure { parts.append(String(format: L("Pre-flash %.3f"), params.preflashExposure)) }
         if params.sceneLatitude.highlightPullBack > 0 {
             parts.append(String(format: L("Highlight %.2f"), params.sceneLatitude.highlightPullBack))
@@ -815,6 +817,7 @@ extension FrameEdit {
         case .curve: e.adjustments.reset(.curve)
         case .colour: e.adjustments.reset(.colour)
         case .enlarger:
+            e.params.negativeHue = d.negativeHue
             e.params.printBrightnessStops = d.printBrightnessStops
             e.params.yFilterShift = d.yFilterShift; e.params.mFilterShift = d.mFilterShift
         case .placement:
@@ -841,7 +844,7 @@ extension FrameEdit {
             e.params.effects.glare = d.effects.glare
             e.params.effects.couplers = d.effects.couplers
             e.params.effects.couplersActive = d.effects.couplersActive
-        case .preflash: e.params.preflashExposure = d.preflashExposure
+        case .preflash: e.params.takeFlash(from: d)
         // The page's ↺ on Edit's Crop tool: Edit's own cut of the finished
         // picture (2026-10-20). Develop's cut of the source is reset on the
         // crop page (Reset), and with the whole develop (`resetDevelop`).

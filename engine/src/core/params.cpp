@@ -36,6 +36,7 @@ bool is_live(const char* name) {
         std::strcmp(name, "strip_budget_bytes") == 0) return true;
     return std::strcmp(name, "print_exposure") == 0 || std::strcmp(name, "m_filter_shift") == 0 ||
            std::strcmp(name, "y_filter_shift") == 0 || std::strcmp(name, "preflash_exposure") == 0 ||
+           std::strcmp(name, "preflash_y_filter_shift") == 0 || std::strcmp(name, "preflash_m_filter_shift") == 0 ||
            std::strcmp(name, "filter_shift_scale") == 0;
 }
 
@@ -207,6 +208,9 @@ const SchemaField kFields[] = {
     // request that does not name it renders exactly as the reference does.
     // Live, as the shifts are: it changes the print's light and nothing else.
     {"filter_shift_scale",     "enlarger.filter_shift_scale",          F, PRINT, true, 1.0, 60.0, true},
+    // Flash filtration is already in CC. It does not follow the main pack's scale.
+    {"preflash_y_filter_shift", "enlarger.preflash_y_filter_shift", F, PRINT, true, -40.0, 40.0, true},
+    {"preflash_m_filter_shift", "enlarger.preflash_m_filter_shift", F, PRINT, true, -40.0, 40.0, true},
     // The lens's colour filter (B&W research, 2026-10-07). Native only. SHOOT:
     // it changes the light the negative is made of.
     {"camera_filter",            "camera.filter",                         S, SHOOT, false, 0, 0, false},
@@ -280,6 +284,7 @@ const SchemaField kFields[] = {
     // default 0 (none: byte for byte as before), after `leak_seed`. It shares
     // the leak's seed, rate, front share and jitter; `leak_amount` is the kind's.
     {"leak_edge",                "film_render.leak.edge",                       F, SHOOT, true, 0.0, 4.0, false},
+    {"negative_hue",             "print_render.negative_hue",             B, PRINT, false, 0, 0, false},
     // The app's *preview resolution*: the `live` tier's long edge, and so the
     // size every interactive edit renders at. PRINT layer, because it is a
     // decision about the canvas rather than about the film -- but it is one of
@@ -321,6 +326,8 @@ double* float_slot(Params& p, const std::string& path) {
     if (path == "enlarger.m_filter_neutral") return &p.enlarger.m_filter_neutral;
     if (path == "enlarger.y_filter_neutral") return &p.enlarger.y_filter_neutral;
     if (path == "enlarger.preflash_exposure") return &p.enlarger.preflash_exposure;
+    if (path == "enlarger.preflash_y_filter_shift") return &p.enlarger.preflash_y_filter_shift;
+    if (path == "enlarger.preflash_m_filter_shift") return &p.enlarger.preflash_m_filter_shift;
     if (path == "scanner.lens_blur") return &p.scanner.lens_blur;
     if (path == "print_render.contrast_mask.highlights") return &p.print_render.contrast_mask.highlights;
     if (path == "print_render.contrast_mask.shadows") return &p.print_render.contrast_mask.shadows;
@@ -390,6 +397,7 @@ bool* bool_slot(Params& p, const std::string& path) {
     if (path == "io.input_cctf_decoding") return &p.io.input_cctf_decoding;
     if (path == "io.geometry.flip_h") return &p.io.geometry.flip_h;
     if (path == "io.geometry.flip_v") return &p.io.geometry.flip_v;
+    if (path == "print_render.negative_hue") return &p.print_render.negative_hue;
     if (path == "print_render.glare.active") return &p.print_render.glare.active;
     if (path == "print_render.edr_enabled") return &p.print_render.edr_enabled;
     if (path == "scanner.white_correction") return &p.scanner.white_correction;

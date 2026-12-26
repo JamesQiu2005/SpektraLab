@@ -199,7 +199,11 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
             return p.sceneCurve.isIdentity ? L("Off") : L("Curve")
         case .enlarger: return Fmt.signed(p.printBrightnessStops) + " EV" + Fmt.dot + Fmt.signed(p.yFilterShift) + Fmt.dot + Fmt.signed(p.mFilterShift)
         case .couplers: return Fmt.times(p.effects.couplers)
-        case .preflash: return String(format: "%.3f", p.preflashExposure)
+        case .preflash:
+            let dose = String(format: "%.3f", p.preflashExposure)
+            guard p.preflashYellowCC != 0 || p.preflashMagentaCC != 0 else { return dose }
+            return [dose, L("Yellow ") + Fmt.signed(p.preflashYellowCC, decimals: 0) + " CC",
+                    L("Magenta ") + Fmt.signed(p.preflashMagentaCC, decimals: 0) + " CC"].joined(separator: Fmt.dot)
         case .filmAndPaper:
             // With film simulation off: No Film Simulation, where the pair's name would stand (DESIGN 2.5.0 §9).
             return catalog.pairText(edit)
@@ -364,7 +368,7 @@ struct SettingsClip: Codable, Equatable, Sendable {
         }
         if groups.contains(.printEffects) {
             out.params.printEffects = s.params.printEffects
-            out.params.preflashExposure = s.params.preflashExposure
+            out.params.takeFlash(from: s.params)
         }
         if groups.contains(.scenePlacement) {
             // The intent and the Fit's inputs; the curve stays the identity
@@ -424,6 +428,7 @@ struct SettingsClip: Codable, Equatable, Sendable {
         else if tint { out.decode.takeTint(from: s.decode) }
         if decodeAll || groups.contains(.decodeCurve) { out.params.sceneCurve = s.params.sceneCurve }
         if groups.contains(.enlarger) {
+            out.params.negativeHue = s.params.negativeHue
             out.params.printBrightnessStops = s.params.printBrightnessStops
             out.params.yFilterShift = s.params.yFilterShift; out.params.mFilterShift = s.params.mFilterShift
         }
@@ -431,7 +436,7 @@ struct SettingsClip: Codable, Equatable, Sendable {
             out.params.effects.couplers = s.params.effects.couplers
             out.params.effects.couplersActive = s.params.effects.couplersActive
         }
-        if groups.contains(.preflash) { out.params.preflashExposure = s.params.preflashExposure }
+        if groups.contains(.preflash) { out.params.takeFlash(from: s.params) }
         // Enable HDR: the source's as it shows it (its choice, or the default it follows), the target's own from here on.
         if groups.contains(.hdr) {
             out.hdr = s.hdr

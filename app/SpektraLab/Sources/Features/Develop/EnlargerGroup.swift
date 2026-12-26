@@ -42,10 +42,25 @@ struct EnlargerGroup: View {
         return nil
     }
 
-    /// Any of the four off its rest.
+    /// A calibrated pair uses its own table. Match MinilabCatalog's film|paper lookup.
+    private static let calibratedPairs: Set<String>? = {
+        guard let file = Bundle.main.resourceURL?.appendingPathComponent("EngineResources/minilab/index.json"),
+              let data = try? Data(contentsOf: file),
+              let index = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let pairs = index["pairs"] as? [String: Any] else { return nil }
+        return Set(pairs.keys)
+    }()
+
+    private var showsHue: Bool {
+        let catalog = StockCatalog.shared
+        return reason == nil && pair?.pickedSide(session.layer) == nil
+            && !catalog.isMonochrome(params.filmStock) && !catalog.isMonochrome(params.printStock)
+            && Self.calibratedPairs?.contains(params.filmStock + "|" + params.printStock) == false
+    }
+
     private var moved: Bool {
         let t = trim
-        return t.brightnessStops != 0 || t.yFilterShift != 0 || t.mFilterShift != 0 || t.preflashExposure != 0
+        return (showsHue && !params.negativeHue) || t.brightnessStops != 0 || t.yFilterShift != 0 || t.mFilterShift != 0 || t.hasFlash
     }
 
     var body: some View {
@@ -59,9 +74,31 @@ struct EnlargerGroup: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 16).padding(.bottom, 4)
                 }
+                if showsHue {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(L("Negative hue correction")).font(Theme.Font.ui(12.5, .medium)).foregroundStyle(Theme.text)
+                            Text(L("Turn off to keep the optical print’s hues."))
+                                .font(Theme.Font.ui(10.5)).foregroundStyle(Theme.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 8)
+                        Toggle(isOn: session.binding(\.params.negativeHue)) { Text(L("Negative hue correction")) }
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .tint(Theme.accent)
+                            .accessibilityIdentifier("v5.develop.enlarger.negativeHue")
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 5)
+                }
                 Group {
+                    if !scales.tinted, reason == nil, session.frame?.isComposite == false {
+                        gradeControl
+                    }
                     row(L("Brightness"), field: .brightness, path: \.params.printBrightnessStops, range: -3...3, step: 0.1,
                         sub: L("stops"), text: { Fmt.signed($0, decimals: 1) }, id: "brightness")
+                        .rowEnabled(session.gradeAnchor == nil)
                     row(L("Yellow"), field: .yellow, path: \.params.yFilterShift, range: -1...1, step: 0.01,
                         sub: scales.yellow, text: { Fmt.signed($0, decimals: 2) }, id: "yellow",
                         tint: scales.tinted ? { Color.lerp(Self.yellowScale.0, Self.yellowScale.1, $0) } : nil)
@@ -71,12 +108,49 @@ struct EnlargerGroup: View {
                     // Shown 0…1: the wire's 0…preflashMax, scaled at the binding (the stored value is the wire's).
                     row(L("Pre-flash"), field: .preflash, path: \.params.preflashExposure, range: 0...1, step: 0.01,
                         sub: nil, text: { String(format: "%.2f", $0) }, id: "preflash", scale: FilmParams.preflashMax)
+                    if trim.preflashExposure > 0, scales.tinted, reason == nil {
+                        Group {
+                            row(L("Flash yellow"), field: .flashYellow, path: \.params.preflashYellowCC,
+                                range: FilmParams.flashRange, step: 1, sub: nil,
+                                text: { Fmt.signed($0, decimals: 0) + " CC" }, id: "flashYellow")
+                            row(L("Flash magenta"), field: .flashMagenta, path: \.params.preflashMagentaCC,
+                                range: FilmParams.flashRange, step: 1, sub: nil,
+                                text: { Fmt.signed($0, decimals: 0) + " CC" }, id: "flashMagenta")
+                        }
+                        .rowEnabled(params.printEffects)
+                    }
                 }
                 .rowEnabled(reason == nil)
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("v5.develop.enlarger-group")
+    }
+
+    private var gradeControl: some View {
+        HStack(spacing: 8) {
+            if let anchor = session.gradeAnchor {
+                Image(systemName: "lock.fill")
+                Text(String(format: "L* %.1f", anchor.light))
+                Spacer(minLength: 4)
+                if session.proposedGrade != nil {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text(Fmt.signed(params.printBrightnessStops - anchor.manual, decimals: 2) + " EV")
+                        .monospacedDigit()
+                }
+                Button(L("Unlock midtone")) { session.unlockGrade() }
+                    .accessibilityIdentifier("v5.develop.enlarger.unlockGrade")
+            } else {
+                NeutralPickButton(session: session, target: .grade)
+                Button(L("Lock midtone")) { session.toggleNeutralPick(.grade) }
+                    .accessibilityIdentifier("v5.develop.enlarger.lockGrade")
+                Spacer()
+            }
+        }
+        .font(Theme.Font.ui(12, .medium))
+        .foregroundStyle(Theme.text)
+        .padding(.horizontal, 16).padding(.vertical, 6)
     }
 
     private func row(_ name: String, field: PrintField, path: WritableKeyPath<FrameEdit, Double>, range: ClosedRange<Double>,
@@ -86,7 +160,8 @@ struct EnlargerGroup: View {
         let shown = scale == 1 ? stored : Binding(get: { stored.wrappedValue / scale }, set: { stored.wrappedValue = $0 * scale })
         return ValueSlider(title: name, value: shown, range: range, rest: 0, step: step, text: text, sub: sub,
                     tint: tint, detentAtRest: true, labelWidth: HighDynamicRangeGroup.labelWidth(name),
-                    onEditingChanged: session.editing(.print))
+                    onEditingChanged: session.gradeAnchor != nil && (field == .yellow || field == .magenta)
+                        ? { _ in } : session.editing(.print))
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
             .accessibilityIdentifier("v5.develop.enlarger." + id)
@@ -94,6 +169,12 @@ struct EnlargerGroup: View {
 
     /// A photograph's own value, or on a pair the picked layer's, through the piece (`PrintPanel.enlarger`).
     private func binding(_ field: PrintField, _ path: WritableKeyPath<FrameEdit, Double>) -> Binding<Double> {
+        if session.gradeAnchor != nil, field == .yellow || field == .magenta {
+            return Binding(get: {
+                let p = session.proposedGrade ?? session.edit.params
+                return field == .yellow ? p.yFilterShift : p.mFilterShift
+            }, set: { session.proposeGrade(path, value: $0) })
+        }
         guard pair != nil else { return session.binding(path) }
         let id = session.frameID
         return Binding(get: { session.pair?.trim(on: session.layer, look: session.edit.params)[field] ?? session.edit[keyPath: path] },

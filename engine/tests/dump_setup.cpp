@@ -269,6 +269,41 @@ int main(int argc, char** argv) {
             d.add(pp + "shifted_offset", pc2.offset, 3);
             d.add(pp + "shifted_illuminant", pc2.print_illuminant);
 
+            // A coloured flash changes only the paper's offset. At zero dose even a stored
+            // filter must leave both scanner anchors unchanged. Exercise the wire, not just Params.
+            for (const char* axis : {"preflash_y_filter_shift", "preflash_m_filter_shift"}) {
+                for (double cc : {-40.0, 40.0}) {
+                    Json delta = Json::object();
+                    delta.set(axis, Json(cc));
+                    std::string bad;
+                    if (!validate_delta(delta, err, bad)) die(std::string(axis) + ": " + err);
+                    if (delta_needs_rebuild(delta) || delta_touches_shoot(delta)) die("flash rebuilt the negative");
+                    Params trial = params;
+                    apply_delta(trial, delta);
+                    PrintConstants off;
+                    if (!print_constants(colour, blob, trial, lut, side, off, err)) die(err);
+                    for (int c = 0; c < 3; ++c) {
+                        if (off.offset[c] != 0 || off.log_raw_black[c] != pc.log_raw_black[c] ||
+                            off.log_raw_white[c] != pc.log_raw_white[c]) die("zero flash moved the print");
+                    }
+                    trial = shifted;
+                    apply_delta(trial, delta);
+                    const auto& head = trial.enlarger;
+                    const bool yellow = std::string(axis) == "preflash_y_filter_shift";
+                    if (head.preflash_y_filter_shift != (yellow ? cc : 0) ||
+                        head.preflash_m_filter_shift != (yellow ? 0 : cc)) die("wrong flash axis");
+                    PrintConstants on;
+                    if (!print_constants(colour, blob, trial, lut, side, on, err)) die(err);
+                    if (on.print_illuminant != pc2.print_illuminant) die("flash moved main filtration");
+                    bool changed = false;
+                    for (int c = 0; c < 3; ++c) {
+                        if (on.gain[c] != pc2.gain[c]) die("flash moved main gain");
+                        changed |= on.offset[c] != pc2.offset[c];
+                    }
+                    if (!changed) die("flash had no effect");
+                }
+            }
+
             // The spectral integral's constants, for the scanner side.
             Vec illum;
             if (!standard_illuminant(colour, blob, params.print.info.viewing_illuminant, illum, err)) die(err);

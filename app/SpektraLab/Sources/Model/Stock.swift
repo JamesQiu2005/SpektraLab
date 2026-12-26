@@ -366,6 +366,8 @@ extension StockCatalog {
             }
         }
         guard let paper = stock(held.printStock), paper.isMonochrome else { return }
+        wire["preflash_y_filter_shift"] = .double(0)
+        wire["preflash_m_filter_shift"] = .double(0)
         wire["extended_dynamic_range"] = .bool(false)
         if isMonochrome(held.filmStock), let pack = paper.neutralPack, pack.count == 3 {
             wire["c_filter_neutral"] = .double(pack[0])

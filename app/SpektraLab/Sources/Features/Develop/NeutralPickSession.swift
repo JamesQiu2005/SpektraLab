@@ -16,7 +16,7 @@ extension OpenFrameSession {
         guard let frame else { return L("This picture cannot be opened") }
         if frame.isPair { return L("Not on a half-frame pair") }
         switch target {
-        case .print:
+        case .print, .grade:
             return nil
         case .decode:
             if !frame.isRAW { return L("RAW files only") }
@@ -44,6 +44,8 @@ extension OpenFrameSession {
         // Through Edit's crop of the finished picture, to the develop.
         let onDevelop = edit.printCrop.isIdentity ? n : edit.printCrop.sourcePoint(forOutput: n, imageSize: size)
         switch target {
+        case .grade:
+            anchorGrade(at: onDevelop, image: image)
         case .print:
             guard let c = NeutralPick.sample(image, at: onDevelop),
                   let balance = NeutralPick.printBalance(r: c.x, g: c.y, b: c.z) else {

@@ -22,7 +22,7 @@ import Foundation
 enum NeutralPick {
     /// Which white balance the eyedropper calibrates.
     enum Target: String, Sendable {
-        case decode, print
+        case decode, print, grade
     }
 
     // MARK: the print (Layer 2)
@@ -154,4 +154,72 @@ enum NeutralPick {
     private static let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
     private static let context = CIContext(options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!,
                                                      .cacheIntermediates: false])
+}
+
+/// A silver print's selected grey. Measure every proposed brightness on the print itself.
+/// Trial values are absolute enlarger stops, independent of a previous grade's correction.
+struct GradeExposure {
+    enum Step: Equatable {
+        case measure, matched(Double), limit, unresolved
+    }
+
+    private let target: Double
+    private(set) var stops: Double
+    private var lower: (ev: Double, light: Double)?
+    private var upper: (ev: Double, light: Double)?
+    private var stride = 0.5
+    private var remaining = 10
+
+    init(target: Double, start: Double) {
+        self.target = target
+        stops = start
+    }
+
+    mutating func read(_ light: Double) -> Step {
+        guard (0...100).contains(light), (0...100).contains(target),
+              (-3...3).contains(stops), remaining > 0 else { return .unresolved }
+        if abs(light - target) <= 0.25 { return .matched(stops) }
+        remaining -= 1
+        if light < target { lower = (stops, light) } else { upper = (stops, light) }
+        if let lo = lower, let hi = upper {
+            guard hi.ev - lo.ev > 0.0001 else { return .unresolved }
+            // Keep both ends moving even on a flat toe or shoulder.
+            let fraction = min(0.9, max(0.1, (target - lo.light) / (hi.light - lo.light)))
+            stops = lo.ev + (hi.ev - lo.ev) * fraction
+        } else {
+            let next = min(3, max(-3, stops + (light < target ? stride : -stride)))
+            guard stops != next else { return .limit }
+            stops = next
+            stride *= 2
+        }
+        return remaining > 0 ? .measure : .unresolved
+    }
+
+    /// L* of mean relative luminance, not the mean of encoded RGB. Clip the 17 × 17
+    /// patch at the image edge and ignore transparent pixels.
+    static func lightness(_ image: CGImage, at point: CGPoint) -> Double? {
+        guard (0...1).contains(point.x), (0...1).contains(point.y) else { return nil }
+        let x = min(image.width - 1, Int(point.x * CGFloat(image.width)))
+        let y = min(image.height - 1, Int(point.y * CGFloat(image.height)))
+        let area = CGRect(x: x - 8, y: y - 8, width: 17, height: 17)
+            .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard let patch = image.cropping(to: area), let space = CGColorSpace(name: CGColorSpace.linearSRGB) else { return nil }
+        var pixels = [UInt16](repeating: 0, count: patch.width * patch.height * 4)
+        return pixels.withUnsafeMutableBytes { bytes -> Double? in
+            guard let ctx = CGContext(data: bytes.baseAddress, width: patch.width, height: patch.height,
+                                      bitsPerComponent: 16, bytesPerRow: patch.width * 8, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue)
+            else { return nil }
+            ctx.draw(patch, in: CGRect(x: 0, y: 0, width: patch.width, height: patch.height))
+            let px = bytes.bindMemory(to: UInt16.self)
+            var total = 0.0, weight = 0.0
+            for i in Swift.stride(from: 0, to: px.count, by: 4) {
+                total += 0.2126 * Double(px[i]) + 0.7152 * Double(px[i + 1]) + 0.0722 * Double(px[i + 2])
+                weight += Double(px[i + 3])
+            }
+            guard weight > 0 else { return nil }
+            let y = min(1, total / weight)
+            return y > 216.0 / 24389 ? 116 * cbrt(y) - 16 : (24389.0 / 27) * y
+        }
+    }
 }

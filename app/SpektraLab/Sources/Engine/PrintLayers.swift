@@ -41,7 +41,7 @@ import Foundation
 struct PrintLayer: Equatable, Sendable {
     /// The frame: 0 the first (the left one, or the upper), 1 the second.
     var index: Int
-    /// This frame's print in wire names: the enlarger's four rows, as the
+    /// This frame's print in wire names: the enlarger's rows, as the
     /// film's own print has them on the wire.
     var rows: [String: ParamValue]
     /// Where the frame is on the piece, normalised with a top-left origin
@@ -49,19 +49,18 @@ struct PrintLayer: Equatable, Sendable {
     /// frame is where the engine put its gate (`FilmGates`).
     var rect: CGRect
 
-    /// The enlarger's four values a frame may have for itself
-    /// (`HalfFramePair.PrintTrim`), by their wire names. All four are the
+    /// The enlarger's values a frame may have for itself
+    /// (`HalfFramePair.PrintTrim`), by their wire names. All are the
     /// engine's live rows (`FilmParams.liveMutable`): set on an open session
     /// they rebuild nothing and leave its negative.
-    static let names = ["print_exposure", "y_filter_shift", "m_filter_shift", "preflash_exposure"]
+    static let names = ["print_exposure", "y_filter_shift", "m_filter_shift", "preflash_exposure",
+                        "preflash_y_filter_shift", "preflash_m_filter_shift"]
 
-    /// These settings' own four rows, as `FilmParams.wire` sends them — so
+    /// These settings' own rows, as `FilmParams.wire` sends them — so
     /// the clamps and the gates are the model's: brightness as the enlarger's
     /// exposure, no pre-flash while Print Effects is off.
-    static func rows(of params: FilmParams) -> [String: ParamValue] {
-        params.wire.reduce(into: [:]) { rows, field in
-            if names.contains(field.name) { rows[field.name] = field.value }
-        }
+    static func rows(of params: FilmParams, catalog: StockCatalog = .shared) -> [String: ParamValue] {
+        catalog.wire(for: params).filter { names.contains($0.key) }
     }
 
     /// What of this layer changes the picture, as a word, for a develop's
@@ -84,11 +83,11 @@ extension HalfFramePair {
     /// rows would print the same picture again.
     func printLayers(look: FilmParams, catalog: StockCatalog = .shared) -> [PrintLayer] {
         guard !catalog.isScanned(look), !look.digitalIntermediate else { return [] }
-        let film = PrintLayer.rows(of: look)
+        let film = PrintLayer.rows(of: look, catalog: catalog)
         let rects = holeRects
         return Side.allCases.compactMap { side in
             guard let own = self[side]?.print, own != PrintTrim(look), let rect = rects[side] else { return nil }
-            let rows = PrintLayer.rows(of: own.applied(to: look))
+            let rows = PrintLayer.rows(of: own.applied(to: look), catalog: catalog)
             return rows == film ? nil : PrintLayer(index: side.rawValue, rows: rows, rect: rect)
         }
     }
