@@ -22331,6 +22331,28 @@
         }
       }
     },
+    "Magnify seam" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "つなぎ目を拡大"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放大接缝"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放大接縫"
+          }
+        }
+      }
+    },
     "Magnify what is under the pointer" : {
       "localizations" : {
         "ja" : {
@@ -31809,6 +31831,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "除刮痕"
+          }
+        }
+      }
+    },
+    "Seam guide" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "つなぎ目ガイド"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跨缝对位线"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跨縫對位線"
           }
         }
       }

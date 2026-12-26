@@ -1119,3 +1119,41 @@ enum PairJSON: Codable, Equatable, Sendable {
         }
     }
 }
+
+/// Preview geometry only. Measure along the overlap of the two gates, including on a scanned strip.
+struct PairSeam {
+    let turned: Bool
+    private let mid: CGFloat
+    private let start: CGFloat
+    private let length: CGFloat
+
+    init?(gates: [HalfFramePair.Side: CGRect], turned: Bool) {
+        guard let a = gates[.left], let b = gates[.right], !a.isEmpty, !b.isEmpty else { return nil }
+        self.turned = turned
+        mid = turned ? (a.maxY + b.minY) / 2 : (a.maxX + b.minX) / 2
+        start = turned ? max(a.minX, b.minX) : max(a.minY, b.minY)
+        length = (turned ? min(a.maxX, b.maxX) : min(a.maxY, b.maxY)) - start
+        guard length > 0 else { return nil }
+    }
+
+    func point(at fraction: CGFloat, in picture: CGRect) -> CGPoint {
+        let along = start + fraction * length
+        return CGPoint(x: picture.minX + (turned ? along : mid) * picture.width,
+                       y: picture.minY + (turned ? mid : along) * picture.height)
+    }
+
+    func fraction(at point: CGPoint, in picture: CGRect) -> CGFloat {
+        let along = turned ? (point.x - picture.minX) / max(1, picture.width)
+                           : (point.y - picture.minY) / max(1, picture.height)
+        return min(1, max(0, (along - start) / length))
+    }
+
+    static let magnification: CGFloat = 2.5
+
+    func detail(at fraction: CGFloat, in fit: CGRect) -> CGRect {
+        let focus = point(at: fraction, in: fit)
+        let z = Self.magnification
+        return CGRect(x: fit.midX - (focus.x - fit.minX) * z, y: fit.midY - (focus.y - fit.minY) * z,
+                      width: fit.width * z, height: fit.height * z)
+    }
+}
