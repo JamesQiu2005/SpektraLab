@@ -55,7 +55,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Toolchain and Mesa's CPU Vulkan
         run: |
@@ -71,7 +71,7 @@ jobs:
         run: vulkaninfo --summary
 
       # LibRaw 0.22.2 + Vulkan-Headers, pinned and checksum-verified by the script.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: build/deps
           key: engine-deps-${{ runner.os }}-native-${{ hashFiles('engine/setup-*.sh', 'engine/setup-*.py', 'engine/cmake/*pins.json', 'engine/cmake/input-dependencies/**') }}
@@ -83,7 +83,7 @@ jobs:
       - name: Pack the staged host
         run: tar -C build -czf host-linux-x64.tgz host-linux-x64
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: host-linux-x64
           path: host-linux-x64.tgz
@@ -94,7 +94,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: MinGW-w64, wine and Mesa's CPU Vulkan
         run: |
@@ -107,7 +107,7 @@ jobs:
           "$RUNNER_TEMP/spk-build-python/bin/pip" install meson==1.9.2
           echo "$RUNNER_TEMP/spk-build-python/bin" >> "$GITHUB_PATH"
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: build/deps
           key: engine-deps-${{ runner.os }}-cross-${{ hashFiles('engine/setup-*.sh', 'engine/setup-*.py', 'engine/cmake/*pins.json', 'engine/cmake/input-dependencies/**') }}
@@ -132,7 +132,7 @@ jobs:
       - name: Pack the staged host
         run: tar -C build -czf host-win-x64.tgz host-win-x64
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: host-win-x64
           path: host-win-x64.tgz
@@ -143,14 +143,14 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: build/deps
           key: engine-deps-windows-msvc-${{ hashFiles('engine/setup-libraw.ps1', 'engine/setup-libraw.sh', 'engine/third_party/libraw-arw6/**') }}
@@ -278,7 +278,7 @@ jobs:
       run:
         working-directory: desktop
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Tauri build dependencies
         run: |
@@ -286,7 +286,7 @@ jobs:
           # shellcheck disable=SC2086 # the list is meant to split into words
           sudo apt-get install -y --no-install-recommends $TAURI_APT
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22          # the dev mock host uses Node's type stripping (>= 22.18)
           cache: npm
@@ -325,7 +325,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Tauri build dependencies
         run: |
@@ -333,7 +333,7 @@ jobs:
           # shellcheck disable=SC2086 # the list is meant to split into words
           sudo apt-get install -y --no-install-recommends $TAURI_APT
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24.19.0
           cache: npm
@@ -345,7 +345,7 @@ jobs:
         with:
           workspaces: desktop/src-tauri
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: host-linux-x64
 
@@ -363,7 +363,7 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: node scripts/package.mjs linux
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: spektralab-linux-x64
           path: |
@@ -378,9 +378,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24.19.0
           cache: npm
@@ -392,7 +392,7 @@ jobs:
         with:
           workspaces: desktop/src-tauri
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: host-win-x64
 
@@ -437,7 +437,7 @@ jobs:
           python .github/scripts/host_hello.py --host $hostExe.FullName --resources $engine.FullName
           if ($LASTEXITCODE -ne 0) { throw "installed host failed hello" }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: spektralab-windows-x64
           path: desktop/release/windows/*-setup.exe
@@ -466,9 +466,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: spektralab-windows-x64
           path: dist

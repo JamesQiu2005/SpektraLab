@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Version
         if: inputs.version
@@ -61,7 +61,7 @@ jobs:
           "$RUNNER_TEMP/spk-build-python/bin/pip" install meson==1.9.2
           echo "$RUNNER_TEMP/spk-build-python/bin" >> "$GITHUB_PATH"
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: build/deps
           key: engine-deps-${{ runner.os }}-native-${{ hashFiles('engine/setup-*.sh', 'engine/setup-*.py', 'engine/cmake/*pins.json', 'engine/cmake/input-dependencies/**') }}
@@ -69,7 +69,7 @@ jobs:
       - name: Engine host (Linux x64)
         run: engine/build-linux.sh
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -105,7 +105,7 @@ jobs:
           cp desktop/release/linux/*_amd64.deb desktop/release/snap/*_amd64.snap out/
           ls -l out
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-linux
           path: |
