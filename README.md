@@ -6,6 +6,14 @@ SpektraLab simulates film and photographic paper. The Windows v2 app uses a nati
 
 Download the installer or portable ZIP from [Windows v2 Alpha 3](https://github.com/JamesQiu2005/SpektraLab/releases/tag/spektralab-windows-v2.0.0-alpha.3). This test version uses its own application identity and leaves RAW/TIFF associations unchanged. Rendering requires Windows x64, WebView2 and a Vulkan driver. The older [Windows 1.x beta.3](https://github.com/JamesQiu2005/SpektraLab/releases/tag/spektralab-windows-v1.3.4-beta.3) is still available.
 
+### New in the development build
+
+- Search 121 films by name or ISO in Develop. The catalog includes nine papers. Films without documented edge lettering retain the base, perforations and date back. Colour films now use stock-specific grain calibration, so redeveloping an older picture can change its grain strength.
+- Edit → Darkroom → Effects adds Grain Softness (0–16 μm). Zero keeps the stock blur. Use the matching Windows host and resources.
+- Edit → Adjust → Colour Wheels swaps shadow and highlight tints in one undo step while keeping luminance in place.
+- Edit → Edit Presets saves Light, Curve and Colour independently in the local app profile. Applying a preset preserves unselected groups, film and crop.
+- Frame → Rating → Advance after rating is off by default. Enable it to step through single selections with 0–5 in Library. Multi-selection stays in place.
+
 ### Copy adjustments in development builds
 
 Press **Ctrl+Alt+Shift+C**, select **Edit adjustments** and click **Copy**. Select the target photos and press **Ctrl+Shift+V**. This optional group includes contrast, curves, colour wheels and the other Edit adjustments. Leave it unchecked to keep each target's grade. Crop and lens correction stay with each photo.

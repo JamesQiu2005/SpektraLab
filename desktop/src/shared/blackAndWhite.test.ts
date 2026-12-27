@@ -13,9 +13,11 @@ const catalog = new StockCatalog(stockData.stocks);
 const mono = (filmStock: string = films[0][0]) => ({ ...structuredClone(FILM_PARAMS_DEFAULT), filmStock, printStock: silverPaper });
 
 describe('the released black-and-white catalogue and wire', () => {
-  it('offers the four silver films separately, each on the declared silver paper', () => {
-    expect(catalog.filmGroups().find((g) => g.title === 'Black & White')?.films.map((s) => s.id).sort()).toEqual(films.map(([id]) => id).sort());
-    for (const [id] of films) {
+  it('offers all silver films separately, each on the declared silver paper', () => {
+    const silver = catalog.filmGroups().find((g) => g.title === 'Black & White')!.films;
+    expect(silver).toHaveLength(18);
+    expect(silver.map((s) => s.id)).toEqual(expect.arrayContaining(films.map(([id]) => id)));
+    for (const { id } of silver) {
       expect(catalog.stock(id)?.targetPrint).toBe(silverPaper);
       expect(catalog.canPrint(id, silverPaper)).toBe(true);
       expect(catalog.canPrint(id, FILM_PARAMS_DEFAULT.printStock)).toBe(false);
@@ -47,11 +49,11 @@ describe('the released black-and-white catalogue and wire', () => {
     expect(fullDelta(p, ALL_FEATURES, catalog).grain_amount).toBe(Math.min(2, 2 * amount));
   });
 
-  it('leaves the colour wire unchanged and restores its grain/EDR settings when leaving silver', () => {
+  it('restores the stock’s calibrated grain and EDR settings when leaving silver', () => {
     const colour = { ...structuredClone(FILM_PARAMS_DEFAULT), extendedDynamicRange: true };
-    expect(fullDelta(colour, ALL_FEATURES, catalog)).toEqual(fullDelta(colour, ALL_FEATURES));
+    expect(fullDelta(colour, ALL_FEATURES, catalog)).toEqual({ ...fullDelta(colour, ALL_FEATURES), grain_amount: 1.06 });
     const d = delta(colour, { ...mono(), extendedDynamicRange: true }, ALL_FEATURES, catalog);
-    expect(d.delta).toMatchObject({ grain_amount: 1, grain_sublayers_active: true, extended_dynamic_range: true });
+    expect(d.delta).toMatchObject({ grain_amount: 1.06, grain_sublayers_active: true, extended_dynamic_range: true });
     expect('c_filter_neutral' in d.delta).toBe(false);
     expect('y_filter_neutral' in d.delta).toBe(false);
   });

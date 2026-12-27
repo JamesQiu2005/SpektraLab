@@ -8,10 +8,20 @@ import {
   evaluateCurve,
   insertPoint,
   isNeutral,
+  swapWheelColors,
   tonePosition,
 } from './adjustments';
 
 describe('layer 2', () => {
+  it('swaps wheel tints twice, leaving luminance and neutral wheels alone', () => {
+    const base = ADJUSTMENTS_DEFAULT.colorBalance;
+    const grey = { ...base, shadows: { hue: 45, saturation: 0, luminance: 0.2 } };
+    expect(swapWheelColors(grey)).toBe(grey);
+    const pair = { ...grey, highlights: { hue: 240, saturation: 0.5, luminance: -0.1 } };
+    const swapped = swapWheelColors(pair);
+    expect(swapped).toEqual({ ...base, shadows: { ...pair.highlights, luminance: 0.2 }, highlights: { ...pair.shadows, luminance: -0.1 } });
+    expect(swapWheelColors(swapped)).toEqual(pair);
+  });
   it('is the identity at its defaults', () => {
     const data = new Float32Array([0.1, 0.5, 0.9, 1, 0.3, 0.3, 0.3, 1]);
     const copy = data.slice();

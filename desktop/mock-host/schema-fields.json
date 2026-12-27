@@ -568,6 +568,17 @@
   ]
  },
  {
+  "name": "grain_softness_um",
+  "path": "film_render.grain.softness_um",
+  "type": "float",
+  "layer": "shoot",
+  "live": false,
+  "range": [
+   0.0,
+   16.0
+  ]
+ },
+ {
   "name": "glare_amount",
   "path": "print_render.glare.amount",
   "type": "float",

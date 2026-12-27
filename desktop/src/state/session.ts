@@ -461,7 +461,8 @@ export function stockCardJob(s: SessionState, kind: 'film' | 'paper', id: string
   const candidate = stockCardParams(s.sidecar.params, s.catalog, kind, id);
   if (!candidate) return null;
   const recipe = s.pair ? resolvePairParams(candidate, s.pair,
-    s.pairInfo?.left?.metadata ?? s.metadata, s.pairInfo?.right?.metadata ?? null, s.catalog) : candidate;
+    s.pairInfo?.left?.metadata ?? s.metadata, s.pairInfo?.right?.metadata ?? null, s.catalog)
+    : resolveFilmEdgeParams(candidate, s.sidecar.geometry, s.metadata, s.catalog, s.nativeSize);
   const params = fullDelta(recipe, s.gate, s.catalog);
   const source = sourceOf(s);
   const view = {
@@ -1121,8 +1122,10 @@ export function selectPrintStock(printStock: string) {
 }
 
 /** A Layer 2 edit: reuse the GPU print cache and update the display output. */
-export function setAdjustments(fn: (a: Adjustments) => Adjustments) {
+export function setAdjustments(fn: (a: Adjustments) => Adjustments, opts: { step?: boolean } = {}) {
   const s = get();
+  if (s.batchExporting) return;
+  if (opts.step) lastUndoAt = -Infinity;
   if (s.pair && s.pairLayer !== 'film' && s.pair[s.pairLayer]) {
     const side = s.pairLayer, next = fn(shownAdjustments(s));
     updatePair((p) => ({ ...p, [side]: { ...p[side]!, adjustments: next } })); return;

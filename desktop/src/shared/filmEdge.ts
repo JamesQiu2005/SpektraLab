@@ -82,6 +82,9 @@ export function shootingText(m: FileMetadata | null): string {
   return fields.join(' ');
 }
 const EDGE_WORDS: Record<string, [string, string?]> = {
+  kodak_portra_160: ['KODAK PORTRA 160'], kodak_portra_400: ['KODAK PORTRA 400'], kodak_ektar_100: ['KODAK EKTAR 100'],
+  kodak_portra_160nc: ['KODAK 160NC', 'KODAK 160NC-2'], kodak_portra_160vc: ['KODAK 160VC', 'KODAK 160VC-2'],
+  kodak_portra_400nc: ['KODAK 400NC', 'KODAK 400NC-3'], kodak_portra_400vc: ['KODAK 400VC', 'KODAK 400VC-3'],
   kodak_gold_200: ['KODAK GB 200-7', 'KODAK 200'], kodak_portra_800: ['KODAK PORTRA 800-3', 'KODAK PORTRA 800'],
   kodak_portra_800_push1: ['KODAK PORTRA 800-3', 'KODAK PORTRA 800'], kodak_portra_800_push2: ['KODAK PORTRA 800-3', 'KODAK PORTRA 800'],
   kodak_ultramax_400: ['KODAK GC 400'], kodak_ektachrome_100: ['KODAK E100'],
@@ -93,8 +96,8 @@ const EDGE_WORDS: Record<string, [string, string?]> = {
 };
 export function edgeText(stock: Stock | undefined, format: string): string {
   if (!stock) return '';
-  const own = EDGE_WORDS[stock.id];
-  return own ? (edgeFormat(format)?.gauge === '120' ? own[1] ?? own[0] : own[0]) : stock.name.split('(')[0]!.trim().toUpperCase();
+  const own = Object.hasOwn(EDGE_WORDS, stock.id) ? EDGE_WORDS[stock.id] : undefined;
+  return own ? (edgeFormat(format)?.gauge === '120' ? own[1] ?? own[0] : own[0]) : '';
 }
 export function resolveFilmEdgeParams(p: FilmParams, geometry: Geometry, metadata: FileMetadata | null, catalog: StockCatalog, native?: Size | null): FilmParams {
   const dataText = shootingText(metadata), f = p.filmEdge;

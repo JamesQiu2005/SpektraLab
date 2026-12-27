@@ -226,6 +226,7 @@ export class MockLibrary implements LibraryClient {
           if ('rating' in p) i.rating = p.rating as number | null;
           if ('color_tag' in p) i.color_tag = p.color_tag as number | null;
         }
+        if (l.members.fav) l.members.fav = l.images.filter((i) => (i.rating ?? 0) >= 4).map((i) => i.uuid);
         return { updated: ids.length };
       }
       case 'folders.add': {

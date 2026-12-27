@@ -24,6 +24,18 @@ export interface ColorBalance {
   midtones: ColorZone;
   highlights: ColorZone;
 }
+
+/** Exchange the two tints in one edit. Lightness belongs to the tonal zone. */
+export function swapWheelColors(balance: ColorBalance): ColorBalance {
+  const { shadows: s, highlights: h } = balance;
+  if (s.saturation === h.saturation && (s.saturation === 0 || (s.hue - h.hue) % 360 === 0)) return balance;
+  return {
+    ...balance,
+    shadows: { ...s, hue: h.hue, saturation: h.saturation },
+    highlights: { ...h, hue: s.hue, saturation: s.saturation },
+  };
+}
+
 export interface Vignette {
   amount: number;
   midpoint: number;

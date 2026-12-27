@@ -137,6 +137,7 @@ export const SCENE_LATITUDE_DEFAULT: SceneLatitudeSettings = {
 
 export interface EffectStrengths {
   grain: number;
+  grainSoftnessUm: number;
   grainLayered: boolean;
   halation: number;
   antihalationRemoved: boolean;
@@ -151,6 +152,7 @@ export interface EffectStrengths {
 }
 export const EFFECTS_DEFAULT: EffectStrengths = {
   grain: 1,
+  grainSoftnessUm: 0,
   grainLayered: true,
   halation: 1,
   antihalationRemoved: false,
@@ -163,6 +165,7 @@ export const EFFECTS_DEFAULT: EffectStrengths = {
 };
 export const EFFECT_RANGES = {
   grain: [0, 2],
+  grainSoftnessUm: [0, 16],
   halation: [0, 4],
   scatter: [0, 1],
   highlightBoost: [0, 8],
@@ -548,7 +551,8 @@ export function wire(p: FilmParams, gate: FeatureGate = ALL_FEATURES, catalog?: 
   f.push(
     { name: 'halation_amount', value: clamp(e.halation, r.halation[0], r.halation[1]), layer: 'shoot' },
     { name: 'halation_scatter_amount', value: clamp(e.scatter, r.scatter[0], r.scatter[1]), layer: 'shoot' },
-    { name: 'grain_amount', value: clamp(e.grain * ownGrain(p.filmStock), r.grain[0], r.grain[1]), layer: 'shoot' },
+    { name: 'grain_amount', value: clamp(e.grain * (catalog?.stock(p.filmStock)?.grain ?? ownGrain(p.filmStock)), r.grain[0], r.grain[1]), layer: 'shoot' },
+    { name: 'grain_softness_um', value: clamp(e.grainSoftnessUm, ...r.grainSoftnessUm), layer: 'shoot' },
     { name: 'dir_couplers_active', value: e.couplersActive, layer: 'shoot' },
     { name: 'dir_couplers_amount', value: clamp(e.couplers, r.couplers[0], r.couplers[1]), layer: 'shoot' },
     { name: 'glare_amount', value: clamp(e.glare, r.glare[0], r.glare[1]), layer: 'print' },

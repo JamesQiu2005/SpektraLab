@@ -33,6 +33,13 @@ describe('the camera gate and date back contract', () => {
     expect(shootingText({ shutter_s: 1 / 250, aperture: 2.8, exposure_program: 3, exposure_bias_ev: .3, focal_35mm: 50 })).toBe('1/250 F2.8 A +0.3 50mm');
   });
   it('uses released silver-stock lettering and resolves metadata identically on repeated passes', () => {
+    expect(catalog.films).toHaveLength(121);
+    expect(catalog.papers).toHaveLength(9);
+    for (const gauge of ['135', '120_6x7']) {
+      expect(catalog.films.filter((s) => edgeText(s, gauge))).toHaveLength(27);
+      expect(edgeText(catalog.stock('fujifilm_superia_100'), gauge)).toBe('');
+      expect(edgeText(catalog.stock('kodak_portra_160nc'), gauge)).toContain('160NC');
+    }
     expect(edgeText(catalog.stock('kodak_tri_x_400'), '135')).toBe('KODAK 400TX');
     expect(edgeText(catalog.stock('fujifilm_neopan_acros_100_ii'), '120_6x6')).toBe('FUJI 100 ACROS II');
     const p = { ...FILM_PARAMS_DEFAULT, filmStock: 'kodak_tri_x_400' };

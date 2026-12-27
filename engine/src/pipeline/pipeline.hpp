@@ -276,6 +276,8 @@ struct OverscanLayout {
     struct Leak { double s = 0; int side = 0; double amp = 0, sig_s = 1, sig_t = 1; };
     std::vector<Leak> leaks;
     double fog_rgb[3] = {1, 1, 1}, date_rgb[3] = {1, 1, 0}, edge_rgb[3] = {1, 1, 0};
+    bool stripes = false;
+    double stripe_g_rgb[3] = {}, stripe_r_rgb[3] = {};
     double hole_cmy[3] = {0, 0, 0};
     double flare_amp = 0, flare_width = 0.05;
     // RFC-032 §29: the gate's own shape -- corner radii (s-,t-), (s+,t-),

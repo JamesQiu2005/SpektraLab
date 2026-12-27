@@ -13,6 +13,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { t, tz } from '../i18n';
+import { EditPresets } from './EditPresets';
 import { useStockCardPreview } from './stockCardPreview';
 import { ScrubSlider, ToggleRow, signed } from '../controls/controls';
 import {
@@ -177,7 +178,7 @@ function StockCard({ stock, catalog, on, disabled, waits, title, label, onPick, 
   return (
     <button ref={preview.ref} role="option" aria-selected={on} data-preview={preview.url ? 'ready' : undefined} className={`v2-card ${kind}` + (on ? ' on' : '') + (waits ? ' waits' : '')} disabled={disabled} title={title}
       aria-label={label ?? title} onClick={onPick} data-stock={stock?.id ?? 'none'}>
-      <span className={`v2-card-face ${family}` + (cover ? ' cover' : '') + (cropped ? '' : ' whole')} style={cover ? { backgroundImage: `url("${cover}")` } : undefined} />
+      <span className={`v2-card-face ${family}` + (cover ? ' cover' : '') + (cropped ? '' : ' whole')} style={cover ? { backgroundImage: `url("${cover}")` } : { background: stock?.swatch }} />
       {stock?.use === 'cine' && kind === 'film' && <span className="v2-cine">CINE</span>}
       <span className="v2-card-name">{stock ? cardName(catalog, stock.id) : tz('No paper', '不印放')}</span>
     </button>
@@ -188,6 +189,7 @@ function FilmPaper() {
   const catalog = useSession((s) => s.catalog);
   const p = useSession((s) => s.sidecar.params);
   const editable = useSession((s) => !!s.selection && !s.batchExporting);
+  const [filmQuery, setFilmQuery] = useState('');
   const [filmFilter, setFilmFilter] = useState<FilmFilter>('all');
   const [paperFilter, setPaperFilter] = useState<PaperFilter>('all');
   const cropped = useUi((s) => s.cardsCropped);
@@ -196,18 +198,29 @@ function FilmPaper() {
   const silverPaper = catalog.isMonochrome(p.printStock);
   const keepFilm = FILM_FILTERS.find((f) => f.id === filmFilter)!.keep;
   const keepPaper = PAPER_FILTERS.find((f) => f.id === paperFilter)!.keep;
-  const films = catalog.films.filter(keepFilm);
+  const terms = filmQuery.trim().toLowerCase().split(/\s+/);
+  const films = catalog.films.filter(keepFilm).filter((stock) => {
+    const text = [stock.name, stock.shortName, stock.iso, stock.id].join(' ').toLowerCase();
+    return terms.every((term) => text.includes(term));
+  });
   const papers = catalog.papers.filter(keepPaper);
+  const filmGrid = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (filmGrid.current) filmGrid.current.scrollTop = 0;
+  }, [filmFilter, filmQuery]);
   const strip = useRef<HTMLDivElement>(null);
   return (
     <V2Section id="filmPaper" title={tz('Film & Paper', '胶片与相纸')} onReset={resetFilmStock} resetEnabled={editable}>
       <div className="v2-filter-row">
         <FilterCapsule noun={tz('Film', '胶片')} value={filmFilter} filters={FILM_FILTERS} onChange={setFilmFilter} testId="film-filter" />
+        <input type="search" className="v2-stock-search" data-testid="film-search" value={filmQuery}
+          aria-label={tz('Search films', '搜索胶片')} placeholder={tz('Name or ISO', '名称或 ISO')}
+          onChange={(e) => setFilmQuery(e.target.value)} />
         <button className={'v2-square-btn' + (cropped ? ' on' : '')} aria-pressed={cropped} data-testid="cards-cropped"
           title={tz('Crop Pictures to the Cards', '图片裁切以填满卡片')} aria-label={tz('Crop Pictures to the Cards', '图片裁切以填满卡片')}
           onClick={() => setUi({ cardsCropped: !cropped })}><G name="cropToCard" /></button>
       </div>
-      <div className="v2-cards" role="listbox" aria-label={tz('Film', '胶片')} data-testid="film-cards">
+      <div ref={filmGrid} className="v2-cards" role="listbox" aria-label={tz('Film', '胶片')} data-testid="film-cards">
         {films.map((f) => {
           const recipe = stockCardParams(p, catalog, 'film', f.id);
           const fallback = recipe && !recipe.scanFilm && recipe.printStock !== p.printStock ? catalog.stock(recipe.printStock) : null;
@@ -217,7 +230,7 @@ function FilmPaper() {
               title={title} cropped={cropped} onPick={() => selectStockCard('film', f.id)} />
           );
         })}
-        {!films.length && <div className="v2-cards-empty dim">{tz('No film in this family.', '此类别没有胶片。')}</div>}
+        {!films.length && <div className="v2-cards-empty dim">{tz('No matching film.', '没有匹配的胶片。')}</div>}
       </div>
       <div className="v2-filter-row">
         <FilterCapsule noun={tz('Paper', '相纸')} value={paperFilter} filters={PAPER_FILTERS} onChange={setPaperFilter} testId="paper-filter" />
@@ -310,7 +323,7 @@ function Format() {
   const sizes = FILM_FRAMES_STILL.filter((f) => f.id !== 'Custom');
   return (
     <V2Section id="format" title={tz('Format', '画幅')} summary={`${p.filmFrame}  ·  ${tz('Grain', '颗粒')} ${(p.grainActive ? e.grain : 0).toFixed(2)}×`}
-      onReset={() => { setFilmFrame('135'); setParams((q) => ({ ...q, grainActive: true, halationActive: true, effects: { ...q.effects, grain: EFFECTS_DEFAULT.grain, halation: EFFECTS_DEFAULT.halation, antihalationRemoved: false } })); }} resetEnabled={editable}>
+      onReset={() => { setFilmFrame('135'); setParams((q) => ({ ...q, grainActive: true, halationActive: true, effects: { ...q.effects, grain: EFFECTS_DEFAULT.grain, grainSoftnessUm: 0, halation: EFFECTS_DEFAULT.halation, antihalationRemoved: false } })); }} resetEnabled={editable}>
       <div className="v2-size-cards" role="radiogroup" aria-label={tz('Size', '尺寸')} data-testid="format-sizes">
         {sizes.map((f) => {
           // The frame's shape, drawn to scale inside the card (PC-E1): the longest frame fills 44 epx.
@@ -485,6 +498,7 @@ const DARKROOM_TILES: { id: DarkroomTile; label: () => string }[] = [
 ];
 
 function Effects() {
+  const silver = useSession((s) => s.catalog.isMonochrome(s.sidecar.params.filmStock));
   const p = useSession((s) => s.sidecar.params);
   const e = p.effects;
   const setE = (patch: Partial<typeof e>) => setParams((q) => ({ ...q, effects: { ...q.effects, ...patch } }));
@@ -494,7 +508,10 @@ function Effects() {
     <Strength label={tz('Couplers', '成色剂')} value={e.couplers} on={e.couplersActive} range={EFFECT_RANGES.couplers} testId="couplers-strength"
       onChange={(v) => setE({ couplersActive: v > 0, couplers: v > 0 ? v : e.couplers })} />
     <ScrubSlider label={tz('Scatter', '散射')} value={e.scatter} range={[...EFFECT_RANGES.scatter] as [number, number]} zero={1} snap={0.25} format={(v) => v.toFixed(2)} onChange={(v) => setE({ scatter: v })} />
-    <ToggleRow label={tz('Sub-layers', '分层颗粒')} on={e.grainLayered} onChange={(v) => setE({ grainLayered: v })} />
+    <ScrubSlider label={tz('Grain Softness', '颗粒柔度')} value={e.grainSoftnessUm} disabled={!p.grainActive}
+      range={[...EFFECT_RANGES.grainSoftnessUm]} snap={0.5} format={(v) => v.toFixed(1) + ' μm'}
+      onChange={(v) => setE({ grainSoftnessUm: v })} />
+    <ToggleRow label={tz('Sub-layers', '分层颗粒')} on={!silver && e.grainLayered} disabled={silver || !p.grainActive} onChange={(v) => setE({ grainLayered: v })} />
     <ToggleRow label={tz('Print Effects', '相纸效果')} on={p.printEffects} onChange={(v) => setParams((q) => ({ ...q, printEffects: v }))} />
   </>;
 }
@@ -505,13 +522,13 @@ function Darkroom() {
   const defaults = EFFECTS_DEFAULT;
   const editable = useSession((s) => !!s.selection && !s.batchExporting);
   const edited = (t: DarkroomTile) => t === 'enlarger' ? p.printBrightnessStops !== 0 || p.yFilterShift !== 0 || p.mFilterShift !== 0 || p.preflashExposure !== 0
-    : t === 'effects' ? p.effects.glare !== defaults.glare || p.effects.couplers !== defaults.couplers || p.effects.scatter !== defaults.scatter : false;
+    : t === 'effects' ? p.effects.glare !== defaults.glare || p.effects.couplers !== defaults.couplers || p.effects.scatter !== defaults.scatter || p.effects.grainSoftnessUm !== defaults.grainSoftnessUm || p.effects.grainLayered !== defaults.grainLayered : false;
   return (
     <V2Section id="darkroom" title={tz('Darkroom', '暗房')} onReset={resetEnlarger} resetEnabled={editable}>
       <Tiles tiles={DARKROOM_TILES} open={open} onToggle={toggleDarkroomTile} edited={edited} testId="darkroom-tiles" columns={3} />
       {open && <div className="v2-tile-open" data-testid={`tile-${open}`}>
         <TileBar title={DARKROOM_TILES.find((t) => t.id === open)!.label()} trashEnabled={editable && open !== 'decode' && edited(open)}
-          onTrash={() => (open === 'enlarger' ? resetEnlarger() : open === 'effects' ? setParams((q) => ({ ...q, effects: { ...q.effects, glare: defaults.glare, couplers: defaults.couplers, scatter: defaults.scatter } })) : undefined)}
+          onTrash={() => (open === 'enlarger' ? resetEnlarger() : open === 'effects' ? setParams((q) => ({ ...q, effects: { ...q.effects, glare: defaults.glare, couplers: defaults.couplers, scatter: defaults.scatter, grainSoftnessUm: defaults.grainSoftnessUm, grainLayered: defaults.grainLayered } })) : undefined)}
           onDone={() => toggleDarkroomTile(open)} />
         {open === 'enlarger' && <Host><EnlargerSection /></Host>}
         {open === 'decode' && <Host><CameraSection parts="decode" /></Host>}
@@ -657,9 +674,13 @@ export function LatitudeMeter() {
 
 /** Edit's tools, directly under the column's meter — no second tab row (the owner, 2026-10-26). */
 export function EditTools() {
+  const editable = useSession((s) => !!s.selection && !s.batchExporting);
   return (
     <div className="v2-rail-scroll" data-testid="edit-sections">
       <Adjust />
+      <V2Section id="presets" title={tz('Edit Presets', '编辑预设')} defaultClosed>
+        <EditPresets editable={editable} />
+      </V2Section>
       <Darkroom />
       <CropPart />
     </div>
