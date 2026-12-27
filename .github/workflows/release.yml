@@ -31,8 +31,9 @@ on:
         default: patch
 
 # One release at a time. A push during a release waits; of several waiting, GitHub keeps the newest, which has them all.
+# A push that skips releasing stays out of that queue, or it would replace a waiting release and then release nothing.
 concurrency:
-  group: release
+  group: ${{ contains(github.event.head_commit.message, '[skip release]') && format('skip-{0}', github.run_id) || 'release' }}
   cancel-in-progress: false
 
 permissions:

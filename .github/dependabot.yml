@@ -9,6 +9,9 @@
 # A 14-day cooldown keeps to the projects' rule for versions: "the latest stable releases at least two weeks
 # old" (camera/build.gradle.kts). Minor and patch updates come grouped, one pull request per ecosystem and
 # folder; major updates come one at a time.
+#
+# The apps' updates carry "[skip release]", which release.yml looks for: merging one publishes nothing, and it goes
+# out with the next release. (Updates to Actions change no app, so they never start one.)
 
 version: 2
 
@@ -19,6 +22,8 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+    commit-message:
+      prefix: "[skip release]"
     groups:
       desktop-npm:
         update-types: [minor, patch]
@@ -30,6 +35,8 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+    commit-message:
+      prefix: "[skip release]"
     groups:
       desktop-cargo:
         update-types: [minor, patch]
@@ -41,6 +48,8 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+    commit-message:
+      prefix: "[skip release]"
     groups:
       editor-android-gradle:
         update-types: [minor, patch]
@@ -52,6 +61,8 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+    commit-message:
+      prefix: "[skip release]"
     groups:
       camera-gradle:
         update-types: [minor, patch]
