@@ -6,19 +6,12 @@
 #   camera   Develop Camera (camera/): engine resources + SPIR-V kernels, the viewfinder's film LUTs baked on
 #            Mesa's CPU Vulkan (lavapipe), then Gradle (camera/BUILD.md).
 #
-# Neither APK is signed here: the signing key never reaches CI. release.yml puts both on a draft release;
-# download them from the draft, sign them, and upload the signed APKs before publishing.
+# Neither APK is signed here, and this workflow never sees a key. On main, release.yml calls it, then signs and
+# publishes what it built; on a pull request it shows that both apps build.
 
 name: Android (editor, camera)
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - engine/**
-      - desktop/**
-      - camera/**
-      - .github/workflows/android.yml
   pull_request:
     paths:
       - engine/**
@@ -27,6 +20,11 @@ on:
       - .github/workflows/android.yml
   workflow_dispatch:
   workflow_call:
+    inputs:
+      version:
+        description: Written into the checkout before building (release.yml); as committed when empty
+        type: string
+        default: ''
 
 concurrency:
   group: android-${{ github.workflow }}-${{ github.ref }}
@@ -48,6 +46,12 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+
+      - name: Version
+        if: inputs.version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python3 .github/scripts/release_version.py set "$VERSION"
 
       - uses: actions/setup-java@v4
         with:
@@ -137,6 +141,13 @@ jobs:
         working-directory: camera
     steps:
       - uses: actions/checkout@v4
+
+      - name: Version
+        if: inputs.version
+        working-directory: .
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python3 .github/scripts/release_version.py set "$VERSION"
 
       - uses: actions/setup-java@v4
         with:
