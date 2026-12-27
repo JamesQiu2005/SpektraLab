@@ -5,18 +5,11 @@
 #   sh scripts/build-snap.sh                                    desktop/release/snap/develop_<v>_amd64.snap
 #
 # The snap is `snap pack`ed from the .deb (no snapcraft or LXD); its libraries come from the gnome-core26 and
-# mesa-2604 runtime snaps (desktop/packaging/snap/snap.yaml.in). release.yml puts both on the draft release.
+# mesa-2604 runtime snaps (desktop/packaging/snap/snap.yaml.in). release.yml publishes both.
 
 name: Linux (deb, snap)
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - engine/**
-      - desktop/**
-      - '!desktop/src-tauri/gen/android/**'
-      - .github/workflows/linux.yml
   pull_request:
     paths:
       - engine/**
@@ -25,6 +18,11 @@ on:
       - .github/workflows/linux.yml
   workflow_dispatch:
   workflow_call:
+    inputs:
+      version:
+        description: Written into the checkout before building (release.yml); as committed when empty
+        type: string
+        default: ''
 
 concurrency:
   group: linux-${{ github.workflow }}-${{ github.ref }}
@@ -40,6 +38,12 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+
+      - name: Version
+        if: inputs.version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python3 .github/scripts/release_version.py set "$VERSION"
 
       # The engine's toolchain (as desktop.yml's engine-linux), lensfun (package.mjs refuses a host without it),
       # Tauri's WebKitGTK build dependencies, and what build-snap.sh copies into the snap: lensfun's library and

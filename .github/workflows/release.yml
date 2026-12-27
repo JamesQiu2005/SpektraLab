@@ -1,82 +1,148 @@
-# A draft release with every build: the two unsigned Android APKs (android.yml) and the Linux .deb and snap
-# (linux.yml), under the tag develop-v<desktop/package.json version>.
+# A published release of all three apps, versioned and signed by CI:
 #
-#   Push the tag (git tag develop-v1.1.2 && git push origin develop-v1.1.2), or run this workflow by hand from
-#   the Actions tab: the draft then names the tag and points it at the commit it built.
+#   prepare   the next version: the latest develop-v* tag, bumped (.github/scripts/release_version.py)
+#   android   both APKs, unsigned (android.yml)          linux   the .deb and the snap (linux.yml)
+#   sign      the APKs, with CI's own keys (.github/scripts/sign-apks.sh)
+#   publish   the commit "Develop <version>" on main, its tag, and the release (.github/scripts/publish-release.sh)
 #
-# Then, by hand: download DevelopAndroid-…-unsigned.apk and DevelopCamera-…-unsigned.apk from the draft, sign
-# them, upload the signed APKs, delete the unsigned ones, and publish. Running this again for the same version
-# replaces the files on the draft; a release that is already published is never touched.
+# When: every push to main that changes an app or the engine (a patch release), or by hand from the Actions tab, where
+# patch, minor or major can be chosen. "[skip release]" in the pushed commit's message (for a merged pull request, its
+# title) leaves that push out. Nothing reaches main, the tags or the releases unless every build and the signing worked.
+#
+# Secrets: ANDROID_SIGNING_KEYS and ANDROID_SIGNING_PASSWORD, from .github/scripts/make-signing-keys.sh. Only the sign
+# job reads them, and it runs no app code, npm, cargo or Gradle.
 
-name: Release drafts
+name: Release
 
 on:
   push:
-    tags: ['develop-v*']
+    branches: [main]
+    paths:
+      - engine/**
+      - desktop/**
+      - camera/**
+      - '!**/*.md'
   workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to raise
+        type: choice
+        options: [patch, minor, major]
+        default: patch
 
+# One release at a time. A push during a release waits; of several waiting, GitHub keeps the newest, which has them all.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
+  prepare:
+    name: Version
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip release]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ready to release?
+        env:
+          HAVE_KEYS: ${{ secrets.ANDROID_SIGNING_KEYS != '' && secrets.ANDROID_SIGNING_PASSWORD != '' }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::releases are made from main, not $GITHUB_REF"; exit 1; }
+          [ "$HAVE_KEYS" = true ] || { echo "::error::add the secrets ANDROID_SIGNING_KEYS and ANDROID_SIGNING_PASSWORD (.github/scripts/make-signing-keys.sh)"; exit 1; }
+
+      - name: Next version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump || 'patch' }}
+        run: |
+          set -euo pipefail
+          tags=$(git ls-remote --tags --refs origin 'develop-v*' | sed 's|.*refs/tags/||')
+          version=$(python3 .github/scripts/release_version.py next "$BUMP" <<< "$tags")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Develop $version" >> "$GITHUB_STEP_SUMMARY"
+
   android:
+    needs: prepare
     uses: ./.github/workflows/android.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
 
   linux:
+    needs: prepare
     uses: ./.github/workflows/linux.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
 
-  draft:
-    name: Draft release
+  sign:
+    name: Sign the APKs
     needs: [android, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      # ML-DSA needs JDK 24 or later.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: apksigner
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null
+          "$sdkmanager" --install 'build-tools;37.0.0' >/dev/null
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-android-*
+          path: unsigned
+          merge-multiple: true
+
+      - name: Sign and verify
+        env:
+          ANDROID_SIGNING_KEYS: ${{ secrets.ANDROID_SIGNING_KEYS }}
+          ANDROID_SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+        run: APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner" .github/scripts/sign-apks.sh unsigned signed
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-android
+          path: signed/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish
+    needs: [prepare, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/download-artifact@v4
         with:
-          pattern: release-*
+          name: release-linux
           path: dist
-          merge-multiple: true
 
-      - name: Create or update the draft
-        run: |
-          set -euo pipefail
-          version=$(node -p "require('./desktop/package.json').version")
-          if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; else tag="develop-v$version"; fi
-          [ "$tag" = "develop-v$version" ] || { echo "::error::tag $tag does not match desktop/package.json ($version)"; exit 1; }
-          ls -l dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-android
+          path: dist
 
-          # Checksums for what ships as built. The APKs are signed afterwards, which changes their bytes.
-          (cd dist && sha256sum ./*.deb ./*.snap | sed 's| \./| |' > SHA256SUMS)
-
-          {
-            echo "Draft built by CI from [\`${GITHUB_SHA::8}\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)"
-            echo "([run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID))."
-            echo
-            echo 'Before publishing: sign `DevelopAndroid-*-unsigned.apk` and `DevelopCamera-*-unsigned.apk`,'
-            echo 'upload the signed APKs and delete the unsigned ones. `SHA256SUMS` covers the .deb and the snap.'
-          } > notes.md
-
-          state=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || echo none)
-          case "$state" in
-            true)
-              gh release upload "$tag" dist/* --clobber
-              gh release edit "$tag" --notes-file notes.md
-              echo "Updated the draft $tag" ;;
-            false)
-              echo "::error::$tag is already published; not touching it. Bump the version for a new draft."
-              exit 1 ;;
-            *)
-              gh release create "$tag" dist/* --draft --target "$GITHUB_SHA" --title "Develop $version" --notes-file notes.md
-              echo "Created the draft $tag" ;;
-          esac
+      - name: Commit, tag, release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: .github/scripts/publish-release.sh "$VERSION" dist
