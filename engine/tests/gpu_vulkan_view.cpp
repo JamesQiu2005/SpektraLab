@@ -4,6 +4,7 @@
 #include "core/colour.hpp"
 #include <algorithm>
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -115,6 +116,27 @@ void process_tests(const std::string& resources){
   view::Result base;check(view::process(gpu.get(),tiny,q,identity,nullptr,0,base,e),e);
   check_rgb(gpu.get(),tiny,q,identity,base);
  }
+ q.adjustments=json(R"({"channelMixer":{"red":{"red":-100,"blue":100}}})");
+ check(view::process(gpu.get(),packed,q,identity,nullptr,0,r,e),e);
+ for(size_t i=0;i<px.size();i+=4)check(std::abs(int(value(r,i))-px[i+2])<=1,"red output should follow blue");
+ q.adjustments=json(R"({"hsl":{"green":{"saturation":-100}}})");
+ check(view::process(gpu.get(),packed,q,identity,nullptr,0,r,e),e);
+ for(int i=0;i<3;++i)check(std::abs(int(value(r,i))-quant(.7152))<=2,"green desaturation changed luma");
+ q.adjustments=json(R"({"lut":{"on":true,"id":"../invalid","intensity":100}})");
+ check(!view::process(gpu.get(),packed,q,identity,nullptr,0,r,e),"unsafe LUT id accepted");
+ const auto lib=std::filesystem::temp_directory_path()/("spk-cube-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ check(std::filesystem::create_directory(lib),"create LUT library");
+#ifdef _WIN32
+ _wputenv_s(L"SPEKTRALAB_LUT_DIR",lib.c_str());
+#else
+ setenv("SPEKTRALAB_LUT_DIR",lib.c_str(),1);
+#endif
+ const auto asset=lib/(std::string(64,'a')+".json");
+ std::ofstream(asset)<<R"({"size":2,"values":[1,0,0,0,0,0,1,1,0,0,1,0,1,0,1,0,0,1,1,1,1,0,1,1]})";
+ q.adjustments=json(R"({"lut":{"on":true,"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","intensity":50}})");
+ check(view::process(gpu.get(),packed,q,identity,nullptr,0,r,e),e);
+ std::filesystem::remove(asset);std::filesystem::remove(lib);
+ for(size_t i=0;i<px.size();i+=4)check(std::abs(int(value(r,i))-32768)<=1&&std::abs(int(value(r,i+2))-px[i+2])<=1,"LUT interpolation or strength incorrect");
  q.output_channels=2;check(!view::process(gpu.get(),packed,q,identity,nullptr,0,r,e),"unsupported output channel count accepted");q.output_channels=4;
  q.adjustments=json("{\"exposure\":1}");
  check(view::process(gpu.get(),packed,q,identity,nullptr,0,r,e),e);

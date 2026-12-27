@@ -817,4 +817,41 @@ test('2.5 features: store a Light preset, reload and apply it without touching c
   await presets.getByRole('button', { name: 'Delete preset Soft light' }).click();
   await presets.getByText('Delete', { exact: true }).click();
   await expect(presets.getByText('Soft light')).toHaveCount(0);
+  await presets.getByText('Undo delete').click();
+  await presets.getByRole('button', { name: 'Favourite Soft light' }).click();
+  await presets.getByRole('button', { name: 'Manage Soft light' }).click();
+  await presets.getByRole('textbox', { name: 'New name' }).fill('Gentle');
+  await presets.getByText('Rename', { exact: true }).click();
+  await expect(presets.getByRole('button', { name: 'Favourite Gentle' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('2.5 features: colour controls, managed LUT, named combination and undo', async ({ page }) => {
+  await page.goto('/?open=' + encodeURIComponent(ROLL));
+  await expect(status(page)).toContainText(/Developed|Edited/);
+  await page.getByTestId('mode-edit').click();
+  for (const [tile, label] of [['vibrance', 'Vibrance'], ['hsl', 'Hue'], ['channels', 'Green']] as const) {
+    await page.locator('[data-tile="' + tile + '"]').click();
+    const slider = page.getByRole('slider', { name: label, exact: true });
+    await slider.click({ position: { x: 12, y: 5 } });
+    await expect(page.getByTestId('tile-trash')).toBeEnabled();
+  }
+  const lut = page.getByTestId('section-lut');
+  await lut.getByRole('button', { name: '3D LUT', exact: true }).click();
+  await lut.locator('input[type=file]').setInputFiles({ name: 'Invert red.cube', mimeType: 'text/plain',
+    buffer: Buffer.from('LUT_3D_SIZE 2\n1 0 0\n0 0 0\n1 1 0\n0 1 0\n1 0 1\n0 0 1\n1 1 1\n0 1 1') });
+  await expect(lut.getByRole('checkbox')).toBeChecked();
+  const grade = await state(page, 's.sidecar.adjustments');
+  expect(grade).toMatchObject({ lut: { name: 'Invert red', intensity: 100, on: true } });
+  const combos = page.getByTestId('section-combinations');
+  await combos.getByRole('button', { name: 'Edit Combinations', exact: true }).click();
+  await combos.getByRole('textbox').fill('Summer');
+  await combos.getByText('Save', { exact: true }).click();
+  await page.reload();
+  await expect(status(page)).toContainText(/Developed|Edited/);
+  await page.getByTestId('mode-edit').click();
+  await page.getByTestId('section-reset-adjust').click();
+  await combos.getByText('Summer', { exact: true }).click();
+  await expect.poll(() => state(page, 's.sidecar.adjustments')).toEqual(grade);
+  await page.keyboard.press('Control+z');
+  expect(await state(page, 's.sidecar.adjustments')).toMatchObject({ vibrance: 0, lut: null });
 });

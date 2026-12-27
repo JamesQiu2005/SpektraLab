@@ -311,6 +311,24 @@ function queueImportPreviews() {
     ? s.frames.filter((f) => isRawPath(f.path)).map((f) => ({ path: f.path, key: JSON.stringify([f.path, f.size, f.mtime_ms]) })) : [], s.selection ?? undefined);
 }
 let wantedGen = 0;
+// A scrub may outrun the GPU. Keep one live job running for feedback;
+// release requests a normal-size image and restores full refinement.
+let scrub: { session: string; selection: string; generation: number } | null = null;
+function scrubbing(s: SessionState) {
+  return !!scrub && s.engineSession === scrub.session && s.selection === scrub.selection && s.tool !== 'crop' && !s.batchExporting;
+}
+export function startScrub() {
+  const s = get();
+  if (s.engineSession && s.selection && hostViews() && !s.batchExporting && s.tool !== 'crop') {
+    scrub = { session: s.engineSession, selection: s.selection, generation: wantedGen };
+  }
+}
+export function endScrub() {
+  const refresh = scrub && scrubbing(get()) && wantedGen !== scrub.generation;
+  scrub = null;
+  if (refresh) void requestPrint();
+}
+
 let inFlight = false;
 /** The canvas job the loop below is waiting on, and whether it has started. */
 let canvasJob: { id: string; running: boolean } | null = null;
@@ -607,16 +625,18 @@ async function renderForView(sid: string, tier: 'live' | 'full', gen: number, re
   if (!hostViews()) return renderJob(gen, tier, reprint, { source: sourceOf(s), ...setParams, method: 'render', params: { tier, reprint, format: 'rgba8', display: 'srgb' } },
     what, previewEdge(), (r, p, ms) => renderReply(r, p, tier, ms));
   if (tier === 'full' && s.pair) await flushSave();
-  const descriptor = cachedDisplayDescriptor('print', s, tier);
+  const draft = tier === 'live' && scrubbing(s);
+  const descriptor = draft ? null : cachedDisplayDescriptor('print', s, tier);
   const keyTask = descriptor ? displayCacheKey(descriptor) : Promise.resolve(null);
-  const fullDescriptor = tier === 'live' ? cachedDisplayDescriptor('print', s) : null;
+  const fullDescriptor = tier === 'live' && !draft ? cachedDisplayDescriptor('print', s) : null;
   const [cacheKey, fullKey, cameraKey] = await Promise.all([keyTask,
     fullDescriptor ? displayCacheKey(fullDescriptor) : keyTask,
     tier === 'full' && !s.pair && s.selection ? displayCacheKey(cameraDescriptor(s.selection)) : null]);
   if ((tier === 'full' && fullRender?.interrupted) || gen !== wantedGen || get().engineSession !== sid)
     throw new Error('Superseded display request');
   const geometry = s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm);
-  const longEdge = viewLongEdge(s);
+  const normalEdge = viewLongEdge(s);
+  const longEdge = draft ? Math.min(1280, normalEdge || 1280) : normalEdge;
   const view = { tier, adjustments: s.sidecar.adjustments, ...(s.sidecar.noFilm ? { no_film: true } : {}), geometry,
     source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,
     display: s.displaySpace, generation: gen, long_edge: longEdge, format: viewFormat(s) };
@@ -659,7 +679,7 @@ export async function requestPrint(): Promise<void> {
   if (fullTimer) clearTimeout(fullTimer);
   // Newer edits fold into the newest job (README §7): a canvas job that has
   // not started yet is withdrawn, and the loop below submits the newest one.
-  if (canvasJob && !canvasJob.running) void scheduler().cancel(canvasJob.id);
+  if (!scrubbing(get()) && canvasJob && !canvasJob.running) void scheduler().cancel(canvasJob.id);
   // Full refinement is optional. Let the newest edit take over even after it starts.
   cancelFullView();
   if (get().tool === 'crop' && geometryInNegative(get().sidecar.params, get().gate, get().sidecar.noFilm)) return;
@@ -715,6 +735,15 @@ export async function requestPrint(): Promise<void> {
       }
       lastPrintedParams = want;
       if (get().engineSession !== sid) return;
+      const latest = get();
+      if (gen !== wantedGen && scrubbing(latest) && latest.selection === s.selection &&
+        latest.displaySpace === s.displaySpace && latest.tool === s.tool && latest.pair === s.pair &&
+        latest.sidecar.params === want && latest.sidecar.decode === s.sidecar.decode &&
+        latest.sidecar.noFilm === s.sidecar.noFilm && latest.sidecar.geometry === s.sidecar.geometry) {
+        // A transient grade only. Never promote its cache, status or meter readings.
+        frameImages.print = r;
+        set({ imageVersion: latest.imageVersion + 1, badge: 'preview' });
+      }
       if (gen === wantedGen) {
         frameImages.print = r;
         set({ imageVersion: get().imageVersion + 1, badge: 'preview', status: '' });
@@ -741,7 +770,7 @@ export async function requestPrint(): Promise<void> {
 function scheduleFull() {
   if (fullTimer) clearTimeout(fullTimer);
   // Soft proof and file export use the engine while this panel is open.
-  if (exportHasPriority()) return;
+  if (scrubbing(get()) || exportHasPriority()) return;
   const gen = wantedGen;
   fullTimer = setTimeout(() => void renderFull(gen), FULL_DELAY_MS);
 }
@@ -2501,8 +2530,11 @@ function batchFailure(written: number, failed: string[]) {
 }
 
 export async function pasteSettings() {
+  return applySettingsClip(get().clipboard);
+}
+
+export async function applySettingsClip(clip: SettingsClip | null) {
   const s = get();
-  const clip = s.clipboard;
   if (!clip || !s.selection || s.batchExporting) return;
   const targets = s.picked.length ? s.picked : [s.selection];
   const batch = await pasteOtherFrames(clip, targets, s.selection);

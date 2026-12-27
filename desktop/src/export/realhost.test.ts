@@ -9,7 +9,7 @@
 // must not report this as passing.
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -25,8 +25,8 @@ const executable = process.platform === 'win32' ? 'spektralab-host.exe' : 'spekt
 // not quietly report a skip (the old extensionless check did that on Windows).
 const enabled = !!dir && !!raw;
 
-function hostConn(d: string) {
-  const p = spawn(join(d, executable), ['--resources', join(d, 'engine')], { stdio: ['pipe', 'pipe', 'inherit'] });
+function hostConn(d: string, library?: string) {
+  const p = spawn(join(d, executable), ['--resources', join(d, 'engine')], { env: { ...process.env, SPEKTRALAB_LUT_DIR: library }, stdio: ['pipe', 'pipe', 'inherit'] });
   const dec = new FrameDecoder();
   const waiting = new Map<number, (r: { header: Record<string, unknown>; payload: Uint8Array }) => void>();
   p.stdout!.on('data', (c: Buffer) => {
@@ -49,6 +49,29 @@ function hostConn(d: string) {
 }
 
 describe.skipIf(!enabled)('the real host', () => {
+  it('loads a managed 3D LUT in the native render host and reports missing tables', async () => {
+    const library = mkdtempSync(join(tmpdir(), 'spk-lut-'));
+    const id = 'a'.repeat(64);
+    writeFileSync(join(library, id + '.json'), JSON.stringify({ size: 2, values: Array(24).fill(0) }));
+    const h = hostConn(dir!, library);
+    try {
+      const open = await h.call('open', { path: raw, params: { preview_long_edge: 800 } });
+      expect(open.header.ok, JSON.stringify(open.header.error)).toBe(true);
+      const session = (open.header.result as { session: string }).session;
+      const view = (id: string, on: boolean) => h.call('render_view', {
+        session, display: 'srgb', format: 'rgba8', tier: 'live', long_edge: 240,
+        adjustments: { vibrance: 20, lut: { id, on, intensity: 100 } },
+      });
+      const original = await view(id, false);
+      const graded = await view(id, true);
+      expect(graded.header.ok, JSON.stringify(graded.header.error)).toBe(true);
+      expect(graded.payload.length).toBeGreaterThan(0);
+      expect(original.payload.length).toEqual(graded.payload.length);
+      expect(original.payload.some((x, i) => i % 4 !== 3 && x > 16)).toBe(true);
+      expect(graded.payload.every((x, i) => i % 4 === 3 || x < 2)).toBe(true);
+      expect((await view('b'.repeat(64), true)).header.ok).toBe(false);
+    } finally { h.close(); }
+  }, 300_000);
   it('writes the canvas frame (crop + turn + grade) through write_image', async () => {
     expect(existsSync(join(dir!, executable)), `Host executable missing: ${join(dir!, executable)}`).toBe(true);
     expect(existsSync(raw!), `RAW fixture missing: ${raw}`).toBe(true);

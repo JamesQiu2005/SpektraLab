@@ -11,7 +11,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { clamp } from '@shared/params';
 import { settingsStore, useSettings } from '../state/settings';
-import { beginGesture } from '../state/session';
+import { beginGesture, startScrub, endScrub } from '../state/session';
 import { Disclosure, Ellipsis, Reset } from './icons';
 
 // ------------------------------------------------------------------ Section
@@ -108,6 +108,7 @@ export function ScrubSlider(p: ScrubSliderProps) {
   const [text, setText] = useState<string | null>(null);
   const cancelText = useRef(false);
   const drag = useRef<{ x: number; v: number; w: number } | null>(null);
+  useEffect(() => () => { if (drag.current) endScrub(); }, []);
   useEffect(() => { if (disabled) setText(null); }, [disabled]);
   const [lo, hi] = range;
   const frac = (v: number) => (clamp(v, lo, hi) - lo) / (hi - lo || 1);
@@ -118,6 +119,7 @@ export function ScrubSlider(p: ScrubSliderProps) {
     el.setPointerCapture(e.pointerId);
     const r = el.getBoundingClientRect();
     beginGesture();
+    startScrub();
     // Click on the track jumps there; then the drag is relative.
     const v = lo + clamp((e.clientX - r.left) / r.width, 0, 1) * (hi - lo);
     const start = e.detail > 1 ? value : v;
@@ -138,7 +140,7 @@ export function ScrubSlider(p: ScrubSliderProps) {
     onChange(snapTo(v, e.shiftKey));
   };
   const onPointerUp = () => {
-    if (drag.current) onCommit?.(value);
+    if (drag.current) { endScrub(); onCommit?.(value); }
     drag.current = null;
   };
 
@@ -169,6 +171,7 @@ export function ScrubSlider(p: ScrubSliderProps) {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
+        onLostPointerCapture={onPointerUp}
         onDoubleClick={() => {
           if (disabled) return;
           beginGesture();

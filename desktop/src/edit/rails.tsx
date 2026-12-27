@@ -7,13 +7,12 @@
 // order and drawn in the v2 rows.
 //
 // The gates (README §3.8, R7): a section whose feature the engine refuses is
-// absent — no head, no dimmed tile. An Adjust tile the v1 Layer 2 has no
-// maths for (HSL, Channels, Vibrance) is not shipped either ("a tile that
-// does nothing is not shipped"); `ADJUST_TILES` says which and why.
+// absent. The Layer 2 controls run in the native view and export shaders.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { t, tz } from '../i18n';
-import { EditPresets } from './EditPresets';
+import { ColorTools, LutPanel } from './ColorTools';
+import { Combinations, EditPresets } from './EditPresets';
 import { useStockCardPreview } from './stockCardPreview';
 import { ScrubSlider, ToggleRow, signed } from '../controls/controls';
 import {
@@ -24,7 +23,7 @@ import {
 import { settingsStore, useSettings } from '../state/settings';
 import { setUi, toggleAdjustTile, toggleDarkroomTile, useUi, type AdjustTile, type DarkroomTile } from '../app/ui';
 import { EFFECT_RANGES, EFFECTS_DEFAULT, FILM_FRAMES_STILL, clamp, stockCardParams } from '@shared/params';
-import { ADJUSTMENTS_DEFAULT, CURVES_IDENTITY, type Adjustments } from '@shared/adjustments';
+import { ADJUSTMENTS_DEFAULT, CURVES_IDENTITY, hasOffsets, type Adjustments } from '@shared/adjustments';
 import {
   aspectCanonical, aspectHasOrientation, aspectIsPortrait, aspectLabel, aspectTransposed, outputSize, straightened, turned, withAspect,
   type CropAspect, type Geometry,
@@ -371,10 +370,10 @@ export const ADJUST_TILES: { id: AdjustTile; label: () => string; built: boolean
   { id: 'brightness', label: () => tz('Brightness', '亮度'), built: true },
   { id: 'contrast', label: () => tz('Contrast', '对比度'), built: true },
   { id: 'tone', label: () => tz('Tone', '色调'), built: true },
-  { id: 'hsl', label: () => 'HSL', built: false, why: 'the v1 Layer 2 has no HSL set' },
-  { id: 'channels', label: () => tz('Channels', '通道'), built: false, why: 'the v1 Layer 2 has no channel mixer' },
+  { id: 'hsl', label: () => 'HSL', built: true },
+  { id: 'channels', label: () => tz('Channels', '通道'), built: true },
   { id: 'wheels', label: () => tz('Colour Wheels', '色轮'), built: true },
-  { id: 'vibrance', label: () => tz('Vibrance', '鲜艳度'), built: false, why: 'the v1 Layer 2 has no vibrance' },
+  { id: 'vibrance', label: () => tz('Vibrance', '鲜艳度'), built: true },
   { id: 'saturation', label: () => tz('Saturation', '饱和度'), built: true },
   { id: 'temperature', label: () => tz('Temperature', '色温'), built: true },
   { id: 'curve', label: () => tz('Curve', '曲线'), built: true },
@@ -388,6 +387,9 @@ function tileEdited(id: AdjustTile, a: Adjustments): boolean {
     case 'contrast': return a.contrast !== d.contrast;
     case 'tone': return a.highlights !== 0 || a.shadows !== 0 || a.whitePoint !== d.whitePoint || a.blackPoint !== d.blackPoint;
     case 'wheels': return Object.values(a.colorBalance).some((z) => z.saturation !== 0 || z.luminance !== 0);
+    case 'hsl': return hasOffsets(a.hsl);
+    case 'channels': return hasOffsets(a.channelMixer);
+    case 'vibrance': return a.vibrance !== 0;
     case 'saturation': return a.saturation !== 0;
     case 'temperature': return a.temperature !== 0 || a.tint !== 0;
     case 'curve': return JSON.stringify(a.curves) !== JSON.stringify(CURVES_IDENTITY);
@@ -405,6 +407,9 @@ function resetTile(id: AdjustTile) {
       case 'contrast': return { ...q, contrast: d.contrast };
       case 'tone': return { ...q, highlights: d.highlights, shadows: d.shadows, whitePoint: d.whitePoint, blackPoint: d.blackPoint };
       case 'wheels': return { ...q, colorBalance: d.colorBalance };
+      case 'hsl': return { ...q, hsl: d.hsl };
+      case 'channels': return { ...q, channelMixer: d.channelMixer };
+      case 'vibrance': return { ...q, vibrance: 0 };
       case 'saturation': return { ...q, saturation: d.saturation };
       case 'temperature': return { ...q, temperature: d.temperature, tint: d.tint };
       case 'curve': return { ...q, curves: CURVES_IDENTITY };
@@ -416,7 +421,7 @@ function resetTile(id: AdjustTile) {
 
 function AdjustBody({ tile }: { tile: AdjustTile }) {
   const a = useSession(shownAdjustments);
-  const row = (label: string, key: 'exposure' | 'contrast' | 'brightness' | 'saturation' | 'highlights' | 'shadows' | 'blackPoint' | 'whitePoint' | 'temperature' | 'tint', range: [number, number], digits: number, snap: number) => (
+  const row = (label: string, key: 'vibrance' | 'exposure' | 'contrast' | 'brightness' | 'saturation' | 'highlights' | 'shadows' | 'blackPoint' | 'whitePoint' | 'temperature' | 'tint', range: [number, number], digits: number, snap: number) => (
     <ScrubSlider key={key} label={label} value={a[key]} range={range} zero={ADJUSTMENTS_DEFAULT[key]} snap={snap} format={signed(digits)} onChange={(v) => setAdjustments((q) => ({ ...q, [key]: v }))} testId={'adj-' + key} />
   );
   switch (tile) {
@@ -428,6 +433,9 @@ function AdjustBody({ tile }: { tile: AdjustTile }) {
         {row(tz('Whites', '白色'), 'whitePoint', [0, 50], 0, 1)}{row(tz('Blacks', '黑色'), 'blackPoint', [0, 50], 0, 1)}
       </div>
     );
+    case 'hsl': return <ColorTools mixer={false} />;
+    case 'channels': return <ColorTools mixer />;
+    case 'vibrance': return row(tz('Vibrance', '鲜艳度'), 'vibrance', [-100, 100], 0, 5);
     case 'saturation': return row(tz('Saturation', '饱和度'), 'saturation', [-100, 100], 0, 5);
     case 'temperature': return <div className="v2-pairs">{row(tz('Temperature', '色温'), 'temperature', [-100, 100], 0, 5)}{row(tz('Tint', '色调偏移'), 'tint', [-100, 100], 0, 5)}</div>;
     case 'curve': return <Host><CurveSection /></Host>;
@@ -678,9 +686,11 @@ export function EditTools() {
   return (
     <div className="v2-rail-scroll" data-testid="edit-sections">
       <Adjust />
+      <V2Section id="lut" title="3D LUT" defaultClosed><LutPanel editable={editable} /></V2Section>
       <V2Section id="presets" title={tz('Edit Presets', '编辑预设')} defaultClosed>
         <EditPresets editable={editable} />
       </V2Section>
+      <V2Section id="combinations" title={tz('Edit Combinations', '编辑组合')} defaultClosed><Combinations editable={editable} /></V2Section>
       <Darkroom />
       <CropPart />
     </div>

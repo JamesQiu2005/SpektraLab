@@ -61,9 +61,9 @@ describe('the status line', () => {
 });
 
 describe('the Adjust tiles', () => {
-  it('ships only what the v1 Layer 2 can do (R7)', () => {
-    expect(ADJUST_TILES.filter((t) => !t.built).map((t) => t.id)).toEqual(['hsl', 'channels', 'vibrance']);
-    expect(ADJUST_TILES.filter((t) => t.built)).toHaveLength(8);
+  it('includes all eleven implemented adjustment tiles', () => {
+    expect(ADJUST_TILES.filter((t) => !t.built).map((t) => t.id)).toEqual([]);
+    expect(ADJUST_TILES.filter((t) => t.built)).toHaveLength(11);
   });
 });
 

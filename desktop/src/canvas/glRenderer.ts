@@ -142,6 +142,56 @@ bool insideCrop(vec2 suv) {
 }
 
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+uniform float colorParams[36];
+uniform highp sampler3D uCube;
+uniform float cubeSize;
+uniform float cubeStrength;
+vec3 triple(uint i) {
+    int j=int(i)-32;
+    return vec3(colorParams[j],colorParams[j+1],colorParams[j+2]);
+}
+// Mac 2.5 Layer 2. HSL adjustments interpolate in the opponent plane,
+// preserving Rec. 709 luma during rotation and desaturation.
+vec3 colorTools(vec3 c, inout float l) {
+    if (colorParams[0]!=0.0) {
+        float mx=max(c.r,max(c.g,c.b)), mn=min(c.r,min(c.g,c.b));
+        float sat=mx>1e-4 ? clamp((mx-mn)/mx,0.0,1.0) : 0.0;
+        c=l+(c-l)*max(1.0+colorParams[0]*(1.0-sat),0.0);
+    }
+    if (colorParams[1]!=0.0) {
+        vec2 p=vec2(c.r-0.5*(c.g+c.b),0.8660254*(c.g-c.b));
+        float chroma=length(p);
+        if (chroma>1e-6) {
+            const float center[9]=float[9](0.,30.,60.,120.,180.,240.,270.,300.,360.);
+            float h=mod(degrees(atan(p.y,p.x))+360.0,360.0);
+            int i=0;
+            for (int j=1;j<8;j++) if (h>=center[j]) i=j;
+            vec3 delta=mix(triple(uint(35+3*i)),triple(uint(35+3*((i+1)%8))),smoothstep(center[i],center[i+1],h));
+            float cs=cos(delta.x),sn=sin(delta.x);
+            p=mat2(cs,sn,-sn,cs)*p*(1.0+delta.y);
+            float q=p.y/0.8660254, s=-2.0*0.2126*p.x-(0.7152-0.0722)*q;
+            c=l+vec3(p.x+0.5*s,0.5*(s+q),0.5*(s-q));
+            c*=1.0+0.5*delta.z*smoothstep(0.0,0.2,chroma);
+        }
+    }
+    if (colorParams[2]!=0.0) c+=vec3(dot(c,triple(59u)),dot(c,triple(62u)),dot(c,triple(65u)));
+    l=luma(c);
+    return c;
+}
+vec3 cubeAt(ivec3 p,int n) {
+    return texelFetch(uCube,p,0).rgb;
+}
+vec3 cubeGrade(vec3 c) {
+    int n=int(cubeSize);
+    vec3 k=clamp(c,0.,1.), p=k*float(n-1), f=fract(p);
+    ivec3 a=ivec3(p), b=min(a+1,ivec3(n-1));
+    vec3 x00=mix(cubeAt(a,n),cubeAt(ivec3(b.x,a.yz),n),f.x);
+    vec3 x10=mix(cubeAt(ivec3(a.x,b.y,a.z),n),cubeAt(ivec3(b.xy,a.z),n),f.x);
+    vec3 x01=mix(cubeAt(ivec3(a.xy,b.z),n),cubeAt(ivec3(b.x,a.y,b.z),n),f.x);
+    vec3 x11=mix(cubeAt(ivec3(a.x,b.yz),n),cubeAt(b,n),f.x);
+    vec3 outColor=mix(mix(x00,x10,f.y),mix(x01,x11,f.y),f.z);
+    return mix(c,outColor+(c-k),cubeStrength);
+}
 
 float tonePosition(float l, float m0) {
   float m = clamp(m0, 0.0, 1.0);
@@ -167,6 +217,7 @@ vec3 layer2(vec3 c, vec2 suv) {
   c = (c - lBlack) / max(1.0 - lBlack - lWhite, 0.05);
   l = luma(c);
   c = l + (c - l) * lSaturation;
+  if (colorParams[0]!=0.0||colorParams[1]!=0.0||colorParams[2]!=0.0) c=colorTools(c,l);
   float ls = clamp(tonePosition(l, lMidGrey), 0.0, 1.0);
   float wS = (1.0 - ls) * (1.0 - ls);
   float wH = ls * ls;
@@ -188,6 +239,7 @@ vec3 layer2(vec3 c, vec2 suv) {
     float fall = smoothstep(lVignetteMid * 1.2, 1.5, d);
     c *= 1.0 + lVignetteAmount * fall * 0.9;
   }
+  if (cubeSize>1.0) c=cubeGrade(c);
   return clamp(c, 0.0, 1.0);
 }
 
@@ -272,6 +324,8 @@ export class GLRenderer {
   private bufferSize = { width: 0, height: 0 };
   displayPrecision: 'float16' | 'unorm8' = 'unorm8';
   private curves: WebGLTexture;
+  private cube: WebGLTexture;
+  private lastCube: unknown = null;
   private hasImage = false;
   private hasOriginal = false;
   private imageInfo: Pick<RgbaImage, 'colorSpace' | 'processedGeometry'> | null = null;
@@ -306,6 +360,7 @@ export class GLRenderer {
     this.clearTexture(this.image, false); this.clearTexture(this.original, false);
     this.clearTexture(this.image16, true); this.clearTexture(this.original16, true);
     this.curves = this.texture(gl.LINEAR);
+    this.cube = gl.createTexture()!;
   }
 
   private link(): WebGLProgram {
@@ -477,6 +532,19 @@ export class GLRenderer {
     gl.uniform1i(this.u('uCompare'), offscreen && s.compare !== 2 ? 0 : s.compare);
     gl.uniform1f(this.u('uSplit'), s.split);
     const l = layer2Uniforms(s.adjustments, SRGB_MID_GREY);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_3D, this.cube);
+    gl.uniform1i(this.u('uCube'), 5);
+    gl.uniform1fv(this.u('colorParams[0]'), l.color);
+    gl.uniform1f(this.u('cubeSize'), l.cube?.size ?? 0);
+    gl.uniform1f(this.u('cubeStrength'), l.strength);
+    if (this.lastCube !== l.cube) {
+      const n = l.cube?.size ?? 1;
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGB32F, n, n, n, 0, gl.RGB, gl.FLOAT, new Float32Array(l.cube?.values ?? [0,0,0]));
+      this.lastCube = l.cube;
+    }
     gl.uniform1i(this.u('lEnabled'), l.enabled ? 1 : 0);
     gl.uniform3f(this.u('lWb'), ...l.wbGain);
     gl.uniform1f(this.u('lExposure'), l.exposureGain);

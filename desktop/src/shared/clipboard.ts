@@ -85,3 +85,16 @@ export function clipChanges(clip: SettingsClip, target: Sidecar): boolean {
     { p: target.params, d: target.decode, f: target.placementNeedsFit, a: target.adjustments },
   );
 }
+
+/** Persist only selected settings. Never copy source paths, rating or raw metadata. */
+export function combinationSnapshot(clip: SettingsClip) {
+  let settings: Obj = {};
+  for (const g of clip.groups) {
+    for (const path of GROUP_PATHS[g]) {
+      const v = path === 'params.sceneLatitude' ? placementIntent(clip.settings.params.sceneLatitude)
+        : getPath(clip.settings as unknown as Obj, path);
+      settings = setPath(settings, path, structuredClone(v));
+    }
+  }
+  return { groups: clip.groups, sourceName: clip.sourceName, settings };
+}

@@ -1215,3 +1215,24 @@ The integrated host also advertises `hello.view_options: ["no_film"]` and accept
 ## 20. Windows v2 grain softness
 
 `grain_softness_um` maps to `film_render.grain.softness_um`, a shoot-stage float in the range 0–16 μm, default 0. Both single-layer and sub-layer grain paths use the larger of stock blur and softness divided by film pixel pitch for the grain deviation alone. The clean density retains the stock blur. A value of zero preserves the original path.
+
+### Windows 2.5 Beta 1 grade extensions
+
+For `render_view`, `render_proof` and `export_frame`, the optional members of
+`adjustments` below default to zero or no table. The shared native grade
+applies these colour controls after saturation and before colour balance.
+The master `enabled` flag bypasses the entire grade.
+
+- `vibrance` ranges from −100 to 100.
+- `hsl` maps red, orange, yellow, green, aqua, blue, purple and magenta to
+  `{hue, saturation, luminance}` in −100…100. Hue endpoints rotate by ±30°.
+- `channelMixer` maps red, green and blue output rows to
+  `{red, green, blue}` input offsets in −100…100, added to the identity in percent.
+- `lut` is null or `{id, name, on, intensity}`. The final step after vignette
+  mixes a trilinear lookup into encoded ProPhoto RGB at 0…100 percent.
+  The Windows app imports 2–65 point 3D .cube data with unit input domain.
+  The id is lowercase SHA-256 of the red-fastest little-endian float32 RGB samples.
+  The host reads `<id>.json` containing `{size, values}` only under
+  `SPEKTRALAB_LUT_DIR`, set by the desktop launcher. Active missing or invalid
+  tables fail the request. A disabled or zero-strength reference needs no asset.
+  Moving edits to another computer requires importing the same table there.

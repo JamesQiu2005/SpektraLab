@@ -3,6 +3,9 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <stdexcept>
 
 namespace spk::view {
@@ -31,6 +34,48 @@ std::vector<std::array<double,2>> points(const Json& j) {
     }
     return p;
 }
+// Only managed assets are visible to the renderer. No paths from a sidecar.
+// The application hashes the canonical table at import. Reuse the last cube
+// across slider updates without keeping a GPU resource alive across sessions.
+const std::vector<float>& managed_cube(const std::string& id,int& size) {
+    if(id.size()!=64 || id.find_first_not_of("0123456789abcdef")!=std::string::npos)
+        throw std::runtime_error("view: invalid LUT id");
+#ifdef _WIN32
+    const auto* root=_wgetenv(L"SPEKTRALAB_LUT_DIR");
+#else
+    const auto* root=std::getenv("SPEKTRALAB_LUT_DIR");
+#endif
+    if(!root || !*root)throw std::runtime_error("view: LUT library unavailable");
+    const auto path=std::filesystem::path(root)/(id+".json");
+    struct Cache { std::filesystem::path path; int n=0; std::vector<float> rgb; };
+    static thread_local Cache cache;
+    if(path!=cache.path) {
+        std::ifstream f(path,std::ios::binary|std::ios::ate);
+        if(!f)throw std::runtime_error("view: missing LUT. Import the original .cube or disable the LUT.");
+        const auto length=f.tellg();
+        if(length<=0||length>32*1024*1024)throw std::runtime_error("view: invalid LUT file size");
+        std::string bytes(size_t(length),'\0'),error;
+        Json data;
+        if(!f.seekg(0).read(bytes.data(),length)||!Json::parse(bytes,data,error))
+            throw std::runtime_error("view: unreadable LUT");
+        const double edge=number(data,"size",0,2,65);
+        const int n=int(edge);
+        const auto& rgb=data.at("values");
+        if(n<2||edge!=n||!rgb.is_array()||rgb.items().size()!=size_t(3*n*n*n))
+            throw std::runtime_error("view: invalid LUT dimensions");
+        std::vector<float> values;
+        values.reserve(rgb.items().size());
+        for(const auto& v:rgb.items()) {
+            if(!v.is_number()||!std::isfinite(v.as_double())||std::abs(v.as_double())>65504)
+                throw std::runtime_error("view: invalid LUT sample");
+            values.push_back(float(v.as_double()));
+        }
+        cache={path,n,std::move(values)};
+    }
+    size=cache.n;
+    return cache.rgb;
+}
+
 // Fritsch-Carlson, shared behaviour with CurveMath.swift/adjustments.ts.
 double curve(const std::vector<std::array<double,2>>& p,double x) {
     size_t n=p.size(); if(x<=p.front()[0])return p.front()[1]; if(x>=p.back()[0])return p.back()[1];
@@ -68,7 +113,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         if(req.output_channels!=3&&req.output_channels!=4){error="view: output_channels must be 3 or 4";return false;}
         if(device_output&&(!req.rgba16||req.output_channels!=4||req.proof_long_edge)){error="view: device output requires RGBA16";return false;}
         if(!req.adjustments.is_object()||!req.geometry.is_object()){error="view: adjustments and geometry must be objects";return false;}
-        const Json& a=req.adjustments;std::array<float,32> u{};
+        const Json& a=req.adjustments;std::array<float,70> u{};
         u[0]=a.at("enabled").as_bool(true)?1.f:0.f;
         double t=number(a,"temperature",0,-100,100)/100,g=number(a,"tint",0,-100,100)/100;
         u[1]=float(1+.18*t);u[2]=float(1-.12*g);u[3]=float(1-.18*t);
@@ -84,7 +129,32 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             for(size_t c=0;c<3;++c)u[16+z*3+c]=float(std::cos(hue-2*pi*c/3)*s);
             u[28+z]=float(number(q,"luminance",0,-1,1)*.25);
         }
-        std::array<float,1280> table{};const char* channels[]={"rgb","luma","red","green","blue"};
+        u[32]=float(number(a,"vibrance",0,-100,100)/100);
+        const char* bands[]={"red","orange","yellow","green","aqua","blue","purple","magenta"};
+        for(size_t i=0;i<8;++i) {
+            const auto& band=a.at("hsl").at(bands[i]);
+            u[35+3*i]=float(number(band,"hue",0,-100,100)*pi/600.);
+            u[36+3*i]=float(number(band,"saturation",0,-100,100)/100);
+            u[37+3*i]=float(number(band,"luminance",0,-100,100)/100);
+            if(u[35+3*i]||u[36+3*i]||u[37+3*i])u[33]=1;
+        }
+        const char* rgb[]={"red","green","blue"};
+        for(size_t i=0;i<9;++i) {
+            u[59+i]=float(number(a.at("channelMixer").at(rgb[i/3]),rgb[i%3],0,-100,100)/100);
+            if(u[59+i])u[34]=1;
+        }
+        std::vector<float> table(1280);
+        const auto& lut=a.at("lut");
+        if(u[0]&&lut.at("on").as_bool(true)&&!lut.is_null()) {
+            u[69]=float(number(lut,"intensity",100,0,100)/100);
+            if(u[69]>0) {
+                int size=0;
+                const auto& samples=managed_cube(lut.at("id").as_string(),size);
+                u[68]=float(size);
+                table.insert(table.end(),samples.begin(),samples.end());
+            }
+        }
+        const char* channels[]={"rgb","luma","red","green","blue"};
         for(size_t row=0;row<5;++row){auto p=points(a.at("curves").at(channels[row]));
             if(p.size()!=2||p[0]!=std::array<double,2>{0,0}||p[1]!=std::array<double,2>{1,1})u[15]=1;
             for(size_t x=0;x<256;++x)table[row*256+x]=float(curve(p,double(x)/255));
@@ -99,7 +169,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         // All request validation precedes any GPU operation.
         Image current=allocate(gpu,print.w,print.h,error);if(!current.valid())return false;
         {
-            auto curves=gpu->upload(table.data(),sizeof(table),error);if(!curves)return false;
+            auto curves=gpu->upload(table.data(),table.size()*sizeof(float),error);if(!curves)return false;
             uint32_t gm[]={uint32_t(print.pixels()),print.w,print.h,di_lut_size};
             std::vector<Arg> grade_args={Arg::buf(print.buf),Arg::inline_bytes(u.data(),u.size()),Arg::buf(curves),Arg::inline_bytes(gm,di_lut?4:3),Arg::buf(current.buf)};
             if(di_lut)grade_args.push_back(Arg::buf(di_lut));

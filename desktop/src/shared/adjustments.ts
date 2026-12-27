@@ -9,8 +9,9 @@
 // Order is fixed:
 //
 //   white balance → exposure/contrast/brightness → highlights/shadows
-//   → black/white point → saturation → colour balance → curves → vignette
+//   → black/white point → saturation → vibrance → HSL → mixer → colour balance → curves → vignette → LUT
 
+import { activeCube, sampleCube, validId, type Cube, type LutRef } from './lut.ts';
 import { clamp } from './params.ts';
 
 export interface ColorZone {
@@ -48,7 +49,52 @@ export type CurveChannel = 'rgb' | 'luma' | 'red' | 'green' | 'blue';
 export const CURVE_CHANNELS: CurveChannel[] = ['rgb', 'luma', 'red', 'green', 'blue'];
 export type CurveSet = Record<CurveChannel, Curve>;
 
+export const HUES = ['red', 'orange', 'yellow', 'green', 'aqua', 'blue', 'purple', 'magenta'] as const;
+export const RGB = ['red', 'green', 'blue'] as const;
+type Channel = typeof RGB[number];
+type Hsl = Record<typeof HUES[number], ColorZone>;
+type Mixer = Record<Channel, Record<Channel, number>>;
+const centers = [0, 30, 60, 120, 180, 240, 270, 300, 360];
+export function hasOffsets(rows: Hsl | Mixer) {
+  return Object.values(rows).some((row) => Object.values(row).some((v) => v !== 0));
+}
+function colorControls(raw: Record<string, unknown>) {
+  const offset = (v: unknown) => clamp(num(v, 0), -100, 100);
+  const hsl = {} as Hsl;
+  const channelMixer = {} as Mixer;
+  for (const key of HUES) {
+    const band = obj(obj(raw.hsl)[key]);
+    hsl[key] = { hue: offset(band.hue), saturation: offset(band.saturation), luminance: offset(band.luminance) };
+  }
+  for (const key of RGB) {
+    const row = obj(obj(raw.channelMixer)[key]);
+    channelMixer[key] = { red: offset(row.red), green: offset(row.green), blue: offset(row.blue) };
+  }
+  const ref = obj(raw.lut);
+  const lut: LutRef | null = validId(ref.id) ? {
+    id: ref.id, name: typeof ref.name === 'string' ? ref.name : 'LUT',
+    on: ref.on !== false, intensity: clamp(num(ref.intensity, 100), 0, 100),
+  } : null;
+  return { hsl, channelMixer, vibrance: offset(raw.vibrance), lut };
+}
+
+// Same offsets as spk_view_grade_body.glsl, starting at u[32].
+function colorUniforms(a: Adjustments) {
+  return [
+    a.vibrance / 100, Number(hasOffsets(a.hsl)), Number(hasOffsets(a.channelMixer)),
+    ...HUES.flatMap((key) => {
+      const z = a.hsl[key];
+      return [z.hue * Math.PI / 600, z.saturation / 100, z.luminance / 100];
+    }),
+    ...RGB.flatMap((key) => RGB.map((col) => a.channelMixer[key][col] / 100)),
+  ];
+}
+
 export interface Adjustments {
+  vibrance: number;
+  hsl: Hsl;
+  channelMixer: Mixer;
+  lut: LutRef | null;
   enabled: boolean;
   temperature: number;
   tint: number;
@@ -80,6 +126,7 @@ export const CURVES_IDENTITY: CurveSet = {
   blue: CURVE_IDENTITY,
 };
 export const ADJUSTMENTS_DEFAULT: Adjustments = {
+  ...colorControls({}),
   enabled: true,
   temperature: 0,
   tint: 0,
@@ -109,6 +156,7 @@ export function isNeutral(a: Adjustments): boolean {
     a.contrast === 0 &&
     a.brightness === 0 &&
     a.saturation === 0 &&
+    a.vibrance === 0 && !hasOffsets(a.hsl) && !hasOffsets(a.channelMixer) && !(a.lut?.on && a.lut.intensity > 0) &&
     a.highlights === 0 &&
     a.shadows === 0 &&
     a.blackPoint === 0 &&
@@ -213,6 +261,9 @@ export const PROPHOTO_MID_GREY = 0.3857;
 export const SRGB_MID_GREY = 0.4614;
 
 export interface Layer2Uniforms {
+  color: number[];
+  cube: Cube | undefined;
+  strength: number;
   wbGain: [number, number, number];
   exposureGain: number;
   contrast: number;
@@ -250,6 +301,7 @@ export function layer2Uniforms(a: Adjustments, midGrey = SRGB_MID_GREY): Layer2U
   const g = a.tint / 100;
   const cb = a.colorBalance;
   return {
+    color: colorUniforms(a), cube: activeCube(a.lut), strength: (a.lut?.intensity ?? 0) / 100,
     wbGain: [1 + 0.18 * t, 1 - 0.12 * g, 1 - 0.18 * t],
     exposureGain: Math.pow(2, a.exposure),
     contrast: a.contrast / 100,
@@ -333,6 +385,37 @@ export function layer2Tone(c: [number, number, number], u: Layer2Uniforms): [num
   r = l + (r - l) * u.saturation;
   g = l + (g - l) * u.saturation;
   b = l + (b - l) * u.saturation;
+  const x = u.color;
+  if (x[0]) {
+    const mx = Math.max(r, g, b);
+    const scale = 1 + x[0] * (1 - (mx > 1e-4 ? sat((mx - Math.min(r, g, b)) / mx) : 0));
+    r = l + (r - l) * scale;
+    g = l + (g - l) * scale;
+    b = l + (b - l) * scale;
+  }
+  if (x[1]) {
+    const a = r - .5 * (g + b), y = .8660254 * (g - b);
+    const chroma = Math.hypot(a, y);
+    if (chroma > 1e-6) {
+      const h = (Math.atan2(y, a) * 180 / Math.PI + 360) % 360;
+      const i = centers.findIndex((v) => v > h) - 1;
+      const f = smoothstep(centers[i]!, centers[i + 1]!, h);
+      const delta = (j: number) => x[3 + i * 3 + j]! * (1 - f) + x[3 + ((i + 1) % 8) * 3 + j]! * f;
+      const angle = delta(0), scale = 1 + delta(1);
+      const p = (a * Math.cos(angle) - y * Math.sin(angle)) * scale;
+      const q = (a * Math.sin(angle) + y * Math.cos(angle)) * scale / .8660254;
+      const s = -2 * .2126 * p - (.7152 - .0722) * q;
+      const lift = 1 + .5 * delta(2) * smoothstep(0, .2, chroma);
+      r = (l + p + .5 * s) * lift;
+      g = (l + .5 * (s + q)) * lift;
+      b = (l + .5 * (s - q)) * lift;
+    }
+  }
+  if (x[2]) {
+    const dot = (i: number) => r * x[i]! + g * x[i + 1]! + b * x[i + 2]!;
+    [r, g, b] = [r + dot(27), g + dot(30), b + dot(33)];
+  }
+  if (x[0] || x[1] || x[2]) l = luma(r, g, b);
   const ls = sat(tonePosition(l, u.midGrey));
   const wS = (1 - ls) * (1 - ls);
   const wH = ls * ls;
@@ -396,6 +479,7 @@ export function layer2Pixel(
     g *= k;
     b *= k;
   }
+  if (u.cube) [r, g, b] = sampleCube([r, g, b], u.cube, u.strength);
   return [sat(r), sat(g), sat(b)];
 }
 
@@ -418,7 +502,7 @@ export function applyLayer2(data: Float32Array, width: number, height: number, a
 function obj(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
-const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+function num(v: unknown, d: number) { return typeof v === 'number' && Number.isFinite(v) ? v : d; }
 
 function decodeCurve(v: unknown): Curve {
   const pts = obj(v).points;
@@ -444,6 +528,7 @@ export function decodeAdjustments(raw: unknown): Adjustments {
   const cb = obj(o.colorBalance);
   const v = obj(o.vignette);
   return {
+    ...colorControls(o),
     enabled: typeof o.enabled === 'boolean' ? o.enabled : true,
     temperature: num(o.temperature, d.temperature),
     tint: num(o.tint, d.tint),
