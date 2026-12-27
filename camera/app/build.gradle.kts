@@ -13,8 +13,8 @@ android {
         applicationId = "com.jegly.developcamera"
         minSdk = 34
         targetSdk = 37
-        versionCode = 4
-        versionName = "1.2.0"
+        versionCode = 1003000
+        versionName = "1.3.0"
         ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_static") } }
     }
