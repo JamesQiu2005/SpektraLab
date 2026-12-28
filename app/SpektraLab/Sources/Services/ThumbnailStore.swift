@@ -29,7 +29,9 @@ import UniformTypeIdentifiers
 /// once per size. Not by ImageIO's `kCGImageSourceCreateThumbnailFromImageAlways`: asked for 3,000 px
 /// or more of that Q3 DNG it returns the camera's full-size embedded JPEG, grey (measured: 1,600 px
 /// decoded, chroma 54.4; 3,000, 5,000 and 9,520 px chroma 0.0). A monochrome sensor's RAW (a Leica Monochrom, whose model says so, or a DNG ImageIO
-/// does not call RGB) keeps its grey preview. A toned black-and-white style is not caught.
+/// does not call RGB) keeps its grey preview. A toned black-and-white style is not caught,
+/// nor any colour style: this is a tile's rule. Where a page shows the photo before the film it asks for the
+/// RAW decoded whatever its preview looks like (`PictureRef.decoded`, `LibraryFrame.undeveloped`).
 enum RawPreviewColour {
     /// Whether `preview` is grey while the RAW in `source` holds colour.
     static func lost(_ preview: CGImage, in source: CGImageSource) -> Bool {
@@ -89,6 +91,8 @@ final class ThumbnailStore: @unchecked Sendable {
             Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "SampleFrames")
         case .file(let url):
             url
+        case .decoded(let raw, _):
+            raw
         case .rendered:
             nil
         }
@@ -96,7 +100,7 @@ final class ThumbnailStore: @unchecked Sendable {
 
     private static func key(_ picture: PictureRef, _ maxPixel: Int) -> NSString {
         switch picture {
-        case .sample, .file: "\(name(picture))@\(maxPixel)" as NSString
+        case .sample, .file, .decoded: "\(name(picture))@\(maxPixel)" as NSString
         case .rendered(let id): "r:\(id.uuidString)" as NSString
         }
     }
@@ -106,6 +110,7 @@ final class ThumbnailStore: @unchecked Sendable {
         switch picture {
         case .sample(let name): "s:\(name)"
         case .file(let url): "f:\(url.path)"
+        case .decoded(let raw, _): "d:\(raw.path)"
         case .rendered(let id): "r:\(id.uuidString)"
         }
     }
@@ -122,6 +127,8 @@ final class ThumbnailStore: @unchecked Sendable {
         for size in known.sorted(by: >) {
             if let hit = cache.object(forKey: Self.key(picture, size)) { return hit }
         }
+        // A RAW not decoded yet: its frame's own picture until it is, not the page's ground.
+        if case .decoded(_, let preview) = picture { return cachedAny(.file(preview)) }
         return nil
     }
 
@@ -129,7 +136,35 @@ final class ThumbnailStore: @unchecked Sendable {
     /// memory is served as it is, at its own size: it is already a picture.
     func cached(_ picture: PictureRef, maxPixel: Int) -> UIImage? {
         if case .rendered(let id) = picture { return RenderedPictures.shared.image(id) }
+        if case .decoded = picture {
+            // Any decode as large as the one asked for will do: another is most of a second.
+            for step in Self.decodedSteps where step >= maxPixel {
+                if let hit = cache.object(forKey: Self.key(picture, step)) { return hit }
+            }
+            return nil
+        }
         return cache.object(forKey: Self.key(picture, maxPixel))
+    }
+
+    /// The long edges a RAW is decoded at for a page (`PictureRef.decoded`): few, so the canvas's check, the
+    /// canvas and the crop share one decode where their sizes differ by a little.
+    static let decodedSteps = [2560, 4096, 8192, 16384]
+    /// One such decode at a time, and whoever waited for it takes what it made.
+    private let decodedTurn = NSLock()
+
+    /// A RAW decoded with no camera's look on it, or the frame's own picture where it cannot be.
+    private func loadDecoded(_ picture: PictureRef, _ raw: URL, preview: URL, maxPixel: Int) -> UIImage? {
+        decodedTurn.lock()
+        defer { decodedTurn.unlock() }
+        if let hit = cached(picture, maxPixel: maxPixel) { return hit }
+        let step = Self.decodedSteps.first { $0 >= maxPixel } ?? maxPixel
+        guard let cg = ImportService.rawDecoded(raw, longEdge: step) else { return load(.file(preview), maxPixel: maxPixel) }
+        let image = UIImage(cgImage: cg)
+        cache.setObject(image, forKey: Self.key(picture, step), cost: cg.bytesPerRow * cg.height)
+        lock.lock()
+        sizes[Self.name(picture), default: []].insert(step)
+        lock.unlock()
+        return image
     }
 
     /// The picture with its long edge at `maxPixel` pixels at most.
@@ -144,6 +179,9 @@ final class ThumbnailStore: @unchecked Sendable {
     /// is complete when it is captured; a page never should.
     func load(_ picture: PictureRef, maxPixel: Int) -> UIImage? {
         if case .rendered(let id) = picture { return RenderedPictures.shared.image(id) }
+        if case .decoded(let raw, let preview) = picture {
+            return cached(picture, maxPixel: maxPixel) ?? loadDecoded(picture, raw, preview: preview, maxPixel: maxPixel)
+        }
         let key = Self.key(picture, maxPixel)
         if let hit = cache.object(forKey: key) { return hit }
         guard let url = Self.url(for: picture) else { return nil }

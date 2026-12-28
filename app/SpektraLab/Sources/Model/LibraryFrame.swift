@@ -72,6 +72,10 @@ enum PictureRef: Codable, Equatable, Hashable, Sendable {
     /// Never kept in a frame and never written — a frame's kept develop is a
     /// file (`DevelopedPicture`).
     case rendered(UUID)
+    /// A RAW as its decoder makes it, never as its camera's embedded preview shows it: what stands for
+    /// the photo before the film (`LibraryFrame.undeveloped`). `preview` is the frame's own picture, drawn
+    /// while the decode runs and where the RAW cannot be read. Made for a view, never kept in a frame.
+    case decoded(URL, preview: URL)
 
     var fileURL: URL? { if case .file(let url) = self { url } else { nil } }
 }

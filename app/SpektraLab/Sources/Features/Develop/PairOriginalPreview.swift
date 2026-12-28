@@ -14,7 +14,7 @@ import UIKit
         var words = [pair.guideKey, String(describing: aspect)]
         for side in HalfFramePair.Side.allCases {
             words.append(String(describing: rects?[side]))
-            if let frame = frames[side] { words.append(String(describing: frame.originalPicture ?? frame.picture)) }
+            if let frame = frames[side] { words.append(String(describing: frame.undeveloped)) }
         }
         return words.joined(separator: "|")
     }
@@ -33,7 +33,7 @@ import UIKit
             // A missing occupied source is unavailable, not a partly original
             // pair. Loading failure leaves the processed image on screen.
             guard let frame = frames[side], let rect = rects[side],
-                  let shown = await PictureLoading.picture(frame.originalPicture ?? frame.picture, maxPixel: maxPixel),
+                  let shown = await PictureLoading.picture(frame.undeveloped, maxPixel: maxPixel),
                   !Task.isCancelled, let cg = shown.cgImage else { return nil }
             let source = CGSize(width: frame.developSize.width, height: frame.developSize.height)
             let framed = HalfFramePair.turned(hole.geometry.outputSize(for: source), by: hole.placement)

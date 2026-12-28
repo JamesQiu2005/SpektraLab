@@ -104,6 +104,8 @@ struct StoredFrame: Codable {
         case .sample(let name): return .sample(name)
         // A develop in memory is a page's, never a frame's: nothing to write.
         case .rendered: return .sample("")
+        // Nor is a RAW decoded for a view: the frame's own picture is what it stands for.
+        case .decoded(_, let preview): return picture(.file(preview))
         case .file(let url):
             let root = ImportService.root.standardizedFileURL.path
             let path = url.standardizedFileURL.path
