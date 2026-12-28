@@ -43,7 +43,7 @@ android {
 
 dependencies {
     // Only AndroidX. No network, analytics or Play services libraries; camera, OpenGL and JSON come with Android.
-    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
+    val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom)
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.foundation:foundation")
