@@ -45,7 +45,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Version
         if: inputs.version
@@ -53,14 +53,14 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: python3 .github/scripts/release_version.py set "$VERSION"
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
 
       # Gradle's own downloads (the wrapper's distribution, the plugins, the dependencies), cached between runs:
       # downloaded fresh every time, Maven Central rate-limits GitHub's shared runners (HTTP 429, 2026-12-03).
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
 
       - name: Android SDK packages
         run: |
@@ -76,7 +76,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends glslang-tools
 
       # LibRaw 0.22.2 + Vulkan-Headers, pinned and checksum-verified by the script.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: build/deps
           key: engine-deps-android-${{ hashFiles('engine/setup-*.sh') }}
@@ -93,7 +93,7 @@ jobs:
       - name: Stage the host into the APK
         run: desktop/scripts/stage-android.sh
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -125,7 +125,7 @@ jobs:
           cp "${apks[0]}" "out/DevelopAndroid-$version-unsigned.apk"
           ls -l out
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-android-editor
           path: out/*.apk
@@ -140,7 +140,7 @@ jobs:
       run:
         working-directory: camera
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Version
         if: inputs.version
@@ -149,14 +149,14 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: python3 .github/scripts/release_version.py set "$VERSION"
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
 
       # Gradle's own downloads (the wrapper's distribution, the plugins, the dependencies), cached between runs:
       # downloaded fresh every time, Maven Central rate-limits GitHub's shared runners (HTTP 429, 2026-12-03).
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
 
       - name: Android SDK packages
         run: |
@@ -174,7 +174,7 @@ jobs:
             glslang-tools libvulkan1 mesa-vulkan-drivers python3 build-essential
 
       # The baker compiles against the pinned Vulkan-Headers (engine/setup-deps.sh), not the system's.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: build/deps
           key: engine-deps-android-${{ hashFiles('engine/setup-*.sh') }}
@@ -208,7 +208,7 @@ jobs:
           cp "${apks[0]}" "../out/DevelopCamera-$version-unsigned.apk"
           ls -l ../out
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-android-camera
           path: out/*.apk

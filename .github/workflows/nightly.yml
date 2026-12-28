@@ -56,7 +56,7 @@ jobs:
       SPEKTRALAB_FIXTURES_ROOT: ${{ vars.SPEKTRALAB_FIXTURES_ROOT }}
       SPEKTRALAB_REFERENCE_ROOT: ${{ vars.SPEKTRALAB_REFERENCE_ROOT }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -93,7 +93,7 @@ jobs:
 
       - name: Logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nightly-${{ github.run_number }}
           path: |
