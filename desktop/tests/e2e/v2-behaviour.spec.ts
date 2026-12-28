@@ -734,3 +734,124 @@ test('the column drags between 280 and 440 and a double-click puts it back to 32
   await wall.dblclick();
   expect(Math.round((await page.getByTestId('rail-left').boundingBox())!.width)).toBe(320);
 });
+
+test('2.5 features: search the full film catalog, develop silver and adjust grain', async ({ page }) => {
+  await open(page);
+  const search = page.getByTestId('film-search');
+  const films = page.getByTestId('film-cards').getByRole('option');
+  await expect(films).toHaveCount(121);
+  await search.fill('Delta 3200');
+  await expect(films).toHaveCount(1);
+  await films.first().click();
+  expect(await state(page, 's.sidecar.params.printStock')).toBe('ilford_multigrade_iv_rc');
+  await page.getByTestId('mode-edit').click();
+  await page.locator('[data-tile="effects"]').click();
+  const softness = page.getByRole('slider', { name: 'Grain Softness' });
+  await softness.click();
+  await expect(softness).not.toHaveAttribute('aria-valuenow', '0');
+  await page.getByTestId('tile-effects').getByTestId('tile-trash').click();
+  await expect(softness).toHaveAttribute('aria-valuenow', '0');
+});
+
+test('2.5 features: exchange tints as one undoable edit', async ({ page }) => {
+  await open(page);
+  await page.getByTestId('mode-edit').click();
+  await page.locator('[data-tile="wheels"]').click();
+  const panel = page.getByTestId('tile-wheels');
+  const swap = panel.getByTestId('swap-wheel-colors');
+  await expect(swap).toBeDisabled();
+  await panel.getByRole('button', { name: 'Shadows', exact: true }).click();
+  await panel.locator('svg[width="98"]').click({ position: { x: 75, y: 35 } });
+  const before = await state(page, 's.sidecar.adjustments.colorBalance');
+  await swap.click();
+  expect(await state(page, 's.sidecar.adjustments.colorBalance.highlights.saturation')).toBeGreaterThan(0);
+  await panel.getByTestId('tile-undo').click();
+  expect(await state(page, 's.sidecar.adjustments.colorBalance')).toEqual(before);
+});
+
+test('2.5 features: rating menu advances one picture and saves its preference', async ({ page }) => {
+  await page.goto('/');
+  await openCatalog(page);
+  const tiles = page.getByTestId('library-tile');
+  await tiles.first().click();
+  await page.getByTestId('menu-frame').click();
+  await page.locator('[data-submenu="rating"]').hover();
+  const advance = page.locator('[data-command="advanceAfterRating"]');
+  await expect(advance).toHaveAttribute('aria-checked', 'false');
+  await advance.click();
+  await page.keyboard.press('3');
+  await expect(tiles.nth(1)).toHaveAttribute('aria-pressed', 'true');
+  await expect(tiles.first()).toContainText('★★★');
+  await page.reload();
+  await page.getByTestId('menu-frame').click();
+  await page.locator('[data-submenu="rating"]').hover();
+  await expect(advance).toHaveAttribute('aria-checked', 'true');
+});
+
+test('2.5 features: store a Light preset, reload and apply it without touching colour', async ({ page }) => {
+  await page.goto('/?open=' + encodeURIComponent(ROLL));
+  await expect(status(page)).toContainText(/Developed|Edited/);
+  await page.getByTestId('mode-edit').click();
+  const presets = page.getByTestId('section-presets');
+  await presets.getByRole('button', { name: 'Edit Presets', exact: true }).click();
+  await page.locator('[data-tile="contrast"]').click();
+  await page.getByRole('slider', { name: 'Contrast', exact: true }).click({ position: { x: 12, y: 5 } });
+  const contrast = await state<number>(page, 's.sidecar.adjustments.contrast');
+  expect(contrast).not.toBe(0);
+  await presets.getByText('Curve', { exact: true }).click();
+  await presets.getByText('Colour', { exact: true }).click();
+  await presets.getByRole('textbox').fill('Soft light');
+  await presets.getByText('Save', { exact: true }).click();
+  await page.reload();
+  await expect(status(page)).toContainText(/Developed|Edited/);
+  await page.getByTestId('mode-edit').click();
+  await page.getByTestId('section-reset-adjust').click();
+  await page.locator('[data-tile="saturation"]').click();
+  await page.getByRole('slider', { name: 'Saturation', exact: true }).click({ position: { x: 12, y: 5 } });
+  const saturation = await state<number>(page, 's.sidecar.adjustments.saturation');
+  expect(saturation).not.toBe(0);
+  await presets.getByText('Soft light', { exact: true }).click();
+  expect(await state(page, 's.sidecar.adjustments')).toMatchObject({ contrast, saturation });
+  await page.keyboard.press('Control+z');
+  expect(await state(page, 's.sidecar.adjustments')).toMatchObject({ contrast: 0, saturation });
+  await presets.getByRole('button', { name: 'Delete preset Soft light' }).click();
+  await presets.getByText('Delete', { exact: true }).click();
+  await expect(presets.getByText('Soft light')).toHaveCount(0);
+  await presets.getByText('Undo delete').click();
+  await presets.getByRole('button', { name: 'Favourite Soft light' }).click();
+  await presets.getByRole('button', { name: 'Manage Soft light' }).click();
+  await presets.getByRole('textbox', { name: 'New name' }).fill('Gentle');
+  await presets.getByText('Rename', { exact: true }).click();
+  await expect(presets.getByRole('button', { name: 'Favourite Gentle' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('2.5 features: colour controls, managed LUT, named combination and undo', async ({ page }) => {
+  await page.goto('/?open=' + encodeURIComponent(ROLL));
+  await expect(status(page)).toContainText(/Developed|Edited/);
+  await page.getByTestId('mode-edit').click();
+  for (const [tile, label] of [['vibrance', 'Vibrance'], ['hsl', 'Hue'], ['channels', 'Green']] as const) {
+    await page.locator('[data-tile="' + tile + '"]').click();
+    const slider = page.getByRole('slider', { name: label, exact: true });
+    await slider.click({ position: { x: 12, y: 5 } });
+    await expect(page.getByTestId('tile-trash')).toBeEnabled();
+  }
+  const lut = page.getByTestId('section-lut');
+  await lut.getByRole('button', { name: '3D LUT', exact: true }).click();
+  await lut.locator('input[type=file]').setInputFiles({ name: 'Invert red.cube', mimeType: 'text/plain',
+    buffer: Buffer.from('LUT_3D_SIZE 2\n1 0 0\n0 0 0\n1 1 0\n0 1 0\n1 0 1\n0 0 1\n1 1 1\n0 1 1') });
+  await expect(lut.getByRole('checkbox')).toBeChecked();
+  const grade = await state(page, 's.sidecar.adjustments');
+  expect(grade).toMatchObject({ lut: { name: 'Invert red', intensity: 100, on: true } });
+  const combos = page.getByTestId('section-combinations');
+  await combos.getByRole('button', { name: 'Edit Combinations', exact: true }).click();
+  await combos.getByRole('textbox').fill('Summer');
+  await combos.getByText('Save', { exact: true }).click();
+  await page.reload();
+  await expect(status(page)).toContainText(/Developed|Edited/);
+  await page.getByTestId('mode-edit').click();
+  await page.getByTestId('section-reset-adjust').click();
+  await combos.getByText('Summer', { exact: true }).click();
+  await expect.poll(() => state(page, 's.sidecar.adjustments')).toEqual(grade);
+  await page.keyboard.press('Control+z');
+  expect(await state(page, 's.sidecar.adjustments')).toMatchObject({ vibrance: 0, lut: null });
+});

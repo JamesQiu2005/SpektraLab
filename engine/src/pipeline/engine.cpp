@@ -666,6 +666,28 @@ spk_engine* spk_engine_create(const char* resources_dir, void* device) {
         }
     }
 
+    // Product calibrations extend the per-paper illuminant tables without
+    // replacing any of the original spektrafilm rows.
+    for (const char* name : {"/product-colour-filters.json", "/product-neutral-print-filters.json"}) {
+        const std::string text = read_text_file(engine->resources_dir + name);
+        if (text.empty()) continue; // base resources alone are valid for engine tests
+        Json product;
+        if (!Json::parse(text, product, error) || !product.is_object()) {
+            g_error = std::string(name) + ": invalid filter table " + error;
+            return nullptr;
+        }
+        for (const auto& [paper, lights] : product.fields()) {
+            Json merged = engine->neutral_filters.at(paper);
+            for (const auto& [light, films] : lights.fields()) {
+                Json rows = merged.at(light);
+                for (const auto& [film, pack] : films.fields())
+                    if (!rows.has(film)) rows.set(film, pack);
+                merged.set(light, std::move(rows));
+            }
+            engine->neutral_filters.set(paper, std::move(merged));
+        }
+    }
+
     if (!engine->print_luts.init(engine->resources_dir, error)) { g_error = error; return nullptr; }
 
 #if !defined(__APPLE__) || defined(SPK_VULKAN_BACKEND)

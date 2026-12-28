@@ -7,12 +7,12 @@
 // order and drawn in the v2 rows.
 //
 // The gates (README §3.8, R7): a section whose feature the engine refuses is
-// absent — no head, no dimmed tile. An Adjust tile the v1 Layer 2 has no
-// maths for (HSL, Channels, Vibrance) is not shipped either ("a tile that
-// does nothing is not shipped"); `ADJUST_TILES` says which and why.
+// absent. The Layer 2 controls run in the native view and export shaders.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { t, tz } from '../i18n';
+import { ColorTools, LutPanel } from './ColorTools';
+import { Combinations, EditPresets } from './EditPresets';
 import { useStockCardPreview } from './stockCardPreview';
 import { ScrubSlider, ToggleRow, signed } from '../controls/controls';
 import {
@@ -23,7 +23,7 @@ import {
 import { settingsStore, useSettings } from '../state/settings';
 import { setUi, toggleAdjustTile, toggleDarkroomTile, useUi, type AdjustTile, type DarkroomTile } from '../app/ui';
 import { EFFECT_RANGES, EFFECTS_DEFAULT, FILM_FRAMES_STILL, clamp, stockCardParams } from '@shared/params';
-import { ADJUSTMENTS_DEFAULT, CURVES_IDENTITY, type Adjustments } from '@shared/adjustments';
+import { ADJUSTMENTS_DEFAULT, CURVES_IDENTITY, hasOffsets, type Adjustments } from '@shared/adjustments';
 import {
   aspectCanonical, aspectHasOrientation, aspectIsPortrait, aspectLabel, aspectTransposed, outputSize, straightened, turned, withAspect,
   type CropAspect, type Geometry,
@@ -177,7 +177,7 @@ function StockCard({ stock, catalog, on, disabled, waits, title, label, onPick, 
   return (
     <button ref={preview.ref} role="option" aria-selected={on} data-preview={preview.url ? 'ready' : undefined} className={`v2-card ${kind}` + (on ? ' on' : '') + (waits ? ' waits' : '')} disabled={disabled} title={title}
       aria-label={label ?? title} onClick={onPick} data-stock={stock?.id ?? 'none'}>
-      <span className={`v2-card-face ${family}` + (cover ? ' cover' : '') + (cropped ? '' : ' whole')} style={cover ? { backgroundImage: `url("${cover}")` } : undefined} />
+      <span className={`v2-card-face ${family}` + (cover ? ' cover' : '') + (cropped ? '' : ' whole')} style={cover ? { backgroundImage: `url("${cover}")` } : { background: stock?.swatch }} />
       {stock?.use === 'cine' && kind === 'film' && <span className="v2-cine">CINE</span>}
       <span className="v2-card-name">{stock ? cardName(catalog, stock.id) : tz('No paper', '不印放')}</span>
     </button>
@@ -188,6 +188,7 @@ function FilmPaper() {
   const catalog = useSession((s) => s.catalog);
   const p = useSession((s) => s.sidecar.params);
   const editable = useSession((s) => !!s.selection && !s.batchExporting);
+  const [filmQuery, setFilmQuery] = useState('');
   const [filmFilter, setFilmFilter] = useState<FilmFilter>('all');
   const [paperFilter, setPaperFilter] = useState<PaperFilter>('all');
   const cropped = useUi((s) => s.cardsCropped);
@@ -196,18 +197,29 @@ function FilmPaper() {
   const silverPaper = catalog.isMonochrome(p.printStock);
   const keepFilm = FILM_FILTERS.find((f) => f.id === filmFilter)!.keep;
   const keepPaper = PAPER_FILTERS.find((f) => f.id === paperFilter)!.keep;
-  const films = catalog.films.filter(keepFilm);
+  const terms = filmQuery.trim().toLowerCase().split(/\s+/);
+  const films = catalog.films.filter(keepFilm).filter((stock) => {
+    const text = [stock.name, stock.shortName, stock.iso, stock.id].join(' ').toLowerCase();
+    return terms.every((term) => text.includes(term));
+  });
   const papers = catalog.papers.filter(keepPaper);
+  const filmGrid = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (filmGrid.current) filmGrid.current.scrollTop = 0;
+  }, [filmFilter, filmQuery]);
   const strip = useRef<HTMLDivElement>(null);
   return (
     <V2Section id="filmPaper" title={tz('Film & Paper', '胶片与相纸')} onReset={resetFilmStock} resetEnabled={editable}>
       <div className="v2-filter-row">
         <FilterCapsule noun={tz('Film', '胶片')} value={filmFilter} filters={FILM_FILTERS} onChange={setFilmFilter} testId="film-filter" />
+        <input type="search" className="v2-stock-search" data-testid="film-search" value={filmQuery}
+          aria-label={tz('Search films', '搜索胶片')} placeholder={tz('Name or ISO', '名称或 ISO')}
+          onChange={(e) => setFilmQuery(e.target.value)} />
         <button className={'v2-square-btn' + (cropped ? ' on' : '')} aria-pressed={cropped} data-testid="cards-cropped"
           title={tz('Crop Pictures to the Cards', '图片裁切以填满卡片')} aria-label={tz('Crop Pictures to the Cards', '图片裁切以填满卡片')}
           onClick={() => setUi({ cardsCropped: !cropped })}><G name="cropToCard" /></button>
       </div>
-      <div className="v2-cards" role="listbox" aria-label={tz('Film', '胶片')} data-testid="film-cards">
+      <div ref={filmGrid} className="v2-cards" role="listbox" aria-label={tz('Film', '胶片')} data-testid="film-cards">
         {films.map((f) => {
           const recipe = stockCardParams(p, catalog, 'film', f.id);
           const fallback = recipe && !recipe.scanFilm && recipe.printStock !== p.printStock ? catalog.stock(recipe.printStock) : null;
@@ -217,7 +229,7 @@ function FilmPaper() {
               title={title} cropped={cropped} onPick={() => selectStockCard('film', f.id)} />
           );
         })}
-        {!films.length && <div className="v2-cards-empty dim">{tz('No film in this family.', '此类别没有胶片。')}</div>}
+        {!films.length && <div className="v2-cards-empty dim">{tz('No matching film.', '没有匹配的胶片。')}</div>}
       </div>
       <div className="v2-filter-row">
         <FilterCapsule noun={tz('Paper', '相纸')} value={paperFilter} filters={PAPER_FILTERS} onChange={setPaperFilter} testId="paper-filter" />
@@ -310,7 +322,7 @@ function Format() {
   const sizes = FILM_FRAMES_STILL.filter((f) => f.id !== 'Custom');
   return (
     <V2Section id="format" title={tz('Format', '画幅')} summary={`${p.filmFrame}  ·  ${tz('Grain', '颗粒')} ${(p.grainActive ? e.grain : 0).toFixed(2)}×`}
-      onReset={() => { setFilmFrame('135'); setParams((q) => ({ ...q, grainActive: true, halationActive: true, effects: { ...q.effects, grain: EFFECTS_DEFAULT.grain, halation: EFFECTS_DEFAULT.halation, antihalationRemoved: false } })); }} resetEnabled={editable}>
+      onReset={() => { setFilmFrame('135'); setParams((q) => ({ ...q, grainActive: true, halationActive: true, effects: { ...q.effects, grain: EFFECTS_DEFAULT.grain, grainSoftnessUm: 0, halation: EFFECTS_DEFAULT.halation, antihalationRemoved: false } })); }} resetEnabled={editable}>
       <div className="v2-size-cards" role="radiogroup" aria-label={tz('Size', '尺寸')} data-testid="format-sizes">
         {sizes.map((f) => {
           // The frame's shape, drawn to scale inside the card (PC-E1): the longest frame fills 44 epx.
@@ -358,10 +370,10 @@ export const ADJUST_TILES: { id: AdjustTile; label: () => string; built: boolean
   { id: 'brightness', label: () => tz('Brightness', '亮度'), built: true },
   { id: 'contrast', label: () => tz('Contrast', '对比度'), built: true },
   { id: 'tone', label: () => tz('Tone', '色调'), built: true },
-  { id: 'hsl', label: () => 'HSL', built: false, why: 'the v1 Layer 2 has no HSL set' },
-  { id: 'channels', label: () => tz('Channels', '通道'), built: false, why: 'the v1 Layer 2 has no channel mixer' },
+  { id: 'hsl', label: () => 'HSL', built: true },
+  { id: 'channels', label: () => tz('Channels', '通道'), built: true },
   { id: 'wheels', label: () => tz('Colour Wheels', '色轮'), built: true },
-  { id: 'vibrance', label: () => tz('Vibrance', '鲜艳度'), built: false, why: 'the v1 Layer 2 has no vibrance' },
+  { id: 'vibrance', label: () => tz('Vibrance', '鲜艳度'), built: true },
   { id: 'saturation', label: () => tz('Saturation', '饱和度'), built: true },
   { id: 'temperature', label: () => tz('Temperature', '色温'), built: true },
   { id: 'curve', label: () => tz('Curve', '曲线'), built: true },
@@ -375,6 +387,9 @@ function tileEdited(id: AdjustTile, a: Adjustments): boolean {
     case 'contrast': return a.contrast !== d.contrast;
     case 'tone': return a.highlights !== 0 || a.shadows !== 0 || a.whitePoint !== d.whitePoint || a.blackPoint !== d.blackPoint;
     case 'wheels': return Object.values(a.colorBalance).some((z) => z.saturation !== 0 || z.luminance !== 0);
+    case 'hsl': return hasOffsets(a.hsl);
+    case 'channels': return hasOffsets(a.channelMixer);
+    case 'vibrance': return a.vibrance !== 0;
     case 'saturation': return a.saturation !== 0;
     case 'temperature': return a.temperature !== 0 || a.tint !== 0;
     case 'curve': return JSON.stringify(a.curves) !== JSON.stringify(CURVES_IDENTITY);
@@ -392,6 +407,9 @@ function resetTile(id: AdjustTile) {
       case 'contrast': return { ...q, contrast: d.contrast };
       case 'tone': return { ...q, highlights: d.highlights, shadows: d.shadows, whitePoint: d.whitePoint, blackPoint: d.blackPoint };
       case 'wheels': return { ...q, colorBalance: d.colorBalance };
+      case 'hsl': return { ...q, hsl: d.hsl };
+      case 'channels': return { ...q, channelMixer: d.channelMixer };
+      case 'vibrance': return { ...q, vibrance: 0 };
       case 'saturation': return { ...q, saturation: d.saturation };
       case 'temperature': return { ...q, temperature: d.temperature, tint: d.tint };
       case 'curve': return { ...q, curves: CURVES_IDENTITY };
@@ -403,7 +421,7 @@ function resetTile(id: AdjustTile) {
 
 function AdjustBody({ tile }: { tile: AdjustTile }) {
   const a = useSession(shownAdjustments);
-  const row = (label: string, key: 'exposure' | 'contrast' | 'brightness' | 'saturation' | 'highlights' | 'shadows' | 'blackPoint' | 'whitePoint' | 'temperature' | 'tint', range: [number, number], digits: number, snap: number) => (
+  const row = (label: string, key: 'vibrance' | 'exposure' | 'contrast' | 'brightness' | 'saturation' | 'highlights' | 'shadows' | 'blackPoint' | 'whitePoint' | 'temperature' | 'tint', range: [number, number], digits: number, snap: number) => (
     <ScrubSlider key={key} label={label} value={a[key]} range={range} zero={ADJUSTMENTS_DEFAULT[key]} snap={snap} format={signed(digits)} onChange={(v) => setAdjustments((q) => ({ ...q, [key]: v }))} testId={'adj-' + key} />
   );
   switch (tile) {
@@ -415,6 +433,9 @@ function AdjustBody({ tile }: { tile: AdjustTile }) {
         {row(tz('Whites', '白色'), 'whitePoint', [0, 50], 0, 1)}{row(tz('Blacks', '黑色'), 'blackPoint', [0, 50], 0, 1)}
       </div>
     );
+    case 'hsl': return <ColorTools mixer={false} />;
+    case 'channels': return <ColorTools mixer />;
+    case 'vibrance': return row(tz('Vibrance', '鲜艳度'), 'vibrance', [-100, 100], 0, 5);
     case 'saturation': return row(tz('Saturation', '饱和度'), 'saturation', [-100, 100], 0, 5);
     case 'temperature': return <div className="v2-pairs">{row(tz('Temperature', '色温'), 'temperature', [-100, 100], 0, 5)}{row(tz('Tint', '色调偏移'), 'tint', [-100, 100], 0, 5)}</div>;
     case 'curve': return <Host><CurveSection /></Host>;
@@ -485,6 +506,7 @@ const DARKROOM_TILES: { id: DarkroomTile; label: () => string }[] = [
 ];
 
 function Effects() {
+  const silver = useSession((s) => s.catalog.isMonochrome(s.sidecar.params.filmStock));
   const p = useSession((s) => s.sidecar.params);
   const e = p.effects;
   const setE = (patch: Partial<typeof e>) => setParams((q) => ({ ...q, effects: { ...q.effects, ...patch } }));
@@ -494,7 +516,10 @@ function Effects() {
     <Strength label={tz('Couplers', '成色剂')} value={e.couplers} on={e.couplersActive} range={EFFECT_RANGES.couplers} testId="couplers-strength"
       onChange={(v) => setE({ couplersActive: v > 0, couplers: v > 0 ? v : e.couplers })} />
     <ScrubSlider label={tz('Scatter', '散射')} value={e.scatter} range={[...EFFECT_RANGES.scatter] as [number, number]} zero={1} snap={0.25} format={(v) => v.toFixed(2)} onChange={(v) => setE({ scatter: v })} />
-    <ToggleRow label={tz('Sub-layers', '分层颗粒')} on={e.grainLayered} onChange={(v) => setE({ grainLayered: v })} />
+    <ScrubSlider label={tz('Grain Softness', '颗粒柔度')} value={e.grainSoftnessUm} disabled={!p.grainActive}
+      range={[...EFFECT_RANGES.grainSoftnessUm]} snap={0.5} format={(v) => v.toFixed(1) + ' μm'}
+      onChange={(v) => setE({ grainSoftnessUm: v })} />
+    <ToggleRow label={tz('Sub-layers', '分层颗粒')} on={!silver && e.grainLayered} disabled={silver || !p.grainActive} onChange={(v) => setE({ grainLayered: v })} />
     <ToggleRow label={tz('Print Effects', '相纸效果')} on={p.printEffects} onChange={(v) => setParams((q) => ({ ...q, printEffects: v }))} />
   </>;
 }
@@ -505,13 +530,13 @@ function Darkroom() {
   const defaults = EFFECTS_DEFAULT;
   const editable = useSession((s) => !!s.selection && !s.batchExporting);
   const edited = (t: DarkroomTile) => t === 'enlarger' ? p.printBrightnessStops !== 0 || p.yFilterShift !== 0 || p.mFilterShift !== 0 || p.preflashExposure !== 0
-    : t === 'effects' ? p.effects.glare !== defaults.glare || p.effects.couplers !== defaults.couplers || p.effects.scatter !== defaults.scatter : false;
+    : t === 'effects' ? p.effects.glare !== defaults.glare || p.effects.couplers !== defaults.couplers || p.effects.scatter !== defaults.scatter || p.effects.grainSoftnessUm !== defaults.grainSoftnessUm || p.effects.grainLayered !== defaults.grainLayered : false;
   return (
     <V2Section id="darkroom" title={tz('Darkroom', '暗房')} onReset={resetEnlarger} resetEnabled={editable}>
       <Tiles tiles={DARKROOM_TILES} open={open} onToggle={toggleDarkroomTile} edited={edited} testId="darkroom-tiles" columns={3} />
       {open && <div className="v2-tile-open" data-testid={`tile-${open}`}>
         <TileBar title={DARKROOM_TILES.find((t) => t.id === open)!.label()} trashEnabled={editable && open !== 'decode' && edited(open)}
-          onTrash={() => (open === 'enlarger' ? resetEnlarger() : open === 'effects' ? setParams((q) => ({ ...q, effects: { ...q.effects, glare: defaults.glare, couplers: defaults.couplers, scatter: defaults.scatter } })) : undefined)}
+          onTrash={() => (open === 'enlarger' ? resetEnlarger() : open === 'effects' ? setParams((q) => ({ ...q, effects: { ...q.effects, glare: defaults.glare, couplers: defaults.couplers, scatter: defaults.scatter, grainSoftnessUm: defaults.grainSoftnessUm, grainLayered: defaults.grainLayered } })) : undefined)}
           onDone={() => toggleDarkroomTile(open)} />
         {open === 'enlarger' && <Host><EnlargerSection /></Host>}
         {open === 'decode' && <Host><CameraSection parts="decode" /></Host>}
@@ -657,9 +682,15 @@ export function LatitudeMeter() {
 
 /** Edit's tools, directly under the column's meter — no second tab row (the owner, 2026-10-26). */
 export function EditTools() {
+  const editable = useSession((s) => !!s.selection && !s.batchExporting);
   return (
     <div className="v2-rail-scroll" data-testid="edit-sections">
       <Adjust />
+      <V2Section id="lut" title="3D LUT" defaultClosed><LutPanel editable={editable} /></V2Section>
+      <V2Section id="presets" title={tz('Edit Presets', '编辑预设')} defaultClosed>
+        <EditPresets editable={editable} />
+      </V2Section>
+      <V2Section id="combinations" title={tz('Edit Combinations', '编辑组合')} defaultClosed><Combinations editable={editable} /></V2Section>
       <Darkroom />
       <CropPart />
     </div>

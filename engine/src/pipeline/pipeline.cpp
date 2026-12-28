@@ -1389,6 +1389,29 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
     // every strip of a striped run comes from the same grain field.
     const uint32_t seed = film_seed_;
     Image grain;
+    // Grain Softness (`grain_softness_um`): where its sigma in film pixels is larger than the stock's own grain blur,
+    // only the grain's deviation from the clean density takes it, and the clean density keeps the stock's blur. On
+    // both paths: the one-layer path is every black-and-white film's, and the Sub-layers switch's off (until
+    // 2026-11-24 it ignored the field, so the ruler moved and the picture did not). False where the field does not act,
+    // which leaves each path's own tail, byte for byte.
+    const double soft_sigma = g.softness_um > 0.0 ? g.softness_um / px : 0.0;
+    auto soften = [&](const Image& grained, bool& done) -> bool {
+        done = soft_sigma > g.blur;
+        if (!done) return true;
+        double one[3], neg[3], sigma[3];
+        fill3(one, 1.0);
+        fill3(neg, -1.0);
+        Image deviation, softened, base = in;
+        if (!blur_.lincomb(grained, in, one, neg, deviation, error)) return false;
+        fill3(sigma, soft_sigma);
+        if (!blur_.gaussian(deviation, sigma, softened, error)) return false;
+        if (g.blur > 0.0) {
+            fill3(sigma, g.blur);
+            if (!blur_.gaussian(in, sigma, base, error)) return false;
+        }
+        return blur_.lincomb(base, softened, one, one, out, error);
+    };
+    bool softened = false;
 
     if (g.sublayers_active) {
         const Profile& film = params_.film;
@@ -1499,6 +1522,8 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
         if (!blur_.affine(grain, s, t0, scaled, error)) return false;
         grain.buf.reset();
         if (!gpu_->flush(error)) return false;
+        if (!soften(scaled, softened)) return false;
+        if (softened) return true;
         if (g.blur > kMinEffectiveBlurSigma) {
             double sigma[3];
             fill3(sigma, g.blur);
@@ -1538,6 +1563,8 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
     if (!blur_.affine(grain, s, t0, shifted, error)) return false;
     grain.buf.reset();
     if (!gpu_->flush(error)) return false;
+    if (!soften(shifted, softened)) return false;
+    if (softened) return true;
     if (g.blur > 0.0) {
         double sigma[3];
         fill3(sigma, g.blur);

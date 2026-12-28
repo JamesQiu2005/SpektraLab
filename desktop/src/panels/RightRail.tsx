@@ -17,7 +17,7 @@ import {
   SIDE_UNIT_PER_MM,
   type SideUnit,
 } from '@shared/params';
-import { type ColorZone, type CurveChannel, CURVE_CHANNELS, isNeutral } from '@shared/adjustments';
+import { swapWheelColors, type ColorZone, type CurveChannel, CURVE_CHANNELS, isNeutral } from '@shared/adjustments';
 import {
   type AsShot,
   TEMPERATURE_RANGE,
@@ -511,6 +511,10 @@ export function ColorBalanceSection() {
         ))}
       </div>
       <HueWheel zone={z} onChange={setZ} />
+      <button className="btn" data-testid="swap-wheel-colors" disabled={swapWheelColors(cb) === cb}
+        onClick={() => setAdjustments((q) => ({ ...q, colorBalance: swapWheelColors(q.colorBalance) }), { step: true })}>
+        {tz('Swap Shadow and Highlight Colors', '互换阴影与高光颜色')}
+      </button>
       <ScrubSlider label={tz('Hue', '色相')} value={z.hue} range={[0, 360]} snap={15} format={(v) => v.toFixed(0) + '°'} gradient="linear-gradient(90deg,#e8524e,#e8c04e,#62c462,#4ec0e8,#5d7de8,#d05bd0,#e8524e)" onChange={(v) => setZ({ hue: v })} />
       <ScrubSlider label={t('exposureSaturation')} value={z.saturation} range={[0, 1]} snap={0.05} onChange={(v) => setZ({ saturation: v })} />
       <ScrubSlider label={tz('Luminance', '亮度')} value={z.luminance} range={[-1, 1]} snap={0.05} format={signed(2)} onChange={(v) => setZ({ luminance: v })} />

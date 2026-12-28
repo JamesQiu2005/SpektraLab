@@ -172,6 +172,12 @@ describe('black-and-white settings through the editor and persistence doors', ()
     const state = { ...session.sessionStore.getState(), sidecar: {
       ...current, params: { ...current.params, printStock: 'kodak_supra_endura' },
     } };
+    const edged = { ...state, sidecar: { ...state.sidecar, params: { ...state.sidecar.params,
+      filmEdge: { ...state.sidecar.params.filmEdge, active: true, edgeText: 'OLD STOCK' } } } };
+    expect(session.stockCardJob(edged, 'film', 'kodak_portra_160vc')?.job.request).toMatchObject({
+      params: { params: { overscan_edge_text: 'KODAK 160VC' } } });
+    expect(session.stockCardJob(edged, 'film', 'ilford_delta_3200')?.job.request).toMatchObject({
+      params: { params: { overscan_edge_text: '' } } });
     const film = session.stockCardJob(state, 'film', 'kodak_ektar_100');
     const paper = session.stockCardJob(state, 'paper', 'kodak_portra_endura');
     expect(film?.job.request).toMatchObject({ method: 'render_stock_card',
@@ -208,7 +214,7 @@ describe('black-and-white settings through the editor and persistence doors', ()
     session.selectFilmStock('kodak_portra_400');
     expect(session.sessionStore.getState().sidecar.params).toMatchObject({ printStock: 'kodak_portra_endura', scanFilm: false });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(fake.setParams).toHaveBeenCalledWith('s1', expect.objectContaining({ grain_sublayers_active: true, grain_amount: 1 }));
+    expect(fake.setParams).toHaveBeenCalledWith('s1', expect.objectContaining({ grain_sublayers_active: true, grain_amount: 1.06 }));
     session.undo();
     expect(session.sessionStore.getState().sidecar.params).toEqual(silver.params);
     session.redo();

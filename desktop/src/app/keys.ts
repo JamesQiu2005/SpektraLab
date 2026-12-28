@@ -76,7 +76,7 @@ export function installV2Keys(): () => void {
     if (c === 'arrowleft' || c === 'arrowright') { e.preventDefault(); void stepRow(c === 'arrowright' ? 1 : -1); return; }
     if (u.workspace === 'library') {
       if (c === 'enter') { e.preventDefault(); void developFromLibrary(); return; }
-      if (/^[0-5]$/.test(c)) { e.preventDefault(); void setRating(Number(c) || null); return; }
+      if (/^[0-5]$/.test(c)) { e.preventDefault(); if (!e.repeat) void setRating(Number(c) || null); return; }
     } else {
       if (c === 'z' && s.selection) { e.preventDefault(); if (s.view.fit) zoomTo(1); else zoomToFit(); return; }
       if (c === 'enter' && s.tool === 'crop') { e.preventDefault(); setTool('select'); return; }

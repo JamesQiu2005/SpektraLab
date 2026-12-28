@@ -71,6 +71,7 @@ export function LibraryTile({ img, picked, focus, visible, film, onClick, onOpen
       aria-pressed={picked} aria-label={`${img.file_name}${offline ? `, ${tz('Offline', '离线')}` : ''}${picked ? `, ${tz('selected', '已选中')}` : ''}`}
       onClick={onClick} onDoubleClick={onOpen}>
       {preview ? <img className="v2-lib-pic" src={preview} alt="" /> : <span className="v2-lib-pic" style={{ background: picture(img.uuid) }} />}
+      {!!img.rating && <span className="v2-rating">{'★'.repeat(img.rating)}</span>}
       {offline && <span className="v2-offline">{tz('Offline', '离线')}</span>}
       {film && !offline && <i className="v2-lib-dot" style={{ background: filmDot(catalog, film) }} title={catalog.stock(film)?.name ?? film} />}
     </button>

@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { applyClip, clipChanges, CLIPBOARD_GROUPS } from './clipboard';
+import { applyClip, combinationSnapshot, clipChanges, CLIPBOARD_GROUPS } from './clipboard';
 import { newSidecar } from './sidecar';
 
 describe('settings clipboard', () => {
+  it('only stores selected groups in named combinations', () => {
+    const settings = { ...newSidecar(), raw: { path: 'private' }, solvedEV: 3 };
+    const saved = combinationSnapshot({ settings, sourceName: 'look', groups: ['adjustments'] });
+    expect(saved.settings).toEqual({ adjustments: settings.adjustments });
+  });
   it('keeps the camera preview reference with its own photograph', () => {
     const reference = { ev: 1.25, decodeKey: 'source' };
     const source = { ...newSidecar(), cameraExposureReference: reference };

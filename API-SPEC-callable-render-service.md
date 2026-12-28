@@ -729,7 +729,7 @@ fields. Design and measurements: RFC-032 §26–§29 and RFC-031 (the date back)
 | `overscan_pair` | `…overscan.pair` | bool | `false` | — | **a half-frame pair on one strip** (2026-10-03). `135_half` only (another format is refused), held level or turned. The input carries both pictures at the gate's height: the first 18 mm wide, the second starting **19.00 mm** (one advance of 4 perforations) along, so the frame is 37 × 24. The gate is exposed twice; the gap between is unexposed film; the edge print, fog, leaks and halation run across both as on one piece of film |
 | `overscan_fog` | `…overscan.fog` | float | `1.0` | 0–4 | edge fog's strength; 0 = none (see *Edge light* below) |
 | `overscan_leaks` | `…overscan.leaks` | float | `0.0` | 0–4 | spool light leaks: their count and strength; 0 = none (see *Edge light* below) |
-| `overscan_edge_text` | `…overscan.edge_text` | str | `""` | — | the stock's edge print. **The host chooses** real names or display names of its own. On Fujifilm's 120 layout the first of several words is the maker's mark, printed apart from the name |
+| `overscan_edge_text` | `…overscan.edge_text` | str | `""` | — | the stock's edge print. On Windows v2 a stock outside the measured edge table sends an empty string. The renderer omits lettering, numbers and codes but keeps the base, perforations, applicable Fuji stripes and date back. On Fujifilm's 120 layout the first of several words is the maker's mark, printed apart from the name |
 | `overscan_f_number` | `…overscan.f_number` | float | `0.0` | 0–64 | from EXIF; sets the gate's penumbra. 0 = unknown (f/5.6) |
 
 **The date back: one mechanism, three faces**
@@ -1211,3 +1211,28 @@ from the decode).
 ### Personal Windows fork integration (2026-10-29)
 
 The integrated host also advertises `hello.view_options: ["no_film"]` and accepts bypass on `render_view`. Unlike the upstream RGBA16 intermediate described above, this fork retains encoded floating-point ProPhoto until post-processing and output, so reducing exposure can recover highlights above 1. This is an intentional precision extension, not a claim of identical upstream bypass pixels. Both `frame_options` and `view_options` are advertised for their respective methods. DI plus `no_film: true` is rejected. The paired tests are `host_no_film.py` (native view/RAW/cache) and `host_no_film_upstream.py` (R4 export/proof).
+
+## 20. Windows v2 grain softness
+
+`grain_softness_um` maps to `film_render.grain.softness_um`, a shoot-stage float in the range 0–16 μm, default 0. Both single-layer and sub-layer grain paths use the larger of stock blur and softness divided by film pixel pitch for the grain deviation alone. The clean density retains the stock blur. A value of zero preserves the original path.
+
+### Windows 2.5 Beta 1 grade extensions
+
+For `render_view`, `render_proof` and `export_frame`, the optional members of
+`adjustments` below default to zero or no table. The shared native grade
+applies these colour controls after saturation and before colour balance.
+The master `enabled` flag bypasses the entire grade.
+
+- `vibrance` ranges from −100 to 100.
+- `hsl` maps red, orange, yellow, green, aqua, blue, purple and magenta to
+  `{hue, saturation, luminance}` in −100…100. Hue endpoints rotate by ±30°.
+- `channelMixer` maps red, green and blue output rows to
+  `{red, green, blue}` input offsets in −100…100, added to the identity in percent.
+- `lut` is null or `{id, name, on, intensity}`. The final step after vignette
+  mixes a trilinear lookup into encoded ProPhoto RGB at 0…100 percent.
+  The Windows app imports 2–65 point 3D .cube data with unit input domain.
+  The id is lowercase SHA-256 of the red-fastest little-endian float32 RGB samples.
+  The host reads `<id>.json` containing `{size, values}` only under
+  `SPEKTRALAB_LUT_DIR`, set by the desktop launcher. Active missing or invalid
+  tables fail the request. A disabled or zero-strength reference needs no asset.
+  Moving edits to another computer requires importing the same table there.

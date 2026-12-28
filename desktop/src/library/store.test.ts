@@ -16,6 +16,7 @@ import { LIBRARY_INITIAL, addFolder, closeLibrary, chooseCollection, developTarg
 
 let mock: MockLibrary;
 beforeEach(() => {
+  settingsStore.getState().set('advanceAfterRating', false);
   settingsStore.getState().set('libraryDirectory', null);
   pickFolder.mockReset().mockResolvedValue(null);
   pathExists.mockReset().mockResolvedValue(true);
@@ -25,6 +26,38 @@ beforeEach(() => {
 });
 
 describe('the library store', () => {
+  it('advances one visible photo only when enabled and a single selection stays put', async () => {
+    await openLibrary(MOCK_LIBRARY_PATHS.catalog);
+    const [a, b, c] = libraryStore.getState().images.map((row) => row.uuid) as [string, string, string];
+    pick(a);
+    await setRating(3);
+    expect(libraryStore.getState().focus).toBe(a);
+    settingsStore.getState().set('advanceAfterRating', true);
+    await setRating(4);
+    expect(libraryStore.getState()).toMatchObject({ picked: [b], focus: b, anchor: b });
+    const pending = setRating(2);
+    pick(c);
+    pick(b);
+    await pending;
+    expect(libraryStore.getState().focus).toBe(b);
+    pick(c, { ctrl: true });
+    await setRating(5);
+    expect(libraryStore.getState().picked).toEqual([b, c]);
+    const last = libraryStore.getState().images.at(-1)!.uuid;
+    pick(last);
+    await setRating(null);
+    expect(libraryStore.getState().focus).toBe(last);
+  });
+  it('keeps the next visible row when a lower rating removes the original from Favourites', async () => {
+    await openLibrary(MOCK_LIBRARY_PATHS.catalog);
+    await chooseCollection('fav');
+    const [a, b] = libraryStore.getState().images.map((row) => row.uuid) as [string, string];
+    pick(a);
+    settingsStore.getState().set('advanceAfterRating', true);
+    await setRating(1);
+    expect(libraryStore.getState().images.some((i) => i.uuid === a)).toBe(false);
+    expect(libraryStore.getState().picked).toEqual([b]);
+  });
   it('creates both library types under the chosen location', async () => {
     const path = 'D:/测试图库';
     settingsStore.getState().set('libraryDirectory', path);

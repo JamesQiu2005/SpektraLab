@@ -8,10 +8,35 @@ import {
   evaluateCurve,
   insertPoint,
   isNeutral,
+  swapWheelColors,
   tonePosition,
 } from './adjustments';
 
 describe('layer 2', () => {
+  it('grades eight hue bands and mixer offsets, preserving neutral greys', () => {
+    function grade(a: unknown, rgb = [0.6, 0.2, 0.2]) {
+      const data = new Float32Array([...rgb, 1]);
+      applyLayer2(data, 1, 1, decodeAdjustments(a), SRGB_MID_GREY);
+      return [...data].slice(0, 3);
+    }
+    const red = { hsl: { red: { saturation: -100 } } };
+    expect(grade(red)[0]).toBeCloseTo(.28504);
+    expect(grade(red)[1]).toBeCloseTo(.28504);
+    expect(grade(red, [.5,.5,.5])).toEqual([.5,.5,.5]);
+    expect(grade({ vibrance: 100 })[0]).toBeGreaterThan(.69);
+    expect(grade({ channelMixer: { red: { red: -100, blue: 100 } } })[0]).toBeCloseTo(.2);
+    expect(isNeutral(decodeAdjustments(red))).toBe(false);
+    expect(isNeutral(decodeAdjustments({}))).toBe(true);
+  });
+  it('swaps wheel tints twice, leaving luminance and neutral wheels alone', () => {
+    const base = ADJUSTMENTS_DEFAULT.colorBalance;
+    const grey = { ...base, shadows: { hue: 45, saturation: 0, luminance: 0.2 } };
+    expect(swapWheelColors(grey)).toBe(grey);
+    const pair = { ...grey, highlights: { hue: 240, saturation: 0.5, luminance: -0.1 } };
+    const swapped = swapWheelColors(pair);
+    expect(swapped).toEqual({ ...base, shadows: { ...pair.highlights, luminance: 0.2 }, highlights: { ...pair.shadows, luminance: -0.1 } });
+    expect(swapWheelColors(swapped)).toEqual(pair);
+  });
   it('is the identity at its defaults', () => {
     const data = new Float32Array([0.1, 0.5, 0.9, 1, 0.3, 0.3, 0.3, 1]);
     const copy = data.slice();

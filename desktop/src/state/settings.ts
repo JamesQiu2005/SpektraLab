@@ -63,6 +63,7 @@ export interface Settings extends NewPhotoDefaults {
   libraryTile: number;
   lastFolder: string | null;
   libraryDirectory: string | null;
+  advanceAfterRating: boolean;
   folderRawOnly: boolean;
   /** Folders opened most recently, newest first (File › Open Recent). */
   recentFolders: string[];
@@ -100,6 +101,7 @@ export const SETTINGS_DEFAULT: Settings = {
   libraryTile: 147,
   lastFolder: null,
   libraryDirectory: null,
+  advanceAfterRating: false,
   folderRawOnly: false,
   recentFolders: [],
   settingsPage: 'general',

@@ -395,7 +395,9 @@ export async function closeLibrary() {
 }
 
 let listRevision = 0;
-export async function refresh({ checkFolders = false } = {}) {
+// Keep the order from before the rating, even if this picture leaves a smart album.
+type RatingAdvance = { picked: string[]; following: string[] };
+export async function refresh({ checkFolders = false, advance }: { checkFolders?: boolean; advance?: RatingAdvance } = {}) {
   const { source, collection, search, sort, descending } = get();
   if (!source || get().phase !== 'open') return;
   const revision = ++listRevision;
@@ -410,9 +412,12 @@ export async function refresh({ checkFolders = false } = {}) {
     if (!current()) return;
     const ids = new Set(page.images.map((image) => image.uuid));
     const { picked, focus, anchor } = get();
-    set({ images: page.images, total: page.total, picked: picked.filter((id) => ids.has(id)),
+    // Manual selection replaces the array, even on a trip away and back.
+    const next = advance && picked === advance.picked && settingsStore.getState().advanceAfterRating
+      ? advance.following.find((id) => ids.has(id)) : undefined;
+    set({ images: page.images, total: page.total, picked: next ? [next] : picked.filter((id) => ids.has(id)),
       ...(folders ? { offline: offlineCollections(get().collections, folders.folders) } : {}),
-      focus: focus && ids.has(focus) ? focus : null, anchor: anchor && ids.has(anchor) ? anchor : null });
+      focus: next ?? (focus && ids.has(focus) ? focus : null), anchor: next ?? (anchor && ids.has(anchor) ? anchor : null) });
   } catch (e) { if (current()) fail(e); }
 }
 
@@ -439,16 +444,21 @@ export function pick(uuid: string, mods: { ctrl?: boolean; shift?: boolean } = {
 export function pickAll() { set({ picked: get().images.map((i) => i.uuid) }); }
 export function pickNone() { set({ picked: [], focus: null }); }
 
-export async function setRating(rating: number | null) {
+export async function setRating(rating: number | null, allowAdvance = true) {
   const s = get();
   if (!s.source || !s.picked.length) return;
   if (s.source.readOnly) { set({ message: tz('Ratings are set in Capture One', '评分在 Capture One 中设置') }); return; }
   const revision = sourceRevision;
   try {
-    await withSource(s.source, (handle) => lib.setRating(client, handle, s.picked, rating));
+    const at = allowAdvance && settingsStore.getState().advanceAfterRating && s.picked.length === 1
+      ? s.images.findIndex((image) => image.uuid === s.picked[0]) : -1;
+    const before = listRevision;
+    const result = await withSource(s.source, (handle) => lib.setRating(client, handle, s.picked, rating));
     if (revision === sourceRevision) {
       set({ message: null });
-      await refresh();
+      const advance = result.updated === 1 && at >= 0 && before === listRevision
+        ? { picked: s.picked, following: s.images.slice(at + 1).map((image) => image.uuid) } : undefined;
+      await refresh({ advance });
     }
   } catch (e) {
     if (revision !== sourceRevision) return;
@@ -463,7 +473,7 @@ export async function setRating(rating: number | null) {
 export async function toggleFavourite() {
   const s = get();
   const f = s.images.find((i) => i.uuid === s.focus);
-  await setRating(f && (f.rating ?? 0) >= 4 ? null : 4);
+  await setRating(f && (f.rating ?? 0) >= 4 ? null : 4, false);
 }
 
 /** The frames Develop ↵ hands the editor: the picked ones, else the current result, the focused one first opened. */

@@ -4,9 +4,20 @@
 
 SpektraLab simulates film and photographic paper. The Windows v2 app uses a native Vulkan engine and has Library, Develop and Edit workspaces. A separate library helper stores catalogs and edits.
 
-Download the installer or portable ZIP from [Windows v2 Alpha 3](https://github.com/JamesQiu2005/SpektraLab/releases/tag/spektralab-windows-v2.0.0-alpha.3). This test version uses its own application identity and leaves RAW/TIFF associations unchanged. Rendering requires Windows x64, WebView2 and a Vulkan driver. The older [Windows 1.x beta.3](https://github.com/JamesQiu2005/SpektraLab/releases/tag/spektralab-windows-v1.3.4-beta.3) is still available.
+Download the installer or portable ZIP from [Windows 2.5.0 Beta 1](https://github.com/JamesQiu2005/SpektraLab/releases/tag/spektralab-windows-v2.5.0-beta.1). This test version uses its own application identity and leaves RAW/TIFF associations unchanged. Rendering requires Windows x64, WebView2 and a Vulkan driver. The older [Windows 1.x beta.3](https://github.com/JamesQiu2005/SpektraLab/releases/tag/spektralab-windows-v1.3.4-beta.3) is still available.
 
-### Copy adjustments in development builds
+### New in Windows 2.5.0 Beta 1
+
+- Search 121 films by name or ISO in Develop. The catalog includes nine papers. Films without documented edge lettering retain the base, perforations and date back. Colour films now use stock-specific grain calibration, so redeveloping an older picture can change its grain strength.
+- Edit → Darkroom → Effects adds Grain Softness (0–16 μm). Zero keeps the stock blur. Use the matching Windows host and resources.
+- Edit → Adjust → Colour Wheels swaps shadow and highlight tints in one undo step while keeping luminance in place.
+- Edit → Adjust adds Vibrance, eight-band HSL and the RGB channel mixer. Sliders use temporary previews up to 1280 pixels on the long edge and refine on release.
+- Edit → 3D LUT imports unit-domain 2–65 point .cube tables for the encoded ProPhoto grade. Keep the original files for use on other PCs.
+- Edit → Edit Combinations saves selected Develop and Edit groups under a name. When applying to a batch, only the active frame supports Undo.
+- Edit → Edit Presets saves Light, Curve, Colour and LUT independently in the local app profile. Applying a preset preserves unselected groups, film and crop.
+- Frame → Rating → Advance after rating is off by default. Enable it to step through single selections with 0–5 in Library. Multi-selection stays in place.
+
+### Copy adjustments
 
 Press **Ctrl+Alt+Shift+C**, select **Edit adjustments** and click **Copy**. Select the target photos and press **Ctrl+Shift+V**. This optional group includes contrast, curves, colour wheels and the other Edit adjustments. Leave it unchecked to keep each target's grade. Crop and lens correction stay with each photo.
 

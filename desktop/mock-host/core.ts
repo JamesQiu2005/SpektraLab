@@ -79,6 +79,7 @@ const DEFAULTS: Record<string, Value> = {
   glare_active: true,
   glare_amount: 1,
   grain_amount: 1,
+  grain_softness_um: 0,
   halation_scatter_amount: 1,
   density_curve_gamma: 1,
   input_color_space: 'ProPhoto RGB',

@@ -137,6 +137,21 @@ describe('persistent display warmup', () => {
     expect(fake.write).not.toHaveBeenCalled();
   });
 
+  it('keeps scrub drafts out of the cache and refines the released value', async () => {
+    await session.select('/owned/a.ARW'); await settle();
+    fake.write.mockClear();
+    session.startScrub();
+    try {
+      session.setAdjustments((a) => ({ ...a, vibrance: 40 }));
+      await vi.advanceTimersByTimeAsync(500);
+      expect(fake.write).not.toHaveBeenCalled();
+    } finally { session.endScrub(); }
+    await vi.advanceTimersByTimeAsync(500);
+    expect(fake.write.mock.calls.some(([key]) => {
+      const d = JSON.parse(key);
+      return d.kind === 'print' && d.configuration.tier === 'full' && d.configuration.adjustments.vibrance === 40;
+    })).toBe(true);
+  });
   it('retains live pixels only when the exact full snapshot is absent from RAM', async () => {
     await session.select('/owned/a.ARW'); await vi.advanceTimersByTimeAsync(450);
     const fullKey = fake.write.mock.calls.find(([key]) => {

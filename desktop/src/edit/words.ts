@@ -16,7 +16,7 @@ import { tz } from '../i18n';
 import type { StockCatalog } from '@shared/stocks';
 import type { FilmParams } from '@shared/params';
 import type { Adjustments } from '@shared/adjustments';
-import { ADJUSTMENTS_DEFAULT, CURVES_IDENTITY } from '@shared/adjustments';
+import { ADJUSTMENTS_DEFAULT, CURVES_IDENTITY, hasOffsets } from '@shared/adjustments';
 import type { JobSnapshotWire } from '../scheduler/types';
 
 export const SEP = '  ·  ';
@@ -60,6 +60,10 @@ export function editedParts(a: Adjustments, p: FilmParams, defaults: FilmParams)
   if (a.highlights !== d.highlights || a.shadows !== d.shadows || a.whitePoint !== d.whitePoint || a.blackPoint !== d.blackPoint) out.push(tz('Tone', '色调'));
   const zones = Object.values(a.colorBalance);
   if (zones.some((z) => z.saturation !== 0 || z.luminance !== 0)) out.push(tz('Colour Wheels', '色轮'));
+  if (hasOffsets(a.hsl)) out.push('HSL');
+  if (hasOffsets(a.channelMixer)) out.push(tz('Channels', '通道'));
+  if (a.vibrance) out.push(tz('Vibrance', '鲜艳度'));
+  if (a.lut?.on && a.lut.intensity) out.push('3D LUT');
   if (a.saturation !== d.saturation) out.push(tz('Saturation', '饱和度'));
   if (a.temperature !== d.temperature || a.tint !== d.tint) out.push(tz('Temperature', '色温'));
   if (JSON.stringify(a.curves) !== JSON.stringify(CURVES_IDENTITY)) out.push(tz('Curve', '曲线'));

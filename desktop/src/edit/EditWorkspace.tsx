@@ -9,6 +9,7 @@
 // the roll (the owner, 2026-10-26).
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { GROUP_WORDS } from './EditPresets';
 import { tz } from '../i18n';
 import { startupMessage } from '../host/messages';
 import { Canvas } from '../canvas/Canvas';
@@ -236,15 +237,7 @@ function PictureMenu() {
   );
 }
 
-const GROUP_WORDS: Record<ClipboardGroup, () => string> = {
-  adjustments: () => tz('Edit adjustments', '编辑调整'),
-  filmAndPaper: () => tz('Film & Paper', '胶片与相纸'),
-  exposure: () => tz('Exposure', '曝光'),
-  whiteBalance: () => tz('White Balance', '白平衡'),
-  filmEffects: () => tz('Format · Grain · Halation', '画幅 · 颗粒 · 光晕'),
-  printEffects: () => tz('Enlarger · Effects', '放大机 · 效果'),
-  scenePlacement: () => tz('Scene Placement', '场景定位'),
-};
+
 
 /** PC-X2: the Copy Settings flyout; the groups leave out what the engine refuses (README §6.7). */
 function CopySettingsFlyout() {

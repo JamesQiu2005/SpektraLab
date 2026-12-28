@@ -287,6 +287,9 @@ impl<R: Runtime> HostManager<R> {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         if !launch.mock {
+            if let Ok(root) = self.app.path().app_data_dir() {
+                cmd.env("SPEKTRALAB_LUT_DIR", root.join("LUTs"));
+            }
             let config = crate::diagnostics::configuration(&self.app);
             cmd.args(["--log-level", &config.level]);
             if config.per_node { cmd.env("SPEKTRAFILM_NODE_TIMINGS", "1"); }

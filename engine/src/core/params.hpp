@@ -38,6 +38,7 @@ struct GrainParams {
     double density_min[3] = {0.03, 0.03, 0.03};
     double uniformity[3] = {0.97, 0.99, 0.97};
     double blur = 0.65;
+    double softness_um = 0.0;
     double blur_dye_clouds_um = 1.0;
     double micro_structure[2] = {0.2, 30.0};
     int n_sub_layers = 1;

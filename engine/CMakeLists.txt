@@ -175,6 +175,8 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
                     "${CMAKE_CURRENT_SOURCE_DIR}/resources_product/paper_grades.json" "${vulkan_resource_dir}/paper_grades.json"
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
                     "${CMAKE_CURRENT_SOURCE_DIR}/resources_product/neutral_print_filters.json" "${vulkan_resource_dir}/product-neutral-print-filters.json"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    "${CMAKE_CURRENT_SOURCE_DIR}/resources_product/neutral_print_filters_colour.json" "${vulkan_resource_dir}/product-colour-filters.json"
             DEPENDS ${vulkan_spirv}
             VERBATIM)
 
@@ -306,6 +308,14 @@ if(SPEKTRALAB_PORTABLE_BACKEND)
                 add_test(NAME spk_vulkan_${probe}
                     COMMAND spk_vulkan_${probe} "${vulkan_resource_dir}")
             endforeach()
+
+            if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../desktop/assets/StockCatalog.json")
+                add_executable(spk_vulkan_catalog tests/gpu_vulkan_catalog.cpp)
+                target_include_directories(spk_vulkan_catalog PRIVATE include src)
+                target_link_libraries(spk_vulkan_catalog PRIVATE spektralab_engine)
+                add_test(NAME spk_vulkan_catalog COMMAND spk_vulkan_catalog
+                    "${vulkan_resource_dir}" "${CMAKE_CURRENT_SOURCE_DIR}/../desktop/assets/StockCatalog.json")
+            endif()
 
             add_executable(spk_imprint_raster tests/imprint_raster.cpp)
             target_include_directories(spk_imprint_raster PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

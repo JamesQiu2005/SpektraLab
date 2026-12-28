@@ -9,6 +9,10 @@ export interface Stock {
   type?: string | null;
   targetPrint?: string | null;
   hasPreviewLUT: boolean;
+  shortName?: string;
+  swatch?: string;
+  iso?: number | null;
+  grain?: number;
   pairedFilm?: string | null;
   cover?: string | null;
   formats?: string[] | null;
