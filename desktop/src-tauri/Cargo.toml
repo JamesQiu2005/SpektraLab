@@ -26,7 +26,7 @@ tokio = { version = "1", features = ["process", "io-util", "sync", "time", "macr
 sha2 = "0.11"
 log = "0.4"
 # Android uploads arrive base64-encoded in parts (lib.rs upload_part): the WebView there sends JSON only.
-base64 = "0.22"
+base64 = "0.23"
 
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 tauri-plugin-single-instance = "2"
