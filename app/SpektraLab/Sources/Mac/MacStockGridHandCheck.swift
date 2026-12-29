@@ -14,6 +14,9 @@
 //    can follow, the strip's — a trackpad's, a glide's and a wheel's; at its foot or top the column's — a trackpad's, a
 //    wheel's and a smooth-scrolling mouse's momentum alone; a glide that reaches the strip's foot stops there; over the
 //    grip the column's; and a column's scroll that brings a strip under the pointer stays the column's.
+//  - **UIKit is never left with half a scroll** (the crash of 2.5.0, 2026-12-29): a scroll whose fingers rest over a strip
+//    first is the strip's whole, nothing of it given to UIKit, and so is a rest that comes to nothing; one that rests over
+//    the grip is UIKit's whole, its end with its beginning.
 //  - **The strip's scroll indicator is at the panel's left edge**, and no native one is drawn inside a strip — read from
 //    the view tree and its layers (`nativeIndicators`), at rest at every hold and right after a strip scroll at 80, 100
 //    and 150 % (2026-11-16: the Mac's scroller Catalyst draws survived `showsVerticalScrollIndicator = false`).
@@ -178,6 +181,28 @@ extension MacStockGridCheck {
         // pointer as the gesture goes on, and the gesture stays the column's.
         await scroll("the column's, a strip coming under it", at: under, dy: 10, count: 16, .glide, strip: foot, column: 160, goes: .column)
         facts["scroll_cases"] = cases
+
+        // Whose a scroll is from the fingers' rest, and that UIKit has all of it or nothing.
+        let monitor = MacScrollMonitor.shared
+        func whole(_ name: String, uikit: Bool, moves: Bool, _ post: () async -> Bool) async {
+            column.setContentOffset(.zero, animated: false)
+            film.setContentOffset(.zero, animated: false)
+            await MacMasksCheck.pause(0.6)
+            monitor.passed = []
+            guard reached(await post(), name) else { return }
+            await MacMasksCheck.pause(0.8)
+            check(monitor.passed.isEmpty != uikit && !monitor.leftOpen,
+                  "\(name): UIKit is given \(uikit ? "all" : "nothing") of it, and holds no scroll without an end (phases \(monitor.passed), \(monitor.leftOpen ? "left open" : "closed"))")
+            check((film.contentOffset.y > 8) == moves, "\(name): the strip \(moves ? "scrolls" : "stays") (at \(film.contentOffset.y))")
+        }
+        let over = mid(frame()), line = grip(frame())
+        await whole("a scroll that rests over the strip first", uikit: false, moves: true) {
+            await MacHIDPost.scroll(over, dy: -10, count: 10, .glide, rests: true)
+        }
+        await whole("fingers that rest over the strip and lift", uikit: false, moves: false) { await MacHIDPost.rest(over) }
+        await whole("a scroll that rests over the grip first", uikit: true, moves: false) {
+            await MacHIDPost.scroll(line, dy: -8, count: 10, .phased, rests: true)
+        }
         column.setContentOffset(.zero, animated: false)
         film.setContentOffset(.zero, animated: false)
         await MacMasksCheck.pause(0.5)

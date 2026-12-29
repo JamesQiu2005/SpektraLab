@@ -167,6 +167,12 @@ final class MacWheelRows {
 //    (a scroll view in a scroll view on the Mac), and the next gesture goes on to the column.
 //  - **A gesture** is a trackpad's from its begun phase to the end of its momentum; momentum with no phase before it
 //    (a smooth-scrolling mouse utility) is one too; a plain wheel's clicks are one while they come less than 0.3 s apart.
+//  - **It is the strip's from the moment the fingers rest** (2.5.0's crash, 2026-12-29). A trackpad's scroll is told of
+//    twice: `mayBegin` as two fingers come to rest, then `began`. The first was left to UIKit and the rest taken, so UIKit
+//    held a scroll that never went on and never ended, with the gestures of the card under the fingers bound to it. When
+//    that card's row was then unlaid (2.5.0 lays only the rows near the window), UIKit cancelled the scroll for those
+//    gestures from inside SwiftUI's own update, SwiftUI hit-tested views it was taking down, and AttributeGraph aborted.
+//    So the rest is taken with what follows it, a rest that comes to nothing too. One that UIKit was given stays UIKit's.
 //  - **Its end leaves the strip at a row's rest** (`StockGridLayout.rest`): straight under its maker's name, or the
 //    strip's foot — the nearest, eased there.
 //  - A gesture that begins over anything else is UIKit's, as before: the column's own, even as a strip comes under the
@@ -234,6 +240,8 @@ final class MacNestedScrolls {
         var probe: Weak?
         var owner: Owner
         var wheel: Bool
+        /// Two fingers rest and have not scrolled yet (`mayBegin`): whose the scroll is, if one comes.
+        var resting = false
         var last = Date()
     }
     private var gesture: Gesture?
@@ -268,7 +276,16 @@ final class MacNestedScrolls {
         guard !probes.isEmpty, let e = event as? NSObject else { return false }
         let phase = (e.value(forKey: "phase") as? NSNumber)?.uintValue ?? 0
         let momentum = (e.value(forKey: "momentumPhase") as? NSNumber)?.uintValue ?? 0
-        if phase == Self.mayBegin { return false }
+        if phase == Self.mayBegin {
+            end()                                                   // the last one is over, its end heard or not
+            let over = probe(in: window, at: at)
+            gesture = Gesture(probe: over.map { Weak(probe: $0) }, owner: over == nil ? .elsewhere : .pending, wheel: false, resting: true)
+            return over != nil
+        }
+        if phase == Self.cancelled, let g = gesture, g.resting {    // the fingers lifted, or pinch: there was no scroll
+            gesture = nil
+            return g.owner != .elsewhere
+        }
         let dy = CGFloat((e.value(forKey: "scrollingDeltaY") as? NSNumber)?.doubleValue ?? 0)
         let precise = (e.value(forKey: "hasPreciseScrollingDeltas") as? NSNumber)?.boolValue ?? false
         let plain = phase == 0 && momentum == 0
@@ -278,13 +295,16 @@ final class MacNestedScrolls {
         let starts = phase == Self.began
             || (phase == 0 && momentum == Self.began && now.timeIntervalSince(lastPhaseEnd) >= 0.3)
             || (plain && (gesture.map { !$0.wheel || now.timeIntervalSince($0.last) >= Self.wheelGap } ?? true))
-        if starts {
+        // One that rested elsewhere first is UIKit's already, and so is all of it.
+        let given = phase == Self.began && (gesture.map { $0.resting && $0.owner == .elsewhere } ?? false)
+        if starts, !given {
             if let g = gesture, g.owner == .strip { settle(g) }
             gesture = probe(in: window, at: at).map { Gesture(probe: Weak(probe: $0), owner: .pending, wheel: plain) }
                 ?? Gesture(probe: nil, owner: .elsewhere, wheel: plain)
         }
         if phase == Self.ended || phase == Self.cancelled { lastPhaseEnd = now }
         gesture?.last = now
+        gesture?.resting = false
         guard var g = gesture, g.owner != .elsewhere, let p = g.probe?.probe, let strip = p.scrollView, let column = p.column else {
             if momentum == Self.ended || momentum == Self.cancelled { gesture = nil }
             return false
