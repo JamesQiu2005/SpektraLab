@@ -238,6 +238,9 @@ final class MacScrollMonitor {
     #if DEBUG
     /// The phases of the pinches heard, for a check.
     var magnifies: [UInt] = []
+    /// The phases of the scroll events UIKit was given, for a check; and whether it holds a scroll with no end.
+    var passed: [UInt] = []
+    var leftOpen: Bool { open }
     #endif
 
     /// A line of a wheel with no precise deltas, in window points: one click is about ×1.15.
@@ -305,8 +308,15 @@ final class MacScrollMonitor {
         pointerWindow = w
     }
 
+    /// UIKit was given a scroll's beginning, or the fingers' rest before it, and not its end yet.
+    private var open = false
+
     /// Whether a row of cards took the event (`MacWheelRows`), which is then the row's alone — or the column did, from
     /// over a strip that scrolls up and down inside it (`MacNestedScrolls`).
+    ///
+    /// **A scroll UIKit was given the beginning of, it is given the end of**: a row takes a scroll at its first sideways
+    /// movement, after its beginning has gone by. Left open, the scroll keeps the gestures under the pointer bound to it,
+    /// and cancels them whenever their view goes (`MacNestedScrolls`: the crash of 2.5.0).
     private func scrolled(_ event: AnyObject) -> Bool {
         let e = event as? NSObject
         for entry in entries { if let w = entry.view?.window { watchPointer(in: w) } }
@@ -317,8 +327,11 @@ final class MacScrollMonitor {
         // A row's, a strip's or the column's from over a strip that scrolls inside it (`MacNestedScrolls`): theirs to the end.
         if let window, let at, MacWheelRows.shared.take(event, window: window, at: at) || MacNestedScrolls.shared.take(event, window: window, at: at) {
             tell(sorter.elsewhere(sorted))
-            return true
+            let closes = open && ScrollEvent.ends(sorted.phase)
+            pass(sorted, given: closes)
+            return !closes
         }
+        pass(sorted, given: true)
         #if DEBUG
         if MacScrollZoom.logs {
             NSLog("macscroll event phase %lu momentum %lu precise %d -> %.1f, %.1f", sorted.phase, sorted.momentum, sorted.precise ? 1 : 0, sorted.step.width, sorted.step.height)
@@ -330,6 +343,16 @@ final class MacScrollMonitor {
         })
         wait()
         return false
+    }
+
+    /// What UIKit is given of a scroll (`open`).
+    private func pass(_ e: ScrollEvent, given: Bool) {
+        guard given else { return }
+        if e.phase == ScrollEvent.mayBegin || e.phase == ScrollEvent.began { open = true }
+        if ScrollEvent.ends(e.phase) { open = false }
+        #if DEBUG
+        passed.append(e.phase)
+        #endif
     }
 
     /// The window an event is in, and the pointer with it. Nil for another window's event: a popover's own, a panel's.

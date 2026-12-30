@@ -83,8 +83,10 @@ enum MacHIDPost {
     /// events; `momentum` the tail alone (a smooth-scrolling mouse utility); `wheel` a plain wheel's `count` clicks of a
     /// line each, no phases.
     /// `dx`: sideways too (a trackpad's). `wanders`: after a `phased` scroll's third event the pointer is there, and the
-    /// rest of the gesture with it. `command`: the Command key down from the first event to the last.
-    static func scroll(_ p: CGPoint, dx: Int = 0, dy: Int, count: Int, _ kind: Scroll, wanders: CGPoint? = nil, command: Bool = false) async -> Bool {
+    /// rest of the gesture with it. `command`: the Command key down from the first event to the last. `rests`: the two fingers
+    /// come to rest before they scroll, which a trackpad's driver tells of first (`mayBegin`), as a hand's nearly always do.
+    static func scroll(_ p: CGPoint, dx: Int = 0, dy: Int, count: Int, _ kind: Scroll, wanders: CGPoint? = nil, command: Bool = false,
+                       rests: Bool = false) async -> Bool {
         commanded = command
         defer { commanded = false }
         return await act("\(command ? "⌘ " : "")scroll \(kind.rawValue) \(count) × \(dx),\(dy) at \(f(p))\(wanders.map { " → " + f($0) } ?? "")") { w in
@@ -99,6 +101,7 @@ enum MacHIDPost {
                 for i in 0..<count { await wheel(p, decay(i), lines: false, phase: 0, momentum: i == 0 ? 1 : 2, w) }
                 await wheel(p, 0, lines: false, phase: 0, momentum: 3, w)
             case .phased, .glide:
+                if rests { await wheel(p, 0, lines: false, phase: 128, momentum: 0, w) }       // kCGScrollPhaseMayBegin
                 await wheel(p, 0, lines: false, phase: 1, momentum: 0, w)                      // kCGScrollPhaseBegan
                 var at = p
                 for i in 0..<count {
@@ -112,6 +115,16 @@ enum MacHIDPost {
                 }
             }
             try? await Task.sleep(for: .milliseconds(300))
+        }
+    }
+
+    /// Two fingers come to rest at `p` and lift again: a scroll that may begin, and is cancelled.
+    static func rest(_ p: CGPoint) async -> Bool {
+        await act("rest at \(f(p))") { w in
+            for i in 0...6 { await mouse(5, CGPoint(x: p.x - 9 + 1.5 * CGFloat(i), y: p.y), w) }
+            await wheel(p, 0, lines: false, phase: 128, momentum: 0, w)                        // kCGScrollPhaseMayBegin
+            await wheel(p, 0, lines: false, phase: 8, momentum: 0, w)                          // Cancelled
+            try? await Task.sleep(for: .milliseconds(100))
         }
     }
 
