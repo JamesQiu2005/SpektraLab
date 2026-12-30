@@ -453,7 +453,7 @@ private struct CropPage: View {
     @ViewBuilder private func picture(_ points: CGFloat) -> some View {
         switch target {
         case .source:
-            FramePicture(picture: frame.picture, pointSize: points, contentMode: .fit)
+            FramePicture(picture: frame.undeveloped, pointSize: points, contentMode: .fit)
         case .finished:
             // As the develop page's canvas has it: the page's own develop, which is ahead
             // of the frame's kept one, with Edit's layer laid on live where it has one.
@@ -1160,7 +1160,7 @@ private struct CropPage: View {
         let place = filmPlacement(film, size: size)
         let shown = gateBox(film, place: place)
         return ZStack(alignment: .topLeading) {
-            FilmCanvasView(geometry: film.geometry, style: .guide, picture: frame.originalPicture ?? frame.picture,
+            FilmCanvasView(geometry: film.geometry, style: .guide, picture: frame.undeveloped,
                            sourceSize: imageSize, framing: film.framing, pointSize: max(size.width, size.height),
                            placement: place, nudge: nudge)
                 .frame(width: size.width, height: size.height)

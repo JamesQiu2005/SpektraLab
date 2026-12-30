@@ -396,6 +396,7 @@ struct DevelopCanvas: View {
         .followsTask(originalKey) {
             guard allowsOriginalHold else { return }
             sourceReady = false; sourceLoading = true
+            guard wantsOriginal else { return }
             if let pair = frame.pair {
                 pairOriginal = nil
                 let made = await PairOriginalPreview.make(pair: pair, frames: model.darkroom.held(by: pair),
@@ -407,7 +408,7 @@ struct DevelopCanvas: View {
                 #endif
                 return
             }
-            let image = await PictureLoading.picture(frame.originalPicture ?? frame.picture, maxPixel: 1600)
+            let image = await PictureLoading.picture(frame.undeveloped, maxPixel: 1600)
             guard !Task.isCancelled else { return }
             sourceReady = image != nil; sourceLoading = false
         }
@@ -498,12 +499,25 @@ struct DevelopCanvas: View {
         return MaskFrame.view(finished: finished, printCrop: printCrop, finishedSize: base)
     }
 
-    private var originalKey: String {
+    /// A RAW's original is decoded only once it is asked for — held, switched on or compared — and not for
+    /// every photo opened, beside its develop. *Loading original* shows meanwhile; the next asking is served
+    /// from the cache. Any other original is a small read, made ready as the page opens.
+    private var wantsOriginal: Bool {
+        if requestsOriginal || comparing { return true }
+        func decodes(_ f: LibraryFrame?) -> Bool { if case .decoded? = f?.undeveloped { true } else { false } }
+        guard let pair = frame.pair else { return !decodes(frame) }
+        let held = model.darkroom.held(by: pair)
+        return !HalfFramePair.Side.allCases.contains { decodes(held[$0]) }
+    }
+
+    private var originalKey: String { (wantsOriginal ? "" : "idle-") + originalPictureKey }
+
+    private var originalPictureKey: String {
         if let pair = frame.pair {
             return frame.id.uuidString + PairOriginalPreview.key(pair: pair, frames: model.darkroom.held(by: pair),
                                                                  rects: piece?.rects, aspect: aspect)
         }
-        return "\(frame.id)-\(frame.originalPicture ?? frame.picture)"
+        return "\(frame.id)-\(frame.undeveloped)"
     }
 
     @ViewBuilder private func originalPicture(pointSize: CGFloat) -> some View {

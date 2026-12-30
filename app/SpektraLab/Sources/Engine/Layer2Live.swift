@@ -382,7 +382,7 @@ final class Layer2Work: @unchecked Sendable {
     static func image(of picture: PictureRef, maxPixel: Int) -> CGImage? {
         switch picture {
         case .rendered(let id): RenderedPictures.shared.image(id)?.cgImage
-        case .file, .sample: ThumbnailStore.shared.load(picture, maxPixel: maxPixel)?.cgImage
+        case .file, .sample, .decoded: ThumbnailStore.shared.load(picture, maxPixel: maxPixel)?.cgImage
         }
     }
 }

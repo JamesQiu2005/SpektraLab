@@ -23,8 +23,7 @@ struct FrameView: View {
     /// A geometry to draw through in place of the frame's own: the develop
     /// session's, which is ahead of the library while a control moves.
     var geometry: Geometry? = nil
-    /// The frame as decoded, before the film (develop's *Original*). Falls back
-    /// to the developed picture when there is no original to show.
+    /// The frame as decoded, before the film (develop's *Original*): `LibraryFrame.undeveloped`.
     var showsOriginal = false
     /// The pass of a develop page open on this frame (`MacShownFrame.live`), where one is: the develop is then
     /// drawn with Edit's layer as that page's canvas draws it (`Layer2Picture`), not from an edited copy. A copy
@@ -35,7 +34,7 @@ struct FrameView: View {
 
     var body: some View {
         let g = geometry ?? frame.pictureGeometry
-        let picture = showsOriginal ? (frame.originalPicture ?? frame.picture) : frame.picture
+        let picture = showsOriginal ? frame.undeveloped : frame.picture
         if !showsOriginal, let developed = frame.shownDevelop {
             // The engine's develop: already cut, so nothing cuts it again. With
             // Edit's layer on it, its edited copy (`Layer2Copies`). One whose
@@ -70,6 +69,18 @@ extension FrameView {
         } else {
             FramePicture(picture: Layer2Copies.shared.served(frame) ?? developed.picture, pointSize: pointSize, contentMode: contentMode)
         }
+    }
+}
+
+extension LibraryFrame {
+    /// The picture before the film, wherever a page shows it as that: *Original*, Compare, and the crop's
+    /// and the film edge's stages. A RAW's is the RAW decoded, for the file's embedded preview is in the
+    /// camera's own picture style (a Ricoh GR's Image Control, a film simulation), which the develop does
+    /// not start from. A tile keeps `picture`: decoding a RAW for every tile would cost seconds a screen.
+    var undeveloped: PictureRef {
+        if let originalPicture { return originalPicture }
+        guard developsFromRAW, !isComposite, let raw = developSource, case .file(let preview) = picture else { return picture }
+        return .decoded(raw, preview: preview)
     }
 }
 

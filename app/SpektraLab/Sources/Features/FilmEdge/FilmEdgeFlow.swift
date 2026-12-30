@@ -314,7 +314,7 @@ private struct FilmEdgeFlowPage: View {
     private func guide(_ film: ResolvedFilmEdge, width: CGFloat, height: CGFloat = Y.preview) -> some View {
         let place = guidePlacement(film, width: width, height: height)
         return ZStack(alignment: .topLeading) {
-            FilmCanvasView(geometry: film.geometry, style: .guide, picture: frame.originalPicture ?? frame.picture,
+            FilmCanvasView(geometry: film.geometry, style: .guide, picture: frame.undeveloped,
                            sourceSize: source, framing: film.framing, pointSize: height, placement: place,
                            nudge: nudge)
                 .frame(width: width, height: height)
