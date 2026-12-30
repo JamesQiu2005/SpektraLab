@@ -53,9 +53,14 @@ enum MacMaskFindCheck {
     struct Slowed: MaskDetector {
         var inner: any MaskDetector = VisionDetector()
         var seconds: Double
+        var omitFaces = false
         func subject(_ image: CGImage) async throws -> FoundPicture? { try await Task.sleep(for: .seconds(seconds)); return try await inner.subject(image) }
         func persons(_ image: CGImage) async throws -> [FoundPicture] { try await Task.sleep(for: .seconds(seconds)); return try await inner.persons(image) }
         func people(_ image: CGImage) async throws -> FoundPicture? { try await inner.people(image) }
+        func faceContours(_ image: CGImage) async throws -> [PortraitFeatures] {
+            if omitFaces { return [] }
+            return try await inner.faceContours(image)
+        }
     }
 
     struct FoundKept: Codable {
@@ -397,6 +402,276 @@ enum MacMaskFindCheck {
         s.change { $0.layers = nil }
     }
 
+    /// One subject opens directly at the checklist. The second pass uses
+    /// the same real photograph with only the landmarks withheld. It proves
+    /// body skin and hair are not children of the face detector.
+    static func single(_ m: AppServices, _ r: R, session s: OpenFrameSession, out: URL) async {
+        let before = s.edit
+        for noFace in [false, true] {
+            if noFace {
+                finding.refocus(s)
+                await use(SubjectFinder(detector: Slowed(seconds: 0, omitFaces: true)), s)
+            }
+            finding.openPeople(s)
+            await landed()
+            let ready = await MacMasksCheck.until(45) {
+                finding.portrait != nil && !finding.preparingPortrait && MaskPeopleMenu.shownPerson == 1
+            }
+            let choices = finding.availableRegions
+            let expected: Set<PortraitRegion> = noFace ? [.wholePerson, .bodySkin, .hair] :
+                [.wholePerson, .wholeFace, .bodySkin, .facialSkin, .hair]
+            r.check(ready && finding.people?.portraits.count == 1 && expected.isSubset(of: choices) &&
+                    MaskPeopleMenu.shownRegions == [.wholePerson] && (!noFace || choices == expected),
+                    "people: one person directly opens the expected areas, landmarks \(noFace ? "off" : "on")",
+                    "\(choices.map(\.rawValue).sorted())")
+            guard ready else { return }
+            let desired: Set<PortraitRegion> = noFace ? [.bodySkin] : [.bodySkin, .facialSkin]
+            NotificationCenter.default.post(name: Notification.Name("MaskPeopleMenu.checkSelection"), object: desired)
+            let selected = await MacMasksCheck.until(5) { MaskPeopleMenu.shownRegions == desired }
+            r.check(selected && s.edit == before && finding.previewPictures.count == desired.count,
+                    "people: selecting a skin area deselects Entire Person and only previews")
+            await MacMasksCheck.captured(noFace ? "10-body-only" : "10-one-person")
+            if !noFace {
+                finding.peopleOpen = false
+                r.check(s.edit == before && finding.portrait == nil && finding.preview == nil &&
+                        finding.previewPictures.isEmpty && !finding.preparingPortrait,
+                        "people: dismissing leaves no edit or preview")
+                continue
+            }
+            guard finding.applyPortrait(desired, separately: false, session: s, join: nil) else {
+                return r.check(false, "people: body selection committed")
+            }
+            await landed()
+            guard let layer = s.pickedMaskLayer, let first = layer.parts.first, let pixels = await plane(s, layer.id) else {
+                return r.check(false, "people: body skin made a layer")
+            }
+            r.check(first.found?.isPersonArea == true && first.faceBounds != nil && layer.stage == .scene &&
+                    first.found?.portraitRegions == desired, "people: the original body anchor and no face are stored")
+            finding.findAgain(layer.id, session: s)
+            await landed()
+            let reloaded = await plane(s, layer.id)
+            r.check(pixels == reloaded && s.edit.layers?[layer.id]?.parts.first?.found?.portraitRegions == desired,
+                    "people: re-find preserves only the selected body area")
+            // Use a second committed operation so Undo on relaunch has a distinct last step.
+            finding.openPeople(s)
+            await landed()
+            let mounted = await MacMasksCheck.until(40) { !finding.preparingPortrait && finding.portrait != nil }
+            let previous = MacMasksCheck.keptRows(s.edit.layers)
+            guard mounted, finding.applyPortrait([.wholePerson], separately: false, session: s, join: nil) else {
+                return r.check(false, "people: whole-person row commits")
+            }
+            await landed()
+            guard let whole = s.pickedMaskLayer, let mask = await plane(s, whole.id) else {
+                return r.check(false, "people: whole person retained")
+            }
+            r.check(whole.id != layer.id && mask != pixels && whole.parts.first?.found?.detector == SubjectFinder.personDetector,
+                    "people: entire person preserves the existing Vision selection")
+            let k = FoundKept(frame: s.frameID, rows: MacMasksCheck.keptRows(s.edit.layers),
+                              planes: [layer.name: hash(pixels), whole.name: hash(mask)],
+                              assets: Array(assets(s)).sorted(), beforeLast: previous)
+            try? JSONEncoder().encode(k).write(to: out.appendingPathComponent("found-kept.json"))
+            m.router.toLibrary()
+            await MacMasksCheck.pause(1.5)
+            m.library.flush()
+            await m.history.drained()
+        }
+    }
+
+    /// Directed on a copied group photo with at least two visible faces.
+    /// The same People choices, overlay, history, brush and relaunch as the
+    /// normal finding check. No replacement detector and no personal library.
+    static func faces(_ m: AppServices, _ r: R, a: LibraryFrame, out: URL) async {
+        guard let s = await MacMasksCheck.develop(m, a.id) else { return r.check(false, "faces: group opens") }
+        s.show(.develop)
+        s.change { $0.layers = nil }
+        s.pick(row: .film)
+        await MacMasksCheck.settle(m)
+        if ProcessInfo.processInfo.environment["MASKS_CHECK_SINGLE"] == "1" {
+            return await single(m, r, session: s, out: out)
+        }
+        let before = s.edit
+        let start = CACurrentMediaTime()
+        finding.openPeople(s)
+        await landed()
+        let elapsed = CACurrentMediaTime() - start
+        guard let group = finding.people, group.faces.count >= 2, finding.peopleOpen else {
+            return r.check(false, "faces: multiple menu choices", "\(finding.people?.faces.count ?? 0) found")
+        }
+        let cards = group.portraits
+        let mounted = await MacMasksCheck.until(5) { MaskPeopleMenu.shownPeople == cards.map(\.id) }
+        r.check(mounted && !cards.isEmpty && cards.compactMap(\.face).sorted() == group.faces.map(\.number).sorted() &&
+                Set(cards.map(\.id)).count == cards.count && cards.contains { $0.person != nil && $0.face != nil },
+                "people: matched bodies and faces share one visible person row")
+        let faces = group.faces
+        let numbers = faces.map(\.number)
+        r.check(numbers == Array(1...faces.count) && group.tag.frame == a.id && !group.faceDetectionFailed &&
+                faces.allSatisfy { $0.found.mask.isFace && $0.found.box != nil } &&
+                Set(faces.compactMap { finding.peopleParts[-$0.number]?.asset }).count == faces.count,
+                "faces: separate menu entries, planes and numbers", "\(faces.count) in \(String(format: "%.2f", elapsed)) s incl. settle")
+        if FaceSelection.trialModel != nil {
+            r.check(faces.allSatisfy { $0.found.mask.detector == FoundMask.segmentedFaceDetector },
+                    "faces: each selection used the bundled model")
+        }
+        let thumbs = await MacMasksCheck.until(5) { numbers.allSatisfy { finding.thumbnails[-$0] != nil } }
+        finding.hovered = -1
+        let lit = await MacMasksCheck.until(10) { MaskOverlay.shared.made?.layer == MaskFinding.previewID }
+        r.check(thumbs && lit && finding.preview?.parts.first?.asset == finding.peopleParts[-1]?.asset &&
+                finding.preview?.parts.first?.found?.isFace == true && s.edit == before,
+                "faces: thumbnail and hover light just this face without committing an edit")
+        await MacMasksCheck.captured("10-faces")
+        finding.choosePerson(-1, session: s)
+        await MacMasksCheck.pause(0.5)
+        guard let layer = s.pickedMaskLayer, let p = layer.parts.first, let box = p.faceBounds,
+              let initial = await plane(s, layer.id) else { return r.check(false, "faces: the first face made a layer") }
+        r.check(layer.stage == .scene && layer.name == MaskRules.personName(1, among: nil, face: true) && p.found?.isFace == true &&
+                p.found?.instance == 1 && p.asset == finding.peopleParts[-1]?.asset &&
+                initial.contains(where: { $0 > 32767 }) && !finding.peopleOpen && finding.hovered == nil,
+                "faces: clicking the previewed face makes that layer")
+        let x = box.x + 0.5 * box.width, y = box.y + 0.6 * box.height
+        MacMaskToolsCheck.stroke(s, a.id, [MaskPoint(x, y), MaskPoint(x + 0.04 * box.width, y)], tool: .eraser)
+        tools.putDown()
+        await MacMasksCheck.pause(0.4)
+        let touched = await plane(s, layer.id)
+        let edited = s.edit.layers?[layer.id]?.parts ?? []
+        r.check(edited.count == 2 && edited.last?.join == .subtract && edited.last?.brush?.strokes.count == 1 &&
+                touched != nil && touched != initial && edited.first == p,
+                "faces: erasing refines the layer and preserves the source selection")
+        _ = s.undo()
+        await MacMasksCheck.pause(0.4)
+        let undone = await plane(s, layer.id)
+        _ = s.redo()
+        await MacMasksCheck.pause(0.4)
+        let redone = await plane(s, layer.id)
+        r.check(undone == initial && redone == touched, "faces: undo and redo the refinement")
+        finding.findAgain(layer.id, session: s)
+        await landed()
+        let fresh = s.edit.layers?[layer.id]?.parts ?? []
+        r.check(fresh.first?.found?.isFace == true && fresh.first?.id == p.id && fresh.last == edited.last &&
+                FaceSelection.match(fresh.first?.faceBounds, in: faces)?.mask.instance == 1,
+                "faces: re-finding keeps the original position and brush")
+        s.pick(row: .film)
+        s.show(.edit)
+        await MacMasksCheck.pause(0.5)
+        var beforeLast = MacMasksCheck.keptRows(s.edit.layers)
+        finding.openPeople(s)
+        await landed()
+        finding.choosePerson(-2, session: s)
+        await MacMasksCheck.settle(m)
+        await m.history.drained()
+        guard let second = s.pickedMaskLayer, let other = await plane(s, second.id), let first = await plane(s, layer.id) else {
+            return r.check(false, "faces: two separately editable layers")
+        }
+        let overlap = zip(first, other).filter { $0 >= 32768 && $1 >= 32768 }.count
+        r.check(layer.id != second.id && second.stage == .finished && second.parts.first?.found?.instance == 2 && first != other && overlap == 0,
+                "faces: different masks in Develop before film and Edit after film", "\(overlap) shared pixels at half coverage")
+        s.switchStage(second.id, to: .scene)
+        let switched = s.edit.layers?[second.id]
+        let still = await plane(s, second.id)
+        _ = s.undo()
+        r.check(switched?.stage == .scene && switched?.parts == second.parts && still == other &&
+                s.edit.layers?[second.id]?.stage == .finished, "faces: stage switch preserves the matte and is reversible")
+        var expected = 2
+        if ProcessInfo.processInfo.environment["MASKS_CHECK_REGIONS"] == "1" {
+            // Intersect the face chosen above with its own skin. The first
+            // instance from Vision is not necessarily the leftmost face.
+            guard let candidate = cards.first(where: { $0.face == p.found?.instance && $0.person != nil && $0.allowsBody }) else {
+                return r.check(false, "faces: group fixture needs a detailed face")
+            }
+            let number = candidate.number
+            r.check(candidate.face == 1 && candidate.number == 1,
+                    "people: leftmost face owns the first visible card",
+                    cards.map { "row \($0.number) instance \($0.person ?? 0) face \($0.face ?? 0)" }.joined(separator: ", "))
+            let choices: Set<PortraitRegion> = [.facialSkin, .bodySkin]
+            func prepare() async -> Bool {
+                finding.openPeople(s)
+                await landed()
+                let mounted = await MacMasksCheck.until(5) { !MaskPeopleMenu.shownPeople.isEmpty }
+                guard mounted else { return false }
+                NotificationCenter.default.post(name: Notification.Name("MaskPeopleMenu.checkPerson"), object: candidate.id)
+                let ready = await MacMasksCheck.until(30) {
+                    !finding.preparingPortrait && finding.portrait == candidate && MaskPeopleMenu.shownPerson == number
+                }
+                return ready && choices.union([.wholePerson, .wholeFace]).isSubset(of: finding.availableRegions)
+            }
+            guard await prepare() else { return r.check(false, "faces: separate skin classes are available") }
+            let entire = await MacMasksCheck.until(4) { MaskPeopleMenu.shownRegions == [.wholePerson] }
+            r.check(entire && finding.preview?.parts.first?.found?.isFace == false,
+                    "people: whole person selected, both skin areas directly available")
+            let unchanged = s.edit
+            // Exercise the real menu's state transition, without changing
+            // keyboard focus in another app or sending pointer input.
+            await MacMasksCheck.pause(0.4)
+            NotificationCenter.default.post(name: Notification.Name("MaskPeopleMenu.checkSelection"), object: choices)
+            let checked = await MacMasksCheck.until(5) { MaskPeopleMenu.shownRegions == choices }
+            r.check(checked, "faces: the visible menu checks both selected areas")
+            let overlay = await MacMasksCheck.until(10) {
+                MaskOverlay.shared.made?.layer == MaskFinding.previewID && MaskOverlay.shared.made?.planeKey ==
+                    finding.preview.map { MaskBaker.planeKey($0, source: a.originalSize) }
+            }
+            r.check(overlay && finding.previewPictures.count == 2 && s.edit == unchanged,
+                    "faces: hover over two regions without changing the edit")
+            await MacMasksCheck.captured("10-portrait-regions")
+            // One intersection with the union. Intersecting a face with skin
+            // and then with body would instead return an empty mask.
+            s.pick(row: .mask(layer.id))
+            let joined = finding.applyPortrait(choices, separately: true, session: s, join: .intersect)
+            await landed()
+            let new = s.edit.layers?[layer.id]?.parts.last
+            let common = await plane(s, layer.id)
+            r.check(joined && new?.found?.portraitRegions == choices && new?.join == .intersect &&
+                    new?.found?.instance == p.found?.instance && common?.contains(where: { $0 >= 32768 }) == true && common != first,
+                    "faces: intersect the selected layer with one union of the requested areas")
+            _ = s.undo()
+            r.check(s.edit == unchanged, "faces: undo a combined selection in one step")
+
+            s.show(.develop)
+            s.pick(row: .film)
+            guard await prepare() else { return r.check(false, "faces: regions reopen in Develop") }
+            let accepted = finding.applyPortrait(choices, separately: false, session: s, join: nil)
+            await landed()
+            guard accepted, let combined = s.pickedMaskLayer, combined.parts.first?.found?.portraitRegions == choices else {
+                return r.check(false, "faces: a combined selection has a persistent area list")
+            }
+            let union = await plane(s, combined.id)
+            finding.findAgain(combined.id, session: s)
+            await landed()
+            let again = s.edit.layers?[combined.id]?.parts.first
+            let freshPlane = await plane(s, combined.id)
+            r.check(combined.stage == .scene && again?.found?.portraitRegions == choices && again?.faceBounds != nil &&
+                    union != nil && freshPlane == union && union != first,
+                    "faces: re-find never expands a regional selection to a whole face")
+            s.show(.edit)
+            s.pick(row: .film)
+            guard await prepare() else { return r.check(false, "faces: regions reopen in Edit") }
+            beforeLast = MacMasksCheck.keptRows(s.edit.layers)
+            let separate = finding.applyPortrait(choices, separately: true, session: s, join: nil)
+            await landed()
+            let last = Array((s.edit.layers?.items ?? []).suffix(2))
+            let restored = last.compactMap { $0.parts.first?.found?.portraitRegions?.first }
+            r.check(separate && last.allSatisfy { $0.stage == .finished && $0.parts.count == 1 } &&
+                    Set(restored) == choices, "faces: each area can be its own Finished layer")
+            _ = s.undo()
+            let roundTrip = MacMasksCheck.keptRows(s.edit.layers) == beforeLast
+            _ = s.redo()
+            expected = 5
+            r.check(roundTrip && s.edit.layers?.items.count == expected, "faces: separate creations undo and redo together")
+            await MacMasksCheck.settle(m)
+            await m.history.drained()
+        }
+        var planes: [String: String] = [:]
+        for item in s.edit.layers?.items ?? [] {
+            if let pixels = await plane(s, item.id) { planes[item.name] = hash(pixels) }
+        }
+        let k = FoundKept(frame: a.id, rows: MacMasksCheck.keptRows(s.edit.layers), planes: planes,
+                          assets: Array(assets(s)).sorted(), beforeLast: beforeLast)
+        try? JSONEncoder().encode(k).write(to: out.appendingPathComponent("found-kept.json"))
+        r.check(k.assets.count == expected && k.rows.count == expected && planes.count == expected, "faces: written before closing")
+        m.router.toLibrary()
+        await MacMasksCheck.pause(1.5)
+        m.library.flush()
+        await m.history.drained()
+    }
+
     // MARK: 组合蒙版
 
     static func combine(_ m: AppServices, _ r: R, s: OpenFrameSession, a: LibraryFrame, capture: Bool) async {
@@ -587,7 +862,10 @@ enum MacMaskFindCheck {
         // Clone Variant from the Image menu: its page adopts A's file into the clone's own folder.
         await m.history.drained()
         // Clone Variant, through the Image menu on a catalog's cell (`cloneThroughMenu`).
-        await cloneThroughMenu(m, r, picture: picture, out: out)
+        // A focused find or broken-rule run does not take the main walk.
+        if MaskFindingProbe.broken != nil || ProcessInfo.processInfo.environment["MASKS_CHECK_ONLY"] != nil {
+            await cloneThroughMenu(m, r, picture: picture, out: out)
+        }
         guard let back = await MacMasksCheck.develop(m, a.id) else { return }
         back.change { $0.layers = nil }
     }
@@ -629,6 +907,8 @@ enum MacMaskFindCheck {
         let pressed = await MacVariantActsCheck.press(L("Clone Variant"))
         _ = await MacMasksCheck.until(20) { Set(m.library.frames.map(\.id)).subtracting(before).count == 1 && !MacVariantActions.shared.busy }
         guard let clone = Set(m.library.frames.map(\.id)).subtracting(before).first else {
+            let menu = MacVariantActsCheck.items(await MacVariantActsCheck.imageMenu())
+            print("masks-check: clone menu \(menu), busy \(MacVariantActions.shared.busy), reason \(MacLibraryActions.shared.refusal ?? "none"), source matches \(cells.first?.id.source == store.selectedSourceID)")
             return r.check(false, "Clone Variant from the Image menu makes a frame",
                            "pressed \(pressed), the menu's cells \(cells.count), refusal \(MacVariantActions.refusal(.clone, cells, model: m) ?? "none")")
         }
@@ -706,7 +986,7 @@ enum MacMaskFindCheck {
         var redone: [String: String] = [:]
         for l in s.edit.layers?.items ?? [] { if let p = await MacMasksCheck.plane(l, frame.originalSize) { redone[l.name] = hash(p) } }
         r.check(undone && MacMasksCheck.keptRows(s.edit.layers) == k.rows && redone == k.planes,
-                "found kept: an Undo of 主体 after the relaunch takes it away; Redo brings it and its picture back")
+                "found kept: an Undo of the last selection after the relaunch takes it away; Redo brings it and its picture back")
     }
 }
 #endif

@@ -279,6 +279,9 @@ struct LeakParams {
     // API-SPEC §21.9 (2026-11-16): the edge burn's strength, 0..4 on `amount`'s scale; 0 = none. Its own,
     // beside the kind's: a frame can have a band and the edge burn, each at its strength.
     double edge = 0.0;
+    // §21.8: replay a camera leak without changing overscan. Zero is a real seed.
+    int camera_seed = -1;
+    int frame_seed = -1;
 };
 
 struct FilmRenderParams {
@@ -516,6 +519,7 @@ struct IOParams {
     double crop_size[2] = {0.1, 0.1};
     GeometryParams geometry;
     double upscale_factor = 1.0;
+    bool negative_hue_correction = true;  // §18: refine an optical colour print from the negative
     bool scan_film = false;
     /// RFC-028: the Digital Intermediate. The negative is read in printing
     /// density with its base removed per wavelength, reversed on the film's

@@ -13,13 +13,14 @@
 # A run that prints nothing new for 120 s is killed and red.
 set -euo pipefail
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-out="$here/build/edit-refresh-check"; app="$here/build/DerivedData/Build/Products/Debug-maccatalyst/SpektraLab.app"; keep=0; selftest=0
+out="$here/build/edit-refresh-check"; app="$here/build/DerivedData/Build/Products/Debug-maccatalyst/SpektraLab.app"; keep=0; selftest=0; samples=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) out=$2; shift 2 ;;
     --app) app=$2; shift 2 ;;
     --keep) keep=1; shift ;;
     --self-test) selftest=1; shift ;;
+    --samples) samples=1; shift ;;
     *) echo "unknown: $1"; exit 2 ;;
   esac
 done
@@ -59,6 +60,10 @@ run() {
   suite="spk.edit-refresh-check.$(basename "$home")"
   mkdir -p "$home/in" "$dir"
   cp "$here/SampleSources/overscan/plain_bund.jpg" "$home/in/a-plain_bund.jpg"
+  if [[ $samples -eq 1 ]]; then
+    cp "$here/SampleSources/overscan/plain_street.jpg" "$home/in/b-plain_street.jpg"
+    set -- "$@" --edit-refresh-samples
+  fi
   local log="$dir/run.log"
   CFFIXED_USER_HOME="$home" "$bin" --library real --defaults-suite "$suite" --hdr-headroom 16 --import "$home/in" \
     --edit-refresh-check "$dir" "$@" > "$log" 2>&1 &
@@ -81,6 +86,7 @@ run() {
 }
 
 start=$(date +%s)
+if [[ $samples -eq 1 && $selftest -eq 1 ]]; then echo "--samples is a separate surface check"; exit 2; fi
 if [[ $selftest -eq 1 ]]; then
   caught=0; total=0
   for broken in address sizes forgets; do

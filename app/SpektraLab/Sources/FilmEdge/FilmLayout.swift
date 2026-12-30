@@ -427,7 +427,7 @@ enum FilmLayout {
             }
 
             // No print known (`EdgeLook.print`, the engine's): no name, numbers, arrows or bars; the stripes stay.
-            for m in mLo...mHi where look.print {
+            for m in mLo...mHi where look.prints(on: "135") {
                 let s = grid0 + 19.0 * Double(m) + ((look.k135 == .kodak || fujiNeg) ? 19.0 : 0.0)
                 let half = 2 * n0 + m
                 let num = Int(floor(Double(half) / 2.0))
@@ -528,6 +528,22 @@ enum FilmLayout {
                         DotFaces.text(Array("\(num)A".utf8), DotFaces.small, ps: dotS, pt: dotT, d: kDot, space: 4.0, s0: sa + 18.88,
                                       baseT: foot, out: &bot)
                     }
+                case .fp4:
+                    // INN SITU, PDF p. 47. The large number at the frame
+                    // boundary is below the name. Do not infer a DX payload.
+                    guard num >= 0, o.frameNumber > 0 || num <= 36 else { continue }
+                    let sn = s + 38.0
+                    let label = String(num) + (aHalf ? "A" : "")
+                    numbers.append((sn, label))
+                    if aHalf {
+                        bot.append(.poly([sn - 2.05, W - 1.56, sn - 0.55, W - 1.06, sn - 2.05, W - 0.56]))
+                        Face5x7.matrix(label, cap: 0.94, xscale: 1, bold: false, s0: sn - 0.15, baseT: W - 0.59, out: &bot)
+                    } else {
+                        let w = Face5x7.matrix(label, cap: 1.56, xscale: 1, bold: true, s0: 0, baseT: 0, out: nil)
+                        Face5x7.matrix(label, cap: 1.56, xscale: 1, bold: true, s0: sn - w * 0.5, baseT: W - 0.28, out: &bot)
+                        name = fitMatrixText(o.edgeText, slotMM: 19.2, cap: 1.50, xscale: 1.045, bold: false)
+                        Face5x7.matrix(name, cap: 1.50, xscale: 1.045, bold: false, s0: sn - 7.5, baseT: 1.80, out: &top)
+                    }
                 case .ilford:
                     // What Kodak prints, turned half a turn: with the picture
                     // upright the bars run along the top band and the name
@@ -605,9 +621,32 @@ enum FilmLayout {
             // (ks65: 65 mm cine film slit to 120 carries no 120 print, on any stock; API-SPEC §21.3.)
             // 120. Not sprocket-locked, so where the marks land relative to
             // the frame is the frame's draw.
-            if !look.print {
+            if !look.prints(on: "120") {
                 // No print known (`EdgeLook.print`): the 120 edge is the film alone.
-            } else if look.k120 == .fuji {
+            } else if look.k120 == .delta400 {
+                // Good Boy, PDF p. 7. Number 7 and its left-pointing wedge
+                // locate a separate, longer repeat on the opposite edge.
+                let first = rf.uni(0, 41)
+                let n0 = o.frameNumber > 0 ? o.frameNumber : 1 + Int(rf.uni(0, 15))
+                let lo = Int(floor((sMin - first) / 41)) - 1, hi = Int(ceil((sMax - first) / 41)) + 1
+                for j in lo...hi {
+                    let num = n0 + j
+                    guard num >= 1, o.frameNumber > 0 || num <= 19 else { continue }
+                    let sn = first + Double(j) * 41
+                    let label = String(num)
+                    let w = Face5x7.matrix(label, cap: 1.22, xscale: 1, bold: true, s0: 0, baseT: 0, out: nil)
+                    Face5x7.matrix(label, cap: 1.22, xscale: 1, bold: true, s0: sn - w * 0.5, baseT: 1.65, out: &top)
+                    top.append(.poly([sn + 6.0, 0.44, sn + 2.5, 1.04, sn + 6.0, 1.64]))
+                    numbers.append((sn, label))
+                }
+                let origin = first + Double(7 - n0) * 41 + 8.5
+                name = fitMatrixText(o.edgeText, slotMM: 18.5, cap: 1.15, xscale: 0.98, bold: false)
+                let a = Int(floor((sMin - origin) / 68)) - 1, b = Int(ceil((sMax - origin) / 68)) + 1
+                for j in a...b {
+                    Face5x7.matrix(name, cap: 1.15, xscale: 0.98, bold: false,
+                                   s0: origin + Double(j) * 68, baseT: L.filmW - 0.42, out: &bot)
+                }
+            } else if look.k120 == .fuji || look.k120 == .fujiDual {
                 // One edge only, in a 5 × 7 dot matrix, zeros slashed: every
                 // 41.1 mm a frame number, a tack pointing back at it, the
                 // stock's words, and on Pro 400H a code. Ending 3.7 mm before
@@ -639,7 +678,25 @@ enum FilmLayout {
                 for j in jLo...jHi {
                     let sn = -roll + Double(j) * P
                     let num = n0 + j
-                    let before = num % 2 == 0 ? maker : Array(String(format: "%03d", lot).utf8)
+                    if look.k120 == .fujiDual {
+                        // AF3-207U pp. 19 and 79. As in imprint_groups, keep
+                        // the measured family pitch, omit lab and lot numbers.
+                        guard num > 0, num <= 19 || o.frameNumber > 0 else { continue }
+                        let base = L.filmW - 0.34
+                        let w = big(words, 0, 0, nil)
+                        big(Array(o.edgeText.utf8), sn - w - 5.0, tb, &top)
+                        big(words, sn - w - 3.6, base, &bot)
+                        let outline = ["##########...", "#.........#..", "#..........#.", "#...........#",
+                                       "#..........#.", "#.........#..", "##########..."]
+                        DotFaces.rows(outline, nrow: 7, ncol: 13, s0: sn - 2.85, t0: base - 0.5 * d120 - 6 * pt,
+                                      ps: ps, pt: pt, d: d120, out: &bot)
+                        big(Array(String(num).utf8), sn, base, &bot)
+                        name = String(decoding: words, as: UTF8.self)
+                        numbers.append((sn, String(num)))
+                        continue
+                    }
+                    let before = num % 2 == 0 ? maker :
+                        (look.guide == nil ? Array(String(format: "%03d", lot).utf8) : [])
                     let wb = before.isEmpty ? 0.0 : big(before, 0, 0, nil)
                     if !before.isEmpty { big(before, sn - 3.7 - wb, tb, &top) }
                     if num < 1 { continue }

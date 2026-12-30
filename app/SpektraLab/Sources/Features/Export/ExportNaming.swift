@@ -22,9 +22,10 @@ struct QualitySliderRow: View {
 
     var body: some View {
         let lossy = recipe.format.takesQuality
+        let label = recipe.byteLimitInEffect == nil ? L("Quality") : L("Minimum quality")
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 10) {
-                Text(L("Quality")).font(Theme.Font.ui(14, .semibold)).foregroundStyle(Theme.text)
+                Text(label).font(Theme.Font.ui(14, .semibold)).foregroundStyle(Theme.text)
                     .fixedSize()
                     .rowEnabled(lossy)
                 if lossy {
@@ -32,7 +33,7 @@ struct QualitySliderRow: View {
                                                set: { recipe.quality = Int($0.rounded()).clamped(to: 1...100) }),
                                 range: 1...100, rest: 95, step: 1, showsRest: false)
                         .frame(height: 28)
-                        .accessibilityLabel(L("Quality"))
+                        .accessibilityLabel(label)
                         .accessibilityValue("\(recipe.quality)")
                     SliderField(shown: "\(recipe.quality)", width: 46, parse: SliderField.number(from:),
                                 // Held before it is made whole: twenty 9s typed are 1e20, past Int (`PrintMeasure.whole`).
@@ -48,6 +49,14 @@ struct QualitySliderRow: View {
                 }
             }
             .frame(minHeight: 46)
+            if recipe.format == .jpeg {
+                HStack {
+                    Text(L("File size limit")).font(Theme.Font.ui(14, .semibold)).foregroundStyle(Theme.text)
+                    Spacer(minLength: 4)
+                    JPEGByteLimitControl(limit: $recipe.jpegByteLimit)
+                }
+                .frame(minHeight: 42)
+            }
             if recipe.mayBand {
                 Text(L("In 8 bits ProPhoto can band in smooth tones")).font(Theme.Font.ui(11.5, .medium))
                     .foregroundStyle(Theme.dim)
@@ -58,6 +67,34 @@ struct QualitySliderRow: View {
         }
         .padding(.horizontal, 14)
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// Recipes keep an exact number of bytes. Only the field changes units.
+struct JPEGByteLimitControl: View {
+    @Binding var limit: Int64?
+    @State private var chosen: ExportRecipe.LimitUnit?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let bytes = limit {
+                let unit: ExportRecipe.LimitUnit = chosen ?? (bytes < 1_000_000 ? .kb : .mb)
+                SliderField(shown: unit.text(bytes), width: 78, parse: PrintMeasure.decimal, commit: { value in
+                    guard limit != nil else { return }
+                    limit = unit.bytes(value)
+                })
+                .accessibilityLabel(L("File size limit"))
+                .accessibilityIdentifier("export.jpeg.bytes")
+                Picker(L("File size unit"), selection: Binding(get: { unit }, set: { chosen = $0 })) {
+                    ForEach(ExportRecipe.LimitUnit.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .labelsHidden().pickerStyle(.menu).controlSize(.small).fixedSize()
+                .accessibilityIdentifier("export.jpeg.unit")
+            }
+            Toggle(L("File size limit"), isOn: Binding(get: { limit != nil }, set: { limit = $0 ? 2_000_000 : nil }))
+                .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                .accessibilityIdentifier("export.jpeg.limit")
+        }
     }
 }
 

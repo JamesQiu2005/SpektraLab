@@ -70,7 +70,7 @@ extension CatalogSourcesStore {
         for f in pairs {
             let placed = record.placed.removeValue(forKey: f.id.uuidString)
             let url = placed.map { URL(fileURLWithPath: $0.path) } ?? Self.pairFile(f)
-            try? FileManager.default.removeItem(at: url)
+            LibraryRecipe.pair.remove(url, folder: Self.pairsFolder, id: f.id.uuidString)
             if let placed { drop.append(placed) }
         }
         Self.write(record)
@@ -90,7 +90,7 @@ extension CatalogSourcesStore {
         let orphans = record.placed.filter { !ids.contains($0.key) }
         if !orphans.isEmpty {
             for (key, placed) in orphans {
-                try? FileManager.default.removeItem(atPath: placed.path)
+                LibraryRecipe.pair.remove(URL(fileURLWithPath: placed.path), folder: Self.pairsFolder, id: key)
                 record.placed[key] = nil
             }
             Self.write(record)

@@ -25,6 +25,7 @@
 
 import Foundation
 import UIKit
+import Metal
 
 extension Log {
     /// A frame, as the log names it: eight hex of its id.
@@ -87,6 +88,18 @@ extension Log {
                 "working_limit_gb": Int(model.settings.workingCopiesLimit >> 30), "preview_limit_gb": Int(model.settings.previewCopiesLimit >> 30),
             ] as [String: Any],
         ]
+        let stocks = StockCatalog.shared
+        let resources = Bundle.main.resourceURL?.appendingPathComponent("EngineResources/profiles")
+        let names = resources.flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0.path) }
+        let profiles = Set((names ?? []).filter { $0.hasSuffix(".json") }.map { String($0.dropLast(5)) })
+        fields["stocks"] = [
+            "catalog_present": Bundle.main.url(forResource: "StockCatalog", withExtension: "json") != nil,
+            "films": stocks.films.count, "papers": stocks.papers.count,
+            "profiles_readable": names != nil, "profile_files": profiles.count,
+            "matched_profiles": stocks.stocks.filter { profiles.contains($0.id) }.count,
+            "previews": DevelopPanelPrefs.shared.stockPreviews.rawValue,
+            "metal_device": MTLCreateSystemDefaultDevice()?.name ?? "none"
+        ] as [String: Any]
         if let failure = model.darkroom.failure { fields["engine_failure"] = failure }
         #if SPK_LOG_UPLOAD
         // Whether the log is shared, and whether this build has a server: a build with the sending's.

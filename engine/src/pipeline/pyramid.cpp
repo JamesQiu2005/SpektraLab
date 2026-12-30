@@ -11,6 +11,7 @@
 //     sigma 3.2 (level 1)  3.5e-3 / 9e-4      sigma 25.8 (3)  7e-5 / 4e-6
 //     sigma 4.6 (1)        4e-4 / 1e-4        sigma 69.9 (4)  8e-6 / 4e-7
 //     sigma 14.9 (2)       6e-5 / 4e-6        sigma 127 (5)   1e-5 / 4e-7
+// A grid coarser: 5.9 on level 2, 3.4e-3 / 5e-4; 14.9 on 3, 7e-4 / 7e-5; 25.8 on 4, 1.5e-3 / 1e-4.
 // The first row is the recursion's own high-frequency remainder, 0.3 % of whatever a photograph has
 // above a quarter of the pixel band.
 //
@@ -55,28 +56,43 @@ double yvv_response(const double b[4], double f) {
     return b[0] * b[0] / (re * re + im * im);
 }
 
-// sigma / 2^level in [3, 6). A component of little weight one level coarser was 7 ms less at 45 MP, and
-// 3.5 times the mean error on a steep film (Neopan 1600 at 8 mm: 1.78 of 65,535 against 0.51).
+// sigma / 2^level in [3, 6). Coarser where a component's weight is small was tried twice: 7 ms less at 45 MP and 3.5
+// times the mean error on a steep film (Neopan 1600 at 8 mm: 1.78 of 65,535 against 0.51), and on 2026-12-27, by the fit's
+// own error times the weight, 5 ms less and the frame's edges further off. Under three cells a sigma the recursion's end
+// (`EdgeTerm`) is not smooth on the grid: 45 MP of Portra was 2,055 codes from it at the last rows for 1,437, and a lamp
+// on the first row 15 from the nodes for 3.
 int level_of(double sigma) {
     const double least = 3.0;
     int l = 1;
     while (l < kMaxLevel && sigma >= least * double(2 << l)) ++l;
     return l;
 }
+// Taps a side, in cells. 6.5 sigma costs a photograph's worst pixel half as much again (538 codes for
+// 702, a steep film at 10 mm), and 9 gives nothing back.
+int radius_of(double sigma, int level) { return std::min(kMaxR, int(std::ceil(8.0 * sigma / double(1 << level)))); }
 
 // The fit: k[0..R], sum k[0] + 2 sum k[1..] = 1.
 std::vector<double> fit(double sigma, int level) {
     const double d = double(1 << level);
-    const int R = std::min(kMaxR, int(std::ceil(8.0 * sigma / d)));
+    const int R = radius_of(sigma, level);
     const int n = R + 1, nf = 6 * n;
     double b[4];
     yvv_coeffs(sigma, b);
+    // Under the crossover the blur is the FIR and that is what is fitted: the grain's draws alone ask for it
+    // (film_variants.cpp). On white noise the spread is the FIR's to 0.2 % at sigma 1.5 and 0.01 % from 2.
+    Vec taps;
+    const size_t reach = sigma < kSmallSigmaMax ? gaussian_kernel_1d(sigma, 3.0, taps) : 0;
+    const auto fir_response = [&](double f) {
+        double a = taps[reach];
+        for (size_t i = 1; i <= reach; ++i) a += 2.0 * taps[reach + i] * std::cos(kTwoPi * f * double(i));
+        return a;
+    };
     std::vector<double> Q(size_t(n * n), 0.0), g(size_t(n), 0.0), row(size_t(n), 0.0);
     for (int i = 0; i < nf; ++i) {
         const double nu = 0.5 * (i + 0.5) / nf, f = nu / d;
         double c = 1.0;
         for (int j = 0; j < level; ++j) { const double p = half_response(f * double(1 << j)); c *= p * p; }
-        const double h = yvv_response(b, f);
+        const double h = reach ? fir_response(f) : yvv_response(b, f);
         for (int k = 0; k < n; ++k) row[size_t(k)] = c * (k ? 2.0 : 1.0) * std::cos(kTwoPi * nu * k);
         for (int r = 0; r < n; ++r) {
             g[size_t(r)] += row[size_t(r)] * h / nf;
@@ -252,7 +268,7 @@ uint32_t Blur::reach(const std::vector<Component>& components, double strength, 
             if (!(s > 0.0) || !(w > 0.0)) continue;
             if (is_fir(s)) { r = std::max(r, fir_radius(s)); continue; }
             const int l = level_of(s), d = 1 << l;
-            const double whole = d * (std::min(double(kMaxR), std::ceil(8.0 * s / d)) + 8.0);   // the kernel's end, and the halvings'
+            const double whole = d * (double(radius_of(s, l)) + 8.0);   // the kernel's end, and the halvings'
             double k = 12.0;
             for (int i = 1; i < 13; ++i)
                 if (w * tail[i] <= least) {
@@ -287,18 +303,20 @@ void Blur::by_reach(const std::vector<Component>& components, std::vector<Compon
 }
 
 bool Blur::wide_sum(HalfSum half, uint32_t full_w, uint32_t full_h, const std::vector<Wide>& wide, HalfSum& out,
-                    std::string& error) {
-    int deepest = 1;
+                    std::string& error, int top, bool split, const uint32_t* need) {
+    int deepest = top;
     for (const Wide& w : wide) deepest = std::max(deepest, w.level);
     struct Level { uint32_t w, h, pad; Image plane, sum; };
     std::vector<Level> lv(size_t(deepest) + 1);
-    lv[1].w = half.w; lv[1].h = half.h; lv[1].pad = half.pad; lv[1].plane = std::move(half.plane);
+    lv[size_t(top)].w = half.w; lv[size_t(top)].h = half.h; lv[size_t(top)].pad = half.pad;
+    lv[size_t(top)].plane = std::move(half.plane);
+    lv[size_t(top)].sum = std::move(out.plane);      // onto what is there
     auto make = [&](const Level& l, Image& p) {
         p.w = l.w + 2 * l.pad; p.h = l.h + 2 * l.pad; p.c = 3;
         p.buf = gpu_->alloc(p.bytes(), error);
         return static_cast<bool>(p.buf);
     };
-    for (int l = 2; l <= deepest; ++l) {
+    for (int l = top + 1; l <= deepest; ++l) {
         Level& f = lv[size_t(l - 1)];
         Level& c = lv[size_t(l)];
         c.w = (f.w + 1) / 2; c.h = (f.h + 1) / 2; c.pad = kPad;
@@ -310,7 +328,7 @@ bool Blur::wide_sum(HalfSum half, uint32_t full_w, uint32_t full_h, const std::v
     }
 
     // --- blur each level, and sum on the way up ------------------------------------------------
-    for (int l = deepest; l >= 1; --l) {
+    for (int l = deepest; l >= top; --l) {
         Level& at = lv[size_t(l)];
         for (const Wide& w : wide) {
             if (w.level != l) continue;
@@ -331,7 +349,8 @@ bool Blur::wide_sum(HalfSum half, uint32_t full_w, uint32_t full_h, const std::v
             auto ends = [&](const Image& read, Image& onto, uint32_t n, uint32_t axis, const float* by) {
                 int L = 0;
                 const EdgeTerm* t[3] = {nullptr, nullptr, nullptr};
-                for (int c = 0; c < 3; ++c) if (k[c]) { t[c] = &edge_fitted(w.c.sigma[c], l, n); L = std::max(L, t[c]->L); }
+                for (int c = 0; c < 3; ++c) if (k[c] && w.c.sigma[c] >= kSmallSigmaMax) { t[c] = &edge_fitted(w.c.sigma[c], l, n); L = std::max(L, t[c]->L); }
+                if (L == 0) return true;   // a FIR has no such end
                 std::vector<float> q(size_t(9 * L), 0.0f), e(size_t(9 * L), 0.0f);
                 for (int c = 0; c < 3; ++c)
                     for (int i = 0; t[c] && i < 3 * t[c]->L; ++i) { q[size_t(3 * i + c)] = t[c]->q[size_t(i)]; e[size_t(3 * i + c)] = t[c]->e[size_t(i)]; }
@@ -348,20 +367,38 @@ bool Blur::wide_sum(HalfSum half, uint32_t full_w, uint32_t full_h, const std::v
             if (!kb || !make(at, mid)) return false;
             const bool add = static_cast<bool>(at.sum.buf);
             if (!add && !make(at, at.sum)) return false;
-            const uint32_t m[5] = {mid.w, mid.h, uint32_t(R), 0, add ? 1u : 0u};
+            // The finest level's own blurs only where they are read, in stored cells, and all the way to an
+            // edge the recursion's own ending may reach from.
+            uint32_t x0 = 0, y0 = 0, x1 = mid.w, y1 = mid.h;
+            if (need && l == top) {
+                x0 = need[0]; y0 = need[1];
+                if (!ends_right_ || need[0] + need[2] + 2 * at.pad + 64 < mid.w) x1 = std::min(mid.w, need[0] + need[2] + 2 * at.pad);
+                if (!ends_bottom_ || need[1] + need[3] + 2 * at.pad + 64 < mid.h) y1 = std::min(mid.h, need[1] + need[3] + 2 * at.pad);
+            }
+            const uint32_t above = y0 > 64 + uint32_t(R) ? y0 - 64 - uint32_t(R) : 0, below = std::min(mid.h, y1 + uint32_t(R));
+            const uint32_t m[7] = {mid.w, mid.h, uint32_t(R), 0, add ? 1u : 0u, x0, above}, my[7] = {mid.w, mid.h, uint32_t(R), 0, add ? 1u : 0u, x0, y0};
             if (!gpu_->dispatch_groups("spk_pyr_fir_x",
-                                       {gpu::Arg::buf(at.plane.buf), gpu::Arg::buf(kb), gpu::Arg::inline_bytes(m, 5), gpu::Arg::buf(mid.buf)},
-                                       (mid.w + 63) / 64, mid.h, 64, 1, error)) return false;
+                                       {gpu::Arg::buf(at.plane.buf), gpu::Arg::buf(kb), gpu::Arg::inline_bytes(m, 7), gpu::Arg::buf(mid.buf)},
+                                       (x1 - x0 + 63) / 64, (below - above + 7) / 8, 64, 8, error)) return false;
             if (ends_right_ && !ends(at.plane, mid, full_w, 0, unit)) return false;
             if (!gpu_->dispatch_groups("spk_pyr_fir_y",
-                                       {gpu::Arg::buf(mid.buf), gpu::Arg::buf(kb), gpu::Arg::inline_bytes(m, 5), gpu::Arg::buf(at.sum.buf),
+                                       {gpu::Arg::buf(mid.buf), gpu::Arg::buf(kb), gpu::Arg::inline_bytes(my, 7), gpu::Arg::buf(at.sum.buf),
                                         gpu::Arg::inline_bytes(wt, 3)},
-                                       mid.w, (mid.h + 63) / 64, 1, 64, error)) return false;
+                                       (x1 - x0 + 7) / 8, (y1 - y0 + 63) / 64, 8, 64, error)) return false;
             if (ends_bottom_ && !ends(mid, at.sum, full_h, 1, wt)) return false;
         }
         at.plane = Image{};
         if (l < deepest) {
             Level& deep = lv[size_t(l + 1)];
+            if (split && l == top) {
+                // With no component of its own the level is a plane of nothing, and the reader adds to it.
+                out.quarter = deep.sum;
+                if (!at.sum.buf) {
+                    if (!make(at, at.sum)) return false;
+                    if (!gpu_->dispatch("spk_pyr_clear", {gpu::Arg::buf(at.sum.buf)}, at.sum.pixels(), error)) return false;
+                }
+                continue;
+            }
             const bool add = static_cast<bool>(at.sum.buf);
             if (!add && !make(at, at.sum)) return false;
             const uint32_t m[7] = {at.w, at.h, at.pad, deep.w, deep.h, deep.pad, add ? 1u : 0u};
@@ -371,7 +408,62 @@ bool Blur::wide_sum(HalfSum half, uint32_t full_w, uint32_t full_h, const std::v
             deep.sum = Image{};
         }
     }
-    out.plane = lv[1].sum; out.w = lv[1].w; out.h = lv[1].h; out.pad = lv[1].pad;
+    const Level& own = lv[size_t(top)];
+    out.plane = own.sum; out.w = own.w; out.h = own.h; out.pad = own.pad;
+    return true;
+}
+
+// A symmetric kernel of five cells with a variance and a fourth moment, both in cells.
+void Blur::five(double var, double fourth, double k[3]) {
+    k[2] = (fourth - var) / 24.0;
+    k[1] = 0.5 * var - 4.0 * k[2];
+    k[0] = 1.0 - 2.0 * (k[1] + k[2]);
+}
+// And one of thirteen on two axes, for a sum of such blurs, which is no product of two: `all` of it, its x^2, its x^4
+// and its x^2 y^2. All a bounce of three cells and more sees of a kernel this small.
+void Blur::thirteen(double all, double x2, double x4, double x2y2, double k[4]) {
+    k[2] = x2y2 / 4.0;
+    k[3] = (x4 - x2) / 24.0;
+    k[1] = (x2 - 4.0 * k[2] - 8.0 * k[3]) / 2.0;
+    k[0] = all - 4.0 * (k[1] + k[2] + k[3]);
+}
+
+// A second mixture, of what the first one makes, onto the first one's wide part `sum`. `half` is the picture x, S = `sum`,
+// both half size; `taps`: what the small part makes of x and what S is owed for being stored as it is, and what weighs
+// them, as `spk_pyr_two` has them; `late`: the same for S's quarter, as `spk_pyr_add` has it. `rim`: that picture's edge
+// lines, without that quarter, which `sum` has none of where a component of `wide` is on the half-size grid.
+bool Blur::wide_again(HalfSum half, HalfSum& sum, const gpu::BufferRef& rim, const float taps[24], const float late[12],
+                      uint32_t full_w, uint32_t full_h, const std::vector<Wide>& wide, std::string& error) {
+    bool fine = false;
+    for (const Wide& w : wide) fine |= w.level == 1;
+    if (fine && sum.quarter.buf) { error = "blur: a sum in two parts has no half-size picture"; return false; }
+    HalfSum x = half;
+    x.plane.buf = gpu_->alloc(x.plane.bytes(), error);
+    const uint32_t m[3] = {half.w, half.h, half.pad};
+    if (!x.plane.buf || !gpu_->dispatch_groups("spk_pyr_two",
+                                               {gpu::Arg::buf(half.plane.buf), gpu::Arg::inline_bytes(m, 3), gpu::Arg::buf(x.plane.buf),
+                                                gpu::Arg::buf(sum.plane.buf), gpu::Arg::inline_bytes(taps, 24), gpu::Arg::buf(rim)},
+                                               (x.plane.w + 31) / 32, (x.plane.h + 31) / 32, 32, 16, error)) return false;
+    half.plane = Image{};
+    if (fine) return wide_sum(std::move(x), full_w, full_h, wide, sum, error, 1, true);
+    // None that fine: from its quarter, and nothing is written at half size again (1.1 ms at 45 MP).
+    HalfSum q, more;
+    q.w = (x.w + 1) / 2; q.h = (x.h + 1) / 2; q.pad = kPad;
+    q.plane.w = q.w + 2 * kPad; q.plane.h = q.h + 2 * kPad; q.plane.c = 3;
+    q.plane.buf = gpu_->alloc(q.plane.bytes(), error);
+    if (!q.plane.buf) return false;
+    const uint32_t down[6] = {x.w, x.h, x.pad, q.w, q.h, q.pad}, whole[6] = {0, 0, 0, 0, 0, 0};
+    if (!gpu_->dispatch_groups("spk_pyr_down",
+                               {gpu::Arg::buf(x.plane.buf), gpu::Arg::inline_bytes(down, 6), gpu::Arg::buf(q.plane.buf)},
+                               (q.plane.w + 15) / 16, (q.plane.h + 15) / 16, 16, 16, error)) return false;
+    x.plane = Image{};
+    if (sum.quarter.buf && !gpu_->dispatch("spk_pyr_add", {gpu::Arg::buf(sum.quarter.buf), gpu::Arg::inline_bytes(late, 12), gpu::Arg::buf(q.plane.buf), gpu::Arg::inline_bytes(down, 6)},
+                                           q.plane.pixels(), error)) return false;
+    if (!wide_sum(std::move(q), full_w, full_h, wide, more, error, 2)) return false;
+    const float one[3] = {1.0f, 1.0f, 1.0f};
+    if (sum.quarter.buf && !gpu_->dispatch("spk_pyr_add", {gpu::Arg::buf(sum.quarter.buf), gpu::Arg::inline_bytes(one, 3), gpu::Arg::buf(more.plane.buf), gpu::Arg::inline_bytes(whole, 6)},
+                                           more.plane.pixels(), error)) return false;
+    sum.quarter = more.plane;
     return true;
 }
 

@@ -63,13 +63,20 @@ struct MacSettingsDevelop: View {
                                                     set: { chooseFilm($0) }))
             }
             .macSettingsItem("New frames", "Last used", "Film")
-            MacSettingsRow(label: L("Paper"), last: true) {
+            MacSettingsRow(label: L("Paper")) {
                 MacSettingsPopUp(label: L("Paper"), options: papers,
                                  selection: Binding(get: { chosenPaper }, set: { choosePaper($0) }),
                                  allowed: { id in slide || catalog.whyNotPrinted(film: chosenFilm, on: id) == nil })
                     .disabled(slide)
             }
             .macSettingsItem("Paper")
+            MacSettingsRow(label: L("Negative Hue Correction"),
+                           caption: L("Use the negative’s hues for new optical colour prints. Existing pictures keep their setting."),
+                           last: true) {
+                MacSettingsCheckbox(label: L("Negative Hue Correction"),
+                                    on: Binding(get: { settings.negativeHueByDefault }, set: { settings.negativeHueByDefault = $0 }))
+            }
+            .macSettingsItem("Negative Hue Correction")
         }
     }
 
@@ -103,6 +110,15 @@ struct MacSettingsDevelop: View {
 
     private var develop: some View {
         MacSettingsGroup(title: L("Develop")) {
+            MacSettingsRow(label: L("Film and paper previews"),
+                           caption: L("On Demand previews one item when you hover or focus it. Automatic shows a grid of previews. List Only skips preview rendering.")) {
+                MacSettingsPopUp(label: L("Film and paper previews"),
+                                 options: [(StockPreviewMode.onDemand, L("On Demand")),
+                                           (.automatic, L("Automatic")), (.list, L("List Only"))],
+                                 selection: Binding(get: { DevelopPanelPrefs.shared.stockPreviews },
+                                                    set: { DevelopPanelPrefs.shared.stockPreviews = $0 }))
+            }
+            .macSettingsItem("Film and paper previews")
             MacSettingsRow(label: L("Preview size"),
                            caption: L("The size every frame is developed at for the library and the develop page. "
                                       + "Full size is made when you zoom in past it, and when you export. Applies to frames that arrive from now on. "

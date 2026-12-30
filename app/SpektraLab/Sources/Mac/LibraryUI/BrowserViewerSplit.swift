@@ -19,6 +19,8 @@ struct BrowserViewerSplit: View {
     /// over its picture with this Try Again, and a frame Develop is developing again wears the develop ring, so the
     /// picture under either is never taken for the one the export writes. Nil: the library's viewer, as it was.
     var retry: ((LibraryFrame.ID) -> Void)? = nil
+    /// Export supplies a target only while the user asks for a warning. Library leaves it nil.
+    var warningTarget: CanvasGamut? = nil
     @Environment(FrameCatalog.self) private var library
     @Environment(AppServices.self) private var model
 
@@ -62,6 +64,13 @@ struct BrowserViewerSplit: View {
                 .frame(width: fit.width, height: fit.height)
                 #if DEBUG
                 .background { GeometryReader { g in Color.clear.onChange(of: g.frame(in: .global), initial: true) { _, r in MacShownFrame.viewerRect = r } } }
+                #endif
+                #if SPK_ENGINE
+                .overlay {
+                    if let warningTarget {
+                        ExportGamutWarning(frame: frame, target: warningTarget, live: MacShownFrame.live(kept, model: model))
+                    }
+                }
                 #endif
                 .overlay { MacDevelopVeil(frame: frame, ring: MacMetric.pt(30), words: true) }
                 .overlay {

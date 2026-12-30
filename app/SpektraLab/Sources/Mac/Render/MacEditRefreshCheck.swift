@@ -61,7 +61,8 @@ enum MacEditRefreshCheck {
             r.prefix = "edit-refresh-check"
             if let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"], !home.isEmpty {
                 if let broken { r.note("broken", ["rule": broken]) }
-                await run(model, r)
+                if arguments.contains("--edit-refresh-samples") { await samples(model, r) }
+                else { await run(model, r) }
             } else {
                 r.check(false, "CFFIXED_USER_HOME is set (the debug build keeps its library where the person's is): refused to run")
             }
@@ -76,6 +77,87 @@ enum MacEditRefreshCheck {
             await model.macLibrary.host.shutdown()
             exit(r.failures.isEmpty ? 0 : 1)
         }
+    }
+
+    // Only tools/edit_refresh_check.sh --samples opts in. Collect mounted
+    // SwiftUI views, using their actual session, display rect and transform.
+    @MainActor final class SampleSurface {
+        let first: UUID
+        init(_ id: UUID) { first = id }
+        var quality: NeutralPick.Patch?
+        var placement: (CGRect, MaskMatrix, MaskMatrix)?
+        var markers: Set<Int> = []
+        var panel: UUID?
+        var readings: [ColourSample?] = []
+    }
+    static var sampleSurface: SampleSurface?
+
+    private static func samples(_ model: AppServices, _ r: MacHistoryCheck.Report) async {
+        let photos = await MacHistoryCheck.photographs(model, atLeast: 2)
+        guard photos.count >= 2 else { r.check(false, "R24 needs two imported photos"); return }
+        let a = photos[0].id, b = photos[1].id
+        let surface = SampleSurface(a)
+        sampleSurface = surface
+        defer { sampleSurface = nil }
+        DevelopPanelPrefs.shared.histogramCollapsed = false
+        MacDevelopCarry.shared.frames = [a, b]
+        model.router.toLibrary()
+        model.router.open(.develop(a))
+        guard await MacHistoryCheck.until(30, { model.openSession(a) != nil }), let page = model.openSession(a) else {
+            r.check(false, "R24 opens the first photo"); return
+        }
+        if page.edit.hdr { page.switchHDR(false) }
+        guard await MacHistoryCheck.until(120, every: 100, { page.sampleImage != nil && !page.isCatchingUp }) else {
+            r.check(false, "R24 first picture settles in SDR"); return
+        }
+        let original = page.edit
+        page.toggleNeutralPick(.print)
+        r.check(await MacHistoryCheck.until(8) { surface.quality != nil }, "R24 neutral quality readout mounts")
+        if let patch = surface.quality, let actual = page.developedCGImage.flatMap({ NeutralPick.inspect($0, at: CGPoint(x: 0.5, y: 0.5)) }) {
+            r.note("R24 neutral", ["count": patch.count, "spread": patch.spread ?? -1])
+            r.check(patch.bounds == actual.bounds && patch.mean == actual.mean && patch.endpoints == actual.endpoints &&
+                    patch.spread == actual.spread, "R24 quality agrees with the developed centre patch")
+        } else { r.check(false, "R24 centre has a patch") }
+        page.toggleNeutralPick(.print)
+        page.colourSampler.visible = true
+        page.colourSampler.placing = 0
+        guard await MacHistoryCheck.until(15, {
+            surface.placement != nil && surface.panel == a && surface.quality == nil && page.sampleImage != nil
+        }), let (shown, view, finished) = surface.placement, let image = page.sampleImage else {
+            r.check(false, "R24 quality clears and both the sampler panel and canvas mount"); return
+        }
+        let tap = CGPoint(x: shown.minX + 0.25 * shown.width, y: shown.midY)
+        page.colourSampler.place(tap, shown: shown, view: view, finished: finished, image: image, frameID: a)
+        guard let pin = page.colourSampler.pins[0] else { r.check(false, "R24 first pin placed"); return }
+        r.note("R24 sample", ["profile": pin.reference.profile, "source": [pin.source.x, pin.source.y]])
+        r.check(await MacHistoryCheck.until(5) {
+            surface.markers == [0] && surface.readings.first == .some(pin.reference)
+        }, "R24 mounted marker and panel agree with the pinned colour")
+        r.check(page.edit == original, "R24 the two samplers leave the edit unchanged")
+        page.change { $0.printCrop.crop = CropRect(x: 0.5, y: 0.1, width: 0.45, height: 0.8) }
+        r.check(await MacHistoryCheck.until(8) {
+            surface.markers.isEmpty && surface.readings.count == 3 && surface.readings[0] == nil &&
+            page.colourSampler.pins[0] == pin && page.sampleImage != nil
+        }, "R24 cropping out hides the marker and value while preserving its source point")
+        page.undo()
+        r.check(await MacHistoryCheck.until(8) {
+            surface.markers == [0] && surface.readings.first == .some(pin.reference)
+        }, "R24 undo restores the marker and its reading")
+        page.colourSampler.placing = 1
+        MacShellBar.shared.develop?.open(b)
+        guard await MacHistoryCheck.until(30, { model.openSession(b) != nil }), let next = model.openSession(b) else {
+            r.check(false, "R24 second frame opens"); return
+        }
+        if next.edit.hdr { next.switchHDR(false) }
+        r.check(await MacHistoryCheck.until(120, every: 100) {
+            next.sampleImage != nil && next.colourSampler.placing == nil && !next.colourSampler.visible &&
+                surface.markers.isEmpty && surface.panel == nil && surface.quality == nil
+        }, "R24 switching frames clears the old overlay, panel, and placement mode")
+        next.colourSampler.visible = true
+        r.check(await MacHistoryCheck.until(8) {
+            surface.panel == b && surface.readings.count == 3 && surface.readings.allSatisfy { $0 == nil } &&
+                next.colourSampler.pins.allSatisfy { $0 == nil }
+        }, "R24 the second frame opens its own empty sample panel")
     }
 
     // MARK: - what "current" is
@@ -135,6 +217,10 @@ enum MacEditRefreshCheck {
             r.check(false, "Develop opens on \(photos[0].fileName)"); return
         }
         r.check(await MacHistoryCheck.until(120, every: 100) { page.developed != nil }, "the photograph develops")
+        if ProcessInfo.processInfo.environment["SPK_LUT_THUMBNAIL_CHECK"] == "1" {
+            await checkLUTThumbnails(page, r)
+            return
+        }
         if !page.edit.hdr { page.switchHDR(true) }
         r.check(await MacHistoryCheck.until(120, every: 100) { page.hdr != nil }, "the session's HDR curve is there (Enable HDR on)")
         // Edit's layer on, so the canvas draws `Layer2Picture`.
@@ -203,6 +289,51 @@ enum MacEditRefreshCheck {
         } else {
             r.check(false, "S: Compare is enabled on the page (the original is there to compare with)")
         }
+
+        // Surface agreement: the comparison owns a different finished pass;
+        // the frame, the export pass and the next undo must not move.
+        let original = page.edit, token = UUID()
+        let eye = page.toolPreview
+        guard eye.begin(.brightness, page: page, token: token), let hold = eye.active else {
+            r.check(false, "E: begin a single-tool preview"); return
+        }
+        let displayed = await MacHistoryCheck.until(8, every: 50) {
+            canvasEntry(hold.pass)?.hdr == true && hold.pass.finishedImage != nil
+        }
+        r.check(displayed && hold.pass.adjustments.exposure == 0 && hold.pass.adjustments.brightness == 0 &&
+                hold.pass.adjustments.contrast == original.adjustments.contrast &&
+                hold.pass.layers == page.layer2.layers && hold.pass.marks == page.layer2.marks &&
+                page.edit == original && page.layer2.adjustments == original.drawnAdjustments,
+                "E: preview omits brightness and exposure, keeping contrast, masks, marks and export state")
+        eye.end(UUID())
+        r.check(eye.active?.token == token, "E: a late up event never cancels another hold")
+        eye.end(token)
+        r.check(eye.active == nil && page.edit == original, "E: key or pointer release leaves the edit alone")
+
+        // Surface agreement: pin the finished crop, not the source or an earlier live pass.
+        guard let bar = MacShellBar.shared.develop, let reference = bar.reference else {
+            r.check(false, "R: the page has a reference holder"); return
+        }
+        page.change {
+            $0.printCrop.crop = CropRect(x: 0.12, y: 0.18, width: 0.65, height: 0.7)
+            $0.printCrop.quarterTurns = 1
+        }
+        guard await MacHistoryCheck.until(15, every: 50, {
+            !page.isCatchingUp && page.layer2.finishedImage != nil && current(page)
+        }), let drawn = page.layer2.shown else {
+            r.check(false, "R: the turned crop settles on the canvas"); return
+        }
+        bar.pinReference()
+        guard let still = reference.still else { r.check(false, "R: the finished picture can be pinned"); return }
+        defer { reference.remove() }
+        let canvasSize = DevelopedFrameView.finishedSize(frame: photos[0], edit: page.edit, model: model, developed: page.developed)
+        r.check(still.id == a && still.image === drawn && still.size == canvasSize
+                && still.crop == page.edit.printCrop.onFinished(canvasSize)
+                && still.crop.quarterTurns == 1 && still.crop.crop != .full,
+                "R: the reference has the canvas pass, crop and quarter turn")
+        page.undo()
+        r.check(reference.still?.image === drawn && reference.still?.crop == still.crop && page.edit.printCrop != still.crop,
+                "R: undo on the page leaves the pinned crop and picture alone")
     }
 }
 #endif

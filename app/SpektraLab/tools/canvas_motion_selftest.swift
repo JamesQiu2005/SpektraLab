@@ -12,6 +12,16 @@ import Foundation
     @MainActor static func main() {
         var passed = 0, failed = 0
         func hold(_ ok: Bool, _ message: String) { if ok { passed += 1 } else { failed += 1; print("FAIL: \(message)") } }
+        // Only an explicitly covered window can consume a retry. A nil or
+        // partly visible state cannot turn an image failure into a skip.
+        var visibility = CanvasReadVisibility()
+        hold(visibility.next(bits: nil) == .read, "unknown visibility makes no excuse for an unreadable frame")
+        hold(visibility.next(bits: 2) == .read && visibility.next(bits: 3) == .read, "at least partially visible")
+        hold(visibility.next(bits: 0) == .retry(1), "a fully covered window gets a first retry")
+        hold(visibility.next(bits: 2) == .read, "uncovered window resumes at this frame")
+        hold(visibility.next(bits: 0) == .retry(2), "mid-zoom occlusion shares the original retry budget")
+        hold(visibility.next(bits: 0) == .incomplete && visibility.next(bits: 0) == .incomplete,
+             "a persistently covered window yields neither a pass nor an unbounded loop")
         let room = CanvasRoom(area: CGSize(width: 900, height: 700), fit: CGSize(width: 868, height: 579))
         let moments = (0...60).map { Double($0) * 0.01 }
         func apart(_ a: CGRect, _ b: CGRect) -> CGFloat { max(abs(a.minX - b.minX), abs(a.minY - b.minY), abs(a.width - b.width), abs(a.height - b.height)) }

@@ -182,12 +182,9 @@ void Pipeline::release_contrast_mask() {
     band_row0_ = 0;
 }
 
-bool Pipeline::prepare_contrast_mask(const Image& cmy, std::string& error,
-                                     std::vector<float>* delta_out) {
-    release_contrast_mask();
-    if (!contrast_mask_wanted()) return true;
-    if (progress_ && progress_->cancelled) { error = "render cancelled"; return false; }
-    if (progress_) progress_->stage = "printing.expose.contrast_mask_analysis";
+// What both ways of preparing a mask begin with (the nodes' below, the direct print's in `print_variants.cpp`): the
+// parameter block, the grid, and the base's sigma in its cells.
+bool Pipeline::contrast_mask_plan(uint32_t W, uint32_t H, double& sigma, std::string& error) {
     const ContrastMaskParams& m = params_.print_render.contrast_mask;
 
     // A_ref: the negative's own mid-grey through this enlarger, image exposure
@@ -217,12 +214,28 @@ bool Pipeline::prepare_contrast_mask(const Image& cmy, std::string& error,
     std::memcpy(mask_params_, p, sizeof p);
 
     // --- the grid ------------------------------------------------------------
-    const uint32_t W = cmy.w, H = cmy.h, long_edge = std::max(W, H);
+    const uint32_t long_edge = std::max(W, H);
     const uint32_t wanted = std::max(kGridMinLongEdge,
                                      uint32_t(std::ceil(kCellsPerSigma / std::max(m.scale, 1e-4))));
     const uint32_t cells = std::min(wanted, long_edge);
-    const uint32_t gw = std::max(1u, uint32_t(std::lround(double(W) * cells / long_edge)));
-    const uint32_t gh = std::max(1u, uint32_t(std::lround(double(H) * cells / long_edge)));
+    mask_gw_ = std::max(1u, uint32_t(std::lround(double(W) * cells / long_edge)));
+    mask_gh_ = std::max(1u, uint32_t(std::lround(double(H) * cells / long_edge)));
+    mask_frame_w_ = W; mask_frame_h_ = H;
+    sigma = std::max(0.5, m.scale * double(cells));   // in cells
+    return true;
+}
+
+bool Pipeline::prepare_contrast_mask(const Image& cmy, std::string& error,
+                                     std::vector<float>* delta_out) {
+    release_contrast_mask();
+    if (!contrast_mask_wanted()) return true;
+    if (progress_ && progress_->cancelled) { error = "render cancelled"; return false; }
+    if (progress_) progress_->stage = "printing.expose.contrast_mask_analysis";
+    double sigma = 0.0;
+    if (!contrast_mask_plan(cmy.w, cmy.h, sigma, error)) return false;
+    const uint32_t W = cmy.w, H = cmy.h, gw = mask_gw_, gh = mask_gh_;
+    const float* p = mask_params_;
+    const double core = params_.print_render.contrast_mask.core, k_lo = -core, k_hi = core;
 
     gpu::BufferRef p_buf = gpu_->upload(mask_params_, sizeof mask_params_, error);
     gpu::BufferRef grid = gpu_->alloc(size_t(gw) * gh * sizeof(float), error);
@@ -243,7 +256,6 @@ bool Pipeline::prepare_contrast_mask(const Image& cmy, std::string& error,
     for (size_t i = 0; i < x.size(); ++i) x[i] = double(gx[i]);
 
     // --- the base ------------------------------------------------------------
-    const double sigma = std::max(0.5, m.scale * double(cells));   // in cells
     std::vector<double> a(x.size(), 0.0), b;
     // The self-guided base is research-only (RFC-024 §12.4, the user's
     // decision of 2026-09-24): at its fixed threshold it counted building
@@ -281,7 +293,6 @@ bool Pipeline::prepare_contrast_mask(const Image& cmy, std::string& error,
     for (size_t i = 0; i < x.size(); ++i) { coef[2 * i] = float(a[i]); coef[2 * i + 1] = float(b[i]); }
     mask_coef_ = gpu_->upload(coef.data(), coef.size() * sizeof(float), error);
     if (!mask_coef_) return false;
-    mask_gw_ = gw; mask_gh_ = gh; mask_frame_w_ = W; mask_frame_h_ = H;
     mask_on_ = true;
 
     // The field at the grid's own cells: RFC-024's delta, in stops, after the

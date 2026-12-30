@@ -624,6 +624,7 @@ struct FilmParams: Codable, Equatable, Sendable {
         case edrValue = "extendedDynamicRange", edrChosenOff = "edrOff", preflashExposure = "preflashExposure",
             contrastMask = "contrastMask", sceneLatitude = "sceneLatitude", effects = "effects",
             printEffects = "printEffects"
+        case negativeHueOverride = "negativeHueCorrection"
         case digitalIntermediate = "digitalIntermediate"
         case sceneLatitudeOther = "sceneLatitudeOther", placementIsRight = "placementIsRight", pairSplit = "pairSplit",
             sceneCurve = "sceneCurve"
@@ -679,6 +680,14 @@ struct FilmParams: Codable, Equatable, Sendable {
     var yFilterShift: Double = 0                     // -1…1  yellow ↔ blue
     var mFilterShift: Double = 0                     // -1…1  magenta ↔ green
     var glareActive: Bool = true
+    // Old negatives already had the correction. Synthesized encoding
+    // omits nil, so reading an old sidecar and saving it without touching
+    // the switch never adds a new key or changes its content stamp.
+    private var negativeHueOverride: Bool?
+    var negativeHueCorrection: Bool {
+        get { negativeHueOverride ?? true }
+        set { negativeHueOverride = newValue ? nil : false }
+    }
     /// "No print profile": scan the developed film instead of printing it, so
     /// a slide film reads as a positive and a negative film reads as the
     /// negative it is — orange mask and all.
@@ -885,6 +894,7 @@ struct FilmParams: Codable, Equatable, Sendable {
         mFilterShift = try c.decode(Double.self, forKey: .mFilterShift)
         glareActive = try c.decode(Bool.self, forKey: .glareActive)
         scanFilm = try c.decode(Bool.self, forKey: .scanFilm)
+        negativeHueOverride = try c.decodeIfPresent(Bool.self, forKey: .negativeHueOverride) == false ? false : nil
         digitalIntermediate = try c.decodeIfPresent(Bool.self, forKey: .digitalIntermediate) ?? false
         edrValue = try c.decodeIfPresent(Bool.self, forKey: .edrValue) ?? false
         edrChosenOff = try c.decodeIfPresent(Bool.self, forKey: .edrChosenOff)
@@ -936,6 +946,7 @@ struct FilmParams: Codable, Equatable, Sendable {
             // reference's, at which the two rulers move nothing a person can see.
             ("filter_shift_scale", .double(FilmParams.filterShiftCC), .print),
             ("glare_active", .bool(glareActive && printEffects), .print),
+            ("negative_hue_correction", .bool(negativeHueCorrection), .print),
             ("scan_film", .bool(scanFilm), .print),
             ("extended_dynamic_range", .bool(effectiveExtendedDynamicRange), .print),
             ("preflash_exposure", .double(printEffects ? preflashExposure : 0), .print),
@@ -1050,6 +1061,8 @@ struct FilmParams: Codable, Equatable, Sendable {
                                                        "date_imprint_data_placement": .string("gap"),
                                                        // API-SPEC §21.8: 随机's seed, sent only while non-zero.
                                                        "leak_seed": .double(0),
+                                                       "leak_camera_seed": .double(-1),
+                                                       "leak_frame_seed": .double(-1),
                                                        // API-SPEC §21.9 (2026-11-16): the edge burn, sent only while on.
                                                        "leak_edge": .double(0),
                                                        // PRD-E (RFC-052 §6.4): sent only while a 场景 layer acts; its

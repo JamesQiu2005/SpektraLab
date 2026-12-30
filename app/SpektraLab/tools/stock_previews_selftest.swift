@@ -314,6 +314,19 @@ func run(_ broken: Broken, catalog: StockCatalog, quiet: Bool) -> Checker {
 
     // ---- the film strip ----
     let films = filmStrip()
+    let visibleStocks = Set(films.prefix(3).map(\.slot))
+    let demand = StockPreviewMode.onDemand
+    c.expect(StockPreviewMode.stored(nil) == demand && StockPreviewMode.stored("unknown") == demand,
+             "new and unknown preview preferences default to on demand")
+    for mode in StockPreviewMode.allCases {
+        c.expect(StockPreviewMode.stored(mode.rawValue) == mode, "restore preview preference \(mode)")
+    }
+    c.expect(demand.requests(films, visible: visibleStocks, target: nil).isEmpty, "idle list does no work")
+    c.expect(demand.requests(films, visible: visibleStocks, target: films[1]) == [films[1]], "only the targeted row")
+    c.expect(demand.requests([films[0]], visible: visibleStocks, target: films[1]).isEmpty, "disabled or filtered target")
+    c.expect(StockPreviewMode.list.requests(films, visible: visibleStocks, target: films[0]).isEmpty, "list never renders")
+    c.expect(StockPreviewMode.automatic.requests(films, visible: visibleStocks, target: nil) == Array(films.prefix(3)),
+             "grid renders all visible cards")
     c.expect(Set(films.map(\.film)) == Set(catalog.films.map(\.id)) && films.count == catalog.films.count,
              "film strip: every film (\(films.count) of \(catalog.films.count))")
     // By maker, then by name (the owner, 2026-11-16: "Brand name -> film name"), in place of 2026-10-19's shelf by shelf.
@@ -851,6 +864,30 @@ func run(_ broken: Broken, catalog: StockCatalog, quiet: Bool) -> Checker {
     func layout(_ cards: [StockPreviewCard], _ width: Double) -> StockGridLayout {
         StockGridLayout(groups: groups(cards).map { (headed: !$0.brand.isEmpty, count: $0.cards.count) }, width: width)
     }
+    let list = StockGridLayout(groups: [(true, 1), (true, 13)], width: 210, list: true)
+    // Both text modes use the same point geometry. Scale changes the
+    // available width, never the title's target height or its 1:1 focus row.
+    for width in [210.0, 280, 360, 540] {
+        let compact = StockGridLayout(groups: [(true, 14), (true, 3)], width: width, list: true)
+        let tops = compact.rows.map(\.top)
+        c.expect(compact.rowHeight == 26 && tops[13] - tops[0] == 13 * 26 && tops[16] - tops[14] == 2 * 26,
+                 "text strips: remove only the eight-point picture gap at \(width)")
+        c.expect(compact.names[1] == tops[13] + 26 + StockGridRule.gap
+                 && tops[14] == compact.names[1] + StockGridRule.brandHeader + StockGridRule.gap
+                 && compact.content == tops[16] + 26 + StockGridRule.padBottom,
+                 "text strips: keep the maker and end padding at \(width)")
+        let window = tops[0] + 4 * 26
+        c.expect(compact.shown(at: 0, window: window).rows == 0..<4
+                 && compact.reveal(row: 3, from: 0, window: window) == 0
+                 && compact.shown(at: compact.foot(window: window), window: window).rows.contains(16),
+                 "text strips: four full hit rows, no move on selection, last paper reachable at \(width)")
+    }
+    let three = list.rows[2].top + list.rowHeight + StockGridRule.padBottom
+    let section = StripSplit.Section(min: 68, content: list.content, standard: 220, preferredMin: three)
+    var listRoom = StripSplit.Room(room: 380, chrome: 96, lead: 48, restMin: 200, film: section, paper: section)
+    c.expect(StripSplit.resolve(listRoom) == StripSplit(film: three, paper: three), "short list keeps three complete names across brand headers")
+    listRoom.film.dragged = 77
+    c.expect(StripSplit.resolve(listRoom).film == 77 && StripSplit.drag(.paper, in: listRoom, from: three, travel: -999) == 68, "a drag still reaches one row")
     let paperLaid = layout(shelfFor(porta), 393), filmLaid = layout(films, 393)
     c.expect(paperLaid.content == paperTall && filmLaid.content == filmTall && paperLaid.rows.count == 5 && filmLaid.rows.count == filmRows,
              "layout: as tall as the cards (\(filmLaid.content), \(paperLaid.content)), \(filmRows) rows of film and 5 of paper at 393 pt")
@@ -1073,6 +1110,25 @@ struct StockPreviewsSelfTest {
             print("stock preview checks: no catalogue at Resources/StockCatalog.json")
             exit(1)
         }
+        let resources = root.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("engine")
+        let roots = ["resources_product", "resources"].map { resources.appendingPathComponent($0 + "/profiles") }
+        let stocks = catalog.films + catalog.papers
+        for stock in stocks {
+            guard let curve = StockCurve(stock: stock.id, roots: roots),
+                  curve.x.count == 256, curve.y.count == curve.x.count,
+                  let raw = roots.compactMap({ try? Data(contentsOf: $0.appendingPathComponent(curve.source + ".json")) }).first,
+                  let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+                  let values = json["data"] as? [String: Any], let log = values["log_exposure"] as? [Double],
+                  let densities = values["density_curves"] as? [[Any]],
+                  zip(log, curve.x).allSatisfy({ abs($0 - $1) < 1e-12 }),
+                  densities.enumerated().allSatisfy({ row, samples in
+                      samples.enumerated().allSatisfy { col, d in
+                          if let v = curve.y[row][col], let number = d as? Double { return abs(number - v) < 1e-12 }
+                          return d is NSNull && curve.y[row][col] == nil
+                      }
+                  }) else { print("FAIL: curve samples for " + stock.id); exit(1) }
+        }
+        print("stock curves verified against profiles: \(stocks.count)")
         let result = run(.none, catalog: catalog, quiet: false)
         print("stock preview checks: \(result.passed) passed, \(result.failed.count) failed")
         var status: Int32 = result.failed.isEmpty ? 0 : 1

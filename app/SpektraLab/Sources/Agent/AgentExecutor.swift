@@ -18,7 +18,7 @@
 //     and checked for *every* argument before the first change.
 //
 //  **Deletion is the catalog's Trash only**: `trash_images` and `restore_images` are `setTrashed`, which
-//  moves no file. Nothing here calls `moveToSystemTrash`, empties a Trash, or removes a file or a
+//  moves no file. Nothing here calls `forgetTrashed`, empties a Trash, or removes a file or a
 //  source. A Capture One source is read one way; the store's own refusals pass through. `render_preview`
 //  takes no path: its file is the export service's own temporary one, discarded once read (`withPreview`).
 //

@@ -127,6 +127,8 @@
     "Sources/Engine/Mask*",
     "Sources/Engine/SceneLayer*",
     "Sources/Engine/SubjectFinder.swift",
+    "Sources/Engine/FaceSelection.swift",
+    "Sources/Engine/PortraitRegions.swift",
     "Sources/Services/FoundMaskKeeping.swift",
     "Sources/Model/MaskFrame.swift",
     "tools/masks_check.sh",
@@ -237,7 +239,8 @@
   {
    "id": "library",
    "depends": [
-    "render"
+    "render",
+    "lens"
    ],
    "paths": [
     "Sources/Mac/Library/",
@@ -319,7 +322,13 @@
     "tools/edit_presets_check.sh",
     "tools/film_off_check.sh",
     "Sources/Model/CubeLUT.swift",
+    "Sources/Model/AdobeLook.swift",
     "Sources/Services/LUTStore.swift",
+    "Sources/Services/LUTBrowseGrid.swift",
+    "Sources/Services/LUTThumbnailQueue.swift",
+    "Sources/Mac/Render/LUTAuditionCheck.swift",
+    "Sources/Mac/Render/MacEditRefreshCheck+LUT.swift",
+    "Sources/Mac/Settings/MacSettingsLUTs.swift",
     "tools/lut_check.sh",
     "Sources/Mac/Canvas/",
     "tools/canvas_*"
@@ -425,6 +434,8 @@
     "about": "`gate.py change` passes `--skip` for each part the change reaches none of (2026-11-15): the finding's cases are ~6 of --function's minutes and the flat frame's the overlay's geometry alone. A contract, shared code or the gate's own files run every part; `full` and the nightly run every part.",
     "find": [
      "Sources/Engine/SubjectFinder.swift",
+     "Sources/Engine/FaceSelection.swift",
+     "Sources/Engine/PortraitRegions.swift",
      "Sources/Features/Layers/MaskFinding.swift",
      "Sources/Services/FoundMaskKeeping.swift",
      "Sources/Mac/Layers/MacMaskFindCheck.swift",

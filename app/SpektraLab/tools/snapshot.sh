@@ -26,6 +26,10 @@
 # compiled where the checkout has no logs.local: Settings › Diagnostics as the public sees it.
 set -euo pipefail
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+# A whole invocation owns the host slot. Nested engine steps inherit it.
+if [[ -n "${SPK_SWARM_SESSION:-}" && -z "${SPK_SWARM_HELD:-}" ]]; then
+  exec python3 "$here/tools/gate/swarm.py" run -- /bin/bash "$0" "$@"
+fi
 out=""
 derived=""
 config=Debug
@@ -59,7 +63,7 @@ log="$derived/snapshot-build.log"
 mkdir -p "$derived" "$out"
 out=$(cd "$out" && pwd)
 # A release build is of every architecture unless told otherwise: this Mac's only, as a debug build is.
-if ! xcodebuild -project "$here/SpektraLab.xcodeproj" -scheme SpektraLab -configuration "$config" \
+if ! xcodebuild ${SPK_BUILD_JOBS:+-jobs "$SPK_BUILD_JOBS"} -project "$here/SpektraLab.xcodeproj" -scheme SpektraLab -configuration "$config" \
      -destination "$destination" -derivedDataPath "$derived" ONLY_ACTIVE_ARCH=YES build > "$log" 2>&1; then
   grep -E "\.swift:[0-9]+:[0-9]+: error|error:" "$log" | sort -u | head -40
   echo "BUILD FAILED (full log: $log)"

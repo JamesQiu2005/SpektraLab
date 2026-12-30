@@ -207,6 +207,8 @@ struct ImportService {
         let stocks = settings.newFrameStocks
         // The paper, then the film: a slide film is scanned, whatever paper
         // the last frame was printed on (`FilmParams.load`).
+        edit.initialNegativeHueCorrection = settings.negativeHueByDefault
+        edit.params.negativeHueCorrection = settings.negativeHueByDefault
         edit.params.printStock = stocks.paper
         edit.params.load(film: stocks.film, recommendingPaper: false)
         // The film's long edge as this photograph makes it: 32 mm on 135 for

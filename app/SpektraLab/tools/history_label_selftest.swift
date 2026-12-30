@@ -65,6 +65,8 @@ import Foundation
         e.filmOff = .init(filmEdgeActive: true, dateBackActive: false, stays: true, leak: Boxed(away))
         e.hdrChoice = true
         e.hdrPeakStops = 3
+        e.params.negativeHueCorrection = false
+        e.initialNegativeHueCorrection = false
         e.params.edrChoice = false      // the one state that writes `edrOff`
         e.leak.kind = .allCases.last!
         e.leak.seed = 7
@@ -96,6 +98,7 @@ import Foundation
                                              revision: 1, system: "s", fingerprint: "f", decodeGeometry: "g"),
                             asset: "abc")
         part.join = .subtract
+        part.faceBounds = MaskRect(x: 0.3, y: 0.2, width: 0.2, height: 0.3)
         var layer = LocalLayer(name: "Subject 1", stage: .scene, parts: [part])
         layer.opacity = 0.8; layer.feather = 0.01; layer.invert = true
         layer.madeOn = MaskMadeOn(lensCorrection: true, lensWord: "|lens=sony-embedded.1")
@@ -149,7 +152,8 @@ import Foundation
 
     /// A stored property's key where its JSON key is not its name.
     static let renamed = ["hdrChoice": "hdr", "hdrPeakStops": "hdrPeak", "lensBox": "lens", "tintAsShotOverride": "tintAsShot",
-                          "edrValue": "extendedDynamicRange", "edrChosenOff": "edrOff"]
+                          "edrValue": "extendedDynamicRange", "edrChosenOff": "edrOff",
+                          "negativeHueOverride": "negativeHueCorrection"]
 
     /// A stored property never written: a copy of another field's state, which the walk sees there.
     /// `FilmParams.yieldsToHDR` is `FrameEdit.hdrChoice == true`, kept beside the params for EDR's default (2026-11-16).
@@ -197,6 +201,11 @@ import Foundation
                 for child in m.children {
                     guard let label = child.label else { continue }
                     if derived.contains(label) { continue }
+                    // One of the two seed sources is written in each walk.
+                    if let leak = value as? LeakSettings {
+                        if label == "captured", leak.seed > 0, dict["seed"] != nil { continue }
+                        if label == "seed", leak.captured != nil, dict["captured"] != nil { continue }
+                    }
                     let key = renamed[label] ?? label
                     guard let j = dict[key] else { missing.append(path + "." + key + " (not written)"); continue }
                     walk(child.value, j, path + "." + key)
@@ -206,6 +215,8 @@ import Foundation
             }
         }
         walk(r, json(r), "")
+        let camera = withCameraLeak(r)
+        walk(camera, json(camera), "")
         expect(missing.isEmpty, "the sample writes every field (set these so the walk sees them): \(missing)")
     }
 
@@ -302,16 +313,32 @@ import Foundation
         return []
     }
 
+    private static func withCameraLeak(_ full: DevelopRevision) -> DevelopRevision {
+        var camera = full
+        camera.edit.leak.seed = 0
+        camera.edit.leak.captured = .init(camera: 7, frame: 23)
+        camera.edit.filmOff?.leak = Boxed(camera.edit.leak)
+        return camera
+    }
+
     /// Each leaf changed alone, and the label it makes. The keys every label made holds.
     static func everyField(_ full: DevelopRevision) -> Set<String> {
-        let base = full
-        let object = json(base)
+        let object = json(full)
+        // A shuffled leak and a saved camera leak are mutually exclusive on disk.
+        let camera = withCameraLeak(full)
+        let cameraObject = json(camera)
+        var cameraLeaves: [([Step], String, Any)] = []
+        leaves(cameraObject, into: &cameraLeaves)
         var all: [([Step], String, Any)] = []
         leaves(object, into: &all)
+        all += cameraLeaves.filter { $0.1.contains(".leak.captured.") }
         var keys = Set<String>()
         var uncovered: [String] = [], unvaried: [String] = [], wrong: [String] = []
         var walked = 0, named = 0
         for (at, path, value) in all {
+            let isCamera = path.contains(".leak.captured.")
+            let base = isCamera ? camera : full
+            let sampleObject = isCamera ? cameraObject : object
             walked += 1
             let entries = HistoryFields.table.indices.filter { i in HistoryFields.table[i].paths.contains { covers($0, path) } }
             let observation = HistoryFields.observations.keys.contains { covers($0, path) }
@@ -325,7 +352,7 @@ import Foundation
             // The leaf changed, read back as a revision that differs from the sample.
             var changed: DevelopRevision?
             for c in candidates(path, value) {
-                guard let data = try? JSONSerialization.data(withJSONObject: setting(object, at, c)),
+                guard let data = try? JSONSerialization.data(withJSONObject: setting(sampleObject, at, c)),
                       let r = try? JSONDecoder().decode(DevelopRevision.self, from: data), r != base else { continue }
                 changed = r
                 break

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """gate.py -- the Mac app's test gates, by component (the owner's schema, 2026-11-14).
 
-    tools/gate.py change   [--changed [REF]] [--plan]   a change's gate: its components' self-tests and checks
+    tools/gate.py change   [--changed [REF]] [--plan] [--dependents]   component self-tests and checks
     tools/gate.py selftest [--changed [REF]] [--only ID,…] [--jobs N] [--plan]
-    tools/gate.py full     [--plan]     every self-test and every check whole: before a merge to main, and a release's
-    tools/gate.py release  [--plan]     full, then every check's broken rules (--self-test), then the timing rows
+    tools/gate.py full     [--plan]     integrated upstream validation, also included in release
+    tools/gate.py release  [--plan]     full, then every check's broken rules (--self-test)
     tools/gate.py timing   [--only ID,…]   the cost rows alone, graded only on a quiet Mac
     tools/gate.py sweep                 the empty defaults suites past runs left (named <test>.<UUID>)
     tools/gate.py self-test             this file's own rules (below)
@@ -15,13 +15,14 @@ communication spec between components is changed", and the full suite "release p
 tools/gate_components.json is the table: its contracts, its shared code, its components (each its paths, its
 in-app checks, the components it depends on).
 
-- **change** (any change, before a commit). The self-tests a changed file reaches (below), and the in-app checks of:
-  - *within a component*: the components that own the changed files, and every component that depends on one of them;
-  - *cross-component*: every component, where a changed file is shared code or a contract.
-  A changed file that nothing owns and no self-test reads **falls up to full**, and says so.
-- **full** (before a merge to main, by hand on the Mac mini; the nightly that ran it is paused, 2026-11-15; and a
-  release): every self-test, every check whole.
-- **release**: full, every check's `--self-test` (each broken rule red), and the timing rows on a quiet Mac.
+Use focused evidence for local commits and approved local merges (AGENTS.md, Choosing checks).
+Preview broader scope with change --plan. A plan runs no checks.
+
+- **change** selects self-tests reached by the changed files and the in-app checks of their owners.
+  Add --dependents to include dependent components. Shared code or a contract selects every component.
+  A changed file that nothing owns and no self-test reads selects the whole suite.
+- **full** runs every self-test and every check whole on the integrated revision for upstream main.
+- **release** includes full and every check's --self-test (each broken rule red). Run timing separately on a quiet Mac.
 
 **What a self-test reaches.** A build step reaches the files on its command line. A step that compiles inside a script
 reaches what the shim recorded it compiling the last time it ran (build/gate-cache/deps/<id>.deps): what was built,
@@ -31,8 +32,8 @@ Builds go through tools/gate/swiftc: cached by the contents of what they read, `
 **The self-test** holds that every source is owned, and reports each dependency a self-test's compile list shows that
 the table does not declare (trap 16: a boundary that exists on paper only).
 
-The summary prints the scope, what ran and why, and the time, which is what a commit records (AGENTS.md "Test gates";
-trap 26: a short run where a long one was due is a skip, and is seen).
+Record scope, results, duration and any missing cases in the commit or handoff. Check for skipped fixtures
+when a run finishes unusually quickly (trap 26).
 """
 
 import concurrent.futures as futures
@@ -43,6 +44,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -423,7 +425,7 @@ def watched(cmd, quiet):
     return p.returncode
 
 
-def run_checks(entries, field, plan):
+def run_checks(entries, field, plan, reports):
     status, t0 = 0, time.time()
     if entries and not plan:
         # The Mac and its display kept awake while the app is checked, as they were for the runs a clean clone passed
@@ -438,6 +440,8 @@ def run_checks(entries, field, plan):
             continue
         s = time.time()
         rc = watched(["bash", "-o", "pipefail", "-c", expand(cmd)], quiet=a.get("quiet", 600))
+        if reports.failed():
+            return 1
         print(f"gate: {a['id']} rc={rc} in {time.time() - s:.0f} s (load {os.getloadavg()[0]:.1f})")
         if rc == 3:
             print(f"gate: {a['id']} NOT RUN (it says why above): the tier is incomplete")
@@ -471,7 +475,8 @@ def change(args, steps, table):
         print(f"gate change: {len(up)} changed file(s) nothing owns and no self-test reads, so the whole suite: " + ", ".join(up[:8]))
         args.changed = None
         s1 = selftest(args, steps, table)
-        return max(s1, run_checks(checks_of(table, table["checks"]), "full", args.plan))
+        s2 = run_checks(checks_of(table, table["checks"]), "full", args.plan, args.reports)
+        return 1 if 1 in (s1, s2) else max(s1, s2)
     if scope == "cross":
         print(f"gate change: cross-component: {', '.join(why['scope'][:6])}")
     else:
@@ -487,7 +492,7 @@ def change(args, steps, table):
             c["run"] = f"{c['run']} --skip {','.join(skip)}"
         print(f"  check {c['id']:16} for {', '.join(sorted(set(why[c['id']])))}"
               + (f"; its parts {', '.join(skip)} left out: the change reaches none of their paths" if skip else ""))
-    s2 = run_checks(chosen, "run", args.plan)
+    s2 = run_checks(chosen, "run", args.plan, args.reports)
     worst = 1 if 1 in (s1, s2) else max(s1, s2)
     if not args.plan:
         verdict(f"change ({scope})", worst, t0)
@@ -502,7 +507,7 @@ def timing(args, table):
     if load > quiet and not args.plan:
         print("gate timing: NOT GRADED: the Mac is busy, and a cost row read now measures that (2.4.0's round: load 6-430)")
         return 3
-    return run_checks(chosen, "timing", args.plan)
+    return run_checks(chosen, "timing", args.plan, args.reports)
 
 
 # ---------------------------------------------------------------------------------------------------------- self-test
@@ -623,6 +628,15 @@ def main():
     p.add_argument("--plan", action="store_true", help="say what would run, and why; run nothing")
     p.add_argument("--dependents", action="store_true", help="change: also the checks of every component that depends on one touched")
     args = p.parse_args()
+    if not args.plan and os.environ.get("SPK_SWARM_SESSION"):
+        if args.tier in ("full", "release") and os.environ.get("SPK_SWARM_FINAL") != "1":
+            print("swarm: use swarm.py final for the single integration gate, release separately", file=sys.stderr)
+            sys.exit(3)
+        if not os.environ.get("SPK_SWARM_HELD"):
+            runner = str(SHIM / "swarm.py")
+            os.execv(sys.executable, [sys.executable, runner, "run", "--", sys.executable, *sys.argv])
+        args.jobs = max(1, min(args.jobs, int(os.environ["SPK_TEST_JOBS"])))
+        os.environ["SPK_SWIFT_JOBS"] = str(max(1, int(os.environ["SPK_BUILD_JOBS"]) // args.jobs))
     steps = load("selftests.json")["steps"]
     table = load("gate_components.json")
     UNTESTED.extend(p if p.endswith("/") or "*" in p or p.endswith((".py", ".sh", ".swift")) else p + "*"
@@ -632,26 +646,38 @@ def main():
     if args.tier == "sweep":
         print(f"gate sweep: {sweep()} empty defaults suites deleted")
         return
+    sys.path.insert(0, str(SHIM))
+    from check_health import Reports
+    with tempfile.TemporaryDirectory(prefix="spk-gate-") as tmp:
+        ids = Path(tmp) / "check-ids"
+        os.environ["SPK_GATE_CHECK_IDS"] = str(ids)
+        args.reports = None if args.plan else Reports(ids)
+        rc = execute(args, steps, table)
+        sys.exit(1 if args.reports and args.reports.failed() else rc)
+
+
+def execute(args, steps, table):
     if args.tier == "selftest":
-        sys.exit(selftest(args, steps, table))
+        return selftest(args, steps, table)
     if args.tier == "change":
-        sys.exit(change(args, steps, table))
+        return change(args, steps, table)
     if args.tier == "timing":
-        sys.exit(timing(args, table))
+        return timing(args, table)
     # full, release
     t0 = time.time()
     args.changed, args.only = None, None
     every = checks_of(table, table["checks"])
     s1 = selftest(args, steps, table)
-    s2 = run_checks(every, "full", args.plan)
-    s3 = run_checks(every, "selftest", args.plan) if args.tier == "release" else 0
-    s4 = timing(args, table) if args.tier == "release" else 0
-    worst = 1 if 1 in (s1, s2, s3, s4) else max(s1, s2, s3, s4)
+    s2 = run_checks(every, "full", args.plan, args.reports)
+    s3 = 0
+    if args.tier == "release" and (args.plan or not args.reports.failed()):
+        s3 = run_checks(every, "selftest", args.plan, args.reports)
+    worst = 1 if 1 in (s1, s2, s3) else max(s1, s2, s3)
     if args.tier == "release" and worst == 0 and NOT_RUN:
         worst = 3
     if not args.plan:
         verdict(args.tier, worst, t0)
-    sys.exit(worst)
+    return worst
 
 
 if __name__ == "__main__":

@@ -92,6 +92,7 @@ enum HistoryFields {
     /// Fields that are no person's edit: readings, provenance, the file's own bookkeeping. A step never moves them
     /// alone (`DevelopRevision.keepingReports`, `isSameEdit`), and they never name one.
     static let observations: [String: String] = [
+        "edit.initialNegativeHueCorrection": "reset baseline taken only at import",
         "edit.schemaVersion": "the edit's format, written by the build",
         "edit.decoder": "which decoder read the file: the build's, never a control",
         "edit.solvedEV": "the meter's reading, refilled by every develop (keepingReports)",
@@ -262,6 +263,9 @@ enum HistoryFields {
         },
         f("edit.params.yFilterShift", .enlarger, { $0.edit.params.yFilterShift }) { r in HistoryLabel("Yellow", value: Fmt.signed(r.edit.params.yFilterShift, decimals: 2)) },
         f("edit.params.mFilterShift", .enlarger, { $0.edit.params.mFilterShift }) { r in HistoryLabel("Magenta", value: Fmt.signed(r.edit.params.mFilterShift, decimals: 2)) },
+        f("edit.params.negativeHueCorrection", .enlarger, { $0.edit.params.negativeHueCorrection }) { r in
+            HistoryLabel("Negative Hue Correction", valueKey: on(r.edit.params.negativeHueCorrection))
+        },
         f("edit.params.preflashExposure", .enlarger, { $0.edit.params.preflashExposure }) { r in
             HistoryLabel("Pre-flash", value: String(format: "%.2f", r.edit.params.preflashExposure / FilmParams.preflashMax))
         },
@@ -328,8 +332,10 @@ enum HistoryFields {
         // Light Leak, Lens.
         d(["edit.leak.kind", "edit.leak.amount"], .leak, [by { $0.edit.leak.kind }, by { $0.edit.leak.amount }]) { _ in HistoryLabel("Light Leak") },
         // 随机 and 相机默认 (API-SPEC §21.8): the leak's own seed, or the camera's again.
-        f("edit.leak.seed", .leak, { $0.edit.leak.seed }) { r in
-            r.edit.leak.seed == 0 ? HistoryLabel("Light Leak", valueKey: "Camera's Own {a light leak}") : HistoryLabel("Light Leak", valueKey: "Shuffle {a light leak}")
+        d(["edit.leak.seed", "edit.leak.captured.camera", "edit.leak.captured.frame"], .leak,
+          [by { $0.edit.leak.seed }, by { $0.edit.leak.captured }]) { r in
+            if r.edit.leak.captured != nil { return HistoryLabel("Light Leak") }
+            return r.edit.leak.seed == 0 ? HistoryLabel("Light Leak", valueKey: "Camera's Own {a light leak}") : HistoryLabel("Light Leak", valueKey: "Shuffle {a light leak}")
         },
         // 边缘漏光 (API-SPEC §21.9, 2026-11-16): beside the kind, its own switch and strength.
         f("edit.leak.edge", .leak, { $0.edit.leak.edge }) { r in

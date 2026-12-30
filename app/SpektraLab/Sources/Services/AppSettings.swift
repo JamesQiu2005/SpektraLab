@@ -38,6 +38,10 @@ final class AppSettings {
     /// runs and moved by Settings' *Another*; a frame keeps the body it was
     /// given. 19 where nothing is kept (the drawings' own body).
     var bodySeed = 19 { didSet { save() } }
+    /// Each slot contains just an encoded LeakSettings. A broken slot cannot
+    /// invalidate its neighbours. Tests inject their own defaults as usual.
+    var leakMemories: [String: Data] = [:] { didSet { save() } }
+
     /// **Pro-control**: the develop page's second level (the owner,
     /// 2026-10-07: "the basic version would have roughly the same information
     /// density as the current version with pro-control exposing more"). The
@@ -73,6 +77,7 @@ final class AppSettings {
     /// **Check for updates at launch** (Settings › General, 2.2.1): once, a few seconds after a plain launch
     /// (`UpdateCheck`). On unless turned off.
     var checksForUpdates = true { didSet { save() } }
+    var negativeHueByDefault = true { didSet { save() } }
     /// **Enable HDR by Default** (Settings › Develop on the Mac; the owner, 2026-11-03): every frame
     /// whose own Enable HDR was never set follows it (`FrameEdit.hdrByDefault`). Off until turned on — here, or by
     /// switching Enable HDR on a photograph, which sets it too (2.4.0, `OpenFrameSession.switchHDR`: the last state the
@@ -139,6 +144,7 @@ final class AppSettings {
         self.defaults = defaults
         defer { isLoading = false }
         guard let d = defaults else { return }
+        leakMemories = (d.dictionary(forKey: "settings.leakMemories") ?? [:]).compactMapValues { $0 as? Data }
         newFrameFilm = d.string(forKey: "settings.newFrameFilm")
         newFramePaper = d.string(forKey: "settings.newFramePaper")
         lastFilm = d.string(forKey: "settings.lastFilm") ?? lastFilm
@@ -167,6 +173,7 @@ final class AppSettings {
         cropRemapsFrame = d.bool(forKey: "settings.cropRemapsFrame")
         canvasGamut = d.string(forKey: "settings.canvasGamut").flatMap(CanvasGamut.init(rawValue:)) ?? canvasGamut
         if d.object(forKey: "settings.checksForUpdates") != nil { checksForUpdates = d.bool(forKey: "settings.checksForUpdates") }
+        negativeHueByDefault = d.object(forKey: "settings.negativeHueByDefault") as? Bool ?? true
         hdrByDefault = d.bool(forKey: "settings.hdrByDefault")
         // An initialiser's own assignment runs no `didSet`: what was kept is handed to the frames here, or a
         // relaunch would follow "off" until the box was touched again.
@@ -207,6 +214,7 @@ final class AppSettings {
         d.set(finishInBackground, forKey: "settings.finishInBackground")
         if let data = try? JSONEncoder().encode(recipe) { d.set(data, forKey: "settings.recipe") }
         d.set(bodySeed, forKey: "settings.bodySeed")
+        d.set(leakMemories, forKey: "settings.leakMemories")
         d.set(advanceAfterRating, forKey: "settings.advanceAfterRating")
         d.set(proControl, forKey: "settings.proControl")
         d.set(NSNumber(value: workingCopiesLimit), forKey: "settings.workingCopiesLimit")
@@ -215,6 +223,7 @@ final class AppSettings {
         d.set(cropRemapsFrame, forKey: "settings.cropRemapsFrame")
         d.set(canvasGamut.rawValue, forKey: "settings.canvasGamut")
         d.set(checksForUpdates, forKey: "settings.checksForUpdates")
+        d.set(negativeHueByDefault, forKey: "settings.negativeHueByDefault")
         d.set(hdrByDefault, forKey: "settings.hdrByDefault")
         d.set(edrByDefault, forKey: "settings.edrByDefault")
         d.set(galleryView.rawValue, forKey: "settings.galleryView")

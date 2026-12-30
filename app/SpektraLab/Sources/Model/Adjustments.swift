@@ -950,3 +950,15 @@ struct Layer2Uniforms: Equatable, Sendable {
         return u
     }
 }
+
+/// Library Quick Adjust moves just Edit's exposure. The integer is the
+/// stepper position. Do not quantize an existing slider or imported value.
+struct RelativeExposure: Equatable, Sendable {
+    let tenths: Int
+
+    func applied(to original: Double) -> (value: Double, clipped: Bool) {
+        let sum = original + Double(tenths) / 10
+        let range = Layer2Control.exposure.range
+        return (max(range.lowerBound, min(sum, range.upperBound)), !range.contains(sum))
+    }
+}

@@ -100,21 +100,298 @@ enum MacLUTCheck {
         guard await developed(session), let base = session.developedCGImage else { return step("the page developed", false, "no develop landed") }
         step("a photograph", true, "\(photo.fileName), develop \(base.width) x \(base.height), LUTs kept in \(luts.folder.path)")
 
+        await capture(session, "lut-empty")
+        step("L0 visible by default, empty library", FeatureFlags.luts && AdjustTool.lut.isOffered &&
+             LUTToolShown.last != nil && luts.loaded && luts.assets.isEmpty, "no interface override")
         // L1 · import.
         let files = out.appendingPathComponent("cubes", isDirectory: true)
         try? FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
         func cube(_ t: CubeLUT, _ name: String) -> URL {
             let u = files.appendingPathComponent(name); try? CubeParser.text(t, title: name).write(to: u, atomically: true, encoding: .utf8); return u
         }
+        if CommandLine.arguments.contains("--lut-empty-import") {
+            // Only Finder is stubbed. An empty tool goes directly to the file picker.
+            let before = session.edit
+            func request(_ files: [URL]?) {
+                LUTImportPanel.debugAnswer = .some(files)
+                NotificationCenter.default.post(name: LUTToolShown.browse, object: "import")
+            }
+            request(nil)
+            try? await Task.sleep(for: .milliseconds(500))
+            step("Empty picker cancel", LUTImportPanel.debugAnswer == nil && luts.assets.isEmpty &&
+                 session.edit == before && model.router.cover == nil, "no sheet or added table")
+            request([cube(swap, "Swap RB.cube")])
+            for _ in 0..<60 where luts.assets.isEmpty || luts.importing {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            await capture(session, "lut-first-import")
+            step("Empty picker opens Finder once", LUTImportPanel.debugAnswer == nil &&
+                 model.router.cover == nil && luts.asset(swap.id)?.encoding == .srgb &&
+                 LUTToolShown.choiceRows == [swap.id] && session.edit == before, "one tile, no automatic edit")
+            NotificationCenter.default.post(name: LUTToolShown.browse, object: "settings")
+            await capture(session, "lut-first-settings")
+            step("Browser opens management in Settings", model.router.cover != nil && MacSettingsCheck.section == .luts &&
+                 LUTToolShown.managerRows == [swap.id] && session.edit == before, "same library, no edits")
+            return
+        }
+        if CommandLine.arguments.contains("--lut-installed-looks") {
+            // Opt-in only. The runner uses a copy of the app, its own bundle
+            // identifier and a scratch library. The Adobe folder is read only.
+            let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"]
+            guard let home, !home.isEmpty,
+                  Bundle.main.bundleIdentifier?.hasPrefix("com.spektralab.mac.check.") == true,
+                  luts.folder.resolvingSymlinksInPath().path.hasPrefix(URL(fileURLWithPath: home).resolvingSymlinksInPath().path + "/"),
+                  luts.assets.isEmpty else { return step("isolated LUT test", false, "must use lut_check.sh") }
+            let before = session.edit
+            let initial = LUTThumbnailRenderer.shared.counters
+            luts.findLooks()
+            for _ in 0..<1800 where luts.looking { try? await Task.sleep(for: .milliseconds(100)) }
+            guard let discovered = luts.scan, !luts.looking else { return step("Adobe scan", false, "scan incomplete") }
+            let keys = Set(discovered.compactMap(\.idForInstall))
+            step("scan is read only", !keys.isEmpty && luts.assets.isEmpty && session.edit == before,
+                 "\(discovered.count) looks, \(keys.count) unique compatible tables")
+            guard !keys.isEmpty else { return }
+            LUTSettings.open(model.router, reference: session.shownAdjustments.lut)
+            for _ in 0..<100 where MacSettingsCheck.section != .luts { try? await Task.sleep(for: .milliseconds(50)) }
+            NotificationCenter.default.post(name: MacSettingsLUTs.drive, object: "adobe")
+            await capture(session, "available-adobe")
+            await checkLookRows(session, discovered: discovered, installed: false, step: step)
+            model.router.dismissCover()
+            try? await Task.sleep(for: .milliseconds(450))
+            luts.installLooks()
+            for _ in 0..<1800 where luts.assets.count < keys.count { try? await Task.sleep(for: .milliseconds(100)) }
+            for _ in 0..<100 where luts.importing { try? await Task.sleep(for: .milliseconds(100)) }
+            step("installation is confined to the test copy", luts.present == keys && session.edit == before,
+                 "\(luts.present.count) ready to use")
+            guard !luts.present.isEmpty else { return }
+            for _ in 0..<160 where LUTThumbnailRenderer.shared.counters.displayed < initial.displayed + 3 {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            await capture(session, "installed-edit")
+            let counters = LUTThumbnailRenderer.shared.counters
+            step("only visible Looks reach the preview renderer",
+                 counters.displayed > initial.displayed && counters.failed == initial.failed &&
+                 counters.requested - initial.requested < keys.count && session.edit == before,
+                 "requests \(counters.requested - initial.requested), displayed \(counters.displayed - initial.displayed), failed \(counters.failed - initial.failed)")
+            if let choice = luts.assets.first(where: { $0.name == "Artistic 03" }) ?? luts.assets.first {
+                session.chooseLUT(choice)
+                await capture(session, "installed-selected")
+                step("chosen look retained", session.edit.adjustments.lut?.id == choice.id, "selected by asset identity")
+            }
+            LUTSettings.open(model.router, reference: session.shownAdjustments.lut)
+            await capture(session, "installed-settings")
+            NotificationCenter.default.post(name: MacSettingsLUTs.drive, object: "adobe")
+            await capture(session, "installed-adobe")
+            await checkLookRows(session, discovered: discovered, installed: true, step: step)
+            step("settings show the scan", MacSettingsCheck.section == .luts && luts.scan?.count == discovered.count,
+                 "list and diagnostics are separate from the editor")
+            return
+        }
+        if CommandLine.arguments.contains("--lut-settings-only") {
+            // Drive the real Settings page. Only the native file-picker response is supplied.
+            let before = session.edit
+            LUTSettings.open(model.router, reference: session.shownAdjustments.lut)
+            await capture(session, "settings-empty")
+            step("S1 Settings opens on the LUT library", MacSettingsCheck.section == .luts &&
+                 LUTToolShown.managerRows == [] && luts.scan == nil, "no automatic scan")
+            LUTImportPanel.debugAnswer = .some([cube(swap, "Swap RB.cube")])
+            NotificationCenter.default.post(name: MacSettingsLUTs.drive, object: "import")
+            for _ in 0..<100 where luts.assets.isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
+            await capture(session, "settings-import")
+            step("S2 a single file goes straight to sRGB without an encoding question",
+                 luts.asset(swap.id)?.encoding == .srgb && LUTToolShown.managerRows == [swap.id] &&
+                 LUTImportPanel.debugAnswer == nil && session.edit == before, "one interaction, no edit")
+            var urls: [URL] = []
+            for i in 1...720 {
+                let tint = Float(i) / 1024
+                let table = CubeLUT.made(size: 3) { c in SIMD3(c.x, c.y, c.z * tint) }
+                urls.append(cube(table, "Studio \(i).cube"))
+            }
+            LUTImportPanel.debugAnswer = .some(urls)
+            NotificationCenter.default.post(name: MacSettingsLUTs.drive, object: "import")
+            for _ in 0..<600 where luts.assets.count < 721 { try? await Task.sleep(for: .milliseconds(50)) }
+            guard let middle = luts.assets.first(where: { $0.name == "Studio 365" }) else {
+                return step("S3 721 synthetic tables", false, "\(luts.assets.count) in library")
+            }
+            let ready = !luts.importing && luts.outcomes.count == 720
+            let grouped = await luts.setGroup(middle.id, "Portrait")
+            let starred = await luts.setFavorite(middle.id, true)
+            step("S3 new rows accept immediate organization", ready && grouped && starred && session.edit == before,
+                 "ready \(ready), grouped \(grouped), starred \(starred), report \(luts.outcomes.count)")
+            await capture(session, "settings-library")
+            step("S3 721 synthetic tables in the settings list", LUTToolShown.managerRows == luts.assets.map(\.id)
+                 && luts.assets.count == 721 && luts.scan == nil, "synthetic cubes only, no third-party assets")
+            NotificationCenter.default.post(name: MacSettingsLUTs.drive, object: "favorites")
+            await capture(session, "settings-favorites")
+            step("S4 favorites isolate the grouped table", LUTToolShown.managerRows == [middle.id]
+                 && MacSettingsLUTs.inspectedID == middle.id && luts.groups == ["Portrait"] && session.edit == before,
+                 "rows \(LUTToolShown.managerRows?.count ?? -1), groups \(luts.groups), inspector \(MacSettingsLUTs.inspectedID == middle.id), photo unchanged \(session.edit == before)")
+            NotificationCenter.default.post(name: MacSettingsLUTs.drive, object: "organize")
+            await capture(session, "settings-organize")
+            NotificationCenter.default.post(name: MacSettingsLUTs.drive, object: "move")
+            for _ in 0..<100 where !luts.groups.contains("Studio tests") { try? await Task.sleep(for: .milliseconds(50)) }
+            await capture(session, "settings-moved")
+            step("S4 grouped selection", luts.assets.filter { $0.group == "Studio tests" }.count == 3
+                 && luts.asset(middle.id)?.group == "Portrait" && luts.asset(middle.id)?.favorite == true
+                 && MacSettingsLUTs.inspectedID.flatMap({ luts.asset($0)?.group }) == "Studio tests"
+                 && session.edit == before, "only the three selected rows moved and the inspector followed")
+            NotificationCenter.default.post(name: MacSettingsLUTs.drive, object: "report")
+            await capture(session, "settings-report")
+            NotificationCenter.default.post(name: MacSettingsLUTs.drive, object: "adobe")
+            await capture(session, "settings-adobe")
+            step("S5 Adobe needs a scan action", luts.scan == nil && !luts.looking && session.edit == before,
+                 "opening the tab never reads the Adobe folder")
+            return
+        }
         let bad = files.appendingPathComponent("shaper.cube")
         try? "LUT_1D_SIZE 2\n0 0 0\n1 1 1\n".write(to: bad, atomically: true, encoding: .utf8)
         let outcome = await luts.importFiles([cube(swap, "Swap RB.cube"), cube(halfSat, "Half saturation.cube"),
                                               cube(CubeLUT.identity(size: 33), "Identity.cube"), bad, cube(swap, "swap again.cube")], encoding: .srgb)
         let lines = outcome.map { $0.file + ": " + $0.line }
-        step("L1 import: three LUTs, a 1D file and a duplicate refused", luts.assets.count == 3 && outcome[3].line == "Not a 3D LUT"
-             && outcome[4].line == "Already imported as “Swap RB”", lines.joined(separator: " · "))
+        step("L1 import: three LUTs, a 1D file and a duplicate refused", luts.assets.count == 3 && outcome.count == 5 && outcome[3].line == L("Not a 3D LUT")
+             && outcome[4].line == LUTRefusal.duplicate(name: "Swap RB").line, lines.joined(separator: " · "))
         guard let swapA = luts.asset(swap.id), let halfA = luts.asset(halfSat.id) else { return }
         await luts.setEncoding(halfA.id, .rec709)
+        let beforeSearch = session.edit
+        func drive(_ command: String) {
+            NotificationCenter.default.post(name: LUTToolShown.browse, object: command)
+        }
+        await capture(session, "lut-choices")
+        step("L1 inline browser shows imported assets", LUTToolShown.choiceRows == luts.assets.map(\.id),
+             "visible choices \(LUTToolShown.choiceRows?.count ?? -1)")
+        if CommandLine.arguments.contains("--lut-grid-720") {
+            step("L1 initial three thumbnails fit the editor", LUTToolShown.galleryFits,
+                 "gallery height \(LUTToolShown.galleryHeight)")
+        }
+        NotificationCenter.default.post(name: LUTToolShown.search, object: "no-match-888")
+        await capture(session, "lut-no-results")
+        step("L1 filtered choices have no results", LUTToolShown.choiceRows == [], "empty list after search")
+        if CommandLine.arguments.contains("--lut-grid-720") {
+            step("L1 no-match message fits both scroll views", LUTToolShown.galleryFits && LUTToolShown.emptyTextFits,
+                 "gallery \(LUTToolShown.galleryHeight) pt, outer \(LUTToolShown.galleryFits), text \(LUTToolShown.emptyTextFits)")
+        }
+        drive("apply")
+        drive("clear")
+        try? await Task.sleep(for: .milliseconds(500))
+        if CommandLine.arguments.contains("--lut-grid-720") || CommandLine.arguments.contains("--lut-grid-pointer") {
+            // Do not reopen the tool here. An explicit reveal hides a clipped
+            // bottom row when clearing a search brings the pictures back.
+            MacWindowCapture.capture(named: "lut-after-clear")
+            let firstRow = luts.assets.prefix(LUTToolShown.columns).map(\.id)
+            step("L1 clearing an empty query restores the entire row", LUTToolShown.galleryFits &&
+                 LUTToolShown.choiceRows?.count == 3 && !firstRow.isEmpty && LUTToolShown.fittingTiles.isSuperset(of: firstRow),
+                 "gallery \(LUTToolShown.galleryHeight) pt, outer \(LUTToolShown.galleryFits), complete tiles \(LUTToolShown.fittingTiles.count)")
+        }
+        step("L1 import, search and cancel leave the frame unchanged", beforeSearch == session.edit &&
+             session.edit.adjustments.lut == nil, "explicit choice required")
+
+        if CommandLine.arguments.contains("--lut-grid-hover") {
+            await hover(session, model: model, swap: swapA, half: luts.asset(halfA.id) ?? halfA, step: step)
+            return
+        }
+
+        // Scratch-home route for the actual grid. Three original tables plus
+        // 717 distinct, intentionally small transforms. No camera profiles,
+        // external library or additional export suite.
+        let large = CommandLine.arguments.contains("--lut-grid-720")
+        if large || CommandLine.arguments.contains("--lut-choices-only") {
+            let count = large ? 717 : 80
+            let files = (1...count).map { n in
+                let lift = Float(n) / 1000
+                let tint = Float((n * 7) % 11) / 12
+                return cube(CubeLUT.made(size: 2) { p in
+                    SIMD3<Float>(p.x * (1 - tint) + p.z * tint, p.y * (1 - lift), p.z * (1 - tint) + p.y * tint)
+                }, large && n == count
+                    ? "Z Spring Portrait Collection – Warm Lights and Long Shadows – Daylight 03.cube"
+                    : "Studio \(n).cube")
+            }
+            let initial = LUTThumbnailRenderer.shared.counters
+            _ = await luts.importFiles(files, encoding: .srgb)
+            let assets = luts.assets
+            step("L1 large library", assets.count == count + 3, "rows \(assets.count)")
+            guard assets.count == count + 3 else { return }
+            let index = large ? 451 : 55
+            let centre = assets[index]
+            session.chooseLUT(centre)
+            await capture(session, "lut-applied")
+            drive("locate")
+            await capture(session, "lut-current")
+            step("L1 locate active tile", LUTToolShown.cursor == centre.id, centre.name)
+            let columns = LUTToolShown.columns
+            drive("right")
+            try? await Task.sleep(for: .milliseconds(300))
+            step("L1 next tile", LUTToolShown.cursor == assets[index + 1].id && session.edit.adjustments.lut?.id == centre.id,
+                 "moving alone leaves the edit unchanged")
+            let keys = MacShortcutRegistry.shared
+            let right = UIKeyCommand.inputRightArrow
+            step("L1 arrows belong to the focused grid", keys.registrations(of: right).first == L("LUT") + " →",
+                 keys.registrations(of: right).joined(separator: ", "))
+            drive("down")
+            try? await Task.sleep(for: .milliseconds(300))
+            step("L1 next row", columns > 0 && LUTToolShown.cursor == assets[index + 1 + columns].id, "\(columns) across")
+            NotificationCenter.default.post(name: LUTToolShown.search, object: "Studio 5")
+            try? await Task.sleep(for: .milliseconds(300))
+            drive("last")
+            await capture(session, "lut-focused")
+            if large {
+                step("L1 search leaves its selected result fully visible",
+                     LUTToolShown.galleryFits && LUTToolShown.visibleCursor == LUTToolShown.cursor && LUTToolShown.cursor != nil,
+                     "gallery inside editor: \(LUTToolShown.galleryFits), height \(LUTToolShown.galleryHeight)")
+            }
+            let matches = luts.choiceIndex.matching("Studio 5")
+            step("L1 navigate filtered tiles", LUTToolShown.cursor == matches.last?.id &&
+                 LUTToolShown.choiceRows?.count == matches.count && (large || matches.count == 17),
+                 "last available tile, \(matches.count) results")
+            drive("clear")
+            try? await Task.sleep(for: .milliseconds(500))
+            step("L1 leaving the grid releases the arrow keys", !keys.registrations(of: right).contains(L("LUT") + " →"),
+                 keys.registrations(of: right).joined(separator: ", "))
+            if large {
+                drive("last")
+                await capture(session, "lut-end")
+                step("L1 reach item 720", LUTToolShown.cursor == assets.last?.id && (assets.last?.name.count ?? 0) > 60,
+                     "last item: \(assets.last?.name ?? "-")")
+                step("L1 last picture and caption fit both scroll views",
+                     LUTToolShown.galleryFits && LUTToolShown.visibleCursor == assets.last?.id,
+                     "gallery inside editor: \(LUTToolShown.galleryFits), tile inside gallery: \(LUTToolShown.visibleCursor == assets.last?.id)")
+                drive("apply")
+                try? await Task.sleep(for: .milliseconds(400))
+                step("L1 commit focused tile", session.edit.adjustments.lut?.id == assets.last?.id, "Return")
+                session.undo()
+                try? await Task.sleep(for: .milliseconds(400))
+                step("L1 undo tile", session.edit.adjustments.lut?.id == centre.id, "one step")
+                drive("locate")
+                try? await Task.sleep(for: .milliseconds(300))
+                drive("star")
+                _ = await MacMasksCheck.until(4) { luts.asset(centre.id)?.favorite == true }
+                drive("favorites")
+                await capture(session, "lut-starred")
+                step("L1 favorites", LUTToolShown.choiceRows == [centre.id], "only starred items")
+                drive("favorites")
+                try? await Task.sleep(for: .milliseconds(300))
+                drive("fold")
+                await capture(session, "lut-folded")
+                step("L1 collapse group", LUTToolShown.choiceRows == [], "nothing left to select")
+                step("L1 folded gallery only occupies its header", LUTToolShown.galleryHeight > 0 && LUTToolShown.galleryHeight <= 50,
+                     "height \(LUTToolShown.galleryHeight)")
+                drive("fold")
+                drive("size")
+                session.switchLUT(false)
+                await capture(session, "lut-bypass")
+                let final = LUTThumbnailRenderer.shared.counters
+                step("L1 lazy current-photo thumbnails", final.displayed > initial.displayed &&
+                     final.requested - initial.requested < 720 && LUTToolShown.choiceRows?.count == 720,
+                     "requested \(final.requested - initial.requested), shown \(final.displayed - initial.displayed), failed \(final.failed - initial.failed)")
+                step("L1 bypass keeps the chosen LUT", session.edit.adjustments.lut?.id == centre.id &&
+                     session.edit.adjustments.lut?.on == false, "bypass")
+                return
+            }
+            LUTSettings.open(model.router, reference: session.shownAdjustments.lut)
+            await capture(session, "lut-manager")
+            step("L1 management list", LUTToolShown.managerRows == luts.assets.map(\.id)
+                 && session.edit.adjustments.lut?.id == centre.id, "all choices recorded, no edit on management")
+            return
+        }
 
         let edge = min(1600, max(base.width, base.height))
         session.layer2.display(maxPixel: edge)
@@ -228,7 +505,7 @@ enum MacLUTCheck {
         let fileWithout = await exported(model, id, edge, out.appendingPathComponent("missing-export.tif"))
         await capture(session, "lut-tool-missing")
         let toolSaid = LUTToolShown.last?.missing
-        step("L4 the tool says Missing: name", toolSaid == "Swap RB", "the tool drew missing: \(toolSaid ?? "nothing")")
+        step("L4 the tool keeps the missing reference by name", toolSaid == "Swap RB", "the tool drew missing: \(toolSaid ?? "nothing")")
         step("L4 removed: missing by its name, the page and the export drawn without it",
              missing == .missing(name: "Swap RB") && without <= 1.5 && (fileWithout.map { difference($0, plain).mean } ?? 255) <= 1.5,
              String(format: "state %@; page vs no LUT %.2f; export vs no LUT %.2f", "\(missing)", without, fileWithout.map { difference($0, plain).mean } ?? 255))
@@ -317,11 +594,14 @@ enum MacLUTCheck {
         step("L6 off, and 0 %: the develop as it is", (offPage.map { difference($0, plainPage).mean } ?? 255) <= 1.5
              && (zeroPage.map { difference($0, plainPage).mean } ?? 255) <= 1.5 && session.edit.adjustments.lut != nil,
              "the choice kept: \(session.edit.adjustments.lut?.name ?? "none")")
-        // The manager: the Edit Combinations sheet on its LUTs side, from the tool's Manage LUTs….
-        NotificationCenter.default.post(name: LUTToolShown.manage, object: nil)
+        // Management uses the actual Settings route.
+        LUTToolShown.managerRows = nil
+        LUTSettings.open(model.router, reference: session.shownAdjustments.lut)
         try? await Task.sleep(for: .seconds(1.5))
         await capture(session, "lut-manager")
-        MacEditPresetsCheck.dismissAll()
+        step("L6 LUT manager opens with the current list", LUTToolShown.managerRows == luts.assets.map(\.id), "manager appeared")
+        model.router.dismissCover()
+        try? await Task.sleep(for: .milliseconds(400))
         session.change { $0 = .default }
 
         // L7 · an import's LUT chosen only where the page still shows the frame it was asked on (`chooseImported`): the
@@ -343,7 +623,99 @@ enum MacLUTCheck {
              "on its page: \(positive); the page moved on: \(moved); late: \(late); the first frame's LUT \(left?.name ?? "none")")
     }
 
+    /// The opt-in installed-looks check uses its existing, isolated inventory.
+    /// Driving filters here must not rescan, install, or change a photo.
+    private static func checkLookRows(_ session: OpenFrameSession, discovered: [LUTDiscovery],
+                                      installed: Bool, step: (String, Bool, String) -> Void) async {
+        let before = session.edit
+        let keys = Set(discovered.compactMap(\.idForInstall))
+        let skipped = discovered.count - keys.count
+        let count = installed ? 0 : keys.count
+        let prefix = installed ? "installed" : "available"
+        let shown = MacSettingsLUTs.visibleLooks
+        step("\(prefix) default list is compatible only",
+             shown?.scope == .compatible && Set(shown?.keys ?? []) == keys && shown?.skipped == 0
+             && shown?.available == count && shown?.installed == keys.count - count,
+             "\(shown?.keys.count ?? -1) displayed, \(shown?.available ?? -1) available, \(shown?.installed ?? -1) in library")
+        guard installed else { return }
+        NotificationCenter.default.post(name: MacSettingsLUTs.drive, object: "skipped")
+        await capture(session, "installed-skipped")
+        let refusals = MacSettingsLUTs.visibleLooks
+        step("skipped rows have reasons", refusals?.scope == .skipped && refusals?.keys.isEmpty == true
+             && refusals?.skipped == skipped, "\(refusals?.skipped ?? -1) of \(skipped)")
+        NotificationCenter.default.post(name: MacSettingsLUTs.drive, object: "all-looks")
+        await capture(session, "installed-all")
+        let all = MacSettingsLUTs.visibleLooks
+        step("all scan results reachable", all?.scope == .all && Set(all?.keys ?? []) == keys &&
+             all?.skipped == skipped && session.edit == before && LUTLibrary.shared.present == keys,
+             "\(all?.keys.count ?? -1) compatible, \(all?.skipped ?? -1) skipped")
+        NotificationCenter.default.post(name: MacSettingsLUTs.drive, object: "compatible")
+    }
+
     // MARK: helpers
+
+    /// Drive dwell and cancellation without moving the person's mouse. The
+    /// image and caption are read at their real SwiftUI mount points.
+    private static func hover(_ session: OpenFrameSession, model: AppServices, swap: LUTAsset, half: LUTAsset,
+                              step: (String, Bool, String) -> Void) async {
+        func drive(_ command: String) {
+            NotificationCenter.default.post(name: LUTToolShown.browse, object: command)
+        }
+        func showing(_ id: String?) -> Bool {
+            session.auditionedLUTID == id && session.displayedLUTAuditionID == id && LUTToolShown.auditionBadge == id
+        }
+        let before = session.edit
+        let shown = session.shownAdjustments
+        defer { session.cancelLUTAudition() }
+        if CommandLine.arguments.contains("--lut-grid-pointer") {
+            let issue = await session.verifyLUTPointerForCheck(swap)
+            let fixture = CommandLine.arguments.contains("--lut-grid-focus-fixture")
+            step(fixture ? "Hover routing with isolated focus fixture" : "Hover from local pointer",
+                 issue == nil, issue ?? "local mouseMoved mounted then restored")
+        }
+        try? await Task.sleep(for: .milliseconds(750))
+        session.requestLUTAuditionForCheck(swap)
+        try? await Task.sleep(for: .milliseconds(90))
+        session.cancelLUTAudition()
+        try? await Task.sleep(for: .milliseconds(650))
+        step("Hover leaves before dwell", showing(nil) && session.edit == before, "no late preview")
+        session.requestLUTAuditionForCheck(half)
+        try? await Task.sleep(for: .milliseconds(90))
+        session.requestLUTAuditionForCheck(swap)
+        let visible = await MacMasksCheck.until(6) { showing(swap.id) }
+        step("Hover shows only the last tile", visible && session.edit == before && session.shownAdjustments == shown,
+             "temporary canvas and badge, no edit")
+        MacWindowCapture.capture(named: "lut-hover-preview")
+        drive("first")
+        let released = await MacMasksCheck.until(3) { showing(nil) }
+        step("Hover yields to keyboard", released && session.edit == before, "arrows restore canvas")
+        try? await Task.sleep(for: .milliseconds(750))
+        MacWindowCapture.capture(named: "lut-hover-restored")
+        guard let id = LUTToolShown.cursor, let asset = LUTLibrary.shared.asset(id) else {
+            step("Hover finds the first tile", false, "no focused tile")
+            return
+        }
+        session.requestLUTAuditionForCheck(asset)
+        let first = await MacMasksCheck.until(6) { showing(id) }
+        drive("apply")
+        let applied = await MacMasksCheck.until(3) { showing(nil) && session.edit.adjustments.lut?.id == id }
+        step("Hover click commits one choice", first && applied, asset.name)
+        guard applied else { return }
+        session.undo()
+        let restored = await MacMasksCheck.until(3) { session.edit.adjustments.lut == nil }
+        step("Hover choice undoes once", restored && showing(nil), "no preview in history")
+        session.chooseLUT(half)
+        session.switchLUT(false)
+        try? await Task.sleep(for: .milliseconds(750))
+        let bypassed = session.edit
+        session.requestLUTAuditionForCheck(swap)
+        try? await Task.sleep(for: .milliseconds(1200))
+        step("Hover respects bypass", showing(nil) && session.edit == bypassed, "only thumbnails audition while off")
+        session.switchLUT(true)
+        try? await Task.sleep(for: .milliseconds(850))
+        let issue = await session.verifyLUTAuditionForCheck(swap, model: model)
+        step("Hover agrees with a committed picture", issue == nil, issue ?? "geometry, layers and marks")
+    }
 
     /// The window drawn as it is now (`--capture-window`), after the page has had a moment.
     private static func capture(_ session: OpenFrameSession, _ name: String) async {

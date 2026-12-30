@@ -14,6 +14,19 @@ import SwiftUI
 final class MacLibraryActions {
     static let shared = MacLibraryActions()
 
+    var upgradeChange: LibraryAdjustment?
+    var clockSelection: ClockSelection?
+    var batchSelection: BatchEditSelection?
+
+    func pasteCombination(_ clip: SettingsClip, frames: [LibraryFrame.ID], model: AppServices) {
+        _ = paste(clip, onto: frames, model: model, stops: stops)
+    }
+
+    func completedBatch(_ count: Int, previews: [LibraryFrame.ID], model: AppServices) {
+        feed(previews, model: model)
+        say(Notice(said: L("Updated \(count) pictures")), for: .seconds(3))
+    }
+
     /// Why something was refused: a pair that cannot be made, a picture that cannot be opened.
     var refusal: String?
     /// The refusal's title, where it is not "This picture cannot be opened" (a paste's); cleared with it.
@@ -117,11 +130,17 @@ final class MacLibraryActions {
     /// Remove, asked first.
     func ask(_ ids: Set<LibraryFrame.ID>) {
         guard !ids.isEmpty else { return }
+        cancelRemoval()
         removing = ids
         confirmingRemoval = true
     }
 
     func remove(_ model: AppServices, _ library: FrameCatalog) {
+        guard !MacExportRun.shared.isRunning, !model.exporter.isExporting else {
+            cancelRemoval()
+            refusal = L("Wait for export to finish.")
+            return
+        }
         let frames = removing
         removing = []
         // Removing a frame also discards its history and preview. For a catalog
@@ -131,7 +150,30 @@ final class MacLibraryActions {
             if library.isEmpty { library.endSelecting() }
         }
         if leaving.isEmpty { removeFrames() }
-        else { trash(leaving, store: leavingStore, then: removeFrames) }
+        else if let store = leavingStore {
+            let ids = leaving
+            let visit = LibraryVisit(source: ids[0].source, revision: leavingRevision)
+            Task {
+                do {
+                    // A vanished source still owes a refusal. A switch to another
+                    // live source simply retires the old confirmation.
+                    guard store.sources.contains(where: { $0.id == ids[0].source }) else {
+                        throw MacLibraryError.noSource
+                    }
+                    guard visit.matches(store.selectedSourceID, store.sourceRevision) else { return }
+                    let generation = model.macLibrary.trashGeneration &+ 1
+                    try await store.setTrashed(true, for: ids)
+                    guard visit.matches(store.selectedSourceID, store.sourceRevision),
+                          model.macLibrary.trashGeneration == generation else { return }
+                    let safe = await model.macLibrary.unsharedFrames(frames, except: ids[0].source)
+                    guard visit.matches(store.selectedSourceID, store.sourceRevision),
+                          model.macLibrary.trashGeneration == generation,
+                          !MacExportRun.shared.isRunning, !model.exporter.isExporting, !safe.isEmpty else { return }
+                    model.remove(safe)
+                    if library.isEmpty { library.endSelecting() }
+                } catch { refusal = error.localizedDescription }
+            }
+        }
         leaving = []
         leavingStore = nil
         sayKept()
@@ -141,24 +183,24 @@ final class MacLibraryActions {
     /// SpektraLab has edited also loses its frame, its edit and preview, so that is asked first (Remove's
     /// confirmation); one it has not has nothing of SpektraLab's to lose and goes at once.
     private(set) var leaving: [MacImage.ID] = []
+    private var leavingRevision = 0
     private var leavingStore: (any MacLibraryData)?
     func removeFromSpektraLab(_ images: [MacImage], frames: Set<LibraryFrame.ID>, store: any MacLibraryData) {
         guard !images.isEmpty else { return }
-        // Capture One's own pictures stay where Capture One has them (2026-11-16): what SpektraLab has of them (a
-        // frame) goes, and then it says why they are still listed, rather than doing nothing without a word.
+        // A linked source is read-only even for the mirror's legacy imports.
         let held = Self.captureOnes(images, store: store)
         kept = held.isEmpty ? nil : (held.count, Self.keptWords(held, store: store))
-        if frames.isEmpty { trash(images.map(\.id), store: store); sayKept(); return }
+        guard held.isEmpty else { sayKept(); return }
+        if frames.isEmpty { trash(images.map(\.id), store: store); return }
+        ask(frames)
         leaving = images.map(\.id)
         leavingStore = store
-        ask(frames)
+        leavingRevision = store.sourceRevision
     }
 
-    /// Why Remove from SpektraLab has nothing to do for `images`, or nil (2026-11-16): every one is Capture One's
-    /// own (`MacSource.isCaptureOnes`) and none has a frame of SpektraLab's. The picture's menu greys the item with
-    /// this under it, as it greys Capture One's read-only edits (Delete Variant's).
+    /// The same reason appears under the disabled menu item and on a direct invocation.
     static func removeRefusal(_ images: [MacImage], frames: Set<LibraryFrame.ID>, store: any MacLibraryData) -> String? {
-        guard !images.isEmpty, frames.isEmpty else { return nil }
+        guard !images.isEmpty else { return nil }
         let held = captureOnes(images, store: store)
         return held.count == images.count ? keptWords(held, store: store) : nil
     }
@@ -187,70 +229,97 @@ final class MacLibraryActions {
 
     func cancelRemoval() { leaving = []; leavingStore = nil; removing = []; kept = nil }
 
-    private func trash(_ ids: [MacImage.ID], store: (any MacLibraryData)?, then done: @escaping @MainActor () -> Void = {}) {
-        guard let store, !ids.isEmpty else { return }
+    private func trash(_ ids: [MacImage.ID], store: any MacLibraryData, trashed: Bool = true) {
+        let visit = LibraryVisit(source: ids.first?.source, revision: store.sourceRevision)
         Task {
-            do {
-                try await store.setTrashed(true, for: ids)
-                done()
-            } catch { refusal = error.localizedDescription }
+            guard visit.matches(store.selectedSourceID, store.sourceRevision) else { return }
+            do { try await store.setTrashed(trashed, for: ids) }
+            catch {
+                if visit.matches(store.selectedSourceID, store.sourceRevision) { refusal = error.localizedDescription }
+            }
         }
     }
 
     /// 放回: out of 回收站, as it was.
     func putBack(_ images: [MacImage], store: any MacLibraryData) {
-        Task {
-            do { try await store.setTrashed(false, for: images.map(\.id)) } catch { refusal = error.localizedDescription }
-        }
+        trash(images.map(\.id), store: store, trashed: false)
     }
 
-    /// 倾倒全部…, the 废纸篓 row's, asked first: every picture in it to the system's Trash.
+    // Bind both confirmations to this visit to the source. Switching away and back invalidates them.
     private(set) var emptying = 0
-    private var emptyingStore: (any MacLibraryData)?
-    private var emptyingSource: MacSource.ID?
+    private(set) var discarding: [MacImage.ID] = []
+    private var trashStore: (any MacLibraryData)?
+    private var trashRevision = 0
+    private(set) var upgrading = false
     var confirmingEmpty = false
+    var confirmingDiscard = false
+    private func rememberTrash(_ store: any MacLibraryData) -> Bool {
+        guard store.selectedSource?.managesRecords == true, store.supportsRecordRemoval else {
+            refusal = L("This library cannot remove records. You can still put back pictures in an independent library.")
+            return false
+        }
+        trashStore = store
+        trashRevision = store.sourceRevision
+        upgrading = store.needsLibraryUpgrade
+        return true
+    }
+
     func askEmpty(_ count: Int, store: any MacLibraryData) {
+        guard count > 0, rememberTrash(store) else { return }
         emptying = count
-        emptyingStore = store
-        emptyingSource = store.selectedSourceID
         confirmingEmpty = true
     }
 
-    func empty() {
-        // Asked of one source's: another chosen since is not emptied.
-        guard let store = emptyingStore, store.selectedSourceID == emptyingSource else { return }
-        emptyingStore = nil
-        Task {
-            do { try await store.emptyTrash() } catch { sayUndeleted(error) }
-        }
-    }
-
-    private func sayUndeleted(_ error: Error) {
-        refusalTitle = L("Some pictures could not be deleted")
-        refusal = error.localizedDescription
-    }
-
-    /// 删除…, from 废纸篓 only, asked first: the files go to the system's Trash.
-    private(set) var discarding: [MacImage.ID] = []
-    private var discardingStore: (any MacLibraryData)?
-    var confirmingDiscard = false
     func askDiscard(_ images: [MacImage], store: any MacLibraryData) {
-        guard !images.isEmpty else { return }
-        discarding = images.map(\.id)
-        discardingStore = store
+        guard !images.isEmpty, images.allSatisfy({ $0.id.source == store.selectedSourceID }), rememberTrash(store) else { return }
+        var seen = Set<String>()
+        discarding = images.map(\.id).filter { seen.insert($0.image).inserted }
         confirmingDiscard = true
     }
 
-    func discard() {
-        let ids = discarding, store = discardingStore
+    func empty() { commitTrash(nil) }
+    func discard() { commitTrash(discarding) }
+
+    private func commitTrash(_ ids: [MacImage.ID]?) {
+        let revision = trashRevision, upgrade = upgrading
         discarding = []
-        guard let store else { return }
+        guard let store = trashStore, store.sourceRevision == revision else { return }
+        trashStore = nil
         Task {
-            do { try await store.moveToSystemTrash(ids) } catch { sayUndeleted(error) }
+            do {
+                if let ids { try await store.forgetTrashed(ids, revision: revision, upgrade: upgrade) }
+                else { try await store.emptyTrash(revision: revision, upgrade: upgrade) }
+            } catch {
+                refusalTitle = L("Some pictures could not be deleted")
+                refusal = error.localizedDescription
+            }
         }
     }
 
-    /// The words are the dialogs' (`RemovalWords`, through the environment's library).
+    var discardMessage: String {
+        let loss = L("This permanently removes records, variants and their edits from this library. All originals, including managed copies, stay in place. No original file space is freed.")
+        return upgrading ? loss + " " + L("This also upgrades the library. Older versions cannot open it. Back it up first.") : loss
+    }
+
+    private var albumStore: (any MacLibraryData)?
+    private var albumRevision = 0
+    private var albumID: MacCollection.ID?
+    var confirmingAlbum = false
+    func askDeleteAlbum(_ row: MacCollection, store: any MacLibraryData) {
+        albumID = row.id
+        albumStore = store
+        albumRevision = store.sourceRevision
+        confirmingAlbum = true
+    }
+    func deleteAlbum() {
+        guard let id = albumID, let store = albumStore else { return }
+        let revision = albumRevision
+        albumStore = nil
+        Task {
+            do { try await store.deleteAlbum(id, revision: revision) }
+            catch { refusal = error.localizedDescription }
+        }
+    }
 
     /// A half-frame pair's second frame is being asked for, over the library (`MacPairPicker`, 2.5.0 DESIGN §4): Make
     /// Half-Frame Pair on one picture. Nothing is made until it is answered: not the pair, not either frame.
@@ -425,6 +494,15 @@ final class MacLibraryActions {
             refusal = line
             return
         }
+        let visit = LibraryVisit(source: images.first?.id.source, revision: store.sourceRevision)
+        guard visit.matches(store.selectedSourceID, store.sourceRevision),
+              images.allSatisfy({ $0.id.source == visit.source }) else { return }
+        let locks = LibraryLocks(model)
+        guard !images.contains(where: { locks.contains(picture: $0.id, frame: $0.develop?.frameID) }) else {
+            refusalTitle = L("Settings cannot be pasted")
+            refusal = L("Wait for export to finish.")
+            return
+        }
         var known: [LibraryFrame.ID] = []
         var frameless: [MacImage] = []
         for image in images {
@@ -439,21 +517,28 @@ final class MacLibraryActions {
         say(Notice(said: L("Pasting settings onto \(makingCount) pictures…")), for: nil)
         making = Task { [weak self] in
             await before?.value
-            await self?.make(frameless, clip: clip, pasted: pasted, store: store, model: model, stops: generation)
+            await self?.make(frameless, visit: visit, clip: clip, pasted: pasted, store: store, model: model, stops: generation)
         }
     }
 
     /// The frames of `images`, made `carryLimit` at a time, each batch pasted onto as it arrives.
-    private func make(_ images: [MacImage], clip: SettingsClip, pasted: Pasted, store: any MacLibraryData, model: AppServices, stops generation: Int) async {
+    private func make(_ images: [MacImage], visit: LibraryVisit, clip: SettingsClip, pasted: Pasted, store: any MacLibraryData, model: AppServices, stops generation: Int) async {
         var total = pasted
         var offline = 0, unreadable = 0
         var failure: String?
         var start = 0
         while start < images.count {
+            guard visit.matches(store.selectedSourceID, store.sourceRevision) else { break }
             let batch = Array(images[start..<min(start + CatalogSourcesStore.carryLimit, images.count)])
             start += batch.count
             do {
                 let made = try await store.frames(for: batch.map(\.id), focus: nil).frames
+                guard visit.matches(store.selectedSourceID, store.sourceRevision) else { break }
+                let locks = LibraryLocks(model)
+                guard !batch.contains(where: { locks.contains(picture: $0.id, frame: made[$0.id]) }) else {
+                    failure = L("Wait for export to finish.")
+                    break
+                }
                 total += paste(clip, onto: batch.compactMap { made[$0.id] }, model: model, stops: generation)
                 // Left out: offline when its file is not there, unreadable when it is (`adoptLibraryFiles`
                 // makes no frame of a file it cannot probe).
@@ -663,10 +748,10 @@ struct MacLibraryDialogs: ViewModifier {
                                 isPresented: Binding(get: { actions.confirmingDiscard },
                                                      set: { actions.confirmingDiscard = $0 }),
                                 titleVisibility: .visible) {
-                Button(L("Delete"), role: .destructive) { actions.discard() }
+                Button(L("Delete Records"), role: .destructive) { actions.discard() }
                 Button(L("Cancel"), role: .cancel) {}
             } message: {
-                Text(L("The files go to the system's Trash, where Finder can still put them back."))
+                Text(actions.discardMessage)
             }
             .confirmationDialog(actions.emptying == 1 ? L("Delete the picture in the Trash?")
                                                       : L("Delete all \(actions.emptying) pictures in the Trash?"),
@@ -676,7 +761,32 @@ struct MacLibraryDialogs: ViewModifier {
                 Button(L("Empty Trash"), role: .destructive) { actions.empty() }
                 Button(L("Cancel"), role: .cancel) {}
             } message: {
-                Text(L("The files go to the system's Trash, where Finder can still put them back."))
+                Text(actions.discardMessage)
+            }
+            .confirmationDialog(L("Delete this album?"),
+                                isPresented: Binding(get: { actions.confirmingAlbum }, set: { actions.confirmingAlbum = $0 }),
+                                titleVisibility: .visible) {
+                Button(L("Delete Album"), role: .destructive) { actions.deleteAlbum() }
+                Button(L("Cancel"), role: .cancel) {}
+            } message: {
+                Text(L("The pictures and their edits stay in this library."))
+            }
+            .confirmationDialog(L("Upgrade this library?"),
+                                isPresented: Binding(get: { actions.upgradeChange != nil },
+                                                     set: { if !$0 { actions.upgradeChange = nil } }),
+                                titleVisibility: .visible, presenting: actions.upgradeChange) { change in
+                Button(L("Upgrade and Apply")) {
+                    model.macLibrary.adjustmentHistory.submit(change, store: model.macLibrary, allowUpgrade: true)
+                }
+                Button(L("Cancel"), role: .cancel) {}
+            } message: { _ in
+                Text(L("This also upgrades the library. Older versions cannot open it. Back it up first."))
+            }
+            .sheet(item: Binding(get: { actions.clockSelection }, set: { actions.clockSelection = $0 })) { chosen in
+                CameraClockSheet(selection: chosen, store: model.macLibrary)
+            }
+            .sheet(item: Binding(get: { actions.batchSelection }, set: { actions.batchSelection = $0 })) { chosen in
+                BatchEditSheet(selection: chosen, model: model)
             }
             // Delete Variant's question (MacVariantActions.swift), on the same pages.
             .modifier(MacVariantDialogs())

@@ -66,34 +66,46 @@ engine/build.sh bundle       # sync resources into modern_UI/…/Resources/engin
 `build_engine_mac.sh` compiles `engine/` exactly as `engine/build.sh` does (the same sources, `-O2`,
 safe-math kernels for macOS 14, the app's floor since 2.4.2) for the Mac Catalyst target, because a Catalyst app cannot link a
 plain macOS object; it leaves `build/engine-macosx/{libspektralab_engine.a, EngineResources/}`, which
-`gen_project.py` links and copies into the app. Build Release as well as Debug before calling a change
-done: a release path that reaches code under `#if DEBUG` compiles in Debug and fails in Release.
+`gen_project.py` links and copies into the app. Use Debug for development. Build Release for an authorized
+release or a specifically requested Release check. Debug evidence cannot verify code behind build flags.
 
 - **Regenerate the project after adding or removing a Swift file**, and rerun `build_engine_mac.sh`
   after adding an engine `.cpp` (it globs `engine/src/{core,gpu,pipeline}`). A missing Swift file
   reads as `cannot find X in scope`; a stale engine library as a link error.
-- **Test gates** (`app/SpektraLab/tools/gate.py`; `docs/agents/BUILD-AND-TEST.md`, "The Mac app's gates"). While
-  working: the narrowest self-test (`gate.py selftest --only <id>`); show a new regression test red before green.
-  **Before a commit: `gate.py change`**: the self-tests the change compiles into, and the in-app checks of the
-  components it touches; **across every component** where it touches shared code or a contract
-  (`tools/gate_components.json`); a file nothing owns falls up to the whole suite. **Before a merge to `main`: `gate.py
-  full`**, by hand on the Mac mini (~30-40 min; the nightly that was to run it is paused, 2026-11-15: BUILD-AND-TEST.md,
-  "The nightly"). **At a GitHub release: `gate.py release`** (full, every check's broken rules,
-  the timing rows). Timing rows are graded only by `gate.py timing`, on a quiet Mac. The engine's parity harnesses are
-  the `engine` component's check, so they run when engine inputs, kernels, resources or the boundary changed. A new
-  self-test or check gets its row in `tools/selftests.json` or the table, and `gate.py self-test` stays green. **A
-  commit records the gate's summary line** (scope, what ran, the time).
-- **Subagents do not run the gates; the gate runs once, on the integrated work** (the owner, 2026-12-22: "each subagent
-  is spending too much time and effort in each of their own tests"). Where a session splits work among subagents, each
-  one builds what it changed and runs at most the narrowest self-test of it (`gate.py selftest --only <id>`, a new
-  regression test still red once before green). It does not run `gate.py change` or `full`, does not loop the in-app
-  checks, and builds no harness of its own for what a gate already covers; its commits say `gate: left to the
-  integration run`. The main session then merges the branches and has **one** subagent run **one** `gate.py full` on the
-  result, and routes what it finds. Three subagents each running a 35-minute cross-component gate in one GUI session
-  queue behind each other for hours, which is the time this rule saves.
-- **Read the duration, not the failure count.** A full run with fixtures takes minutes; under a minute
-  means the fixture cases skipped (trap 26). A stale test binary can report a stale result — rerun
-  once before investigating an impossible failure.
+
+### Choosing checks
+
+- **Test the changed behavior.** From `app/SpektraLab`, start with `python3 tools/gate.py selftest --only <id>`.
+  Show a new regression test failing before the fix and passing after it. Batch related IDs with commas.
+  Rebuild the affected target when its inputs change. Documentation alone needs a diff and reference check.
+- **Match coverage to risk.** Inspect the running app for visible changes. Check original-file safety for
+  library writes, consumers for contract changes and engine parity for rendering changes. Keep the existing
+  thresholds. Register new tests in `tools/selftests.json` or `tools/gate_components.json` and run
+  `python3 tools/gate.py self-test` when the gate or its tables change.
+- **Local commits and owner-approved local merges** can use focused evidence on the integrated revision.
+  Do not run `change` or `full` solely to commit or merge locally. For wider coverage, preview
+  `python3 tools/gate.py change --plan --changed <base>` first. Shared code and contracts reach every
+  component. An unowned path can select the entire suite. If the plan exceeds the agreed scope, run the
+  relevant checks directly and record the gap. A plan supplies no test result.
+- **Coordinate once.** Use [one shared session](app/SpektraLab/tools/gate/SWARM.md) across worktrees.
+  Set `SPK_SWARM_SESSION` for all participants and `SPK_SWARM_TASK` per worker. Wrap direct builds and SDK
+  commands in `swarm.py run`. Workers build only what they need and run the smallest relevant check.
+  One integrator owns shared checks on the combined work. At cutoff use `freeze`, `handoff` and `report`.
+  Workers leave `change`, `full`, `release` and in-app checks to that integrator.
+- **Rerun with a reason.** Check existing results against the source, build, arguments and fixtures.
+  Rerun for changed inputs, missing coverage or a diagnosed invalid run. Keep failures visible. Never
+  share binaries between worktrees. Record scope, summary, duration and outstanding checks in the commit
+  or linked handoff. Keep private logs local.
+  In the 2026-12-29 overnight JSON, 104 self-test commands took 14 min 13 s to run and accumulated
+  108 min 43 s waiting. Waits overlap across workers. The lock serializes jobs without deduplicating them.
+- **Upstream and release** require separate owner approval. Before promoting to upstream main, run one
+  integrated `gate.py full`. For a release of the same revision, `gate.py release` already includes full
+  coverage plus broken-rule checks. Use that once for both. Run `gate.py timing` separately on a quiet Mac.
+  `swarm.py final` runs the full suite and is reserved for that explicit scope.
+  [Build and test details](docs/agents/BUILD-AND-TEST.md) cover fixtures and skipped cases.
+- **Read the duration and fixture count.** A full run normally takes minutes. Check for skipped inputs
+  on a short run (trap 26). Verify the executable matches the source before diagnosing a surprising result.
+  Exit 3 means incomplete.
 - **Look at the running app.** A green parity suite is not a correct picture (trap 23), a green unit not
   a correct surface (trap 33), and offscreen snapshots cannot see a `CAMetalLayer`.
 
@@ -149,9 +161,6 @@ Full text in `docs/agents/TRAPS.md`. 1–13 are the upstream Python/MLX engine's
   `tools/build_engine_mac.sh` after adding an engine `.cpp`. A missing Swift file reads as
   `cannot find X in scope`; a stale engine library as a link error. (In 1.x both were
   `Tools/gen-project.py`.)
-- **Test gates** (see "Build and test" above; a subagent runs none of them, the integration run does): `gate.py change` before a commit, `gate.py full` before a
-  merge to `main`, `gate.py release` at a release. Record the gate's summary line in the commit message. Show a new regression test
-  red before green.
 - **Anything that shows the frame gets a `SurfaceAgreementTests` case** (trap
   33). Anything that changes the open frame checks `batchExporting` (trap 34).
 - **A test owns its inputs**: inject a `UserDefaults` suite (trap 24), copy
@@ -178,7 +187,7 @@ Full text in `docs/agents/TRAPS.md`. 1–13 are the upstream Python/MLX engine's
 
 - Do not push, and do not merge into `main`, without the owner's approval. **New work goes on a branch of its own
   in a worktree of its own** (`git worktree add -b <area>/<topic>-<date> .claude/worktrees/<topic> <base>`), cut
-  from the latest release line, and **is committed there locally** as it reaches a green gate. It is merged back
+  from the latest release line, and **is committed there locally** with the evidence above. It is merged back
   into `main` only after the owner has checked it by hand and approved it.
 - Do not leave a worktree behind. Once its branch is merged (or dropped by the owner), remove it:
   `git worktree remove .claude/worktrees/<topic>`, `git branch -d <branch>`, and its build products and scratch

@@ -289,16 +289,32 @@ final class ExportService {
     }
 
     /// `layout` lays each picture on a sheet of its own (Print Layout); nil writes the picture alone, as before 2.5.0.
-    func start(_ frameIDs: [LibraryFrame.ID], recipe: ExportRecipe, sheet layout: PrintLayout? = nil) {
+    func start(_ frameIDs: [LibraryFrame.ID], recipe: ExportRecipe, sheet layout: PrintLayout? = nil,
+               expectedEdits: [LibraryFrame.ID: ExportEditSnapshot] = [:]) {
         // A print size with neither measure makes nothing (the Size page says why): refused here too. A sheet's picture
         // is sized by the sheet, so the recipe's own size is not asked.
         guard preview == nil, !frameIDs.isEmpty, layout != nil || !recipe.isRefused else { return }
         stop()
         discardFiles()
+        let items = plannedItems(frameIDs, recipe: recipe, sheet: layout, on: Date())
+        guard !items.isEmpty else { return }
+        let folder = wroteFiles ? Self.scratchRoot.appendingPathComponent("\(getpid())-\(UUID().uuidString)", isDirectory: true) : nil
+        batch = Batch(recipe: recipe, items: items, layout: layout?.held, folder: folder)
+        worker = Task { [weak self] in await self?.run(expectedEdits: expectedEdits) }
+    }
+
+    /// The second file must describe the same edit as the first, even after a retry.
+    func edits(for ids: [LibraryFrame.ID]) -> [LibraryFrame.ID: ExportEditSnapshot] {
+        var result: [LibraryFrame.ID: ExportEditSnapshot] = [:]
+        for id in ids { result[id] = library.frame(id).map { ExportEditSnapshot($0.edit) } }
+        return result
+    }
+
+    /// One shared date keeps both formats together, even across midnight.
+    func plannedItems(_ frameIDs: [LibraryFrame.ID], recipe: ExportRecipe, sheet layout: PrintLayout? = nil,
+                      on today: Date) -> [Item] {
         var taken = Set<String>()
-        // One date for the batch: a batch that runs past midnight names its files alike (issue #111).
-        let today = Date()
-        let items: [Item] = frameIDs.compactMap { id in
+        return frameIDs.compactMap { id in
             guard let f = library.frame(id) else { return nil }
             // A sheet: its picture as the sheet asks it, and the file the sheet's pixels.
             let sheet = layout.map { self.sheet(f, recipe, layout: $0) }
@@ -314,10 +330,6 @@ final class ExportService {
             return Item(id: id, fileName: Self.free(name, among: &taken), size: made.plan.output, picture: f.picture,
                         cappedFrom: made.plan.isCapped ? f.originalSize : nil, limit: limit(f, r))
         }
-        guard !items.isEmpty else { return }
-        let folder = wroteFiles ? Self.scratchRoot.appendingPathComponent("\(getpid())-\(UUID().uuidString)", isDirectory: true) : nil
-        batch = Batch(recipe: recipe, items: items, layout: layout?.held, folder: folder)
-        worker = Task { [weak self] in await self?.run() }
     }
 
     /// Two frames of one name in a batch are two files: "IMG_0001.jpg", "IMG_0001-2.jpg".
@@ -360,12 +372,17 @@ final class ExportService {
         Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: folder) }
     }
 
-    private func run() async {
+    private func run(expectedEdits: [LibraryFrame.ID: ExportEditSnapshot]) async {
         guard let count = batch?.items.count, let recipe = batch?.recipe else { return }
         let folder = batch?.folder
+        var verifiedTables = Set<String>()
         for i in 0..<count {
-            guard !Task.isCancelled, let item = batch?.items[i], var frame = library.frame(item.id) else { return }
+            guard !Task.isCancelled, let item = batch?.items[i] else { return }
             batch?.index = i
+            guard var frame = library.frame(item.id) else {
+                set(i, .notSaved("Nothing to develop it from"))
+                continue
+            }
             let began = Date()
             var fetched: Double?
             // An original that stays in Photos is brought here before its export is planned from it.
@@ -392,6 +409,10 @@ final class ExportService {
             // Its lens correction resolved, as its page resolves it (`LensResolver`), so the file is the canvas's picture.
             if let darkroom { _ = await darkroom.resolveLens(frame) }
             guard !Task.isCancelled else { return }
+            if let expected = expectedEdits[item.id], frame.edit != expected.edit {
+                set(i, .notSaved(L("The edit changed. Start a new export to use it.")))
+                continue
+            }
             // Planned afresh: what the sheet planned may be of a file that was not here then.
             planned = nil
             // Print Layout: the sheet's plan of this picture as it is now, and the picture's render as the sheet asks it.
@@ -407,6 +428,7 @@ final class ExportService {
             // Enable HDR (the export round, D8): a gain map of the curve the export's own
             // render gives, or a slide's second rendition (`HDRGain`); neither, no map, and the log says why.
             // A print sheet is always SDR (DESIGN 2.5.0 §8.2): no map, whatever the frame says.
+            let plannedHDR = frame.filmedEdit.holdsLUTForHDR
             let hdr = sheet == nil && !picturesOnly ? HDRGain.export(for: frame.filmedEdit, format: recipe.format) : (map: false, slideHeadroom: nil, why: nil)
             if let why = hdr.why { log.info("\(item.fileName, privacy: .public): HDR on, no gain map: \(why, privacy: .public)") }
             // A pair's frames are not rendered twice: its map is the curve's.
@@ -449,8 +471,21 @@ final class ExportService {
                 // Stopped while it waited (a cancelled sleep returns at once): nothing of this batch is submitted, and
                 // its row may be a replacement batch's by now (`MacExportCheck` F).
                 guard !Task.isCancelled else { return }
-                var adjustments = frame.edit.editPassActs ? frame.edit.drawnAdjustments : nil
                 let drawn = frame.edit.drawnAdjustments
+                if drawn.enabled, let ref = drawn.lut, ref.acts, verifiedTables.insert(ref.id).inserted {
+                    await LUTLibrary.shared.verifyCopy(ref.id)
+                    guard !Task.isCancelled else { return }
+                }
+                // The default can change while a table loads. Keep the gain-map plan, drawn
+                // adjustments and both files of a pair on the same effective HDR setting.
+                if let expected = expectedEdits[item.id],
+                   plannedHDR != frame.filmedEdit.holdsLUTForHDR ||
+                   drawn != frame.edit.drawnAdjustments ||
+                   !expected.accepts(frame.edit, effectiveHDR: plannedHDR) {
+                    set(i, .notSaved(L("The edit changed. Start a new export to use it.")))
+                    continue
+                }
+                var adjustments = frame.edit.editPassActs ? drawn : nil
                 if drawn.enabled, let ref = drawn.lut, ref.acts, LUTRegistry.shared.availability(ref.id) != .present {
                     adjustments?.lut = nil
                     setWithoutLUT(i, ref.name)
@@ -462,7 +497,7 @@ final class ExportService {
                                         layers: frame.edit.editPassActs ? finishedLayers(frame) : nil,
                                         printCrop: made.plan.printCrop, gainMap: hdr.map, slideHeadroom: slideHeadroom,
                                         hdrLayout: recipe.hdrLayoutInEffect, ppi: sheet?.plan.ppi ?? made.plan.resolution?.ppi,
-                                        sheet: sheet?.plan)
+                                        sheet: sheet?.plan, jpegByteLimit: recipe.byteLimitInEffect)
                 darkroom.prepareExport(job, frame: frame, source: source, isRAW: made.isRAW, plan: made.plan, order: order)
             }
             jobs[job.id] = item.id

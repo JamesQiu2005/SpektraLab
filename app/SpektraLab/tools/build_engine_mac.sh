@@ -15,10 +15,17 @@
 # engine/build.sh's `bundle_resources`, verbatim.
 set -euo pipefail
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+# A whole invocation owns the host slot. Nested engine steps inherit it.
+if [[ -n "${SPK_SWARM_SESSION:-}" && -z "${SPK_SWARM_HELD:-}" ]]; then
+  exec python3 "$here/tools/gate/swarm.py" run -- /bin/bash "$0" "$@"
+fi
 root=$(cd "$here/../.." && pwd)
 eng="$root/engine"
 out="$here/build/engine-macosx"   # $PLATFORM_NAME of a Catalyst build
 obj="$out/obj"
+# Limit cold builds even when invoked outside the overnight scheduler.
+workers=${SPK_BUILD_JOBS:-4}
+[[ "$workers" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid SPK_BUILD_JOBS" >&2; exit 2; }
 rm -rf "$out"; mkdir -p "$obj" "$out/air"
 
 sdk=$(xcrun --sdk macosx --show-sdk-path)
@@ -37,17 +44,22 @@ for arch in arm64 x86_64; do
   target=$arch-apple-ios$CATALYST_FLOOR-macabi
   cxxflags=(-target "$target" -isysroot "$sdk" -std=c++20 -O2 -Wall -Wextra)
   mkdir -p "$obj/$arch"
-  pids=(); objs=()
+  pids=(); objs=(); first=0; failed=0
+  # Bash 3.2 has no wait -n. Keep each compiler's diagnostic with its object.
+  reap_first() {
+    if ! wait "${pids[$first]}"; then
+      echo "FAIL ${objs[$first]}"; cat "${objs[$first]}.log"; failed=1
+    fi
+    first=$((first + 1))
+  }
   for src in "${sources[@]}"; do
+    if (( ${#pids[@]} - first >= workers )); then reap_first; fi
     o="$obj/$arch/$(basename "$src" .cpp).o"
     objs+=("$o")
     "$cxx" "${cxxflags[@]}" "${includes[@]}" -c "$src" -o "$o" 2> "$o.log" &
     pids+=($!)
   done
-  failed=0
-  for i in "${!pids[@]}"; do
-    if ! wait "${pids[$i]}"; then echo "FAIL ${objs[$i]}"; cat "${objs[$i]}.log"; failed=1; fi
-  done
+  while (( first < ${#pids[@]} )); do reap_first; done
   [[ $failed == 0 ]] || exit 1
   xcrun --sdk macosx libtool -static -o "$obj/$arch/libspektralab_engine.a" "${objs[@]}" 2>/dev/null
   slices+=("$obj/$arch/libspektralab_engine.a")

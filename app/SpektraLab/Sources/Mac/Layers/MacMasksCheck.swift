@@ -185,6 +185,7 @@ enum MacMasksCheck {
         MacHistoryPageCheck.layoutWindows()
         await pause(1.0)
         MacWindowCapture.capture(named: name)
+        if name.hasPrefix("10-") { MaskPeopleMenu.LiveMenu.capture(name) }
         let a = CommandLine.arguments
         if let i = a.firstIndex(of: "--masks-check-hold"), i + 1 < a.count, let s = Double(a[i + 1]) {
             print("masks-check: CAPTURE \(name)")
@@ -262,6 +263,9 @@ enum MacMasksCheck {
         if broken?.hasPrefix("geometry-") == true { return await MacMaskToolsCheck.run(m, r, a: a, b24: nil, out: out, broken: broken) }
         // A run of one part alone, while it is being worked on (`MASKS_CHECK_ONLY=find|flat`): not a gate.
         switch ProcessInfo.processInfo.environment["MASKS_CHECK_ONLY"] {
+        case "faces":
+            guard let group = photos.first(where: { $0.fileName.hasPrefix("a-") }) else { return r.check(false, "faces: group imported") }
+            return await MacMaskFindCheck.faces(m, r, a: group, out: out)
         case "find": return await MacMaskFindCheck.run(m, r, a: a, b: [b, c].first { $0.fileName.contains("bund") } ?? b, out: out, broken: nil)
         // The finding's cases, then M1a's kept: run 2 is M1a's kept case after them (the M1c review's item 1).
         case "findkept":
@@ -289,6 +293,13 @@ enum MacMasksCheck {
         }
         // And of the finding's rules (M1c: `MacMaskFindCheck`).
         if broken?.hasPrefix("find-") == true { return await MacMaskFindCheck.run(m, r, a: a, b: [b, c].first { $0.fileName.contains("bund") } ?? b, out: out, broken: broken) }
+        // As for the keyboard below, exercise the actual menu before the
+        // drawings present popovers and switch languages. After that sequence
+        // AppKit disabled the entire Image submenu even on a writable cell.
+        if broken == nil, !skipped.contains("find") {
+            let portrait = [b, c].first { $0.fileName.contains("bund") } ?? b
+            await MacMaskFindCheck.cloneThroughMenu(m, r, picture: portrait.developSource, out: out)
+        }
         guard let s = await develop(m, a.id) else { return r.check(false, "A opens in Develop") }
         func act(_ f: () -> Void) async { f(); await pause(0.25) }
         // M1b's keys, pressed for real, first: after M1a's drawings they do not land (`MacMaskToolsCheck.keys`' note).
@@ -719,7 +730,7 @@ enum MacMasksCheck {
 
     static func kept(_ m: AppServices, _ r: Report, run1: URL) async {
         // A run of the finding's cases alone (`MASKS_CHECK_ONLY=find`) keeps only theirs.
-        if ProcessInfo.processInfo.environment["MASKS_CHECK_ONLY"] == "find" {
+        if ["find", "faces"].contains(ProcessInfo.processInfo.environment["MASKS_CHECK_ONLY"] ?? "") {
             _ = await MacHistoryCheck.photographs(m, atLeast: 3)
             return await MacMaskFindCheck.kept(m, r, run1: run1)
         }

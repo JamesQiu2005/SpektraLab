@@ -52,6 +52,9 @@ final class MaskOverlay {
         var mode: Mode
         /// Output pixels the overlay is moved down by: 0, but for `--masks-check-break geometry-halftexel` (½).
         var nudge: CGFloat = 0
+        /// Transient People-menu masks, keyed by the same digest as a
+        /// committed part. No disk writes just to hover an eye or a lip.
+        var previewPictures: [String: FoundPicture] = [:]
 
         var planeKey: String { MaskBaker.planeKey(layer, source: source) }
         /// The picture's own key: what it is of, and where.
@@ -152,7 +155,7 @@ final class MaskOverlay {
 
     nonisolated static func made(_ ask: Ask, timing: inout Timing, from start: Date) async -> (image: CGImage, plane: MaskPlane)? {
         guard let device = MTLCreateSystemDefaultDevice(), let baker = try? SceneLayerWire.baker(for: device),
-              let plane = try? await baker.bake(ask.layer, source: ask.source) else { return nil }
+              let plane = try? await baker.bake(ask.layer, source: ask.source, found: ask.previewPictures) else { return nil }
         timing.baked = Date().timeIntervalSince(start) * 1000
         let image = render(plane, ask)
         timing.rendered = Date().timeIntervalSince(start) * 1000

@@ -161,7 +161,7 @@ struct MacSettingsStorage: View {
         guard FeatureFlags.luts else { return parts }
         return parts + [
             Part(title: L("LUTs"), bytes: LUTLibrary.shared.bytes, budget: nil,
-                 line: L("The LUTs you imported, as SpektraLab keeps them. Remove them in Edit Combinations, on its LUTs side."),
+                 line: L("Manage imported tables in Settings › LUTs."),
                  keys: ["LUTs"]),
         ]
     }

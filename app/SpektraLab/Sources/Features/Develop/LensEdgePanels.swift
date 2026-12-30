@@ -85,6 +85,8 @@ private struct PartHeading: View {
 // MARK: - 漏光
 
 struct LeakSection: View {
+    @Environment(AppSettings.self) private var settings
+    @State private var replacing: (slot: String, data: Data)?
     let session: OpenFrameSession
 
     private var edit: FrameEdit { session.edit }
@@ -98,6 +100,7 @@ struct LeakSection: View {
                 session.change { $0.leak.kind = kind }
             }
             if EngineFeatures.offers(.leakSeed) { shuffle }
+            if EngineFeatures.offers(.leakCameraSeed), EngineFeatures.offers(.leakFrameSeed) { memoryRow }
             ValueSlider(title: L("Strength", as: "a light leak"),
                         value: Binding(get: { edit.leak.amount }, set: { v in session.change { $0.leak.amount = v } }),
                         range: LeakSettings.amountRange, rest: 1, text: { String(format: "%.2f", $0) },
@@ -119,6 +122,55 @@ struct LeakSection: View {
         guard folded else { return "" }
         let parts = (edit.leak.kind != .off ? [edit.leak.kind.label] : []) + (edit.leak.edgeOn ? [L("Edge Burn", as: "a light leak")] : [])
         return parts.isEmpty ? LeakKind.off.label : parts.joined(separator: Fmt.dot)
+    }
+
+    /// Keep Recall enabled even when the destination has no leak. These are
+    /// app preferences. Saving a slot never changes the open photograph.
+    private var memoryRow: some View {
+        HStack(spacing: 6) {
+            Text(L("Leak Memories")).font(Theme.Font.ui(12.5, .medium)).foregroundStyle(Theme.text)
+            Spacer(minLength: 0)
+            ForEach(["A", "B", "C"], id: \.self) { slot in
+                let saved = settings.leakMemories[slot].flatMap(LeakSettings.memory(from:))
+                Menu {
+                    if let saved {
+                        Button {
+                            guard edit.leak != saved else { return }
+                            session.change { $0.leak = saved }
+                        } label: { Label(L("Recall Leak") + " " + slot, systemImage: "arrow.uturn.backward") }
+                    }
+                    Button {
+                        // Freeze the source before confirmation. A page or
+                        // camera change must not swap the leak under this dialog.
+                        guard edit.leak.isOn, let data = try? JSONEncoder().encode(edit.savedLeak(bodySeed: settings.bodySeed)) else { return }
+                        if saved == nil { settings.leakMemories[slot] = data }
+                        else { replacing = (slot, data) }
+                    } label: {
+                        Label((saved == nil ? L("Save Leak") : L("Replace Leak…")) + " " + slot, systemImage: "tray.and.arrow.down")
+                    }
+                    .disabled(!edit.leak.isOn)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(verbatim: slot)
+                        Image(systemName: saved == nil ? "circle" : "circle.fill").font(.system(size: 6))
+                    }
+                    .font(Theme.Font.ui(12.5, .medium))
+                    .foregroundStyle(saved == nil ? Theme.secondaryText : Theme.text)
+                    .frame(minWidth: 34, minHeight: 28).background(Capsule().fill(Theme.card))
+                }
+                .menuIndicator(.hidden)
+                .accessibilityIdentifier("v5.develop.leak.memory." + slot)
+                .accessibilityLabel(L("Leak Memories") + " " + slot)
+                .accessibilityValue(saved?.summary ?? L("Empty"))
+                .help(saved?.summary ?? L("Save Leak") + " " + slot)
+            }
+        }
+        .confirmationDialog(L("Replace Leak…") + " " + (replacing?.slot ?? ""),
+                            isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }),
+                            titleVisibility: .visible, presenting: replacing) { pending in
+            Button(L("Replace"), role: .destructive) { settings.leakMemories[pending.slot] = pending.data }
+            Button(L("Cancel"), role: .cancel) {}
+        }
     }
 
     /// **边缘漏光 Edge Burn** (API-SPEC §21.9, 2026-11-16): not a kind but its own layer of the leak, so it is a switch
@@ -175,10 +227,10 @@ struct LeakSection: View {
             .buttonStyle(PressStyle())
             .contextMenu {
                 Button {
-                    guard edit.leak.seed != 0 else { return }
+                    guard !edit.leak.usesCamera else { return }
                     session.change { $0.leak.seed = 0 }
                 } label: { Label(L("Camera's Own", as: "a light leak"), systemImage: "camera") }
-                    .disabled(edit.leak.seed == 0)
+                    .disabled(edit.leak.usesCamera)
                     .accessibilityIdentifier("v5.develop.leak.cameraOwn")
             }
             .accessibilityIdentifier("v5.develop.leak.shuffle")

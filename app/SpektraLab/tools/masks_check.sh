@@ -9,6 +9,11 @@
 # the terminal may record the screen, the window server's (`screencapture -l`, <out>/captures/<name>-screen-*.png),
 # which also sees the canvas and a menu. Run 2 relaunches on the same home: the layers kept, an Undo after it.
 #
+#   MASKS_CHECK_ONLY=faces tools/masks_check.sh GROUP_PHOTO --app PATH --out DIR
+#   Add MASKS_CHECK_REGIONS=1 with the trial model and a group with visible faces and hands or necks.
+#   MASKS_CHECK_SINGLE=1 instead uses a single portrait with a clear face, hair and visible body skin.
+#   The group check needs at least two well-separated faces. It copies the photo and exercises only that menu,
+#   local brush refinement, undo, re-finding, and relaunch. It needs no RAW and does not run the timing cases.
 #   tools/masks_check.sh [RAW] [--raw24 RAW] [--out DIR] [--app PATH] [--keep] [--self-test] [--function [--skip find,flat] | --untimed | --timing]
 #
 # --function (the gate's area tier, `tools/gate.py area`, 2026-11-14): runs 1 and 2 with every case's checks and the keys
@@ -61,14 +66,21 @@ bin="$app/Contents/MacOS/SpektraLab"
 # A copy with a bundle identifier of this run's own: the build's preferences are never reachable (tools/check_app.sh).
 source "$here/tools/check_app.sh"; check_app_isolate "$app"
 source "$here/tools/gate/fixtures.sh"
+if [[ "${MASKS_CHECK_ONLY:-}" == faces && ! -f "$raw" ]]; then echo "masks-check: supply a group photo"; exit 2; fi
 [[ -n "$raw" ]] || raw=$(spk_raw 1) || true
 [[ -f "$raw" ]] || { echo "masks-check: FAIL no RAW in $(spk_raw_folder)"; exit 2; }
 # A second RAW, a Sony's, where the folder has one: a coarser frame beside the large one.
-[[ -n "$raw24" ]] || raw24=$(spk_raw 1 arw) || true
+[[ "${MASKS_CHECK_ONLY:-}" == faces || -n "$raw24" ]] || raw24=$(spk_raw 1 arw) || true
 mkdir -p "$here/build/tools"
 swiftc -O "$here/tools/capture_windows.swift" -o "$here/build/tools/capture_windows" 2> /dev/null || true
 swiftc -O "$here/tools/post_keys.swift" -o "$here/build/tools/post_keys" 2> /dev/null || true
 swiftc -O "$here/tools/post_pointer.swift" -o "$here/build/tools/post_pointer" 2> /dev/null || true
+
+# A posted CGEvent can be silently discarded without Accessibility access.
+# In that case use the same local NSEvent route as the import check.
+if ! "$here/build/tools/post_keys" --preflight; then
+  export SPK_MASKS_LOCAL_KEYS=1
+fi
 
 fresh_home() {
   home=$(mktemp -d "${TMPDIR:-/tmp}/masks-check-home.XXXXXX")

@@ -2507,3 +2507,13 @@ library.json	$.frames[].edit.adjustments.lut.id	path
 library.json	$.frames[].edit.adjustments.lut.intensity	path
 library.json	$.frames[].edit.adjustments.lut.name	path
 library.json	$.frames[].edit.adjustments.lut.on	path
+look-presets.json	$.presets[].lut	path
+look-presets.json	$.presets[].lut.id	path
+look-presets.json	$.presets[].lut.intensity	path
+look-presets.json	$.presets[].lut.name	path
+look-presets.json	$.presets[].lut.on	path
+LUTs/index.json	$.luts[].encoding=lookAdobe	path
+LUTs/index.json	$.luts[].encoding=lookAdobeExtended	path
+LUTs/index.json	$.luts[].encoding=lookSRGB	path
+LUTs/index.json	$.luts[].encoding=lookSRGBExtended	path
+LUTs/index.json	$.luts[].encoding=lookProPhoto	path

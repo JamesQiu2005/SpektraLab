@@ -96,6 +96,19 @@ final class AdjustLayout {
     }
 }
 
+// A gallery has its own scrolling surface. Only deliberate gallery
+// navigation may bring its containing section back into the viewport.
+private struct RevealLUTColumn: EnvironmentKey {
+    static var defaultValue: @MainActor () -> Void { {} }
+}
+
+extension EnvironmentValues {
+    var revealLUTColumn: @MainActor () -> Void {
+        get { self[RevealLUTColumn.self] }
+        set { self[RevealLUTColumn.self] = newValue }
+    }
+}
+
 /// Edit › Adjust in the column: every tool as a folding section, in the column's order, scrolling as one.
 struct AdjustColumn: View {
     let session: OpenFrameSession
@@ -109,6 +122,7 @@ struct AdjustColumn: View {
     @State private var travel: CGFloat = 0
     /// Each section's height now, for when the dragged one has passed half of its neighbour.
     @State private var heights: [AdjustTool: CGFloat] = [:]
+    @State private var viewport: CGFloat = 0
 
     var body: some View {
         ScrollViewReader { reader in
@@ -129,6 +143,11 @@ struct AdjustColumn: View {
                 .padding(.bottom, 12)
             }
             .scrollIndicators(.automatic)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
+            .environment(\.revealLUTColumn) { scroll(to: .lut, reader, align: false) }
+            .onChange(of: layout.isOpen(.lut)) { _, open in
+                if open { scroll(to: .lut, reader) }
+            }
             // A tool asked open from elsewhere (the page's navigation, the driver): open here, and in view.
             .onChange(of: session.pageNavigation.adjust, initial: true) { _, asked in
                 guard let asked, asked.isOffered else { return }
@@ -163,6 +182,7 @@ struct AdjustColumn: View {
     private func reorder(_ t: AdjustTool) -> some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .onChanged { v in
+                guard session.toolPreview.active == nil else { return }
                 if dragging != t { dragging = t; passed = 0 }
                 travel = v.translation.height
                 while true {
@@ -183,8 +203,13 @@ struct AdjustColumn: View {
             }
     }
 
-    private func scroll(to t: AdjustTool, _ reader: ScrollViewProxy) {
-        DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.2)) { reader.scrollTo(t, anchor: .top) } }
+    private func scroll(to t: AdjustTool, _ reader: ScrollViewProxy, align: Bool = true) {
+        DispatchQueue.main.async {
+            guard layout.isOpen(t), dragging == nil else { return }
+            let bottom = t == .lut && LUTBrowseGrid.revealBottom(section: heights[t] ?? 0, viewport: viewport)
+            let anchor: UnitPoint? = bottom ? .bottom : (align ? .top : nil)
+            withAnimation(align ? .easeOut(duration: 0.2) : nil) { reader.scrollTo(t, anchor: anchor) }
+        }
     }
 }
 
@@ -219,6 +244,9 @@ struct AdjustSectionHeader: View {
             if !atRest { Circle().fill(Theme.accent).frame(width: 5, height: 5).accessibilityHidden(true) }
         } accessory: {
             if open, tool == .temperature { NeutralPickButton(session: session, target: .print, diameter: 22) }
+            if !tool.isNeutral(in: session.adjustments) {
+                MacToolEye(session: session, tool: tool)
+            }
             if !atRest {
                 small("arrow.counterclockwise", label: L("Reset") + " " + tool.title) {
                     session.resetAdjust(tool)

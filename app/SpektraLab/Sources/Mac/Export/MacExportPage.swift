@@ -148,6 +148,13 @@ private struct MacExportScreen: View {
 
     /// The recipe being made; nil until it is changed, which reads the last one (as the sheet does).
     @State private var recipe: ExportRecipe?
+    @State private var companion: ExportRecipe?
+    @State private var showingReceipts = false
+    @State private var printerProof = false
+    @State private var showsWarning = false
+    #if SPK_ENGINE
+    @State private var warningArea: ExportGamutWarning.Area?
+    #endif
     /// The picture in front (the viewer's); nil after a click on the grid's empty space.
     @State private var focus: Int? = 0
     /// The viewer beside the grid, or the grid alone (the library's switch); kept for the next batch.
@@ -191,10 +198,16 @@ private struct MacExportScreen: View {
                 .frame(width: WindowLayout.columnWidth)
             Rectangle().fill(Theme.wall).frame(width: 1).ignoresSafeArea()
             preview
+                #if SPK_ENGINE
+                .onPreferenceChange(ExportGamutWarning.AreaPreference.self) { warningArea = $0 }
+                #endif
         }
         .background(Theme.background.ignoresSafeArea())
         .appColorScheme()
         .background { keys }
+        .sheet(isPresented: $showingReceipts) { receipts }
+        .onChange(of: binding.wrappedValue.format) { _, _ in companion = nil }
+        .onChange(of: binding.wrappedValue.destination) { _, _ in companion = nil }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
             let begins = startsAfterPicking
             startsAfterPicking = false
@@ -213,6 +226,23 @@ private struct MacExportScreen: View {
             if let i = followed { focus = i }
             #if DEBUG
             // `--export-check`: the check presses this page's own Export, with its recipe and folder.
+            #if SPK_ENGINE
+            if CommandLine.arguments.contains("--export-proof-only") {
+                MacExportPreviewCheck.controls = { warning, proof in
+                    showsWarning = warning
+                    printerProof = proof
+                }
+                MacExportPreviewCheck.area = { warningArea }
+            }
+            #endif
+            if CommandLine.arguments.contains("--export-check-delivery") {
+                MacExportCheck.preparePair = { first, second, root in
+                    recipe = first
+                    folder = root
+                    companion = second
+                }
+                MacExportCheck.showDetails = { showingReceipts = true }
+            }
             MacExportCheck.attach { r, f in
                 recipe = r
                 if let f { folder = f }
@@ -330,20 +360,160 @@ private struct MacExportScreen: View {
                 }
                 .modifier(Separated())
                 ColourRow(recipe: recipe).modifier(Separated())
-                ExportEstimateRow(bytes: estimate, of: frames.count > 1 ? shown?.stem : nil)
+                if let focused = proofFrame {
+                    proofControls(focused, target: CanvasGamut(recipe.wrappedValue.colour)).modifier(Separated())
+                }
+                if recipe.wrappedValue.byteLimitInEffect == nil {
+                    ExportEstimateRow(bytes: estimate, of: frames.count > 1 ? shown?.stem : nil)
+                } else {
+                    Text(L("Dimensions stay the same. Files over the limit at minimum quality will fail."))
+                        .font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true).padding(14)
+                }
             }
             .padding(.horizontal, Theme.Metric.margin)
             .padding(.top, 18)
             .task(id: estimateKey(recipe.wrappedValue)) { await measureEstimate(recipe.wrappedValue) }
+            if recipe.wrappedValue.destination == .files, [.jpeg, .tiff].contains(recipe.wrappedValue.format) {
+                companionMenu(recipe.wrappedValue)
+            }
             namingAndDestination(recipe)
         }
+    }
+
+    /// Use only the visible, focused frame. The naming example may fall back to the first picture.
+    private var proofFrame: LibraryFrame? {
+        guard mode == .file, pictures.count == 1 || viewerShown, let i = focus, pictures.indices.contains(i),
+              !pictures[i].image.isOffline, let id = pictures[i].frameID else { return nil }
+        return library.frame(id)
+    }
+
+    private var warningTarget: CanvasGamut? {
+        guard showsWarning, let kept = proofFrame else { return nil }
+        let frame = MacShownFrame.of(kept, model: model, pending: true)
+        let target = CanvasGamut((recipe ?? opening).colour)
+        guard !frame.filmedEdit.holdsLUTForHDR, !frame.isComposite, !frame.edit.printCrop.hasPerspective,
+              frame.develop == .developed, target != .proPhoto else { return nil }
+        return target
+    }
+
+    private func proofControls(_ kept: LibraryFrame, target: CanvasGamut) -> some View {
+        let frame = MacShownFrame.of(kept, model: model, pending: true)
+        let ready = !frame.filmedEdit.holdsLUTForHDR && !frame.isComposite && frame.develop == .developed && frame.shownDevelop != nil
+        return VStack(alignment: .leading, spacing: 8) {
+            #if SPK_ENGINE
+            if target != .proPhoto {
+                Toggle(L("Show out-of-gamut colours"), isOn: $showsWarning)
+                    .font(Theme.Font.ui(13, .medium)).toggleStyle(.switch).controlSize(.small)
+                    .disabled(!ready || frame.edit.printCrop.hasPerspective)
+                    .accessibilityIdentifier("mac.export.gamutWarning")
+                if showsWarning, let area = warningArea, area.frameID == frame.id, area.target == warningTarget {
+                    let label = area.preview ? L("Preview samples") : L("Full-size samples")
+                    Text(label + Fmt.dot + GamutWarningMap.areaLabel(area.fraction, locale: .current))
+                        .font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.secondaryText)
+                        .accessibilityIdentifier("mac.export.gamutArea")
+                }
+            }
+            #endif
+            Button { printerProof = true } label: {
+                Label(L("Printer proof"), systemImage: "printer")
+                    .font(Theme.Font.ui(13, .medium)).frame(minHeight: 26)
+            }
+            .buttonStyle(.plain).foregroundStyle(Theme.accent)
+            .disabled(!ready)
+            .accessibilityIdentifier("mac.export.printerProof")
+            .sheet(isPresented: $printerProof) {
+                MacPrinterProof(frame: frame, live: MacShownFrame.live(kept, model: model), gamut: target).id(frame.id)
+            }
+            if frame.filmedEdit.holdsLUTForHDR {
+                Text(L("Proofing is available for SDR previews."))
+                    .font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.secondaryText)
+            }
+        }
+        .padding(.vertical, 10).padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func companionMenu(_ first: ExportRecipe) -> some View {
+        let other: ExportRecipe.Format = first.format == .jpeg ? .tiff : .jpeg
+        let choices = recipes.recipes.filter { $0.format == other && !$0.isRefused }
+        let fallback = ExportRecipe.builtIn.filter { $0.format == other }
+        return Menu {
+            Button(L("Off")) { companion = nil }
+            Divider()
+            ForEach(choices.isEmpty ? fallback : choices) { saved in
+                let spec = ExportRecipe.opening(saved)
+                Button {
+                    var file = spec
+                    file.destination = .files
+                    companion = file
+                } label: {
+                    let title = spec.name + Fmt.dot + ExportWords.short(spec) + spec.limitSuffix
+                    if companion?.id == spec.id { Label(title, systemImage: "checkmark") }
+                    else { Text(title) }
+                }
+            }
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L("Also export")).font(Theme.Font.ui(13, .medium)).foregroundStyle(Theme.text)
+                    if let companion {
+                        Text(companion.builtName + Fmt.dot + ExportWords.short(companion) + companion.limitSuffix)
+                            .font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer()
+                if companion == nil { Text(L("Off")).foregroundStyle(Theme.secondaryText) }
+                Image(systemName: "chevron.up.chevron.down").foregroundStyle(Theme.dim)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("export.companion")
+        .padding(.horizontal, Theme.Metric.margin)
+        .padding(.top, 10)
+    }
+
+    private var receipts: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(L("Export details")).font(Theme.Font.ui(17, .semibold))
+                Spacer()
+                Button(L("Done")) { showingReceipts = false }
+            }
+            .padding()
+            List(run.receipts) { line in
+                VStack(alignment: .leading, spacing: 5) {
+                    if case .saved(let url) = line.state {
+                        HStack {
+                            Text(url.lastPathComponent).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                            Spacer()
+                            Text(url.deletingLastPathComponent().lastPathComponent)
+                                .font(Theme.Font.ui(12, .semibold)).foregroundStyle(Theme.accent)
+                        }
+                        if let info = line.details {
+                            Text("\(info.size.width) × \(info.size.height) px" + Fmt.dot + "\(info.depth) bit" + Fmt.dot + info.profile)
+                                .font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.secondaryText)
+                            Text(info.iccBytes == 0 ? L("No embedded ICC profile") : "ICC" + Fmt.dot + Fmt.thousands(info.iccBytes) + " B")
+                                .font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.secondaryText)
+                        }
+                    } else {
+                        Text(line.name)
+                        Text(line.problem ?? L("Stopped. ")).foregroundStyle(Theme.danger)
+                    }
+                }
+            }
+        }
+        .appColorScheme()
     }
 
     /// Print Layout's column: the sheet's rows, then the File page's own Format, Quality, Colour, Naming and Save to.
     private func printControls(_ recipe: Binding<ExportRecipe>) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             MacPrintLayoutRows(layout: Binding(get: { currentLayout }, set: { layout = $0 }), recipeID: $printRecipeID)
-            MacPrintFileRows(recipe: recipe, anyHDR: frames.contains { $0.edit.hdr })
+            MacPrintFileRows(recipe: recipe, anyHDR: frames.contains { $0.filmedEdit.holdsLUTForHDR })
             namingAndDestination(recipe)
         }
     }
@@ -438,7 +608,7 @@ private struct MacExportScreen: View {
     private var progress: some View {
         VStack(alignment: .leading, spacing: 6) {
             if run.isFinished, let recipe = run.recipe, recipe.destination == .files {
-                Text(L("Last export") + Fmt.dot + recipe.builtName)
+                Text(L("Last export") + Fmt.dot + (run.companion.map { recipe.format.rawValue + " + " + $0.format.rawValue } ?? recipe.builtName))
                     .font(Theme.Font.ui(11.5, .medium)).foregroundStyle(Theme.dim)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -464,13 +634,32 @@ private struct MacExportScreen: View {
                     .font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.accent)
                     .lineLimit(1).minimumScaleFactor(0.75)
             }
-            ForEach(run.problems.prefix(5)) { line in
-                Text(line.name + Fmt.dot + (line.problem ?? ""))
+            ForEach(run.problems.prefix(run.companion == nil ? 5 : 1)) { line in
+                // The system detail can contain a long path in a different language. Keep it
+                // in the receipt so it can never displace the controls in a compact window.
+                let why = line.problem ?? ""
+                let placement = L("The file could not be written")
+                Text(line.name + Fmt.dot + (run.companion != nil && why.hasPrefix(placement) ? placement : why))
                     .font(Theme.Font.ui(11.5, .medium)).foregroundStyle(Theme.danger)
+                    .lineLimit(run.companion == nil ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if run.problems.count > 5 {
+            if run.companion == nil, run.problems.count > 5 {
                 Text(L("\(run.problems.count - 5) more")).font(Theme.Font.ui(11.5, .medium)).foregroundStyle(Theme.danger)
+            }
+            if run.isFinished, run.companion != nil {
+                HStack {
+                    Button(L("Export details")) { showingReceipts = true }
+                        .accessibilityIdentifier("export.receipts")
+                    if run.pictureIDs == pictureIDs, !run.retryable.isEmpty {
+                        Spacer()
+                        Button(L("Retry unfinished files")) { run.retryDelivery(exporter: exporter) }
+                            .disabled(busy || MacBatchDevelop.shared.isRunning)
+                            .accessibilityIdentifier("export.retryDelivery")
+                    }
+                }
+                .font(Theme.Font.ui(12.5, .semibold)).foregroundStyle(Theme.accent)
+                .buttonStyle(.plain)
             }
             if run.isFinished, let folder = run.folder, run.saved > 0 {
                 Button(L("Show in Finder")) { UIApplication.shared.open(folder) }
@@ -487,7 +676,7 @@ private struct MacExportScreen: View {
         switch line.state {
         case .waiting(let why): why.isEmpty ? L("Waiting its turn") : why
         case .running: run.layout != nil ? L("Developing its picture for the sheet")
-            : L("Developing at \(ExportWords.size(run.recipe?.size ?? .full, capped: nil))")
+            : L("Developing at \(ExportWords.size(run.specification(for: line)?.size ?? .full, capped: nil))")
         default: ""
         }
     }
@@ -530,7 +719,7 @@ private struct MacExportScreen: View {
 
     /// What the estimate depends on: the picture shown and its develop, and what the recipe makes of it.
     private func estimateKey(_ recipe: ExportRecipe) -> String {
-        guard let f = shown else { return "none" }
+        guard recipe.byteLimitInEffect == nil, let f = shown else { return "none" }
         let out = exporter.outputSize(f, recipe)
         return [f.id.uuidString, f.shownDevelop?.stamp ?? "-", recipe.format.rawValue, recipe.colour.rawValue,
                 "\(recipe.format.takesQuality ? recipe.quality : 0)",
@@ -540,7 +729,7 @@ private struct MacExportScreen: View {
     /// The estimate for the picture shown (`ExportEstimate`), measured on its kept develop, a moment after
     /// the recipe stops moving: a dragged slider measures where it lands.
     private func measureEstimate(_ recipe: ExportRecipe) async {
-        guard let f = shown, let source = (f.shownDevelop?.picture ?? f.picture).fileURL else { estimate = nil; return }
+        guard recipe.byteLimitInEffect == nil, let f = shown, let source = (f.shownDevelop?.picture ?? f.picture).fileURL else { estimate = nil; return }
         try? await Task.sleep(for: .milliseconds(150))
         guard !Task.isCancelled else { return }
         let prepared = exporter.prepared(f, recipe)
@@ -570,6 +759,7 @@ private struct MacExportScreen: View {
     /// "Export 12 MP", "Export" at full size, "Export 3" (the sheet's words); Print Layout's "Export Sheet", "Export 3 Sheets".
     private func buttonTitle(_ recipe: ExportRecipe) -> String {
         if mode == .printLayout { return pictures.count > 1 ? L("Export \(frames.count) Sheets") : L("Export Sheet") }
+        if companion != nil && recipe.destination == .files { return L("Export \(frames.count * 2)") }
         if pictures.count > 1 { return L("Export \(frames.count)") }
         return recipe.size == .full ? L("Export") : L("Export \(ExportWords.short(recipe.size))")
     }
@@ -614,6 +804,11 @@ private struct MacExportScreen: View {
             model.printRecipes.remember(sheet)
             run.start(frames.map(\.id), leftOut: leftOut, recipe: recipe.forSheet, folder: folder, exporter: exporter, sheet: sheet,
                       pictureIDs: pictureIDs)
+            return
+        }
+        if let companion, recipe.destination == .files, let folder {
+            run.startPair(frames.map(\.id), leftOut: leftOut, recipe: recipe, also: companion, folder: folder,
+                          exporter: exporter, pictureIDs: pictureIDs)
             return
         }
         run.start(frames.map(\.id), leftOut: leftOut, recipe: recipe, folder: folder, exporter: exporter, pictureIDs: pictureIDs)
@@ -692,7 +887,7 @@ private struct MacExportScreen: View {
                                  live: shown.flatMap { MacShownFrame.live($0, model: model) }, guides: $guides)
         } else {
             BrowserViewerSplit(image: focus.flatMap { pictures.indices.contains($0) ? pictures[$0].image : nil }, open: { _ in },
-                               retry: { retry($0) })
+                               retry: { retry($0) }, warningTarget: warningTarget)
         }
     }
 

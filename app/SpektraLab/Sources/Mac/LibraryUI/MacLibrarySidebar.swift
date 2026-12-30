@@ -161,6 +161,18 @@ struct MacLibrarySidebar: View {
             }
                 .padding(.horizontal, MacMetric.pt(8))
                 .padding(.vertical, MacMetric.pt(6))
+            if let folder = store.captureFolder {
+                Toggle(isOn: Binding(get: { browser.followID != nil }, set: { on in
+                    browser.followID = on ? UUID() : nil
+                })) {
+                    Label(L("Follow New Photos"), systemImage: "camera")
+                        .font(MacMetric.font(12))
+                }
+                .toggleStyle(.switch).controlSize(.small)
+                .padding(.horizontal, MacMetric.pt(10)).padding(.bottom, MacMetric.pt(6))
+                .help(folder.path)
+                .accessibilityIdentifier("mac.library.follow")
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     // The Light Table is entered from the grid's header (its loupe, beside the viewer), with the
@@ -301,13 +313,22 @@ struct MacLibrarySidebar: View {
             .contextMenu {
                 Button { openCollection(n) } label: { Label(L("Open in Develop"), systemImage: "slider.horizontal.3") }
                     .disabled(!n.isSupported || n.imageCount == 0)
-                // 倾倒全部… on 废纸篓 (the owner, 2026-12-24): all of it to the system's Trash, asked first.
+                if n.kind == .album && n.isEditable && store.selectedSource?.managesRecords == true
+                    && store.tree.find(n.parentID)?.kind.isFixed != true {
+                    Divider()
+                    Button(role: .destructive) { MacLibraryActions.shared.askDeleteAlbum(n, store: store) } label: {
+                        Label(L("Delete Album…"), systemImage: "trash")
+                    }
+                }
                 if n.kind == .trash {
                     Divider()
                     Button(role: .destructive) { MacLibraryActions.shared.askEmpty(n.imageCount ?? 0, store: store) } label: {
                         Label(L("Empty Trash…"), systemImage: "trash.slash")
                     }
-                    .disabled((n.imageCount ?? 0) == 0 || store.selectedSource?.deletesFiles != true)
+                    .disabled((n.imageCount ?? 0) == 0 || store.selectedSource?.managesRecords != true || !store.supportsRecordRemoval)
+                    if store.selectedSource?.managesRecords == true && !store.supportsRecordRemoval {
+                        Text(L("Update the library helper to delete records."))
+                    }
                 }
             }
             .accessibilityIdentifier("mac.library.collection")
@@ -409,6 +430,11 @@ struct MacLibrarySidebar: View {
                 change { $0.developedOnly.toggle() }
             },
         ]))
+        if store.supportsAdjustments && !store.needsLibraryUpgrade {
+            groups[groups.count - 1].2.append(FacetRow(id: "rejected", title: L("Rejected"), count: f.rejected, on: q.rejectedOnly) {
+                change { $0.rejectedOnly.toggle() }
+            })
+        }
         return groups.filter { !$0.2.isEmpty }.map { (id: $0.0, title: $0.1, rows: $0.2) }
     }
 

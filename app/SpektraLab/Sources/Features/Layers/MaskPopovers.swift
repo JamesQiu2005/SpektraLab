@@ -94,64 +94,303 @@ struct MaskBrushPopover: View {
 
 // MARK: - 人's menu (MASKS-SPEC §6.4, drawing 10)
 
-/// 全部人物 with the count, a rule, then a row a person, 40 high with a 28 square of them; the row under the pointer
-/// lights that person in the overlay on the picture (`MaskFinding.hovered`, `MaskStage`). Nobody: one grey row,
-/// 未找到人物. A click makes the layer (or, from 组合蒙版, joins the picked one with `join`).
+/// One row per person. A single portrait opens directly on its choices.
+/// A group uses a thumbnail to choose the subject once. Whole person, face,
+/// hair and both skin choices share the same sheet and commit action.
 struct MaskPeopleMenu: View {
     let session: OpenFrameSession
     var join: MaskPart.Join? = nil
     var close: () -> Void = {}
     private var finding: MaskFinding { .shared }
 
+    @State private var selected = Set<PortraitRegion>()
+    @State private var separately = false
+    @FocusState private var focus: PortraitRegion?
+    @Environment(\.interfaceFactor) private var factor
+    #if DEBUG
+    static var shownRegions = Set<PortraitRegion>()
+    static var shownPeople: [Int] = []
+    static var shownPerson: Int?
+
+    #if targetEnvironment(macCatalyst)
+    /// Catalyst can put the popover into a different window. Use the mounted
+    /// UIKit content when the window server cannot return the floating window.
+    struct LiveMenu: UIViewRepresentable {
+        static weak var marker: UIView?
+        func makeUIView(context: Context) -> UIView {
+            let v = UIView()
+            v.isUserInteractionEnabled = false
+            Self.marker = v
+            return v
+        }
+        func updateUIView(_ uiView: UIView, context: Context) { Self.marker = uiView }
+        @MainActor static func capture(_ name: String) {
+            let args = CommandLine.arguments
+            guard let i = args.firstIndex(of: "--capture-window"), i + 1 < args.count,
+                  let v = marker, let window = v.window, !v.bounds.isEmpty else { return }
+            let rect = v.convert(v.bounds, to: window).integral
+            let image = UIGraphicsImageRenderer(size: rect.size).image { context in
+                context.cgContext.translateBy(x: -rect.minX, y: -rect.minY)
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let path = URL(fileURLWithPath: args[i + 1]).appendingPathComponent(name + "-menu.png")
+            try? image.pngData()?.write(to: path)
+        }
+    }
+    #endif
+    #endif
+
     var body: some View {
         VStack(spacing: 0) {
-            if let people = finding.people, people.all != nil || !people.people.isEmpty {
-                row(0, title: L("All People"), trailing: "\(people.count)") {
-                    Image(systemName: "person.3.fill").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
-                        .frame(width: 28, height: 28)
+            if let card = finding.portrait {
+                areas(card)
+            } else if let people = finding.people, people.portraits.count > 6 {
+                ScrollView { rows }.frame(height: 274 * factor)
+            } else {
+                rows
+            }
+        }
+        .padding(6 * factor)
+        .frame(width: 240 * factor)
+        .background(Theme.sheet)
+        // A fast second opening may reuse the still-mounted popover.
+        // The embedded Combine Masks picker has its own presentation.
+        .onChange(of: join != nil || finding.peopleOpen, initial: true) { _, open in
+            guard open else { return }
+            #if DEBUG
+            Self.shownPeople = finding.people?.portraits.map(\.id) ?? []
+            #endif
+            if let people = finding.people, people.portraits.count == 1, let only = people.portraits.first,
+               finding.portrait == nil { finding.preparePortrait(only, session: session) }
+        }
+        .onDisappear {
+            finding.hovered = nil
+            finding.cancelPortrait()
+            #if DEBUG
+            Self.shownRegions = []
+            Self.shownPeople = []
+            Self.shownPerson = nil
+            #endif
+        }
+        .onChange(of: finding.portrait, initial: true) { _, card in
+            focus = nil
+            separately = false
+            if let card { choose([card.person == nil ? .wholeFace : .wholePerson]) }
+            else { choose([]) }
+            #if DEBUG
+            Self.shownPerson = card?.number
+            #endif
+        }
+        .onChange(of: finding.availableRegions) { _, available in
+            // A re-analysis can withdraw a part. Never silently commit a partial selection.
+            if !selected.isSubset(of: available) { choose([]) }
+        }
+        .onChange(of: focus) { _, region in
+            if let region { finding.previewPortrait([region]) }
+            else { finding.previewPortrait(selected) }
+        }
+        .onKeyPress(.escape) { close(); return .handled }
+        #if DEBUG
+        #if targetEnvironment(macCatalyst)
+        .background {
+            if CommandLine.arguments.contains("--masks-check") { LiveMenu().allowsHitTesting(false) }
+        }
+        #endif
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MaskPeopleMenu.checkPerson"))) { n in
+            guard let key = n.object as? Int,
+                  let card = finding.people?.portraits.first(where: { $0.id == key }) else { return }
+            finding.preparePortrait(card, session: session)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MaskPeopleMenu.checkSelection"))) { n in
+            guard finding.portrait != nil, let regions = n.object as? Set<PortraitRegion>,
+                  regions.isSubset(of: finding.availableRegions) else { return }
+            for region in PortraitRegion.allCases where regions.contains(region) && !selected.contains(region) { toggle(region) }
+            for region in PortraitRegion.allCases where !regions.contains(region) && selected.contains(region) { toggle(region) }
+        }
+        .onChange(of: selected) { _, regions in Self.shownRegions = regions }
+        #endif
+        .accessibilityIdentifier("layers.people.menu")
+    }
+
+    private func choose(_ regions: Set<PortraitRegion>) {
+        selected = regions
+        if regions.count < 2 { separately = false }
+        finding.previewPortrait(regions)
+    }
+
+    private func toggle(_ region: PortraitRegion) {
+        guard finding.availableRegions.contains(region) else { return }
+        choose(PortraitRegion.toggling(region, in: selected))
+    }
+
+    private var split: Bool { join == nil && separately && selected.count > 1 }
+    private var refusal: String? {
+        guard join == nil else { return nil }
+        let stage = MaskRules.stage(for: session.surface == .edit ? .edit : .develop)
+        return MaskRules.refusal(adding: stage, to: session.edit.layers, count: split ? selected.count : 1)
+    }
+
+    private func areas(_ card: PeopleResult.Portrait) -> some View {
+        let order: [PortraitRegion] = [.wholePerson, .wholeFace, .facialSkin, .bodySkin, .hair,
+                                       .eyebrows, .eyeWhites, .irisAndPupil, .lips, .teeth]
+        let choices = order.filter(finding.availableRegions.contains)
+        let ready = !finding.preparingPortrait
+        let issue = refusal
+        return VStack(alignment: .leading, spacing: 4 * factor) {
+            HStack(spacing: 7 * factor) {
+                if (finding.people?.portraits.count ?? 0) > 1 || finding.people?.all != nil {
+                    Button { finding.cancelPortrait() } label: {
+                        Image(systemName: "chevron.left").frame(width: 24 * factor, height: 30 * factor)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(L("Back"))
+                    .accessibilityIdentifier("layers.people.back")
                 }
-                Rectangle().fill(Theme.rule).frame(height: 0.5).padding(.horizontal, 10).padding(.vertical, 2)
-                ForEach(people.people, id: \.number) { p in
-                    row(p.number, title: L("Person \(p.number)"), trailing: nil) {
-                        Group {
-                            if let t = finding.thumbnails[p.number] {
-                                Image(uiImage: t).resizable().interpolation(.medium).aspectRatio(contentMode: .fill)
-                            } else {
-                                Theme.card
-                            }
-                        }
-                        .frame(width: 28, height: 28)
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                thumbnail(card.thumbnailKey)
+                Text(L("Person \(card.number)")).font(Theme.Font.ui(13 * factor, .semibold))
+                Spacer()
+                if !ready {
+                    ProgressView().controlSize(.small).accessibilityLabel(L("Finding"))
+                }
+            }
+            rule
+            if ready && choices == [.wholeFace] {
+                Text(L("Only the entire face could be selected reliably."))
+                    .foregroundStyle(Theme.secondaryText).fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 6 * factor)
+            }
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(choices, id: \.self) { region in
+                        check(region.title, checked: selected.contains(region)) { toggle(region) }
+                            .focused($focus, equals: region)
+                            .onHover { inside in finding.previewPortrait(inside ? [region] : selected) }
+                            .accessibilityIdentifier("layers.face.area.\(region.rawValue)")
                     }
                 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: CGFloat(min(choices.count, factor >= 1.5 ? 8 : 10)) * 26 * factor)
+            rule
+            if join == nil && choices.count > 1 {
+                check(L("Create separate layers"), checked: split) { separately.toggle() }
+                    .disabled(selected.count < 2)
+                    .opacity(selected.count < 2 ? 0.6 : 1)
+                    .accessibilityIdentifier("layers.face.separate")
+            }
+            if let issue {
+                Text(issue).fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(Theme.secondaryText).padding(.horizontal, 6 * factor)
+            }
+            HStack(spacing: 10 * factor) {
+                Spacer()
+                Button(L("Cancel")) { close() }
+                    .frame(minHeight: 28 * factor)
+                Button {
+                    guard finding.portrait == card, !selected.isEmpty, refusal == nil,
+                          selected.isSubset(of: finding.availableRegions) else { return }
+                    if finding.applyPortrait(selected, separately: split, session: session, join: join) { close() }
+                } label: {
+                    Text(join.map(MaskRules.word) ?? L("Create"))
+                        .font(Theme.Font.ui(12.5 * factor, .semibold))
+                        .padding(.horizontal, 14 * factor).frame(minHeight: 28 * factor)
+                        .foregroundStyle(Color.black).background(Theme.accent, in: Capsule())
+                }
+                .disabled(selected.isEmpty || issue != nil || !selected.isSubset(of: finding.availableRegions))
+                .opacity(selected.isEmpty || issue != nil ? 0.5 : 1)
+                .accessibilityIdentifier("layers.face.apply")
+            }.padding(.horizontal, 6 * factor)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.text)
+        .font(Theme.Font.ui(12.5 * factor, .medium))
+        .accessibilityIdentifier("layers.people.options")
+    }
+
+    private func check(_ title: String, checked: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8 * factor) {
+                Image(systemName: checked ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 14 * factor)).foregroundStyle(checked ? Theme.accent : Theme.secondaryText)
+                    .accessibilityHidden(true)
+                Text(title)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 6 * factor)
+            .frame(height: 26 * factor)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(checked ? .isSelected : [])
+    }
+
+    private var rows: some View {
+        VStack(spacing: 0) {
+            if let people = finding.people, people.all != nil || !people.faces.isEmpty || people.faceDetectionFailed {
+                if people.all != nil {
+                    row(0, title: L("All People"), trailing: people.portraits.isEmpty ? nil : "\(people.portraits.count)") {
+                        Image(systemName: "person.3.fill").font(.system(size: 12 * factor, weight: .medium)).foregroundStyle(Theme.text)
+                            .frame(width: 28 * factor, height: 28 * factor)
+                    }
+                }
+                if people.all != nil && !people.portraits.isEmpty { rule }
+                ForEach(people.portraits) { card in
+                    row(card.id, title: L("Person \(card.number)"), trailing: nil, portrait: card) {
+                        thumbnail(card.thumbnailKey)
+                    }
+                }
+                if people.faceDetectionFailed {
+                    Text(L("Face detection is unavailable.")).font(Theme.Font.ui(12 * factor)).foregroundStyle(Theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true).padding(8)
+                }
             } else {
-                Text(L("No people found")).font(Theme.Font.ui(13, .medium)).foregroundStyle(Theme.dim)
+                Text(L("No people found")).font(Theme.Font.ui(13 * factor, .medium)).foregroundStyle(Theme.dim)
                     .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading).padding(.horizontal, 12)
                     .accessibilityIdentifier("layers.people.none")
             }
         }
-        .padding(6)
-        .frame(width: 240)
-        .onDisappear { finding.hovered = nil }
-        .accessibilityIdentifier("layers.people.menu")
     }
 
-    private func row<Glyph: View>(_ n: Int, title: String, trailing: String?, @ViewBuilder glyph: () -> Glyph) -> some View {
+    private var rule: some View {
+        Rectangle().fill(Theme.rule).frame(height: 0.5).padding(.horizontal, 10).padding(.vertical, 2)
+    }
+
+    private func thumbnail(_ key: Int) -> some View {
+        Group {
+            if let t = finding.thumbnails[key] {
+                Image(uiImage: t).resizable().interpolation(.medium).aspectRatio(contentMode: .fill)
+            } else {
+                Theme.card
+            }
+        }
+        .frame(width: 28 * factor, height: 28 * factor)
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .accessibilityHidden(true)
+    }
+
+    private func row<Glyph: View>(_ n: Int, title: String, trailing: String?, portrait: PeopleResult.Portrait? = nil,
+                                  @ViewBuilder glyph: () -> Glyph) -> some View {
         let lit = finding.hovered == n
         return Button {
-            close()
-            finding.choosePerson(n, session: session, join: join)
+            if let portrait { finding.preparePortrait(portrait, session: session) }
+            else {
+                close()
+                finding.choosePerson(n, session: session, join: join)
+            }
         } label: {
             HStack(spacing: 10) {
                 glyph()
-                Text(title).font(Theme.Font.ui(13, .medium)).foregroundStyle(Theme.text).lineLimit(1)
+                Text(title).font(Theme.Font.ui(13 * factor, .medium)).foregroundStyle(Theme.text).lineLimit(1)
                 Spacer(minLength: 8)
-                if let trailing {
-                    Text(trailing).font(Theme.Font.ui(12.5, .medium).monospacedDigit()).foregroundStyle(Theme.dim)
+                if portrait != nil {
+                    Image(systemName: "chevron.right").font(.system(size: 10 * factor, weight: .semibold))
+                        .foregroundStyle(Theme.secondaryText)
+                } else if let trailing {
+                    Text(trailing).font(Theme.Font.ui(12.5 * factor, .medium).monospacedDigit()).foregroundStyle(Theme.dim)
                 }
             }
             .padding(.horizontal, 6)
-            .frame(height: 40)
+            .frame(height: 40 * factor)
             .background(lit ? Theme.card : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             .contentShape(Rectangle())
         }
@@ -160,7 +399,7 @@ struct MaskPeopleMenu: View {
             if inside { finding.hovered = n } else if finding.hovered == n { finding.hovered = nil }
         }
         .accessibilityLabel(trailing.map { "\(title), \($0)" } ?? title)
-        .accessibilityIdentifier("layers.people.\(n)")
+        .accessibilityIdentifier("layers.people.\(portrait?.number ?? n)")
     }
 }
 
@@ -217,7 +456,7 @@ struct MaskCombinePopover: View {
             }
         }
         .padding(10)
-        .frame(width: 260)
+        .frame(width: people ? nil : 260)
         .background(Theme.panel)
         .presentationCompactAdaptation(.popover)
         .accessibilityIdentifier("layers.combine.popover")

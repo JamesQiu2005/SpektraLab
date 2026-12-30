@@ -53,6 +53,7 @@ final class DevelopController {
     var developing: Bool
     /// The column is put away on the column layout (⌘B); the picture takes the window.
     var columnHidden = false
+    let reference = MacReference()
     /// The filmstrip is collapsed (its button on the picture side's bar); the picture takes its room.
     var stripHidden = false
     /// How the next develop page opens: where ‹ goes, and the state carried from the last frame.

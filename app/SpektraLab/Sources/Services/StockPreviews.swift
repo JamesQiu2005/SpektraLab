@@ -97,6 +97,9 @@ final class StockStrip {
     /// watermark; the owner's D4, 2026-11-24) asks for nothing and cancels nothing.
     var edit: FrameEdit {
         didSet {
+            // While idle no card can show a stale plan. Invalidate without creating
+            // a debounce task or assembling per-film HDR comparisons.
+            if shown.isEmpty { plans = [:]; return }
             if Self.asksAgain(from: oldValue, to: edit) { owner?.editChanged(self) }
         }
     }
@@ -162,7 +165,14 @@ final class StockStrip {
     func show(_ cards: [StockPreviewCard]) {
         // The same cards again — the page back from the camera, a scroll that moved nothing: whatever is owed is asked for.
         guard cards.map(\.id) != shown.map(\.id) else { owner?.resume(); return }
+        let wasEmpty = shown.isEmpty
         shown = cards
+        if cards.isEmpty {
+            settling?.cancel()
+            settling = nil
+            editPending = false
+        }
+        if wasEmpty != cards.isEmpty { owner?.feed(self) }
         forgetUnshown()
         lastShown = Date()
         owner?.shownChanged(self)
@@ -180,6 +190,10 @@ final class StockStrip {
 
     fileprivate func set(_ card: StockPreviewCard, _ state: StockPreviewState) {
         let c = cell(card.id)
+        if state == .failed, c.state != state {
+            Log.warn(.engine, "stock preview failed", ["film": card.film, "stock": card.stock,
+                                                       "mode": DevelopPanelPrefs.shared.stockPreviews.rawValue])
+        }
         if c.state != state { c.state = state; StockPerf.tally.stateChanges += 1 }
     }
 
@@ -272,15 +286,21 @@ final class StockPreviews {
         let s = StockStrip(frameID: frameID, edit: library.frame(frameID)?.edit ?? .default)
         s.owner = self
         strips[frameID] = s
-        feed(s)
         return s
     }
 
     /// The page's develop decodes the frame anyway: the strip takes that
     /// decode, made its size (`EngineRouter.feedStrip`), when the pixels are the
     /// same. Told whenever what the cards are opened from may have moved.
-    private func feed(_ strip: StockStrip) {
+    // Register only while an actual request exists. A list, a folded panel and an idle
+    // pointer must not ask the foreground decode for a second, card-sized copy.
+    fileprivate func feed(_ strip: StockStrip) {
+        guard !strip.shown.isEmpty else {
+            darkroom.feedStrip(nil, frame: strip.frameID, plan: nil)
+            return
+        }
         guard let frame = library.frame(strip.frameID) else { return }
+        StockPerf.tally.feeds += 1
         darkroom.feedStrip(source, frame: frame.id, plan: darkroom.cardPlan(frame, edit: StockPreviewRules.cardEdit(strip.edit)))
     }
 
@@ -407,7 +427,7 @@ final class StockPreviews {
     private func pump() {
         guard inFlight == nil, !scheduler.frontend.cameraLive, scheduler.frontend.scene == .active else { return }
         for strip in strips.values.sorted(by: { $0.lastShown > $1.lastShown }) {
-            guard !strip.editPending, let frame = library.frame(strip.frameID) else { continue }
+            guard !strip.shown.isEmpty, !strip.editPending, let frame = library.frame(strip.frameID) else { continue }
             for card in strip.shown {
                 let plan: EngineRouter.CardPlan?
                 if let known = strip.plans[card.id] { plan = known } else {

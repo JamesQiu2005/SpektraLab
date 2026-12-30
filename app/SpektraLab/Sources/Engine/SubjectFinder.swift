@@ -1,7 +1,8 @@
 //  SubjectFinder.swift — 主体, 背景 and 人: the subject and the people of a photograph, found on this Mac (PRD-E §5.3,
 //  RFC-052 §5, §8.3, §9; M1c).
 //
-//  **What is asked** (RFC-052 §9), each of Apple's Vision on this Mac, no model file, nothing downloaded or uploaded:
+//  **What is asked** (RFC-052 §9), the on-device Vision passes. The trial adds a local
+//  portrait matte after Vision's landmarks. Neither path downloads or uploads:
 //
 //  | mask | request | what comes back here (measured, `tools/subject_find.sh`) |
 //  |---|---|---|
@@ -49,7 +50,7 @@ struct FindSource: Sendable, Equatable {
     var url: URL
     var isRAW: Bool
     var decode: DecodeSettings
-    /// A RAW's kept uncut decode (`RawProxy`), read where it is at least the rendition's size.
+    /// A RAW’s uncut decode. Subject and People each check the required resolution before use.
     var proxy: URL? = nil
     /// The RAW decoder the source is decoded by (Settings', taken when the source was made, as a develop's request takes
     /// it: `EngineHost.Request.decoder`). Part of the tag: after Apple → LibRaw the canonical decode kept for 修复's finding
@@ -86,11 +87,6 @@ struct FindTag: Hashable, Sendable {
     var decoder: RawDecoderChoice = .system
 }
 
-/// A rectangle in S, normalised (origin top-left).
-struct MaskRect: Equatable, Sendable, Codable {
-    var x: Double, y: Double, width: Double, height: Double
-}
-
 /// One found mask, not yet kept: its picture and provenance, and the box of its covered part.
 struct FoundResult: Sendable {
     var tag: FindTag
@@ -109,13 +105,73 @@ struct PeopleResult: Sendable {
         var found: FoundResult
         /// A square of the photograph (in its pixels) round the person, in S: the menu's 28 × 28.
         var thumbnail: MaskRect
+        var features: PortraitFeatures?
+        var hasDetails: Bool { features != nil }
     }
     var tag: FindTag
     /// 全部人物 (`GeneratePersonSegmentationRequest`); nil where nobody is found.
     var all: FoundResult?
     var people: [Person]
+    /// Faces have their own left-to-right numbering. A back view may have no face,
+    /// and two faces in a group may share a single Vision person instance.
+    var faces: [Person] = []
+    var faceDetectionFailed = false
     /// The count 全部人物 shows: the people the instance request found.
     var count: Int { people.count }
+
+    /// One entry per visible person. The detector indices stay separate and
+    /// are never used as evidence that a face belongs to a particular body.
+    struct Portrait: Identifiable, Equatable, Sendable {
+        var number: Int
+        var person: Int?
+        var face: Int?
+        var allowsBody: Bool
+        var id: Int { person ?? -(face ?? 0) }
+        var thumbnailKey: Int { face.map { -$0 } ?? id }
+    }
+    private(set) var portraits: [Portrait] = []
+
+    /// Resolve once on the finder actor. Count only supported face pixels and
+    /// skip the blank area around them. Never attach arms shared by two faces.
+    mutating func resolvePortraits() {
+        let scores = faces.map { face in
+            people.map { person in
+                SubjectFinder.overlap(face.found.picture, under: person.found.picture, within: face.found.box)
+            }
+        }
+        var paired = Set<Int>()
+        var cards: [Portrait] = []
+        for (i, p) in people.enumerated() {
+            let matches = faces.indices.filter { scores[$0][i] >= 0.35 }
+            let f = matches.first
+            let unique = matches.count == 1 && f.map { j in
+                let other = people.indices.filter { $0 != i }.map { scores[j][$0] }.max() ?? 0
+                return scores[j][i] >= 0.60 && scores[j][i] - other >= 0.20
+            } == true
+            // A merged instance already has an All People row. Listing it
+            // again would invent an extra individual in this group.
+            if matches.count > 1 && people.count == 1 { continue }
+            let face = unique ? f.map { faces[$0] } : nil
+            if let face { paired.insert(face.number) }
+            let separate = !faceDetectionFailed && !scores.contains { $0[i] >= 0.16 }
+            cards.append(Portrait(number: p.number, person: p.number, face: face?.number,
+                                  allowsBody: face?.hasDetails ?? separate))
+        }
+        for f in faces where !paired.contains(f.number) {
+            cards.append(Portrait(number: cards.count + 1, person: nil, face: f.number, allowsBody: false))
+        }
+        // Give the visible menu its own stable left-to-right numbering.
+        // Vision's first instance may be the person in the middle. Use the
+        // face centre when available, otherwise the person's silhouette.
+        func centre(_ card: Portrait) -> Double {
+            let box = faces.first { $0.number == card.face }?.found.box
+                ?? people.first { $0.number == card.person }?.found.box
+            return (box?.x ?? 0) + (box?.width ?? 0) * 0.5
+        }
+        cards.sort { centre($0) < centre($1) }
+        for i in cards.indices { cards[i].number = i + 1 }
+        portraits = cards
+    }
 }
 
 /// What finds the masks: Vision, or a check's stand-in.
@@ -126,9 +182,32 @@ protocol MaskDetector: Sendable {
     func persons(_ image: CGImage) async throws -> [FoundPicture]
     /// All people as one matte, at the model's size; nil where nobody is.
     func people(_ image: CGImage) async throws -> FoundPicture?
+    /// Jaw contours in the rendition's pixel coordinates, top row first.
+    func faceContours(_ image: CGImage) async throws -> [PortraitFeatures]
+}
+
+extension MaskDetector {
+    func faceContours(_ image: CGImage) async throws -> [PortraitFeatures] { [] }
 }
 
 actor SubjectFinder {
+    /// Opt-in stage times, independent of the check driver's menu settling delay.
+    /// Only the stage and elapsed time leave this scope, never pixels or file names.
+    struct Trace {
+        #if DEBUG
+        static let enabled = ProcessInfo.processInfo.environment["SPK_PORTRAIT_TRACE"] == "1"
+        private var previous = DispatchTime.now().uptimeNanoseconds
+        #endif
+        mutating func mark(_ stage: StaticString) {
+            #if DEBUG
+            guard Self.enabled else { return }
+            let now = DispatchTime.now().uptimeNanoseconds
+            print("portrait-trace \(stage) \(Double(now - previous) / 1_000_000) ms")
+            previous = now
+            #endif
+        }
+    }
+
     enum Failure: Error, Equatable, CustomStringConvertible {
         /// The request does not run on this Mac (its model, its GPU): the button says "not available on this Mac".
         case unavailable(String)
@@ -169,12 +248,22 @@ actor SubjectFinder {
     let files: FoundMaskFiles
     let renditionLongEdge: Int
     private var focused: FindTag?
-    private struct Memo { var tag: FindTag; var subject: FoundResult?; var people: PeopleResult? }
+    private struct Memo {
+        var tag: FindTag
+        var subject: FoundResult?
+        var people: PeopleResult?
+        // Reuse the bounded sRGB rendition on demand. Never re-decode a RAW to expand a menu.
+        var portraitSource: CGImage?
+    }
     private var memo: Memo?
     private var context: CIContext?
+    private let faceModelURL: URL?
+    private var faceModel: FaceMatteModel?
 
     init(detector: any MaskDetector = VisionDetector(), files: FoundMaskFiles = .shared,
-         renditionLongEdge: Int = SubjectFinder.renditionLongEdge) {
+         renditionLongEdge: Int = SubjectFinder.renditionLongEdge,
+         faceModelURL: URL? = FaceSelection.trialModel) {
+        self.faceModelURL = faceModelURL
         self.detector = detector; self.files = files; self.renditionLongEdge = renditionLongEdge
     }
 
@@ -206,11 +295,15 @@ actor SubjectFinder {
     func people(_ source: FindSource, again: Bool = false) async throws -> PeopleResult {
         let tag = source.tag
         if !again, let memo, memo.tag == tag, let kept = memo.people { return kept }
-        let (image, fingerprint) = try rendition(source)
+        var trace = Trace()
+        let (image, fingerprint) = try rendition(source, forPeople: true)
+        trace.mark("rendition")
         let persons: [FoundPicture], all: FoundPicture?
         do {
             persons = try await detector.persons(image)
+            trace.mark("vision-instances")
             all = try await detector.people(image)
+            trace.mark("vision-all")
         } catch { throw Self.failure(error) }
         try landed(tag)
         let size = PixelSize(width: image.width, height: image.height)
@@ -220,13 +313,223 @@ actor SubjectFinder {
             let r = Self.result(p, what: .person, instance: i + 1, detector: Self.personDetector, tag: tag, fingerprint: fingerprint)
             guard let box = r.box else { continue }
             // A phantom: an instance 全部人物 does not lie over is not a person (`overlap`'s note).
-            guard let a = allResult, a.box != nil, Self.overlap(r.picture, under: a.picture) >= Self.personOverlap else { continue }
+            guard let a = allResult, a.box != nil, Self.overlap(r.picture, under: a.picture, within: box) >= Self.personOverlap else { continue }
             people.append(PeopleResult.Person(number: people.count + 1, found: r, thumbnail: Self.square(box, in: size)))
         }
         if allResult?.box == nil && people.isEmpty { allResult = nil }
-        let result = PeopleResult(tag: tag, all: allResult, people: people)
-        remember(tag) { $0.people = result }
+        var result = PeopleResult(tag: tag, all: allResult, people: people)
+        let matte = allResult?.picture
+        trace.mark("filter-instances")
+        if matte != nil || faceModelURL != nil {
+            do {
+                let jaws = try await detector.faceContours(image)
+                trace.mark("vision-contours")
+                try landed(tag)
+                // Even a group photo should not add one 2048² allocation per
+                // face. Keep the additional menu planes within ~16 MiB.
+                let scale = min(1.0, sqrt(16_777_216 / (Double(image.width * image.height) * Double(max(1, jaws.count)))))
+                let ordered = jaws.filter { $0.jaw.count >= 5 && $0.jaw.allSatisfy { $0.x.isFinite && $0.y.isFinite } }
+                    .sorted { a, b in
+                        let p = a.jaw[a.jaw.count / 2], q = b.jaw[b.jaw.count / 2]
+                        return p.x == q.x ? p.y < q.y : p.x < q.x
+                    }
+                if let url = faceModelURL, faceModel == nil, !ordered.isEmpty {
+                    faceModel = try FaceMatteModel(url: url)
+                    trace.mark("model-open")
+                }
+                for features in ordered {
+                    try Task.checkCancellation()
+                    defer { trace.mark("face-plane") }
+                    let jaw = features.jaw
+                    guard let start = jaw.first, let end = jaw.last else { continue }
+                    let width = hypot(end.x - start.x, end.y - start.y)
+                    guard PortraitConfidence.evaluate(landmarks: features.confidence, faceWidth: width,
+                                                      overlap: 1, resolved: false) != .reject else { continue }
+                    // Release temporary Core ML buffers between people, even in a very large group.
+                    let prediction = try autoreleasepool { try faceModel?.predict(image, jaw: jaw) }
+                    trace.mark("prediction")
+                    guard let (plane, support) = Self.facePicture(jaw, in: size, under: matte, scale: scale, prediction: prediction) else { continue }
+                    let human = matte.map { Self.overlap(plane, under: $0) } ?? 0
+                    // A body model alone can miss a face in the back row. In
+                    // that case require landmarks at both scales and the
+                    // independent face class on the local crop.
+                    guard human >= 0.16 || (prediction != nil && features.corroborated &&
+                                           features.confidence >= 0.80 && support >= 0.60) else { continue }
+                    let quality = PortraitConfidence.evaluate(landmarks: features.confidence, faceWidth: width * scale,
+                                                               overlap: support, resolved: prediction != nil && features.resolved)
+                    guard quality != .reject else { continue }
+                    let number = result.faces.count + 1
+                    let detector = prediction == nil ? FoundMask.faceDetector : FoundMask.segmentedFaceDetector
+                    var face = Self.result(plane, what: .person, instance: number, detector: detector,
+                                           tag: tag, fingerprint: fingerprint)
+                    face.mask.revision = VNDetectFaceLandmarksRequestRevision3
+                    guard let box = face.box, FaceSelection.match(box, in: result.faces) == nil else { continue }
+                    result.faces.append(.init(number: number, found: face, thumbnail: Self.square(box, in: size),
+                                              features: quality == .regions ? features : nil))
+                }
+            } catch {
+                try landed(tag)
+                if Task.isCancelled { throw Failure.dropped }
+                result.faceDetectionFailed = true
+            }
+        }
+        result.resolvePortraits()
+        trace.mark("associate")
+        let needsPortrait = result.faces.contains(where: \.hasDetails) ||
+            (faceModelURL != nil && result.portraits.contains { $0.allowsBody })
+        remember(tag) {
+            $0.people = result
+            $0.portraitSource = needsPortrait ? image : nil
+        }
         return result
+    }
+
+    /// Apple supplies the contour from cheek to cheek through the chin, not a
+    /// forehead. Close in the face's rotated frame. With the model this is
+    /// just an outer bound on the semantic plane. Otherwise keep the arc
+    /// conservative and intersect with the person's whole-body matte.
+    static func facePicture(_ jaw: [CGPoint], in size: PixelSize, under matte: FoundPicture?,
+                            scale: Double, prediction: FaceMatteModel.Prediction? = nil) -> (FoundPicture, Double)? {
+        guard jaw.count >= 5, jaw.allSatisfy({ $0.x.isFinite && $0.y.isFinite }),
+              let a = jaw.first, let b = jaw.last else { return nil }
+        let dx = b.x - a.x, dy = b.y - a.y, width = hypot(dx, dy)
+        guard width >= 6, width <= hypot(Double(size.width), Double(size.height)) else { return nil }
+        let chin = jaw[jaw.count / 2]
+        let depth = ((chin.y - a.y) * dx - (chin.x - a.x) * dy) / width
+        guard abs(depth) > width * 0.16 else { return nil }
+        let upper = prediction == nil ? min(width * 0.52, max(width * 0.28, abs(depth) * 0.54)) : width * 0.93
+        let lift = upper * (depth < 0 ? -1 : 1)
+        let ux = dy / width * lift, uy = -dx / width * lift
+        let path = CGMutablePath()
+        path.addLines(between: jaw)
+        path.addCurve(to: a, control1: CGPoint(x: b.x + ux, y: b.y + uy),
+                      control2: CGPoint(x: a.x + ux, y: a.y + uy))
+        path.closeSubpath()
+        let w = max(1, Int((Double(size.width) * scale).rounded()))
+        let h = max(1, Int((Double(size.height) * scale).rounded()))
+        let sx = Double(w) / Double(size.width), sy = Double(h) / Double(size.height)
+        let radius = max(1, Int((width * sx * 0.012).rounded()))
+        let bounds = path.boundingBoxOfPath.applying(CGAffineTransform(scaleX: sx, y: sy))
+            .insetBy(dx: -CGFloat(radius), dy: -CGFloat(radius)).integral
+            .intersection(CGRect(x: 0, y: 0, width: w, height: h))
+        guard !bounds.isEmpty else { return nil }
+
+        // The scratch buffers only cover the contour and its feather.
+        // A small face does not need a frame-sized blur.
+        let bw = Int(bounds.width), bh = Int(bounds.height)
+        var local = [UInt8](repeating: 0, count: bw * bh)
+        let drawn = local.withUnsafeMutableBytes { ptr -> Bool in
+            guard let ctx = CGContext(data: ptr.baseAddress, width: bw, height: bh, bitsPerComponent: 8,
+                                      bytesPerRow: bw, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else { return false }
+            // Bitmap contexts draw from the lower left. The stored first
+            // row and all the landmarks use the upper left of this crop.
+            ctx.translateBy(x: 0, y: CGFloat(bh))
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.translateBy(x: -bounds.minX, y: -bounds.minY)
+            ctx.scaleBy(x: sx, y: sy)
+            ctx.addPath(path)
+            ctx.setFillColor(gray: 1, alpha: 1)
+            ctx.fillPath()
+            return true
+        }
+        guard drawn else { return nil }
+        // Feather over about one percent of the face width, not of the frame.
+        // Sliding sums keep the work independent of the radius.
+        func softened(_ src: [UInt8], lines: Int, length: Int, step: Int, stride: Int) -> [UInt8] {
+            var dst = [UInt8](repeating: 0, count: src.count)
+            for line in 0..<lines {
+                let base = line * stride
+                var sum = 0
+                for k in -radius...radius { sum += Int(src[base + min(length - 1, max(k, 0)) * step]) }
+                for i in 0..<length {
+                    dst[base + i * step] = UInt8((sum + radius) / (radius * 2 + 1))
+                    sum -= Int(src[base + max(0, i - radius) * step])
+                    sum += Int(src[base + min(length - 1, i + radius + 1) * step])
+                }
+            }
+            return dst
+        }
+        local = softened(local, lines: bh, length: bw, step: 1, stride: bw)
+        local = softened(local, lines: bw, length: bh, step: bw, stride: 1)
+        let x0 = Int(bounds.minX), y0 = Int(bounds.minY)
+        var bytes = [UInt8](repeating: 0, count: w * h)
+        var covered = 0, inside = 0
+        for y in 0..<bh {
+            for x in 0..<bw {
+                let value = Int(local[y * bw + x])
+                if value == 0 { continue }
+                let m: Int
+                if let prediction {
+                    let confidence = prediction.value(x: (CGFloat(x + x0) + 0.5) / sx, y: (CGFloat(y + y0) + 0.5) / sy)
+                    m = Int((confidence * 255).rounded())
+                } else if let matte {
+                    let mx = min(matte.width - 1, (2 * (x + x0) + 1) * matte.width / (2 * w))
+                    let my = min(matte.height - 1, (2 * (y + y0) + 1) * matte.height / (2 * h))
+                    m = Int(matte.bytes[my * matte.width + mx])
+                } else { return nil }
+                if value >= 128 { covered += 1; if m >= 128 { inside += 1 } }
+                bytes[(y0 + y) * w + x0 + x] = UInt8((value * m + 127) / 255)
+            }
+        }
+        guard covered > 0, inside >= 24, inside * 100 >= covered * (prediction == nil ? 50 : 36) else { return nil }
+        return (FoundPicture(width: w, height: h, bytes: bytes), Double(inside) / Double(covered))
+    }
+
+    /// Expand just the chosen face. A stale caller cannot use a newer
+    /// frame's face with the same menu number.
+    func portraitRegions(_ number: Int, source: FindSource) throws -> PortraitRegions.Options {
+        try landed(source.tag)
+        guard let memo, memo.tag == source.tag, let group = memo.people,
+              let face = group.faces.first(where: { $0.number == number }) else { throw Failure.dropped }
+        guard face.hasDetails, let image = memo.portraitSource, let faceModel else { return [.wholeFace: face.found] }
+        return try PortraitRegions.make(face, in: group, image: image, model: faceModel)
+    }
+
+    /// A body-only selection uses the person plane as its own anchor. No
+    /// facial landmark or visit to a face submenu is necessary.
+    func bodyRegions(_ number: Int, source: FindSource) throws -> PortraitRegions.Options {
+        try landed(source.tag)
+        guard let memo, memo.tag == source.tag, let group = memo.people,
+              let card = group.portraits.first(where: { $0.person == number }),
+              card.allowsBody, let image = memo.portraitSource,
+              let person = group.people.first(where: { $0.number == number }) else { return [:] }
+        if faceModel == nil, let url = faceModelURL { faceModel = try FaceMatteModel(url: url) }
+        guard let faceModel else { return [:] }
+        return try PortraitRegions.body(person.found, image: image, model: faceModel)
+    }
+
+    /// Precompute the preview keys here. The main actor only switches
+    /// references on hover. No file is written until the user applies.
+    func preparePortrait(_ card: PeopleResult.Portrait, source: FindSource) throws
+        -> (PortraitRegions.Options, [PortraitRegion: MaskPart]) {
+        guard memo?.tag == source.tag, memo?.people?.portraits.contains(card) == true else { throw Failure.dropped }
+        var trace = Trace()
+        let options: PortraitRegions.Options
+        if let number = card.face { options = try portraitRegions(number, source: source) }
+        else if let number = card.person { options = try bodyRegions(number, source: source) }
+        else { throw Failure.dropped }
+        var parts: [PortraitRegion: MaskPart] = [:]
+        trace.mark("region-masks")
+        for (key, choice) in options {
+            try Task.checkCancellation()
+            var part = MaskPart.found(choice.mask, asset: FoundMaskFiles.asset(choice.picture, choice.mask))
+            part.faceBounds = choice.box
+            parts[key] = part
+        }
+        trace.mark("region-keys")
+        return (options, parts)
+    }
+
+    func keepPortrait(_ groups: [Set<PortraitRegion>], from options: PortraitRegions.Options,
+                      join: MaskPart.Join) async throws -> [MaskPart] {
+        var parts: [MaskPart] = []
+        for group in groups {
+            guard let selection = PortraitRegions.combined(group, from: options) else { throw Failure.dropped }
+            try landed(selection.tag)
+            parts.append(try await part(selection, join: join))
+            try landed(selection.tag)
+        }
+        return parts
     }
 
     // MARK: keeping
@@ -237,7 +540,9 @@ actor SubjectFinder {
         let asset = try await files.write(found.picture, found.mask, frame: found.tag.frame)
         var mask = found.mask
         mask.invert = background
-        return MaskPart.found(mask, asset: asset, join: join)
+        var part = MaskPart.found(mask, asset: asset, join: join)
+        if mask.isFace || mask.isPersonArea { part.faceBounds = found.box }
+        return part
     }
 
     // MARK: the tag
@@ -305,13 +610,36 @@ actor SubjectFinder {
         return FoundPicture(width: w, height: h, bytes: out)
     }
 
+    /// Eight mask texels at once, still the exact >= 128 cutoff. A scan
+    /// starts on an arbitrary column and must never step across a row.
+    private static let coveredBits: UInt64 = 0x8080808080808080
+
     /// The box of the texels at ½ or more, in S; nil where there are none.
     static func box(_ p: FoundPicture) -> MaskRect? {
         var x0 = p.width, y0 = p.height, x1 = -1, y1 = -1
-        for y in 0..<p.height {
-            let row = y * p.width
-            for x in 0..<p.width where p.bytes[row + x] >= 128 {
-                x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
+        p.bytes.withUnsafeBytes { bytes in
+            for y in 0..<p.height {
+                let row = y * p.width
+                var x = 0
+                var left = p.width, right = -1
+                while x + 8 <= p.width {
+                    let bits = bytes.loadUnaligned(fromByteOffset: row + x, as: UInt64.self).littleEndian & coveredBits
+                    if bits != 0 {
+                        if left == p.width { left = x + bits.trailingZeroBitCount / 8 }
+                        right = x + 7 - bits.leadingZeroBitCount / 8
+                    }
+                    x += 8
+                }
+                while x < p.width {
+                    if bytes[row + x] >= 128 {
+                        left = min(left, x)
+                        right = x
+                    }
+                    x += 1
+                }
+                if right >= 0 {
+                    x0 = min(x0, left); x1 = max(x1, right); y0 = min(y0, y); y1 = y
+                }
             }
         }
         guard x1 >= 0 else { return nil }
@@ -331,14 +659,49 @@ actor SubjectFinder {
 
     /// The share of `instance`'s texels at ½ or more under which `all` (any size, stretched over S) is ½ or more; 0
     /// where the instance covers nothing.
-    static func overlap(_ instance: FoundPicture, under all: FoundPicture) -> Double {
+    static func overlap(_ instance: FoundPicture, under all: FoundPicture, within box: MaskRect? = nil) -> Double {
         var covered = 0, under = 0
-        for y in 0..<instance.height {
-            let ay = min(all.height - 1, Int((Double(y) + 0.5) / Double(instance.height) * Double(all.height)))
-            for x in 0..<instance.width where instance.bytes[y * instance.width + x] >= 128 {
-                covered += 1
-                let ax = min(all.width - 1, Int((Double(x) + 0.5) / Double(instance.width) * Double(all.width)))
-                if all.bytes[ay * all.width + ax] >= 128 { under += 1 }
+        let x0 = max(0, Int((box?.x ?? 0) * Double(instance.width)) - 1)
+        let y0 = max(0, Int((box?.y ?? 0) * Double(instance.height)) - 1)
+        let x1 = min(instance.width, Int(((box?.x ?? 0) + (box?.width ?? 1)) * Double(instance.width)) + 1)
+        let y1 = min(instance.height, Int(((box?.y ?? 0) + (box?.height ?? 1)) * Double(instance.height)) + 1)
+        guard x0 < x1, y0 < y1 else { return 0 }
+        // Precompute the centre-sample lookup once per column. For equal
+        // grids use a bit intersection, not another resampling of the mask.
+        let equalWidth = instance.width == all.width
+        let columns = equalWidth ? [] : (x0..<x1).map { x in
+            min(all.width - 1, Int((Double(x) + 0.5) / Double(instance.width) * Double(all.width)))
+        }
+        instance.bytes.withUnsafeBytes { a in
+            all.bytes.withUnsafeBytes { b in
+                for y in y0..<y1 {
+                    let row = y * instance.width
+                    let ay = min(all.height - 1, Int((Double(y) + 0.5) / Double(instance.height) * Double(all.height)))
+                    let other = ay * all.width
+                    var x = x0
+                    while x + 8 <= x1 {
+                        var bits = a.loadUnaligned(fromByteOffset: row + x, as: UInt64.self).littleEndian & coveredBits
+                        covered += bits.nonzeroBitCount
+                        if equalWidth {
+                            let mask = b.loadUnaligned(fromByteOffset: other + x, as: UInt64.self).littleEndian
+                            under += (bits & mask).nonzeroBitCount
+                        } else {
+                            while bits != 0 {
+                                let column = columns[x - x0 + bits.trailingZeroBitCount / 8]
+                                if b[other + column] >= 128 { under += 1 }
+                                bits &= bits - 1
+                            }
+                        }
+                        x += 8
+                    }
+                    while x < x1 {
+                        if a[row + x] >= 128 {
+                            covered += 1
+                            if b[other + (equalWidth ? x : columns[x - x0])] >= 128 { under += 1 }
+                        }
+                        x += 1
+                    }
+                }
             }
         }
         return covered == 0 ? 0 : Double(under) / Double(covered)
@@ -358,14 +721,23 @@ actor SubjectFinder {
 
     /// The source in S, display-referred, 8-bit sRGB, at `renditionLongEdge` at most; and its fingerprint (32 hex of
     /// SHA-256 over its RGBA bytes — what the detector was handed, exactly).
-    func rendition(_ source: FindSource) throws -> (CGImage, String) {
+    func rendition(_ source: FindSource, forPeople: Bool = false) throws -> (CGImage, String) {
         let ctx = readied()
         defer { ctx.clearCaches() }
         let edge = renditionLongEdge
         var image: CIImage
         var sourcePixels: Double? = nil
         if source.isRAW {
-            if let kept = source.kept(source.proxy), max(kept.header.width, kept.header.height) >= edge {
+            // A normal page already has an uncropped 1920 RAW decode.
+            // Reopening a 45 MP original just for the last 128 pixels forces
+            // a second RAW allocation. Only People accepts the page size.
+            // Never accept a smaller thumbnail, another decoder or a canvas
+            // with film, crop, local adjustments or an output LUT baked in.
+            let minimum = forPeople && edge == Self.renditionLongEdge ? 1920 : edge
+            if let kept = source.kept(source.proxy), max(kept.header.width, kept.header.height) >= minimum {
+                #if DEBUG
+                if Trace.enabled { print("portrait-input proxy \(kept.header.width)x\(kept.header.height)") }
+                #endif
                 image = RawExposure.scaled(RawProxy.image(kept.header, pixels: kept.pixels), toLongEdge: edge)
             } else {
                 guard let prepared = try source.prepared(longEdge: edge, noSource: Failure.noSource) else {
@@ -390,7 +762,7 @@ actor SubjectFinder {
         guard w > 0, h > 0 else { throw Failure.noSource("an empty picture") }
         image = image.transformed(by: .init(translationX: -extent.origin.x, y: -extent.origin.y))
         let rowBytes = w * 4
-        var bytes = [UInt8](repeating: 0, count: rowBytes * h)
+        var bytes = Data(count: rowBytes * h)
         let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
         // In bands, as `FrameDecoder` renders a RAW made smaller: 2 MP of the decode a band (its header's measure).
         let bands = min(h, max(1, Int(((sourcePixels ?? 0) / 2_000_000).rounded(.up)), Int((Double(w * h) / 4_000_000).rounded(.up))))
@@ -406,7 +778,7 @@ actor SubjectFinder {
         var hash = SHA256()
         bytes.withUnsafeBytes { hash.update(bufferPointer: $0) }
         let fingerprint = hash.finalize().prefix(16).map { String(format: "%02x", $0) }.joined()
-        guard let provider = CGDataProvider(data: Data(bytes) as CFData),
+        guard let provider = CGDataProvider(data: bytes as CFData),
               let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes, space: srgb,
                                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider,
                                decode: nil, shouldInterpolate: false, intent: .defaultIntent) else {
@@ -436,10 +808,22 @@ struct VisionDetector: MaskDetector {
     }
 
     func persons(_ image: CGImage) async throws -> [FoundPicture] {
-        guard #available(iOS 18.0, macOS 15.0, macCatalyst 18.0, *) else { throw SubjectFinder.Failure.unavailable("this system") }
+        // A system without the per-person Swift API can still offer the
+        // older Objective-C all-people and landmark requests independently.
+        guard #available(iOS 18.0, macOS 15.0, macCatalyst 18.0, *) else { return [] }
         let handler = ImageRequestHandler(image)
         guard let o = try await handler.perform(GeneratePersonInstanceMaskRequest(.revision1)) else { return [] }
-        return try o.allInstances.sorted().map { try Self.picture(o.generateScaledMask(for: IndexSet(integer: $0), scaledToImageFrom: handler)) }
+        var trace = SubjectFinder.Trace()
+        return try o.allInstances.sorted().map { index in
+            defer { trace.mark("vision-scale-and-pack") }
+            return try autoreleasepool {
+                try Self.picture(o.generateScaledMask(for: IndexSet(integer: index), scaledToImageFrom: handler))
+            }
+        }
+    }
+
+    func faceContours(_ image: CGImage) async throws -> [PortraitFeatures] {
+        try FaceSelection.contours(image)
     }
 
     /// 全部人物 through the Objective-C request, `VNGeneratePersonSegmentationRequest` (the same model, revision 1

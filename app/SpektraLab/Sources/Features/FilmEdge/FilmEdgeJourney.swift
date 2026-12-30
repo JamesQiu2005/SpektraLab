@@ -148,7 +148,7 @@ enum FilmEdgeOptions {
     /// band it is printed on — on 135, and on Kodak's 120, whose number is the
     /// digit by the triangles on the far edge (the near edge's count is the
     /// roll's, not the frame's) — and a motion-picture stock prints no frame
-    /// numbers on 135 at all. Fujifilm's 120 prints it by the gate, in the
+    /// numbers on 135 at all. Single-edge Fujifilm 120 and Delta 400 print it in the
     /// sliver either way.
     static func frameNumber(_ edge: FilmEdgeSettings, stockID: String) -> Bool {
         frameNumberReason(edge, stockID: stockID) == nil
@@ -159,9 +159,9 @@ enum FilmEdgeOptions {
         let look = EdgeLook.of(stockID)
         if let cine = edge.format.edgePrintReason { return cine }
         if edge.perforation.on(edge.format) == .ks65 { return L("Keyholed 120 carries no edge print.") }
-        if !look.print { return L("This film’s edge print has not been measured: none is printed.") }
+        if !look.prints(on: edge.format.gauge) { return L("This film’s edge print has not been measured: none is printed.") }
         if edge.format.isPerforated, look.k135 == .cine { return L("This film’s edge prints no frame numbers.") }
-        let nearGate = !edge.format.isPerforated && look.k120 == .fuji
+        let nearGate = !edge.format.isPerforated && (look.k120 == .fuji || look.k120 == .delta400)
         // The View drawn: 135 Full Width is a strip whatever is kept (`FilmEdgeFormat.fixedView`).
         if edge.view == .filed, !nearGate { return L("Filed: this film’s frame number is outside the sliver.") }
         return nil

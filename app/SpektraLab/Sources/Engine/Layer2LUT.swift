@@ -70,9 +70,22 @@ enum Layer2LUT {
     /// sRGB's and Rec. 709's (the same primaries, D65).
     static let rec709 = toXYZ([0.640, 0.330], [0.300, 0.600], [0.150, 0.060], white: d65)
 
+    // DNG SDK colour spaces are defined by rounded D50 matrices, with each row
+    // normalized to the same PCS white. The common white cancels in the product.
+    private static func pcs(_ x: SIMD3<Double>, _ y: SIMD3<Double>, _ z: SIMD3<Double>) -> simd_double3x3 {
+        simd_double3x3(rows: [x / x.sum(), y / y.sum(), z / z.sum()])
+    }
+    private static let lookP3 = pcs([0.5151, 0.2920, 0.1571], [0.2412, 0.6922, 0.0666], [-0.0010, 0.0419, 0.7843])
+    private static let lookAdobe = pcs([0.6097, 0.2053, 0.1492], [0.3111, 0.6257, 0.0632], [0.0195, 0.0609, 0.7446])
+    private static let lookPro = pcs([0.7977, 0.1352, 0.0313], [0.2880, 0.7119, 0.0001], [0, 0, 0.8249])
+    private static let lookSRGB = pcs([0.4361, 0.3851, 0.1431], [0.2225, 0.7169, 0.0606], [0.0139, 0.0971, 0.7141])
+
     /// Linear Display P3 → the encoding's linear primaries, and its curve (0 sRGB's, 1 BT.1886's); nil: no conversion.
     static func conversion(_ e: LUTEncoding) -> (into: simd_double3x3, back: simd_double3x3, curve: UInt32)? {
         switch e {
+        case .lookAdobe, .lookAdobeExtended: return (lookAdobe.inverse * lookP3, lookP3.inverse * lookAdobe, 2)
+        case .lookProPhoto: return (lookPro.inverse * lookP3, lookP3.inverse * lookPro, 3)
+        case .lookSRGB, .lookSRGBExtended: return (lookSRGB.inverse * lookP3, lookP3.inverse * lookSRGB, 0)
         case .displayP3: return nil
         case .srgb: return (rec709.inverse * p3, p3.inverse * rec709, 0)
         case .rec709: return (rec709.inverse * p3, p3.inverse * rec709, 1)
@@ -81,7 +94,7 @@ enum Layer2LUT {
 
     /// The block for `table` declared as `encoding`, at `intensity` (0…1).
     static func uniforms(size: Int, domainMin: SIMD3<Float>, domainMax: SIMD3<Float>, encoding: LUTEncoding,
-                         intensity: Double) -> Layer2LUTUniforms {
+                         intensity: Double, amount: Float = 1) -> Layer2LUTUniforms {
         var u = Layer2LUTUniforms()
         func rows(_ m: simd_double3x3) -> (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) {
             let t = m.transpose
@@ -89,7 +102,7 @@ enum Layer2LUT {
             return (row(t.columns.0), row(t.columns.1), row(t.columns.2))
         }
         if let c = conversion(encoding) {
-            u.convert = 1; u.curve = c.curve
+            u.convert = encoding.isLook ? (encoding == .lookAdobeExtended || encoding == .lookSRGBExtended ? 3 : 2) : 1; u.curve = c.curve
             (u.inR, u.inG, u.inB) = rows(c.into)
             (u.outR, u.outG, u.outB) = rows(c.back)
         }
@@ -97,17 +110,37 @@ enum Layer2LUT {
         u.dmin = SIMD4<Float>(domainMin, 0); u.dmax = SIMD4<Float>(domainMax, 0)
         let top = Float(size - 1)
         u.scale = SIMD4<Float>(top / (domainMax.x - domainMin.x), top / (domainMax.y - domainMin.y), top / (domainMax.z - domainMin.z), 0)
-        u.intensity = Float(min(max(intensity, 0), 1))
+        u.intensity = Float(min(max(intensity, 0), 1)) * amount
         return u
     }
 
     // MARK: the step on the CPU (a check's reference)
 
+    // The 2.2 curve in the DNG SDK has a smooth cubic toe, with slope 32 at zero.
+    // A pure power curve is visibly different for very dark inputs.
+    private static func toe(_ x: Float, _ curve: UInt32) -> Float {
+        let width: Float = curve == 2 ? 0.0034800731 : 0.00082118790552
+        let height: Float = curve == 2 ? 0.0763027458 : 0.019310851
+        let exponent: Float = curve == 2 ? 2.2 : 1.8
+        let t = x / width
+        return t * ((1 - t) * (1 - t) * 32 * width + t * height * ((3 - 2 * t) + (t - 1) / exponent))
+    }
+
     static func decode(_ v: Float, _ curve: UInt32) -> Float {
+        if curve >= 2 {
+            if v >= (curve == 2 ? 0.0763027458 : 0.019310851) { return pow(v, curve == 2 ? 2.2 : 1.8) }
+            var lo: Float = 0, hi: Float = curve == 2 ? 0.0034800731 : 0.00082118790552
+            for _ in 0..<20 {
+                let mid = (lo + hi) / 2
+                if toe(mid, curve) < v { lo = mid } else { hi = mid }
+            }
+            return (lo + hi) / 2
+        }
         let a = abs(v), s: Float = v < 0 ? -1 : 1
         return s * (curve == 1 ? pow(a, 2.4) : (a <= 0.04045 ? a / 12.92 : pow((a + 0.055) / 1.055, 2.4)))
     }
     static func encode(_ l: Float, _ curve: UInt32) -> Float {
+        if curve >= 2 { return l < (curve == 2 ? 0.0034800731 : 0.00082118790552) ? toe(l, curve) : pow(l, 1 / (curve == 2 ? 2.2 : 1.8)) }
         let a = abs(l), s: Float = l < 0 ? -1 : 1
         return s * (curve == 1 ? pow(a, 1 / 2.4) : (a <= 0.0031308 ? a * 12.92 : 1.055 * pow(a, 1 / 2.4) - 0.055))
     }
@@ -117,6 +150,18 @@ enum Layer2LUT {
         let c = SIMD3<Float>(c0.x.isNaN ? 0 : c0.x, c0.y.isNaN ? 0 : c0.y, c0.z.isNaN ? 0 : c0.z)
         func m(_ r: SIMD4<Float>, _ g: SIMD4<Float>, _ b: SIMD4<Float>, _ v: SIMD3<Float>) -> SIMD3<Float> {
             SIMD3(simd_dot(SIMD3(r.x, r.y, r.z), v), simd_dot(SIMD3(g.x, g.y, g.z), v), simd_dot(SIMD3(b.x, b.y, b.z), v))
+        }
+        if u.convert >= 2 {
+            let lin = SIMD3(decode(c.x, 0), decode(c.y, 0), decode(c.z, 0))
+            let raw = m(u.inR, u.inG, u.inB, lin)
+            let input = simd_clamp(raw, .zero, .one)
+            let x = SIMD3(encode(input.x, u.curve), encode(input.y, u.curve), encode(input.z, u.curve))
+            let y = table.lookup(x, tetrahedral: true)
+            let mixed = simd_clamp(x + (y - x) * u.intensity, .zero, .one)
+            var back = SIMD3(decode(mixed.x, u.curve), decode(mixed.y, u.curve), decode(mixed.z, u.curve))
+            if u.convert == 3 { back += raw - input }
+            let output = simd_clamp(m(u.outR, u.outG, u.outB, back), .zero, .one)
+            return SIMD3(encode(output.x, 0), encode(output.y, 0), encode(output.z, 0))
         }
         var e = c
         if u.convert != 0 {
@@ -172,7 +217,7 @@ struct Layer2LUTPass: @unchecked Sendable {
         guard a.enabled, let ref = a.lut, ref.acts, let entry = registry.entry(ref.id),
               let made = cache.table(ref.id, device: device, registry: registry) else { return nil }
         let u = Layer2LUT.uniforms(size: made.size, domainMin: made.domainMin, domainMax: made.domainMax,
-                                   encoding: entry.encoding, intensity: ref.intensity / 100)
+                                   encoding: entry.encoding, intensity: ref.intensity / 100, amount: made.amount)
         return Layer2LUTPass(id: ref.id, table: made.buffer, uniforms: u)
     }
 
@@ -265,7 +310,7 @@ final class LUTRegistry: @unchecked Sendable {
     func table(_ id: String) -> CubeLUT? {
         lock.lock(); let m = memory[id], e = entries[id]; lock.unlock()
         if let m { return m }
-        guard let url = e?.file, let data = try? Data(contentsOf: url) else { return nil }
+        guard let url = e?.file, let data = CubeLUT.copyBytes(at: url) else { return nil }
         Layer2LUT.count { $0.reads += 1 }
         return CubeLUT.read(data, expecting: id)
     }
@@ -296,6 +341,7 @@ final class LUTTableCache: @unchecked Sendable {
         let size: Int
         let domainMin: SIMD3<Float>
         let domainMax: SIMD3<Float>
+        let amount: Float
     }
 
     /// Tables kept at once: a few in use and the ones just switched between (64 MB at most, of 65³ tables).
@@ -334,7 +380,7 @@ final class LUTTableCache: @unchecked Sendable {
             return nil
         }
         Layer2LUT.count { $0.uploads += 1 }
-        let made = Table(buffer: buffer, size: lut.size, domainMin: lut.domainMin, domainMax: lut.domainMax)
+        let made = Table(buffer: buffer, size: lut.size, domainMin: lut.domainMin, domainMax: lut.domainMax, amount: lut.amount)
         lock.lock()
         tables[id] = (made, dev, tick)
         while tables.count > Self.keep, let oldest = tables.min(by: { $0.value.used < $1.value.used })?.key { tables[oldest] = nil }

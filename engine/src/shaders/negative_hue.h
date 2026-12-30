@@ -5,6 +5,8 @@
 #ifndef SPK_HUE_CBRT   // the direct pass brings its own
 #define SPK_HUE_CBRT(v) pow(max(v, 0.0f), 1.0f / 3.0f)
 #define SPK_HUE_EXP10(v) exp10(v)
+#define SPK_HUE_ATAN2(y, x) atan2(y, x)
+#define SPK_HUE_SQRT(v) sqrt(v)
 #endif
 
 // One layer: density -> (log10 exposure, unreliability), by index into the even table
@@ -94,7 +96,7 @@ SPK_INLINE float3 spk_negative_hue_pixel(uint i, float3 negative, float3 optical
     float2 q10 = float2(map[m10], map[m10 + 1u]), q11 = float2(map[m10 + 2u], map[m10 + 3u]);
     float2 qa = q00 + (q01 - q00) * ty, qb = q10 + (q11 - q10) * ty;
     float2 lab_r = qa + (qb - qa) * tx;
-    float c_o = length(lab_o.yz), c_r = length(lab_r);
+    float c_o = SPK_HUE_SQRT(dot(lab_o.yz, lab_o.yz)), c_r = SPK_HUE_SQRT(dot(lab_r, lab_r));
     if (!(c_o > 1e-7f) || !(c_r > 1e-9f)) return optical;
 
     float c_at_print = c_r * lab_o.x * p[3];
@@ -107,7 +109,7 @@ SPK_INLINE float3 spk_negative_hue_pixel(uint i, float3 negative, float3 optical
     // The turn toward the reading: a blend of the two directions, renormalised.
     float2 od = lab_o.yz / c_o;
     float2 vd = od + w * (lab_r / c_r - od);
-    float vlen = length(vd);
+    float vlen = SPK_HUE_SQRT(dot(vd, vd));
     if (!(vlen > 1e-6f)) return optical;
     float a = c_o * vd.x / vlen, b = c_o * vd.y / vlen;
 
@@ -115,7 +117,7 @@ SPK_INLINE float3 spk_negative_hue_pixel(uint i, float3 negative, float3 optical
     float fl = clamp((lab_o.x - p[34]) * p[35], 0.0f, float(nl - 1u));
     uint l0 = min(uint(fl), nl - 2u);
     float tl = fl - float(l0);
-    float fh = atan2(b, a) * (float(nh) / 6.283185307179586f);
+    float fh = SPK_HUE_ATAN2(b, a) * (float(nh) / 6.283185307179586f);
     fh -= floor(fh / float(nh)) * float(nh);
     uint h0 = uint(fh) % nh, h1 = (h0 + 1u) % nh;
     float th = fh - floor(fh);
@@ -126,7 +128,7 @@ SPK_INLINE float3 spk_negative_hue_pixel(uint i, float3 negative, float3 optical
     float un = c_o / cmax, knee = p[33];
     if (un > knee) {
         float x = (un - knee) / (1.0f - knee);
-        float kn = knee + (1.0f - knee) * x / sqrt(1.0f + x * x);
+        float kn = knee + (1.0f - knee) * x / SPK_HUE_SQRT(1.0f + x * x);
         float scale = 1.0f - w * (1.0f - kn / un);
         a *= scale; b *= scale;
     }

@@ -335,12 +335,18 @@ enum class Edge135 {
     Cine,       // "EASTMAN 5207 ..." beside one row of perforations, dashes, no bars: Vision3 250D
     Ilford,     // Kodak's two bands turned half a turn: DX bars, the name in a square 5x7 face: HP5 Plus
     CineStill,  // the name alone on one band in a square 5x7 face, "N" and a stepped arrow "NA" on the other, no bars
+    FP4,        // INN SITU 2022. Name above, frame and half-frame marks below.
 };
 enum class Edge120 {
+    FujiDual,   // AF3-207U pp. 19, 79. Maker above, number after an outlined arrow below.
     Kodak,      // numbers and the name on one edge, triangles and digits on the other
     Fuji,       // one edge only, 5x7 dots: the maker's mark (the host's), "13 <", the stock, a roll number
     CineStill,  // "13" and a long wedge pointing back at it on one edge; a batch number and the name on the other
+    Delta400,   // Good Boy 2018. Independent number and name pitches.
 };
+// AF3-207U pp.18–20 identifies a layout per gauge. A stock may have
+// a diagram for one gauge and no matching template for the other.
+enum class GuidePrint { Legacy, Both, Only135, Only120 };
 struct EdgeLook {
     const char* stock;
     Edge135 k135;
@@ -355,10 +361,11 @@ struct EdgeLook {
     // 4.75 mm pitch): 1.09 mm wide, 0.43 mm apart, the first 0.58 mm after the name's last letter.
     bool name_blocks = false;
     // The maker's print is known: a reference, or a design the owner adopted for the stock. False for
-    // every stock this table does not list and for the Fujifilm negatives at its end: their film edge
+    // every stock this table does not list and unconfirmed rows: their film edge
     // is the film -- base, fog, holes, Fujifilm's stripes, the date back -- with no name, numbers or
     // bars, because a print nobody has seen is not drawn (the owner, 2026-12-21, for 2.5.0's stocks).
     bool print = true;
+    GuidePrint guide = GuidePrint::Legacy;
 };
 // Fujifilm's factory edge stripes (green 2.83 mm, red 3.73 mm from each edge) are the colour
 // negatives' edge (the owner, 2026-11-11): every stock with Fujifilm's negative 135 layout carries
@@ -434,6 +441,10 @@ constexpr EdgeLook kEdgeLooks[] = {
     {"fujifilm_neopan_acros_100_ii", Edge135::FujiSlide, Edge120::Fuji, {1.0, 1.0, 1.0}, 5.8, false, ""},
     // HP5 Plus: one 135 strip. **No 120 reference** (the sheet says only that
     // 120 is "edge numbered 1 to 19"): Kodak's 120 layout, unverified.
+    // Two photographed strips (docs/FILM-EDGE-2.5.1.md). Approximate
+    // neutral exposure as for HP5, with no transfer of bars or lot codes.
+    {"ilford_fp4_plus_125", Edge135::FP4, Edge120::Kodak, {1.0, 1.0, 1.0}, 5.3, false, "", false, false, true, GuidePrint::Only135},
+    {"ilford_delta_400", Edge135::Kodak, Edge120::Delta400, {1.0, 1.0, 1.0}, 5.3, false, "", false, false, true, GuidePrint::Only120},
     {"ilford_hp5_plus_400",   Edge135::Ilford, Edge120::Kodak, {1.0, 1.0, 1.0}, 5.3, false, ""},
     {"kodak_vision3_250d",    Edge135::Cine, Edge120::Kodak, {0.58, 0.60, 1.0}, 4.5, false, ""},
     {"kodak_vision3_50d",     Edge135::Cine, Edge120::Kodak, {0.58, 0.60, 1.0}, 4.5, false, ""},
@@ -446,19 +457,28 @@ constexpr EdgeLook kEdgeLooks[] = {
     // .16) on the other, (1, .59-.83, .16-.22) on the 120 frames -- the
     // scanners' balance, not the film's; the middle of that is taken.
     {"cinestill_800t",        Edge135::CineStill, Edge120::CineStill, {1.0, 0.45, 0.0}, 6.0, false, ""},
-    // Fujifilm colour negatives made in 135 with no strip of their own (2.5.0's profiles): no print
-    // (`print` false), but Fujifilm's negative 135 family, so the stripes every Fujifilm negative's 135
-    // edge carries (the owner, 2026-11-11; `edge_stripes_135`), at X-Tra 400's light. Not Fujifilm
-    // 200 and 400 (Kodak-made, as C200: no stripes) nor Nexia (APS, never 135).
-    {"fujifilm_pro_160s",           Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
-    {"fujifilm_pro_160c",           Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
-    {"fujifilm_npl_160",            Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
-    {"fujifilm_pro_800z",           Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
-    {"fujifilm_superia_reala",      Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
-    {"fujifilm_superia_100",        Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
-    {"fujifilm_superia_200",        Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
-    {"fujifilm_true_definition_400", Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
-    {"fujifilm_superia_xtra_800",   Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
+    // FUJIFILM AF3-207U (2005), pp. 18–20, 79. Lettering in EdgeWords,
+    // widths, dot faces and exposure from X-Tra 400 / Velvia 100. No
+    // guessed DX, batch code or transfer to an undocumented gauge.
+    {"fujifilm_pro_160s", Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, true, GuidePrint::Both},
+    {"fujifilm_pro_160c", Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, true, GuidePrint::Both},
+    {"fujifilm_npl_160", Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, true, GuidePrint::Only120},
+    {"fujifilm_pro_800z", Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, true, GuidePrint::Both},
+    {"fujifilm_superia_reala", Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, true, GuidePrint::Both},
+    {"fujifilm_superia_100", Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, true, GuidePrint::Both},
+    {"fujifilm_superia_200", Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, true, GuidePrint::Only135},
+    {"fujifilm_true_definition_400", Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, true, GuidePrint::Only135},
+    {"fujifilm_superia_xtra_800", Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, true, GuidePrint::Only135},
+    {"fujifilm_neopan_400", Edge135::FujiSlide, Edge120::FujiDual, {1.0, 1.0, 1.0}, 5.8, false, "", false, false, true, GuidePrint::Only120},
+    {"fujifilm_velvia_50", Edge135::FujiSlide, Edge120::FujiDual, {1.0, 0.20, 0.08}, 5.8, false, "", false, false, true, GuidePrint::Both},
+    {"fujifilm_velvia_100f", Edge135::FujiSlide, Edge120::Fuji, {1.0, 0.20, 0.08}, 5.8, false, "", false, false, true, GuidePrint::Both},
+    {"fujifilm_astia_100f", Edge135::FujiSlide, Edge120::Fuji, {1.0, 0.20, 0.08}, 5.8, false, "", false, false, true, GuidePrint::Both},
+    {"fujifilm_provia_400f", Edge135::FujiSlide, Edge120::FujiDual, {1.0, 0.20, 0.08}, 5.8, false, "", false, false, true, GuidePrint::Both},
+    {"fujifilm_64t_type_ii", Edge135::FujiSlide, Edge120::FujiDual, {1.0, 0.20, 0.08}, 5.8, false, "", false, false, true, GuidePrint::Both},
+    {"fujifilm_sensia_100", Edge135::FujiSlide, Edge120::Fuji, {1.0, 0.20, 0.08}, 5.8, false, "", false, false, true, GuidePrint::Only135},
+    {"fujifilm_sensia_200", Edge135::FujiSlide, Edge120::Fuji, {1.0, 0.20, 0.08}, 5.8, false, "", false, false, true, GuidePrint::Only135},
+    {"fujifilm_sensia_400", Edge135::FujiSlide, Edge120::Fuji, {1.0, 0.20, 0.08}, 5.8, false, "", false, false, true, GuidePrint::Only135},
+    // p.20 says 1600 in the table and S-1600 in the figure. Keep stripes only.
     {"fujifilm_superia_1600",       Edge135::FujiNeg, Edge120::Fuji, {1.0, 0.72, 0.40}, 5.3, false, "", false, false, false},
 };
 // Anything else -- Kodachrome, Verita, a stock added later -- has no
@@ -777,6 +797,10 @@ bool leak_layout(OverscanLayout& L, const Params& params, const Format* fmt, con
     if (lk.seed != 0) {
         cam = uint64_t(uint32_t(lk.seed)) | (uint64_t(1) << 31);
         frm = cam;
+    } else if (lk.camera_seed >= 0 && lk.frame_seed >= 0) {
+        // A saved camera leak replaces just streams 21 and 22, never the film edge.
+        cam = uint64_t(lk.camera_seed);
+        frm = uint64_t(lk.frame_seed);
     }
     Rng rc(stream(cam, kCamera, 21)), rf(stream(frm ^ (cam << 32), kFrame, 22));
     // Every camera draw, always, in one order: changing the kind moves nothing else.
@@ -952,7 +976,7 @@ bool leak_layout(OverscanLayout& L, const Params& params, const Format* fmt, con
 // Layout: every random choice, once per run, from the seeds.
 // ---------------------------------------------------------------------------
 bool Pipeline::overscan_wanted() const {
-    return params_.film_render.overscan.active;
+    return params_.film_render.overscan.active && !patching_;
 }
 
 double Pipeline::overscan_gate_long_mm() const {
@@ -2314,7 +2338,7 @@ void imprint_groups(const OverscanLayout& L, const Params& params, double frame_
             bot.ops.push_back(h);
         };
         // No print known (`EdgeLook::print`): no name, numbers, arrows or bars; the stripes below stay.
-        if (look.print) for (int m = m_lo; m <= m_hi; ++m) {
+        if (look.print && look.guide != GuidePrint::Only120) for (int m = m_lo; m <= m_hi; ++m) {
             // Kodak's and X-Tra's grids are half a frame on from the perforation
             // the DX code starts at: "18A" under the frame's middle, "19" at its
             // right end (Gold 200, Portra 800; "10A" / "11" on X-Tra 400), with
@@ -2444,6 +2468,24 @@ void imprint_groups(const OverscanLayout& L, const Params& params, double frame_
                     const double foot = W - 0.40;                // the arrow and "12A" stand on one line
                     dot_rows(kArrow, 12, 22, sa + 16.05 + 0.5 * kDot, foot - 0.5 * kDot - 11 * kDotT, kDotS, kDotT, kDot, &bot.ops);
                     dot_text(std::to_string(num) + "A", kFaceSmall, kDotS, kDotT, kDot, 4.0, sa + 18.88, foot, &bot.ops);
+                }
+            } else if (look.k135 == Edge135::FP4) {
+                // Eight holes per designation. The number sits below it,
+                // on the frame boundary. A small right wedge precedes "nA".
+                if (num < 0 || (o.frame_number == 0 && num > 36)) continue;
+                const double sn = s + 38.0;
+                const std::string label = std::to_string(num) + (a_half ? "A" : "");
+                if (a_half) {
+                    Op wedge;
+                    wedge.kind = Op::Poly;
+                    wedge.pts = {sn - 2.05, W - 1.56, sn - 0.55, W - 1.06, sn - 2.05, W - 0.56};
+                    bot.ops.push_back(wedge);
+                    matrix_text(label, 0.94, 1.0, false, sn - 0.15, W - 0.59, &bot.ops);
+                } else {
+                    const double w = matrix_text(label, 1.56, 1.0, true, 0, 0, nullptr);
+                    matrix_text(label, 1.56, 1.0, true, sn - w * 0.5, W - 0.28, &bot.ops);
+                    matrix_text(fit_matrix_text(o.edge_text, 19.2, 1.50, 1.045, false),
+                                1.50, 1.045, false, sn - 7.5, 1.80, &top.ops);
                 }
             } else if (ilford) {
                 // HP5 Plus (one 135 strip, 29.7 px/mm): what Kodak prints,
@@ -2588,12 +2630,36 @@ void imprint_groups(const OverscanLayout& L, const Params& params, double frame_
         // frame is the frame's draw. The print is the film's, at a fixed
         // distance from its edge, whatever the gate (except a shouldered
         // gate's recess, where it runs between the ears).
-        const double e_120 = look.k120 == Edge120::Fuji ? e_edge * kDotFill : e_edge;
+        const bool dual = look.k120 == Edge120::FujiDual;
+        const double e_120 = (look.k120 == Edge120::Fuji || dual) ? e_edge * kDotFill : e_edge;
         Group top = group_for(L.edge_rgb, e_120, 0.038);
         Group bot = group_for(L.edge_rgb, e_120, 0.038);
-        if (!look.print) {
+        if (!look.print || look.guide == GuidePrint::Only135) {
             // No print known (`EdgeLook::print`): the 120 edge is the film alone.
-        } else if (look.k120 == Edge120::Fuji) {
+        } else if (look.k120 == Edge120::Delta400) {
+            // The centre strip in Good Boy shows numbers 7 through 11.
+            // 7 anchors a separate sequence of names on the opposite edge.
+            const double first = rf.uni(0.0, 41.0);
+            const int n0 = o.frame_number > 0 ? o.frame_number : 1 + int(rf.uni(0.0, 15.0));
+            for (int j = int(std::floor((s_min - first) / 41.0)) - 1;
+                 j <= int(std::ceil((s_max - first) / 41.0)) + 1; ++j) {
+                const int num = n0 + j;
+                if (num < 1 || (o.frame_number == 0 && num > 19)) continue;
+                const double sn = first + j * 41.0;
+                const auto label = std::to_string(num);
+                const double w = matrix_text(label, 1.22, 1.0, true, 0, 0, nullptr);
+                matrix_text(label, 1.22, 1.0, true, sn - w * 0.5, 1.65, &top.ops);
+                Op wedge;
+                wedge.kind = Op::Poly;
+                wedge.pts = {sn + 6.0, 0.44, sn + 2.5, 1.04, sn + 6.0, 1.64};
+                top.ops.push_back(wedge);
+            }
+            const double origin = first + (7 - n0) * 41.0 + 8.5;
+            const auto name = fit_matrix_text(o.edge_text, 18.5, 1.15, 0.98, false);
+            for (int j = int(std::floor((s_min - origin) / 68.0)) - 1;
+                 j <= int(std::ceil((s_max - origin) / 68.0)) + 1; ++j)
+                matrix_text(name, 1.15, 0.98, false, origin + j * 68.0, L.film_w - 0.42, &bot.ops);
+        } else if (look.k120 == Edge120::Fuji || dual) {
             // Pro 400H (6x7, 16.3 px/mm; Actual_Pro400h.jpg, 14.5), RVP50
             // (6x6) and RDPIII (645): one edge only, in a 5x7 dot matrix --
             // caps 1.05 mm (16 px of 14.5, a pixel of it the scan's blur), a
@@ -2637,9 +2703,26 @@ void imprint_groups(const OverscanLayout& L, const Params& params, double frame_
             for (int j = j_lo; j <= j_hi; ++j) {
                 const double sn = -roll + j * P;
                 const int n = n0 + j;
+                if (dual) {
+                    // AF3-207U pp. 19 and 79 identify this earlier 120 family by
+                    // an outlined right arrow between the lower code and number.
+                    // Reuse the 41.1 mm pitch and 5x7 dots, not the newer tack.
+                    // Leave serials and laboratory letters blank.
+                    if (n < 1 || (n > 19 && o.frame_number == 0)) continue;
+                    const double base = L.film_w - 0.34;
+                    const double w = big(name, 0, 0, nullptr);
+                    big(o.edge_text, sn - w - 5.0, tb, &top.ops);
+                    big(name, sn - w - 3.6, base, &bot.ops);
+                    static const char* const outline[7] = {"##########...", "#.........#..", "#..........#.", "#...........#",
+                                                           "#..........#.", "#.........#..", "##########..."};
+                    dot_rows(outline, 7, 13, sn - 2.85, base - 0.5 * d120 - 6 * pt, ps, pt, d120, &bot.ops);
+                    big(std::to_string(n), sn, base, &bot.ops);
+                    continue;
+                }
                 char lotbuf[8];
                 std::snprintf(lotbuf, sizeof lotbuf, "%03d", lot);
-                const std::string before = (n % 2 == 0) ? maker : std::string(lotbuf);
+                const std::string before = (n % 2 == 0) ? maker :
+                    (look.guide == GuidePrint::Legacy ? std::string(lotbuf) : std::string());
                 const double wb = before.empty() ? 0.0 : big(before, 0, 0, nullptr);
                 if (!before.empty()) big(before, sn - 3.7 - wb, tb, &top.ops);
                 if (n < 1) continue;
@@ -3113,8 +3196,69 @@ std::string Pipeline::overscan_formats_json() {
 // ---------------------------------------------------------------------------
 // The nodes.
 // ---------------------------------------------------------------------------
-bool Pipeline::node_overscan(const Image& in, Image& out, std::string& error) {
-    factory_exposure_ = Image{};
+// The canvas's rows (or, on a film that stands, its columns) that no perforation's light reaches and no edge of the film
+// crosses, whole ones: what the scan sees of the film's holes (`overscan_light`) leaves them as they are. In the
+// picture's middle, so most of a canvas. The shader's `by_a_hole`, solved for the row.
+bool Pipeline::clear_of_holes(uint32_t& from, uint32_t& to, bool& columns) const {
+    std::vector<float> P;
+    overscan_params_block(P);
+    const double w = P[P_FILM_W], px = P[P_PX];
+    double lo = 2.0 * px, hi = w - 2.0 * px;
+    if (P[P_PERFORATED] > 0.5f) {
+        const double jit = P[P_PERF_JIT] > 0.0f ? P[P_PERF_JIT] : 1.0, far = 0.4 + 0.024 + 0.022 * jit + 0.01;
+        lo = std::max(lo, double(P[P_PERF_EDGE]) + P[P_PERF_H] + P[P_PERF_DT] + far);
+        hi = std::min(hi, w - P[P_PERF_EDGE] - P[P_PERF_H] + P[P_PERF_DT] - far);
+    }
+    const double cw = P[P_CW], ch = P[P_CH], a = P[P_A10], b = P[P_A11];
+    columns = std::fabs(a) > std::fabs(b);
+    const double along = columns ? a : b, across = columns ? b : a, n = columns ? cw : ch, m = columns ? ch : cw;
+    const double c0 = columns ? P[P_CU] : P[P_CV], c1 = columns ? P[P_CV] : P[P_CU];
+    // t = along ((i + 1/2) px - c0) + across ((j + 1/2) px - c1) + ct, for every j of the line
+    const double e0 = across * (0.5 * px - c1), e1 = across * ((m - 0.5) * px - c1);
+    double y0 = (lo - P[P_CT] - std::min(e0, e1)) / along, y1 = (hi - P[P_CT] - std::max(e0, e1)) / along;
+    if (along < 0.0) std::swap(y0, y1);
+    const double i0 = std::ceil((y0 + c0) / px + 0.5), i1 = std::floor((y1 + c0) / px - 0.5);
+    if (!(i1 - i0 > 64.0) || i1 <= 0.0 || i0 >= n) return false;
+    from = uint32_t(std::max(i0, 0.0)); to = uint32_t(std::min(i1, n));
+    return true;
+}
+
+// How far in from the gate's rectangle everything that shapes the gate has ended and it is simply open, and how far
+// out of it neither its light nor its flare reaches, mm: past these `canvas_exposure` need not ask for its outline.
+static void gate_margins(const OverscanLayout& L, float near[2]) {
+    double wob = 0.0, corner = 0.0, cut = 0.0, add = 0.0;
+    for (const auto& side : L.wob_a) wob = std::max(wob, std::fabs(side[0]) + std::fabs(side[1]) + std::fabs(side[2]));
+    for (double r : L.gate_r) corner = std::max(corner, r);
+    const double s1 = L.gate_s0 + L.gate_along, t1 = L.gate_t0 + L.gate_across;
+    for (const OverscanLayout::Quad& q : L.quads) {
+        double lo[2] = {1e9, 1e9}, hi[2] = {-1e9, -1e9};
+        for (int k = 0; k < 2; ++k)
+            if (std::fabs(q.sign) > 1.5) { lo[k] = q.pts[k] - q.pts[2 + k]; hi[k] = q.pts[k] + q.pts[2 + k]; }   // an ellipse
+            else for (int v = 0; v < 4; ++v) { lo[k] = std::min(lo[k], q.pts[2 * v + k] - q.round); hi[k] = std::max(hi[k], q.pts[2 * v + k] + q.round); }
+        // A cut is as deep as it stands in from the side it stands on; what is added, as far as it stands out.
+        if (q.sign < 0) cut = std::max(cut, std::min({hi[0] - L.gate_s0, s1 - lo[0], hi[1] - L.gate_t0, t1 - lo[1]}));
+        else add = std::max({add, L.gate_s0 - lo[0], hi[0] - s1, L.gate_t0 - lo[1], hi[1] - t1});
+    }
+    const double outline = wob + L.rough_amp + 0.02;
+    near[0] = float(outline + std::max(corner, cut) + std::max(L.penumbra, 0.02));
+    near[1] = float(outline + add + std::max(L.penumbra, L.flare_amp > 0.0 ? 6.0 * L.flare_width : 0.0));
+}
+
+// ① + ② and what the spool, the gate and a leak add: the canvas the frame lies on, or the frame itself with a
+// leak on it. `direct`, for the film passes: the canvas by `spk_canvas_lay`, and without a film edge `in` is the
+// caller's own and takes the light where it is.
+// Where the canvas lies, before or without its light: a render from a kept exposure lays none, and its print asks for the
+// layout all the same.
+bool Pipeline::overscan_place(Image& frame, std::string& error) {
+    frame_w_mm_ = (region_ ? region_->frame_w : frame.w) * pixel_size_um_ / 1000.0;
+    frame_h_mm_ = (region_ ? region_->frame_h : frame.h) * pixel_size_um_ / 1000.0;
+    if (!overscan_wanted()) return true;
+    if (!set_overscan_frame(frame.w, frame.h, error)) return false;
+    frame.w = overscan_.canvas_w; frame.h = overscan_.canvas_h;
+    return true;
+}
+
+bool Pipeline::overscan_canvas(const Image& in, Image& canvas, bool direct, std::string& error) {
     const DateImprintParams& di = params_.film_render.date_imprint;
     if (di.active) {
         if (di.style != "lcd" && di.style != "dots" && di.style != "data") {
@@ -3134,17 +3278,15 @@ bool Pipeline::node_overscan(const Image& in, Image& out, std::string& error) {
             return false;
         }
     }
-    // API-SPEC §21.1: a leak runs this node with the film edge off too.
     const bool leak_on = params_.film_render.leak.kind != "off" || params_.film_render.leak.edge > 0.0;
-    const bool date_only = !overscan_wanted() && di.active;
-    if (!overscan_wanted() && !date_only && !leak_on) { out = in; return true; }
-    Timer t(this, "filming.expose.overscan");
-    frame_w_mm_ = in.w * pixel_size_um_ / 1000.0;
-    frame_h_mm_ = in.h * pixel_size_um_ / 1000.0;
+    // A region's image is part of the frame (region.cpp): its light is laid out on the frame, and the image is where it
+    // starts in it. Laid out on the image, as until 2026-12-27, a zoom to 1:1 showed the whole leak again in its window.
+    const uint32_t frame_w = region_ ? region_->frame_w : in.w, frame_h = region_ ? region_->frame_h : in.h;
+    frame_w_mm_ = frame_w * pixel_size_um_ / 1000.0;
+    frame_h_mm_ = frame_h * pixel_size_um_ / 1000.0;
 
-    Image canvas;
     if (overscan_wanted()) {
-        if (!overscan_layout(in.w, in.h, error)) return false;
+        if (!set_overscan_frame(in.w, in.h, error)) return false;
         std::vector<float> P;
         overscan_params_block(P);
         gpu::BufferRef pb = gpu_->upload(P.data(), P.size() * sizeof(float), error);
@@ -3153,7 +3295,13 @@ bool Pipeline::node_overscan(const Image& in, Image& out, std::string& error) {
         canvas.buf = gpu_->alloc(canvas.bytes(), error);
         if (!canvas.buf) return false;
         const uint32_t n[1] = {uint32_t(canvas.pixels())};
-        if (!gpu_->dispatch("spk_overscan_canvas",
+        if (direct) {
+            float near[2];
+            gate_margins(overscan_, near);
+            if (!gpu_->dispatch_groups("spk_canvas_lay",
+                                       {gpu::Arg::buf(in.buf), gpu::Arg::buf(pb), gpu::Arg::inline_bytes(near, 2), gpu::Arg::buf(canvas.buf)},
+                                       (canvas.w + 31) / 32, (canvas.h + 7) / 8, 32, 8, error)) return false;
+        } else if (!gpu_->dispatch("spk_overscan_canvas",
                             {gpu::Arg::buf(in.buf), gpu::Arg::buf(pb), gpu::Arg::inline_bytes(n, 1),
                              gpu::Arg::buf(canvas.buf)},
                             canvas.pixels(), error)) return false;
@@ -3162,14 +3310,14 @@ bool Pipeline::node_overscan(const Image& in, Image& out, std::string& error) {
         overscan_ = OverscanLayout{};
         OverscanLayout& L = overscan_;
         L.px = pixel_size_um_ / 1000.0;
-        L.canvas_w = in.w; L.canvas_h = in.h;
+        L.canvas_w = frame_w; L.canvas_h = frame_h;
         L.A[0] = 1; L.A[1] = 0; L.A[2] = 0; L.A[3] = 1;
         L.cu = 0; L.cv = 0; L.cs = 0; L.ct = 0;
         {
             date_light(*colour_, *blob_, film_sensitivity_edge_, params_.film.info.reference_illuminant, L.date_rgb);
         }
         canvas.h = in.h; canvas.w = in.w; canvas.c = 3;
-        canvas.buf = gpu_->alloc(canvas.bytes(), error);
+        canvas.buf = direct ? in.buf : gpu_->alloc(canvas.bytes(), error);   // each pixel is made of itself
         if (!canvas.buf) return false;
         // A leak with the film edge off (API-SPEC §21.1): the format's nominal
         // gate laid over the frame, in film mm, so the leak's place, edge and
@@ -3180,10 +3328,16 @@ bool Pipeline::node_overscan(const Image& in, Image& out, std::string& error) {
         OverscanLayout N;
         if (leak_on) {
             const OverscanParams& o = params_.film_render.overscan;
-            const uint32_t fw = in.w, fh = in.h;   // the canvas is not banded
+            const uint32_t fw = frame_w, fh = frame_h;   // the canvas is not banded
             const Format* fmt = find_format(o.format);
             if (!fmt) { error = "overscan: unknown format '" + o.format + "' (" + kFormatNames + ")"; return false; }
-            const uint64_t cam = uint64_t(uint32_t(o.camera_seed)), frm = uint64_t(uint32_t(o.frame_seed));
+            // With no visible film edge this nominal gate belongs solely to the
+            // leak. Replay its offsets too, or the same burn will drift by a few
+            // pixels. A visible gate always belongs to the destination (above).
+            const auto& lk = params_.film_render.leak;
+            const bool saved = lk.seed == 0 && lk.camera_seed >= 0 && lk.frame_seed >= 0;
+            const uint64_t cam = uint32_t(saved ? lk.camera_seed : o.camera_seed);
+            const uint64_t frm = uint32_t(saved ? lk.frame_seed : o.frame_seed);
             Rng rc(stream(cam, kCamera, 1)), rf(stream(frm ^ (cam << 32), kFrame, 1));
             const bool pair = o.pair && std::strcmp(fmt->name, "135_half") == 0;
             const double gate_long = pair ? fmt->along + kPairAdvanceMM : std::max(fmt->along, fmt->across);
@@ -3207,6 +3361,11 @@ bool Pipeline::node_overscan(const Image& in, Image& out, std::string& error) {
                 overscan_ = keep;
             }
             P[P_CW] = float(in.w);
+            if (region_) {   // `spk_leak_frame` counts from the image's first pixel: the gate, from there
+                const double dx = region_x_ * N.px, dy = region_y_ * N.px;
+                P[P_GS0] = float(N.gate_s0 + (N.vertical ? dy : dx));
+                P[P_GT0] = float(N.gate_t0 + (N.vertical ? -dx : dy));
+            }
             gpu::BufferRef pb = gpu_->upload(P.data(), P.size() * sizeof(float), error);
             if (!pb) return false;
             const uint32_t n[1] = {uint32_t(canvas.pixels())};
@@ -3214,12 +3373,70 @@ bool Pipeline::node_overscan(const Image& in, Image& out, std::string& error) {
                                 {gpu::Arg::buf(in.buf), gpu::Arg::buf(pb), gpu::Arg::inline_bytes(n, 1),
                                  gpu::Arg::buf(canvas.buf)},
                                 canvas.pixels(), error)) return false;
-        } else {
+        } else if (!direct) {
             double s[3] = {1, 1, 1}, z[3] = {0, 0, 0};
             if (!blur_.affine(in, s, z, canvas, error)) return false;
         }
     }
+    return true;
+}
 
+// Everything `rasterise` reads, as bytes.
+static std::string ink_key(const OverscanLayout& L, const Group& g) {
+    std::string key = "ink";
+    const auto num = [&](double v) { key.append(reinterpret_cast<const char*>(&v), sizeof v); };
+    for (double v : L.A) num(v);
+    for (double v : {L.cs, L.ct, L.cu, L.cv, L.px, double(L.canvas_w), double(L.canvas_h), g.blur_mm, g.tail_mm, g.tail_w}) num(v);
+    for (const Op& op : g.ops) {
+        num(double(op.kind)); num(double(op.text.size())); key += op.text; key += op.font; key += '\n';
+        for (double v : {op.size_mm, op.s, op.t, op.rot_deg, op.tracking_mm, op.skew, op.hscale, op.scale_advances ? 1.0 : 0.0, op.gain}) num(v);
+        num(double(op.pts.size()));
+        for (double v : op.pts) num(v);
+    }
+    return key;
+}
+
+// A mask for the direct passes: the root of its coverage in sixteen bits (the coverage itself was 10 codes of 65,535
+// off round a date, whose faintest light is eight times mid grey times next to nothing), and cut along the film where there is no ink for 32 pixels -- a line
+// of type is the film's length, and much of it bare film between the words.
+bool Pipeline::keep_ink(const std::string& key, const std::vector<float>& cov, const Imprint& box, std::vector<SetupCache::HeldMask>& out, std::string& error) {
+    constexpr int kSlab = 32;
+    const bool down = box.h > box.w;
+    const int len = down ? box.h : box.w;
+    std::vector<uint8_t> inked(size_t((len + kSlab - 1) / kSlab), 0);
+    for (int y = 0; y < box.h; ++y) {
+        const float* row = &cov[size_t(y) * size_t(box.w)];
+        for (int x = 0; x < box.w; ++x) if (row[x] > 0.0f) inked[size_t((down ? y : x) / kSlab)] = 1;
+    }
+    size_t bytes = 0;
+    for (size_t a = 0; a < inked.size();) {
+        if (!inked[a]) { ++a; continue; }
+        size_t b = a;
+        while (b < inked.size() && inked[b]) ++b;
+        SetupCache::HeldMask m{box.x, box.y, box.w, box.h, {}};
+        const int at = int(a) * kSlab, n = std::min(int(b) * kSlab, len) - at;
+        (down ? m.y : m.x) += at;
+        (down ? m.h : m.w) = n;
+        std::vector<uint16_t> part(size_t(m.w) * size_t(m.h));
+        for (int y = 0; y < m.h; ++y) {
+            const float* row = &cov[size_t(y + m.y - box.y) * size_t(box.w) + size_t(m.x - box.x)];
+            for (int x = 0; x < m.w; ++x) part[size_t(y) * size_t(m.w) + size_t(x)] = uint16_t(std::sqrt(std::clamp(row[x], 0.0f, 1.0f)) * 65535.0f + 0.5f);
+        }
+        m.mask = gpu_->upload_persistent(part.data(), part.size() * sizeof(uint16_t), error);
+        if (!m.mask) return false;
+        bytes += part.size() * sizeof(uint16_t);
+        out.push_back(m);
+        a = b;
+    }
+    cache_->keep_ink(key, out, bytes);
+    return true;
+}
+
+// ③: the edge print and the date as masks over the canvas `overscan_canvas` laid out: as they are drawn, for the node (`add_imprint`), or
+// `held`, for the direct passes (`lay_ink`, `factory_light`).
+bool Pipeline::overscan_imprints(bool held, std::vector<Imprint>& out, std::string& error) {
+    const DateImprintParams& di = params_.film_render.date_imprint;
+    const bool date_only = !overscan_wanted() && di.active;
     // Each group with the layout it is rasterised through: a pair without a
     // film edge draws each frame's date against that frame alone.
     std::vector<Group> groups;
@@ -3228,7 +3445,7 @@ bool Pipeline::node_overscan(const Image& in, Image& out, std::string& error) {
     if (bare_pair) {
         // The piece is two 18 x 24 frames along its long edge, the second one
         // advance along; each is a frame of its own to its date back.
-        const bool down = in.h > in.w;
+        const bool down = overscan_.canvas_h > overscan_.canvas_w;
         const double along = down ? frame_h_mm_ : frame_w_mm_, across = down ? frame_w_mm_ : frame_h_mm_;
         const double hole = across * 18.0 / 24.0, advance = along - hole;
         for (int k = 0; k < 2; ++k) {
@@ -3261,27 +3478,127 @@ bool Pipeline::node_overscan(const Image& in, Image& out, std::string& error) {
         imprint_groups(second, pb_, frame_w_mm_, frame_h_mm_, with);
         if (with.size() > without.size()) groups.push_back(with.back());
     }
+    for (size_t gi = 0; gi < groups.size(); ++gi) {
+        const Group& gg = groups[gi];
+        std::vector<float> cov;
+        const OverscanLayout& on = gi < placed.size() ? placed[gi] : overscan_;
+        Imprint m;
+        m.factory = gg.factory;
+        for (int c = 0; c < 3; ++c) m.exposure[c] = float(gg.exposure[c]);
+        std::string key;
+        std::vector<SetupCache::HeldMask> masks;
+        if (held) key = ink_key(on, gg);
+        if (!held || !cache_->ink(key, masks)) {
+            if (!rasterise(on, gg, cov, m.x, m.y, m.w, m.h)) continue;
+            if (held && !keep_ink(key, cov, m, masks, error)) return false;
+        }
+        if (!held) {
+            m.mask = gpu_->upload(cov.data(), cov.size() * sizeof(float), error);
+            if (!m.mask) return false;
+            out.push_back(m);
+        }
+        for (const SetupCache::HeldMask& k : masks) {
+            m.x = k.x; m.y = k.y; m.w = k.w; m.h = k.h; m.mask = k.mask;
+            out.push_back(m);
+        }
+    }
+    return true;
+}
+
+bool Pipeline::add_imprint(const Imprint& m, const Image& to, std::string& error) {
+    const float M[9] = {float(m.x - int(region_ ? region_x_ : 0)), float(m.y - int(region_ ? region_y_ : 0)), float(m.w), float(m.h), float(to.w), float(to.h),
+                        m.exposure[0], m.exposure[1], m.exposure[2]};
+    const uint32_t n[1] = {uint32_t(size_t(m.w) * size_t(m.h))};
+    return gpu_->dispatch("spk_overscan_add_mask",
+                          {gpu::Arg::buf(m.mask), gpu::Arg::inline_bytes(M, 9), gpu::Arg::inline_bytes(n, 1),
+                           gpu::Arg::buf(to.buf)},
+                          n[0], error);
+}
+
+// A held mask's light onto a plane whose (0, 0) is the canvas's (x0, y0). A place left of or above it wraps, and so
+// lies outside the plane like one right of it: the kernel's one test.
+bool Pipeline::lay_ink(const Imprint& m, const Image& to, uint32_t x0, uint32_t y0, std::string& error) {
+    const uint32_t at[6] = {uint32_t(m.w), uint32_t(m.h), uint32_t(m.x) - x0, uint32_t(m.y) - y0, to.w, to.h};
+    return gpu_->dispatch_groups("spk_canvas_ink",
+                                 {gpu::Arg::buf(m.mask), gpu::Arg::inline_bytes(at, 6), gpu::Arg::inline_bytes(m.exposure, 3), gpu::Arg::buf(to.buf)},
+                                 (at[0] + 31) / 32, (at[1] + 7) / 8, 32, 8, error);
+}
+
+// API-SPEC §21.1: a leak runs this node with the film edge off too.
+bool Pipeline::overscan_light_wanted() const {
+    const auto& f = params_.film_render;
+    return overscan_wanted() || f.date_imprint.active || f.leak.kind != "off" || f.leak.edge > 0.0;
+}
+
+bool Pipeline::node_overscan(const Image& in, Image& out, std::string& error) {
+    factory_exposure_ = Image{};
+    if (!overscan_light_wanted()) { out = in; return true; }
+    Timer t(this, "filming.expose.overscan");
+    Image canvas;
+    std::vector<Imprint> ink;
+    if (!overscan_canvas(in, canvas, false, error) || !overscan_imprints(false, ink, error)) return false;
     const bool separate = !std::getenv("SPK_V2_REFERENCE_OPTICAL");
     if (separate) {
         const double zero[3] = {0, 0, 0};
         if (!blur_.affine(canvas, zero, zero, factory_exposure_, error)) return false;
     }
-    for (size_t gi = 0; gi < groups.size(); ++gi) {
-        const Group& gg = groups[gi];
-        std::vector<float> cov;
-        int x0, y0, w, h;
-        if (!rasterise(gi < placed.size() ? placed[gi] : overscan_, gg, cov, x0, y0, w, h)) continue;
-        gpu::BufferRef mb = gpu_->upload(cov.data(), cov.size() * sizeof(float), error);
-        if (!mb) return false;
-        const float M[9] = {float(x0), float(y0), float(w), float(h), float(canvas.w), float(canvas.h),
-                            float(gg.exposure[0]), float(gg.exposure[1]), float(gg.exposure[2])};
-        const uint32_t n[1] = {uint32_t(size_t(w) * size_t(h))};
-        if (!gpu_->dispatch("spk_overscan_add_mask",
-                            {gpu::Arg::buf(mb), gpu::Arg::inline_bytes(M, 9), gpu::Arg::inline_bytes(n, 1),
-                             gpu::Arg::buf(separate && gg.factory ? factory_exposure_.buf : canvas.buf)},
-                            size_t(w) * size_t(h), error)) return false;
-    }
+    for (const Imprint& m : ink)
+        if (!add_imprint(m, separate && m.factory ? factory_exposure_ : canvas, error)) return false;
     out = canvas;
+    return true;
+}
+
+// The factory's print on the direct passes (`film_direct.cpp`), where it is: its own exposure and its own
+// back-return, added to the halated picture. The node makes a plane of it and runs halation's two mixtures
+// over the whole canvas; it is a line of type along each edge, so each stretch of ink is halated as a patch
+// with the reach of its blurs round it. `share`: what the passes after this one take of `exposed`
+// (`P.bounceA`), which this light is over.
+bool Pipeline::factory_light(const std::vector<Imprint>& ink, const float share[3], const Image& exposed, std::string& error) {
+    FactoryHalation factory(params_.film_render.halation);
+    const HalationParams& hal = params_.film_render.halation;
+    double peak = 0.0;
+    for (const Imprint& m : ink) if (m.factory) for (float e : m.exposure) peak = std::max(peak, double(e));
+    if (!(peak > 0.0)) return true;
+    // What is left out past a patch is under a millionth of an exposure, five stops and more below a film's toe.
+    constexpr double kLeftOut = 1e-6;
+    const HalationBlurs blurs = halation_blurs();
+    std::vector<Blur::Component> bounces = blurs.bounces;
+    for (Blur::Component& b : bounces) for (int c = 0; c < 3; ++c) b.weight[c] *= hal.halation_strength[c];
+    const uint32_t reach = Blur::reach(blurs.scatter, peak, kLeftOut) + Blur::reach(bounces, peak, kLeftOut) + 2;
+    struct Patch { uint32_t x0, y0, x1, y1; std::vector<const Imprint*> ink; };
+    std::vector<Patch> patches;
+    for (const Imprint& m : ink) {
+        if (!m.factory) continue;
+        // Its left and top on the canvas's own half-size cells, as a region's are.
+        const auto from = [&](int v) { return (uint32_t(v) > reach ? uint32_t(v) - reach : 0u) / Blur::kGrid * Blur::kGrid; };
+        Patch p{from(m.x), from(m.y), std::min(exposed.w, uint32_t(m.x + m.w) + reach), std::min(exposed.h, uint32_t(m.y + m.h) + reach), {&m}};
+        for (size_t i = 0; i < patches.size();) {
+            const Patch& q = patches[i];
+            if (q.x0 >= p.x1 || p.x0 >= q.x1 || q.y0 >= p.y1 || p.y0 >= q.y1) { ++i; continue; }
+            p.x0 = std::min(p.x0, q.x0); p.y0 = std::min(p.y0, q.y0); p.x1 = std::max(p.x1, q.x1); p.y1 = std::max(p.y1, q.y1);
+            p.ink.insert(p.ink.end(), q.ink.begin(), q.ink.end());
+            patches.erase(patches.begin() + long(i));
+            i = 0;
+        }
+        patches.push_back(std::move(p));
+    }
+    struct Ends { Blur& b; ~Ends() { b.set_ends(true, true); } } ends{blur_};
+    for (const Patch& p : patches) {
+        Image light, halated;
+        light.w = p.x1 - p.x0; light.h = p.y1 - p.y0; light.c = 3;
+        light.buf = gpu_->alloc(light.bytes(), error);
+        if (!light.buf) return false;
+        const uint32_t values[1] = {uint32_t(light.pixels() * 3)};
+        if (!gpu_->dispatch("spk_canvas_clear", {gpu::Arg::buf(light.buf), gpu::Arg::inline_bytes(values, 1)}, values[0], error)) return false;
+        for (const Imprint* m : p.ink) if (!lay_ink(*m, light, p.x0, p.y0, error)) return false;
+        blur_.set_ends(p.x1 == exposed.w, p.y1 == exposed.h);
+        if (!node_halation(light, halated, error)) return false;
+        const uint32_t to[5] = {light.w, light.h, p.x0, p.y0, exposed.w};
+        const float k[3] = {1.0f / share[0], 1.0f / share[1], 1.0f / share[2]};
+        if (!gpu_->dispatch_groups("spk_canvas_add",
+                                   {gpu::Arg::buf(halated.buf), gpu::Arg::inline_bytes(to, 5), gpu::Arg::inline_bytes(k, 3), gpu::Arg::buf(exposed.buf)},
+                                   (light.w + 31) / 32, (light.h + 7) / 8, 32, 8, error)) return false;
+    }
     return true;
 }
 

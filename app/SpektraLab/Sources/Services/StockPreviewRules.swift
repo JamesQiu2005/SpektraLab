@@ -221,6 +221,7 @@ enum StockPreviewRules {
     enum CardField: Sendable { case kept, dropped }
     nonisolated static let cardFields: [String: CardField] = [
         "schemaVersion": .kept, "decoder": .kept, "decode": .kept, "params": .kept, "geometry": .kept, "filmEdge": .kept,
+        "initialNegativeHueCorrection": .kept,
         "dateBack": .kept, "placementNeedsFit": .kept, "frameSeed": .kept, "rawExposureFacts": .kept, "filmOff": .kept,
         "hdrChoice": .kept, "leak": .kept, "lensBox": .kept, "hdrPeakStops": .kept,
         "solvedEV": .dropped, "adjustments": .dropped, "printCrop": .dropped, "layers": .dropped, "watermarks": .dropped,

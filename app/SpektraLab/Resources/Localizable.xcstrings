@@ -1343,6 +1343,28 @@
         }
       }
     },
+    "%@ of %@ pictures eligible" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "適用可能 %@ 枚（合計 %@ 枚）"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可处理 %@ 张，共 %@ 张"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可處理 %@ 張，共 %@ 張"
+          }
+        }
+      }
+    },
     "%@ of %@ ready to share." : {
       "localizations" : {
         "ja" : {
@@ -1471,28 +1493,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "其中 %@ 張照片無法讀取，設定維持不變。"
-          }
-        }
-      }
-    },
-    "%@ of them were copied into SpektraLab; their originals go with them. The rest stay where they are." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@枚のオリジナルは SpektraLab 内に保存されており、一緒に削除されます。ほかのオリジナルは変更されません。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其中 %@ 张的原件存于 SpektraLab，将一并删除。其余原件不受影响。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其中 %@ 張的原件存於 SpektraLab，將一併刪除。其餘原件不受影響。"
           }
         }
       }
@@ -1647,6 +1647,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 張照片使用了它。\n刪除後這些照片上的浮水印會消失。"
+          }
+        }
+      }
+    },
+    "%@ photos · %@ seconds" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 枚 · %2$@ 秒"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 张照片 · %2$@ 秒"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 張照片 · %2$@ 秒"
           }
         }
       }
@@ -1845,6 +1867,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@ 張照片匯出時未套用其 LUT（該 LUT 已缺失）：%2$@。"
+          }
+        }
+      }
+    },
+    "%@ pictures will be limited to ±3 EV." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 枚の写真が ±3 EV に制限されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 张照片会限制在 ±3 EV。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 張照片會限制在 ±3 EV。"
           }
         }
       }
@@ -4467,28 +4511,6 @@
         }
       }
     },
-    "A LUT made for video or for most photo editors expects sRGB or Rec. 709." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "動画用や一般的な写真編集アプリ用の LUT は、多くの場合 sRGB か Rec. 709 を想定しています。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "为视频或大多数照片编辑软件制作的 LUT 通常适用于 sRGB 或 Rec. 709。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "為影片或大多數照片編輯軟體製作的 LUT 通常適用於 sRGB 或 Rec. 709。"
-          }
-        }
-      }
-    },
     "A New Version Is Available" : {
       "localizations" : {
         "ja" : {
@@ -4991,6 +5013,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "照片的預覽是它按沖洗頁「預覽尺寸」沖洗出的畫面。它保存在打開這張照片的目錄或工作階段裡，就像 Capture One 保存預覽那樣：隨目錄或工作階段一起移動、拷貝和刪除。刪除後，下次打開這張照片時會重新產生預覽。"
+          }
+        }
+      }
+    },
+    "A picture, export or combination changed. Review the selection again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真、書き出し、または組み合わせが変更されました。選択を再確認してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "照片、导出任务或编辑组合已变化。请重新检查所选项。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "照片、輸出工作或編輯組合已變更。請重新檢查所選項目。"
           }
         }
       }
@@ -5743,6 +5787,28 @@
         }
       }
     },
+    "Adjust selected photos from the same camera model, except the reference." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "基準の写真を除き、選択した同じ機種の写真を調整します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调整所选照片中同一机型拍摄的照片，参考照片除外。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "調整所選照片中同一機型拍攝的照片，參考照片除外。"
+          }
+        }
+      }
+    },
     "Adjustment" : {
       "localizations" : {
         "ja" : {
@@ -5761,6 +5827,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "調整"
+          }
+        }
+      }
+    },
+    "Adobe Looks" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adobe クリエイティブプロファイル"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adobe 创意配置文件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adobe 創意描述檔"
           }
         }
       }
@@ -5963,6 +6051,28 @@
         }
       }
     },
+    "All LUTs" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべての LUT"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部 LUT"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有 LUT"
+          }
+        }
+      }
+    },
     "All People" : {
       "localizations" : {
         "ja" : {
@@ -6117,6 +6227,28 @@
         }
       }
     },
+    "Also export" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同時に書き出す"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同时导出"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同時輸出"
+          }
+        }
+      }
+    },
     "Amount {a lens}" : {
       "localizations" : {
         "ja" : {
@@ -6245,28 +6377,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在匯出。匯出完成後才能重新定位缺失原片。"
-          }
-        }
-      }
-    },
-    "An export is running. The LUT can be removed when it has finished." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "書き出し中です。完了してからこの LUT を削除できます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在导出。导出完成后才能移除这个 LUT。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在匯出。匯出完成後才能移除這個 LUT。"
           }
         }
       }
@@ -6491,6 +6601,28 @@
         }
       }
     },
+    "Apply" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "適用"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "套用"
+          }
+        }
+      }
+    },
     "Apply Film Emulation" : {
       "localizations" : {
         "ja" : {
@@ -6553,6 +6685,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "套用"
+          }
+        }
+      }
+    },
+    "Approximate edge layout from a photographed strip." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実際のフィルム写真に基づくおおよその配置です。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "片边标记按实拍底片近似绘制。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "片邊標記依實拍底片近似繪製。"
           }
         }
       }
@@ -6839,6 +6993,72 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自動"
+          }
+        }
+      }
+    },
+    "Automatic Grouping" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動グループ分け"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动分组"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動分組"
+          }
+        }
+      }
+    },
+    "Available for colour negatives on colour paper." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カラーネガとカラー印画紙の組み合わせで使えます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅适用于彩色负片和彩色相纸的组合。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅適用於彩色負片和彩色相紙的組合。"
+          }
+        }
+      }
+    },
+    "Available to Import" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "読み込み可能"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可导入"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可匯入"
           }
         }
       }
@@ -7151,6 +7371,50 @@
         }
       }
     },
+    "Batch Edit" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一括編集"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批量编辑"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批次編輯"
+          }
+        }
+      }
+    },
+    "Batch Edit…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一括編集…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批量编辑…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批次編輯…"
+          }
+        }
+      }
+    },
     "Before" : {
       "localizations" : {
         "ja" : {
@@ -7367,6 +7631,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 號機身"
+          }
+        }
+      }
+    },
+    "Body Skin" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "体の肌"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "身体皮肤"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "身體皮膚"
           }
         }
       }
@@ -7921,6 +8207,50 @@
         }
       }
     },
+    "Cannot Update Library" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ライブラリを更新できません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法更新图库"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法更新圖庫"
+          }
+        }
+      }
+    },
+    "Cannot use this ICC profile. Choose another file." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このICCプロファイルは使用できません。別のファイルを選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法使用此 ICC 配置文件，请选择其他文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法使用此 ICC 描述檔，請選擇其他檔案。"
+          }
+        }
+      }
+    },
     "Canvas Colour Space" : {
       "localizations" : {
         "ja" : {
@@ -8405,6 +8735,50 @@
         }
       }
     },
+    "Changing the encoding affects all pictures using this LUT." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エンコーディングを変更すると、この LUT を使用するすべての写真に反映されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更改编码会影响所有使用此 LUT 的照片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更改編碼會影響所有使用此 LUT 的照片。"
+          }
+        }
+      }
+    },
+    "Channel limits" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "両端値の割合"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通道端点占比"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通道端點佔比"
+          }
+        }
+      }
+    },
     "Channels" : {
       "localizations" : {
         "ja" : {
@@ -8445,6 +8819,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "像差"
+          }
+        }
+      }
+    },
+    "Characteristic Curve" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "特性曲線"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "特性曲线"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "特性曲線"
           }
         }
       }
@@ -8555,6 +8951,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "檢查更新"
+          }
+        }
+      }
+    },
+    "Check for a colour edge" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "色の境界に注意"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留意颜色交界处"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留意顏色交界處"
+          }
+        }
+      }
+    },
+    "Check for glare or deep shadows" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "反射や暗い影に注意"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留意反光或深阴影"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留意反光或深陰影"
           }
         }
       }
@@ -8779,6 +9219,28 @@
         }
       }
     },
+    "Choose a LUT" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LUT を選択"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选用 LUT"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選用 LUT"
+          }
+        }
+      }
+    },
     "Choose a folder or pictures to import." : {
       "localizations" : {
         "ja" : {
@@ -8797,6 +9259,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選擇要匯入的檔案夾或影像。"
+          }
+        }
+      }
+    },
+    "Choose a nonzero adjustment." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "0 以外の値を選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择非零的调整量。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選取非零的調整量。"
           }
         }
       }
@@ -8867,6 +9351,50 @@
         }
       }
     },
+    "Choose a printer and paper ICC profile." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プリンターと用紙に合うICCプロファイルを選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择与打印机和纸张匹配的 ICC 配置文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選擇與印表機和紙張相符的 ICC 描述檔。"
+          }
+        }
+      }
+    },
+    "Choose an RGB or CMYK printer profile." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RGBまたはCMYKのプリンタープロファイルを選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择 RGB 或 CMYK 打印机配置文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選擇 RGB 或 CMYK 印表機描述檔。"
+          }
+        }
+      }
+    },
     "Choose one or two photographs" : {
       "localizations" : {
         "ja" : {
@@ -8885,6 +9413,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選擇一張或兩張照片"
+          }
+        }
+      }
+    },
+    "Choose printer ICC…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プリンターICCを選択…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择打印 ICC…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇列印 ICC…"
           }
         }
       }
@@ -8973,6 +9523,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選擇第二次曝光，疊在同一格底片上"
+          }
+        }
+      }
+    },
+    "Choose two photos taken at the same instant. The reference photo stays unchanged." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同時に撮影した写真を2枚選択します。基準写真の時刻は変更されません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择在同一时刻拍摄的两张照片。参考照片的时间保持不变。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選擇在同一時刻拍攝的兩張照片。參考照片的時間保持不變。"
           }
         }
       }
@@ -9263,6 +9835,72 @@
         }
       }
     },
+    "Clear Rejection" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "却下を解除"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消拒片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消拒片"
+          }
+        }
+      }
+    },
+    "Clear Search" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "検索をクリア"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除搜索"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除搜尋"
+          }
+        }
+      }
+    },
+    "Clear Selection" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択を解除"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消全选"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消全選"
+          }
+        }
+      }
+    },
     "Clear Working Copies" : {
       "localizations" : {
         "ja" : {
@@ -9303,6 +9941,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "清除所有照片的編輯歷史？"
+          }
+        }
+      }
+    },
+    "Clear search" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "検索をクリア"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清空搜索"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除搜尋"
           }
         }
       }
@@ -9483,6 +10143,28 @@
         }
       }
     },
+    "Click the picture to place a sample" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真をクリックして測色点を配置"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点按照片放置测色点"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點按照片放置測色點"
+          }
+        }
+      }
+    },
     "Click where the copy goes, then drag its source to what it copies." : {
       "localizations" : {
         "ja" : {
@@ -9637,6 +10319,28 @@
         }
       }
     },
+    "Collapsed" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "折りたたみ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已收起"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已收合"
+          }
+        }
+      }
+    },
     "Collection" : {
       "localizations" : {
         "ja" : {
@@ -9721,6 +10425,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "色輪"
+          }
+        }
+      }
+    },
+    "Colour samples" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カラーサンプル"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固定测色点"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固定測色點"
+          }
+        }
+      }
+    },
+    "Colour spread" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "色のばらつき"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "色度离散度"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "色度離散度"
           }
         }
       }
@@ -10007,6 +10755,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "對比分界線"
+          }
+        }
+      }
+    },
+    "Compatible RGB tables" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "対応する RGB テーブル"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "兼容的 RGB 表"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "相容的 RGB 表"
           }
         }
       }
@@ -10803,6 +11573,28 @@
         }
       }
     },
+    "Couldn’t find this face again. The mask is unchanged." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この顔を再検出できませんでした。元のマスクを保持します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未能重新识别这张脸，已保留原蒙版。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法重新辨識這張臉，已保留原遮罩。"
+          }
+        }
+      }
+    },
     "Counting" : {
       "localizations" : {
         "ja" : {
@@ -10935,6 +11727,28 @@
         }
       }
     },
+    "Create separate layers" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "個別にレイヤーを作成"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分别创建图层"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分別建立圖層"
+          }
+        }
+      }
+    },
     "Crop" : {
       "localizations" : {
         "ja" : {
@@ -11063,6 +11877,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "曲線"
+          }
+        }
+      }
+    },
+    "Curve source" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "曲線の出典"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "曲线来源"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "曲線來源"
+          }
+        }
+      }
+    },
+    "Curve unavailable" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "曲線データがありません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无曲线资料"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暫無曲線資料"
           }
         }
       }
@@ -11793,24 +12651,46 @@
         }
       }
     },
-    "Delete all %@ pictures in the Trash?" : {
+    "Delete Album" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ゴミ箱の写真 %@ 枚をすべて削除しますか？"
+            "value" : "アルバムを削除"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "倾倒废纸篓里的全部 %@ 张照片？"
+            "value" : "删除相册"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "傾倒垃圾桶裡的全部 %@ 張照片？"
+            "value" : "刪除相簿"
+          }
+        }
+      }
+    },
+    "Delete Album…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アルバムを削除…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除相册…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除相簿…"
           }
         }
       }
@@ -11903,6 +12783,50 @@
         }
       }
     },
+    "Delete Records" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "記録を削除"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除记录"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除記錄"
+          }
+        }
+      }
+    },
+    "Delete Records…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "記録を削除…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除记录…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除記錄…"
+          }
+        }
+      }
+    },
     "Delete Repair" : {
       "localizations" : {
         "ja" : {
@@ -11921,50 +12845,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "刪除修復"
-          }
-        }
-      }
-    },
-    "Delete the picture in the Trash?" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ゴミ箱の写真を削除しますか？"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "倾倒废纸篓里的这张照片？"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "傾倒垃圾桶裡的這張照片？"
-          }
-        }
-      }
-    },
-    "Delete this picture?" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この写真を削除しますか？"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "删除这张照片？"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "刪除這張照片？"
           }
         }
       }
@@ -12013,6 +12893,72 @@
         }
       }
     },
+    "Delete all %@ pictures in the Trash?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゴミ箱の写真 %@ 枚をすべて削除しますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "倾倒废纸篓里的全部 %@ 张照片？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "傾倒垃圾桶裡的全部 %@ 張照片？"
+          }
+        }
+      }
+    },
+    "Delete the picture in the Trash?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゴミ箱の写真を削除しますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "倾倒废纸篓里的这张照片？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "傾倒垃圾桶裡的這張照片？"
+          }
+        }
+      }
+    },
+    "Delete this album?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このアルバムを削除しますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除这个相册？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除此相簿？"
+          }
+        }
+      }
+    },
     "Delete this library's previews?" : {
       "localizations" : {
         "ja" : {
@@ -12031,6 +12977,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "刪除這個圖庫的預覽？"
+          }
+        }
+      }
+    },
+    "Delete this picture?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この写真を削除しますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除这张照片？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除這張照片？"
           }
         }
       }
@@ -12669,6 +13637,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "數位中間片"
+          }
+        }
+      }
+    },
+    "Digital Intermediate requires a colour negative." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デジタルインターミディエイトはカラーネガのみで使えます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "数字中间片仅适用于彩色负片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "數位中間片僅適用於彩色負片。"
+          }
+        }
+      }
+    },
+    "Dimensions stay the same. Files over the limit at minimum quality will fail." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ピクセル数は変わりません。最低画質でも上限を超えると書き出しに失敗します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留像素尺寸。降至最低质量仍超限的文件会导出失败。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留像素尺寸。降至最低品質仍超出上限的檔案會匯出失敗。"
           }
         }
       }
@@ -13773,6 +14785,28 @@
         }
       }
     },
+    "Each step adds or subtracts 0.1 EV from the edited picture. Values keep their precision within ±3 EV. Film Exposure stays unchanged." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編集後の写真の露出を 0.1 EV ずつ増減します。±3 EV 以内では丸めません。フィルム露出は変わりません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每步为成片增减 0.1 EV，±3 EV 范围内保留原值精度。胶片曝光不变。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每步為成片增減 0.1 EV，±3 EV 範圍內保留原值精度。底片曝光不變。"
+          }
+        }
+      }
+    },
     "Eared" : {
       "localizations" : {
         "ja" : {
@@ -13989,6 +15023,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "邊緣灰霧 %.1f"
+          }
+        }
+      }
+    },
+    "Edge layout from the manufacturer’s guide." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "印字配置はメーカー資料に基づきます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "印字布局依据厂商手册。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "印字配置依據廠商手冊。"
           }
         }
       }
@@ -14389,6 +15445,50 @@
         }
       }
     },
+    "Entire Face" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顔全体"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "整个面部"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "整張臉"
+          }
+        }
+      }
+    },
+    "Entire Person" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "人物全体"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "整个人物"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "整個人物"
+          }
+        }
+      }
+    },
     "Entire Session" : {
       "localizations" : {
         "ja" : {
@@ -14473,6 +15573,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "橡皮擦"
+          }
+        }
+      }
+    },
+    "Even colour can still have a tint" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "均一な色でも色かぶりに注意"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "颜色均匀也可能有偏色"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顏色均勻也可能有偏色"
           }
         }
       }
@@ -14631,6 +15753,28 @@
         }
       }
     },
+    "Expanded" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "展開済み"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已展开"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已展開"
+          }
+        }
+      }
+    },
     "Experimental simulation for all stocks" : {
       "localizations" : {
         "ja" : {
@@ -14763,6 +15907,28 @@
         }
       }
     },
+    "Export details" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書き出しの詳細"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导出详情"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輸出詳情"
+          }
+        }
+      }
+    },
     "Exporting" : {
       "localizations" : {
         "ja" : {
@@ -14825,6 +15991,160 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "擴展動態範圍（EDR）"
+          }
+        }
+      }
+    },
+    "Eye Whites" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "白目"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "眼白"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "眼白"
+          }
+        }
+      }
+    },
+    "Eyebrows" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "眉毛"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "眉毛"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "眉毛"
+          }
+        }
+      }
+    },
+    "Face %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顔 %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "面部 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "臉部 %@"
+          }
+        }
+      }
+    },
+    "Face detection is unavailable." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在、顔を検出できません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂时无法检测面部。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暫時無法偵測臉部。"
+          }
+        }
+      }
+    },
+    "Facial Skin" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顔の肌"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "面部皮肤"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "臉部皮膚"
+          }
+        }
+      }
+    },
+    "Favorite" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "お気に入りに追加"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加入收藏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加入喜好項目"
+          }
+        }
+      }
+    },
+    "Favorites" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "お気に入り"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收藏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "喜好項目"
           }
         }
       }
@@ -15001,6 +16321,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "檔案大小"
+          }
+        }
+      }
+    },
+    "File size limit" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルサイズの上限"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "单张大小上限"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "單張大小上限"
+          }
+        }
+      }
+    },
+    "File size unit" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルサイズの単位"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件大小单位"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "檔案大小單位"
           }
         }
       }
@@ -15599,6 +16963,28 @@
         }
       }
     },
+    "Film and paper previews" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フィルムと印画紙のプレビュー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "胶片与相纸预览"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "膠片與相紙預覽"
+          }
+        }
+      }
+    },
     "Film edge" : {
       "localizations" : {
         "ja" : {
@@ -15995,6 +17381,28 @@
         }
       }
     },
+    "Find Adobe Looks" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adobe クリエイティブプロファイルを検索"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查找 Adobe 创意配置文件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尋找 Adobe 創意描述檔"
+          }
+        }
+      }
+    },
     "Find Again" : {
       "localizations" : {
         "ja" : {
@@ -16189,6 +17597,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在背景完成"
+          }
+        }
+      }
+    },
+    "Finish the current adjustment or preview before pinning." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在の調整またはプレビューを終了してから固定してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先结束当前调整或预览，再固定参考图。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先結束目前的調整或預覽，再固定參考圖。"
           }
         }
       }
@@ -16695,6 +18125,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "收合曲線圖"
+          }
+        }
+      }
+    },
+    "Follow New Photos" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しい写真を自動選択"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟随新照片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟隨新照片"
           }
         }
       }
@@ -17359,6 +18811,28 @@
         }
       }
     },
+    "Full-size samples" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フルサイズのサンプル"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原尺寸采样"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原尺寸取樣"
+          }
+        }
+      }
+    },
     "GUIDE" : {
       "localizations" : {
         "ja" : {
@@ -17377,6 +18851,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "參考"
+          }
+        }
+      }
+    },
+    "Gamut warning unavailable" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "色域外警告は利用できません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前无法显示色域警告"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前無法顯示色域警告"
           }
         }
       }
@@ -17865,6 +19361,28 @@
         }
       }
     },
+    "Group" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グループ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分组"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "群組"
+          }
+        }
+      }
+    },
     "Guides" : {
       "localizations" : {
         "ja" : {
@@ -17993,6 +19511,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "HDR 已開"
+          }
+        }
+      }
+    },
+    "Hair" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "髪"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "头发"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "頭髮"
           }
         }
       }
@@ -18503,6 +20043,28 @@
         }
       }
     },
+    "Hold to preview without %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "押している間は%@を非表示"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住以预览隐藏%@后的效果"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住以預覽隱藏%@後的效果"
+          }
+        }
+      }
+    },
     "Hold to show the original" : {
       "localizations" : {
         "ja" : {
@@ -18789,6 +20351,28 @@
         }
       }
     },
+    "Import All Available (%@)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "読み込み可能な表をすべて追加（%@）"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导入全部可用表（%@）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯入全部可用表（%@）"
+          }
+        }
+      }
+    },
     "Import From" : {
       "localizations" : {
         "ja" : {
@@ -18855,6 +20439,28 @@
         }
       }
     },
+    "Import Report" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "読み込み結果"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导入报告"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯入報告"
+          }
+        }
+      }
+    },
     "Import To" : {
       "localizations" : {
         "ja" : {
@@ -18873,6 +20479,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "匯入到"
+          }
+        }
+      }
+    },
+    "Import a 3D .cube file or find compatible tables in Adobe Looks." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3D .cube ファイルを読み込むか、Adobe クリエイティブプロファイルで対応するカラーテーブルを探してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导入 3D .cube 文件，或在 Adobe 创意配置文件中查找兼容的颜色表。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯入 3D .cube 檔案，或在 Adobe 創意設定檔中尋找相容的色彩表。"
           }
         }
       }
@@ -19075,6 +20703,28 @@
         }
       }
     },
+    "In Library" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ライブラリ内"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已入库"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已入庫"
+          }
+        }
+      }
+    },
     "In Photos" : {
       "localizations" : {
         "ja" : {
@@ -19203,6 +20853,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "包括子檔案夾"
+          }
+        }
+      }
+    },
+    "Include all photos from this camera model in this library" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このライブラリの同じ機種の写真をすべて含める"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "包含此图库中该机型的所有照片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "包含此圖庫中該機型的所有照片"
           }
         }
       }
@@ -19493,24 +21165,24 @@
         }
       }
     },
-    "It can be changed for each LUT afterwards." : {
+    "Iris and Pupil" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "あとから LUT ごとに変更できます。"
+            "value" : "虹彩と瞳孔"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "之后可以为每个 LUT 单独更改。"
+            "value" : "虹膜与瞳孔"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "之後可以為每個 LUT 單獨更改。"
+            "value" : "虹膜與瞳孔"
           }
         }
       }
@@ -19643,28 +21315,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "它已不在圖庫中。"
-          }
-        }
-      }
-    },
-    "It was copied into SpektraLab, so its original goes with it." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SpektraLabに取り込んだものなので、元ファイルも一緒に削除されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "它是拷贝进 SpektraLab 的，原件会一并移除。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "它是拷貝進 SpektraLab 的，原始檔會一併移除。"
           }
         }
       }
@@ -19951,6 +21601,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "它的預覽正在沖洗。"
+          }
+        }
+      }
+    },
+    "JPEG exceeds the limit at minimum quality" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最低画質でもJPEGが上限を超えます"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JPEG 已降至最低质量，仍超出字节上限"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JPEG 已降至最低品質，仍超出位元組上限"
           }
         }
       }
@@ -20373,6 +22045,28 @@
         }
       }
     },
+    "LUT Groups" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LUT グループ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LUT 分组"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LUT 群組"
+          }
+        }
+      }
+    },
     "LUTs" : {
       "localizations" : {
         "ja" : {
@@ -20523,6 +22217,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "語言"
+          }
+        }
+      }
+    },
+    "Large Thumbnails" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大きいサムネール"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大缩略图"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大型縮圖"
           }
         }
       }
@@ -20875,6 +22591,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "僅版面"
+          }
+        }
+      }
+    },
+    "Leak Memories" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "光漏れメモリー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "漏光记忆"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "漏光記憶"
           }
         }
       }
@@ -21781,6 +23519,72 @@
         }
       }
     },
+    "Lips" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "唇"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "嘴唇"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "嘴唇"
+          }
+        }
+      }
+    },
+    "List Only" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リストのみ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "纯列表"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "純列表"
+          }
+        }
+      }
+    },
+    "Loading LUTs…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LUT を読み込み中…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在载入 LUT…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在載入 LUT…"
+          }
+        }
+      }
+    },
     "Loading original" : {
       "localizations" : {
         "ja" : {
@@ -21913,6 +23717,28 @@
         }
       }
     },
+    "Log Exposure" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "対数露光量"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对数曝光量"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "對數曝光量"
+          }
+        }
+      }
+    },
     "Long" : {
       "localizations" : {
         "ja" : {
@@ -21997,6 +23823,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "細看"
+          }
+        }
+      }
+    },
+    "Look profiles found on this Mac: %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Mac で見つかったクリエイティブプロファイル：%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本机找到的创意配置文件：%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本機找到的創意描述檔：%@"
           }
         }
       }
@@ -22331,6 +24179,28 @@
         }
       }
     },
+    "Magnify seam" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "つなぎ目を拡大"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放大接缝"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放大接縫"
+          }
+        }
+      }
+    },
     "Magnify what is under the pointer" : {
       "localizations" : {
         "ja" : {
@@ -22551,6 +24421,28 @@
         }
       }
     },
+    "Manage imported tables in Settings › LUTs." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "読み込んだカラーテーブルは「設定 › LUT」で管理できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前往“设置 › LUT”管理已导入的颜色表。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前往「設定 › LUT」管理已匯入的色彩表。"
+          }
+        }
+      }
+    },
     "Manage…" : {
       "localizations" : {
         "ja" : {
@@ -22745,6 +24637,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "整體"
+          }
+        }
+      }
+    },
+    "Match Camera Clocks" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カメラの時刻を合わせる"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "双机位校时"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "雙機位校時"
+          }
+        }
+      }
+    },
+    "Match Camera Clocks…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カメラの時刻を合わせる…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "双机位校时…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "雙機位校時…"
           }
         }
       }
@@ -23013,6 +24949,28 @@
         }
       }
     },
+    "Minimum quality" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最低画質"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最低质量"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最低品質"
+          }
+        }
+      }
+    },
     "Missing" : {
       "localizations" : {
         "ja" : {
@@ -23031,6 +24989,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "缺少"
+          }
+        }
+      }
+    },
+    "Missing LUT skipped: %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "見つからない LUT を除外します：%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过缺失的 LUT：%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "略過遺失的 LUT：%@"
           }
         }
       }
@@ -23387,6 +25367,28 @@
         }
       }
     },
+    "Move to Group" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グループに移動"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移至分组"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移至群組"
+          }
+        }
+      }
+    },
     "Move up" : {
       "localizations" : {
         "ja" : {
@@ -23541,6 +25543,28 @@
         }
       }
     },
+    "Negative Hue Correction" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネガの色相補正"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "负片色相校正"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "負片色相校正"
+          }
+        }
+      }
+    },
     "Neither end can be brought inside: both are too far outside." : {
       "localizations" : {
         "ja" : {
@@ -23669,6 +25693,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新增目錄…"
+          }
+        }
+      }
+    },
+    "New Group…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新規グループ…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建分组…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增群組…"
           }
         }
       }
@@ -24069,6 +26115,28 @@
         }
       }
     },
+    "No Group" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グループなし"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未分组"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未分組"
+          }
+        }
+      }
+    },
     "No LUTs yet" : {
       "localizations" : {
         "ja" : {
@@ -24333,6 +26401,50 @@
         }
       }
     },
+    "No embedded ICC profile" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ICC プロファイルなし"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未嵌入 ICC 配置文件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未嵌入 ICC 描述檔"
+          }
+        }
+      }
+    },
+    "No embedded RGB table" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "埋め込み RGB テーブルがありません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有内嵌 RGB 表"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有內嵌 RGB 表"
+          }
+        }
+      }
+    },
     "No file was made." : {
       "localizations" : {
         "ja" : {
@@ -24527,6 +26639,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "畫面裡沒有可測的光"
+          }
+        }
+      }
+    },
+    "No matching LUTs" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一致する LUT はありません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有匹配的 LUT"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有相符的 LUT"
           }
         }
       }
@@ -25983,6 +28117,50 @@
         }
       }
     },
+    "On Demand" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オンデマンド"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按需预览"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按需預覽"
+          }
+        }
+      }
+    },
+    "On Demand previews one item when you hover or focus it. Automatic shows a grid of previews. List Only skips preview rendering." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オンデマンドではポインタを置くかフォーカスした項目だけをプレビューします。自動ではグリッドにプレビューを表示します。リストのみではプレビューを生成しません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按需预览仅显示指针停留或键盘聚焦的项目。自动模式以网格显示预览。纯列表不生成预览。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按需預覽僅顯示指標停留或鍵盤聚焦的項目。自動模式以格狀顯示預覽。純列表不產生預覽。"
+          }
+        }
+      }
+    },
     "On the Table" : {
       "localizations" : {
         "ja" : {
@@ -26291,6 +28469,28 @@
         }
       }
     },
+    "Only compatible embedded RGB tables are installed. Other effects are skipped. The original files stay in place." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "対応する埋め込み RGB テーブルのみをインストールします。他の効果は適用せず、元のファイルは変更しません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只安装兼容的内嵌 RGB 颜色表，跳过其他效果。原文件保持不变。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅安裝相容的內嵌 RGB 色彩表，略過其他效果。原始檔案保持不變。"
+          }
+        }
+      }
+    },
     "Only pictures developed in SpektraLab go on the Light Table." : {
       "localizations" : {
         "ja" : {
@@ -26375,6 +28575,72 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "只保留了最明顯的 %@ 處。可降低靈敏度，或手動加入其餘的。"
+          }
+        }
+      }
+    },
+    "Only the embedded RGB table is used. Camera transforms and other adjustments are excluded." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "埋め込み RGB テーブルのみを使用します。カメラの変換やその他の調整は含まれません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅使用内嵌 RGB 表，不包含相机转换和其他调整。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅使用內嵌 RGB 表，不包含相機轉換和其他調整。"
+          }
+        }
+      }
+    },
+    "Only the entire face could be selected reliably." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顔全体のみを選択できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅能可靠地选中整个面部。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅能可靠地選取整張臉。"
+          }
+        }
+      }
+    },
+    "Only this library’s capture times change. Original files and EXIF stay untouched." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このライブラリの撮影日時だけを変更します。原本と EXIF は変更されません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅更改此图库的拍摄时间，原片和 EXIF 保持不变。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅變更此圖庫的拍攝時間，原片與 EXIF 保持不變。"
           }
         }
       }
@@ -27457,6 +29723,28 @@
         }
       }
     },
+    "Perceptual" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "知覚的"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "感知"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "感知"
+          }
+        }
+      }
+    },
     "Perforation Data" : {
       "localizations" : {
         "ja" : {
@@ -27897,6 +30185,28 @@
         }
       }
     },
+    "Pin as Reference" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "参照画像に固定"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固定为参考图"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固定為參考圖"
+          }
+        }
+      }
+    },
     "Pink" : {
       "localizations" : {
         "ja" : {
@@ -27937,6 +30247,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "位置"
+          }
+        }
+      }
+    },
+    "Place sample" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "測色点を配置"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放置测色点"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放置測色點"
           }
         }
       }
@@ -28403,6 +30735,28 @@
         }
       }
     },
+    "Preview for two seconds" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2 秒間プレビュー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预览两秒"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預覽兩秒"
+          }
+        }
+      }
+    },
     "Preview out of date" : {
       "localizations" : {
         "ja" : {
@@ -28425,6 +30779,28 @@
         }
       }
     },
+    "Preview samples" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プレビューのサンプル"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预览图采样"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預覽圖取樣"
+          }
+        }
+      }
+    },
     "Preview size" : {
       "localizations" : {
         "ja" : {
@@ -28443,6 +30819,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "預覽尺寸"
+          }
+        }
+      }
+    },
+    "Preview unavailable" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プレビューできません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预览暂不可用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預覽暫不可用"
           }
         }
       }
@@ -28799,6 +31197,28 @@
         }
       }
     },
+    "Printer proof" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プリンター校正"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打印软打样"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "列印軟打樣"
+          }
+        }
+      }
+    },
     "Printing" : {
       "localizations" : {
         "ja" : {
@@ -28909,6 +31329,28 @@
         }
       }
     },
+    "Profile Density" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プロファイル濃度"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "资料密度"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "描述檔密度"
+          }
+        }
+      }
+    },
     "Profile {a lens}" : {
       "localizations" : {
         "ja" : {
@@ -28927,6 +31369,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "設定檔"
+          }
+        }
+      }
+    },
+    "Proofing is available for SDR previews." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "校正は SDR プレビューで使用できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅 SDR 预览支持打样。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅 SDR 預覽支援打樣。"
           }
         }
       }
@@ -29371,6 +31835,28 @@
         }
       }
     },
+    "Read %@ of %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ / %@ を読み込み済み"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已读取 %@ / %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已讀取 %@ / %@"
+          }
+        }
+      }
+    },
     "Read Again" : {
       "localizations" : {
         "ja" : {
@@ -29635,6 +32121,28 @@
         }
       }
     },
+    "Recall Leak" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "光漏れを呼び出す"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调用漏光"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "套用漏光"
+          }
+        }
+      }
+    },
     "Recent Captures" : {
       "localizations" : {
         "ja" : {
@@ -29741,6 +32249,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "配方"
+          }
+        }
+      }
+    },
+    "Reconnect the disk, put the pictures back, then move them to Trash again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ディスクを再接続し、写真を元に戻してから、もう一度ゴミ箱に移動してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请重新连接磁盘，放回照片后再移入废纸篓。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請重新連接磁碟，放回照片後再移入垃圾桶。"
           }
         }
       }
@@ -29877,6 +32407,50 @@
         }
       }
     },
+    "Redo Batch Edit" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一括編集をやり直す"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重做批量编辑"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重做批次編輯"
+          }
+        }
+      }
+    },
+    "Reference" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "基準"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "参考"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "參考"
+          }
+        }
+      }
+    },
     "Reference Side" : {
       "localizations" : {
         "ja" : {
@@ -29895,6 +32469,72 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "基準邊"
+          }
+        }
+      }
+    },
+    "Reference original unavailable" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "参照画像の元ファイルを使用できません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "参考图原件不可用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "參考圖原件無法使用"
+          }
+        }
+      }
+    },
+    "Reference photo" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "参照画像"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "参考图"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "參考圖"
+          }
+        }
+      }
+    },
+    "Reference unavailable" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "参照画像を使用できません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "参考图不可用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "參考圖無法使用"
           }
         }
       }
@@ -29939,6 +32579,116 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "調整遮罩…"
+          }
+        }
+      }
+    },
+    "Reimport LUT…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LUT を再読み込み…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新导入 LUT…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新匯入 LUT…"
+          }
+        }
+      }
+    },
+    "Reject" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "却下"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拒片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拒片"
+          }
+        }
+      }
+    },
+    "Rejected" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "却下済み"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已拒片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已拒片"
+          }
+        }
+      }
+    },
+    "Relative Exposure" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "相対露出"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "相对曝光"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "相對曝光"
+          }
+        }
+      }
+    },
+    "Relative colorimetric" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "相対的な色域を維持"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "相对比色"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "相對比色"
           }
         }
       }
@@ -30141,6 +32891,28 @@
         }
       }
     },
+    "Remove Favorite" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "お気に入りから削除"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消收藏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從喜好項目移除"
+          }
+        }
+      }
+    },
     "Remove Photograph" : {
       "localizations" : {
         "ja" : {
@@ -30159,6 +32931,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "移除照片"
+          }
+        }
+      }
+    },
+    "Remove Reference" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "参照画像を解除"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除参考图"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除參考圖"
           }
         }
       }
@@ -30291,6 +33085,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "從 SpektraLab 中移除"
+          }
+        }
+      }
+    },
+    "Remove sample" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "測色点を削除"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除测色点"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除測色點"
           }
         }
       }
@@ -30603,6 +33419,28 @@
         }
       }
     },
+    "Rendering intent" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "レンダリングインテント"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "渲染意图"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "轉換色彩演算方式"
+          }
+        }
+      }
+    },
     "Repair %@" : {
       "localizations" : {
         "ja" : {
@@ -30779,6 +33617,28 @@
         }
       }
     },
+    "Replace Leak…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "光漏れを置き換える…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "替换漏光…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取代漏光…"
+          }
+        }
+      }
+    },
     "Replace Photograph…" : {
       "localizations" : {
         "ja" : {
@@ -30797,6 +33657,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "替換照片…"
+          }
+        }
+      }
+    },
+    "Replace Reference" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "参照画像を置き換える"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "替换参考图"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取代參考圖"
+          }
+        }
+      }
+    },
+    "Replace only the checked groups." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択したグループのみを置き換えます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只替换勾选的设置组。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只取代勾選的設定群組。"
           }
         }
       }
@@ -30977,6 +33881,28 @@
         }
       }
     },
+    "Restore from Adobe Looks" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adobe クリエイティブプロファイルから復元"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从 Adobe 创意配置文件恢复"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從 Adobe 創意描述檔還原"
+          }
+        }
+      }
+    },
     "Retry" : {
       "localizations" : {
         "ja" : {
@@ -30995,6 +33921,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重試"
+          }
+        }
+      }
+    },
+    "Retry unfinished files" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未完了のファイルを再試行"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重试未完成的文件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重試未完成的檔案"
           }
         }
       }
@@ -31285,6 +34233,28 @@
         }
       }
     },
+    "SDR preview only. Export settings and pixels stay unchanged." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SDRプレビューのみ。書き出し設定や画素は変わりません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅用于 SDR 预览。导出设置和像素保持不变。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅用於 SDR 預覽。匯出設定和像素保持不變。"
+          }
+        }
+      }
+    },
     "SLIDE" : {
       "localizations" : {
         "ja" : {
@@ -31307,6 +34277,28 @@
         }
       }
     },
+    "Same RGB table as %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ と同じ RGB テーブル"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与 %@ 的 RGB 表相同"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "與 %@ 的 RGB 表相同"
+          }
+        }
+      }
+    },
     "Same one, mirrored" : {
       "localizations" : {
         "ja" : {
@@ -31325,6 +34317,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "同一張 · 鏡像"
+          }
+        }
+      }
+    },
+    "Sample unavailable" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "測定できません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法测色"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法測色"
           }
         }
       }
@@ -31417,6 +34431,28 @@
         }
       }
     },
+    "Save Leak" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "光漏れを保存"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存漏光"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "儲存漏光"
+          }
+        }
+      }
+    },
     "Save Preset" : {
       "localizations" : {
         "ja" : {
@@ -31435,6 +34471,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "儲存預設"
+          }
+        }
+      }
+    },
+    "Save an edit combination in Develop first." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先に現像で編集の組み合わせを保存してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先在冲洗中保存编辑组合。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先在沖洗中儲存編輯組合。"
           }
         }
       }
@@ -31813,6 +34871,28 @@
         }
       }
     },
+    "Seam guide" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "つなぎ目ガイド"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跨缝对位线"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跨縫對位線"
+          }
+        }
+      }
+    },
     "Search" : {
       "localizations" : {
         "ja" : {
@@ -31831,6 +34911,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "搜尋"
+          }
+        }
+      }
+    },
+    "Search LUTs" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LUT を検索"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索 LUT"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜尋 LUT"
           }
         }
       }
@@ -31879,6 +34981,28 @@
         }
       }
     },
+    "Select LUTs" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複数選択"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多选"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多選"
+          }
+        }
+      }
+    },
     "Select None" : {
       "localizations" : {
         "ja" : {
@@ -31897,6 +35021,94 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "取消全選"
+          }
+        }
+      }
+    },
+    "Select Visible" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "展開中をすべて選択"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全选展开项"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全選展開項目"
+          }
+        }
+      }
+    },
+    "Select an available group." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用可能なグループを選択してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择可用的设置组。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選取可用的設定群組。"
+          }
+        }
+      }
+    },
+    "Select the film layer to change both frames." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フィルムレイヤーを選ぶと両方のコマを調整できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择胶片层可同时调整两格。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選取膠片圖層可同時調整兩格。"
+          }
+        }
+      }
+    },
+    "Selected LUTs" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択中"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已选"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已選"
           }
         }
       }
@@ -32029,6 +35241,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "手動指定來源"
+          }
+        }
+      }
+    },
+    "Set reference" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "基準色を設定"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设为参考值"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設為參考值"
           }
         }
       }
@@ -32803,6 +36037,28 @@
         }
       }
     },
+    "Show Selected LUT" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択中の LUT を表示"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "定位当前 LUT"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示所選的 LUT"
+          }
+        }
+      }
+    },
     "Show Watermark" : {
       "localizations" : {
         "ja" : {
@@ -32887,6 +36143,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 Finder 中顯示"
+          }
+        }
+      }
+    },
+    "Show original preview" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "元のプレビューを表示"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示原预览"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示原預覽"
+          }
+        }
+      }
+    },
+    "Show out-of-gamut colours" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "色域外の色を表示"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示超出色域的颜色"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示超出色域的顏色"
           }
         }
       }
@@ -33243,6 +36543,50 @@
         }
       }
     },
+    "Skipped" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スキップ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已跳过"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已略過"
+          }
+        }
+      }
+    },
+    "Skipped pictures" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "対象外の写真"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过的照片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "略過的照片"
+          }
+        }
+      }
+    },
     "Skipped: %@." : {
       "localizations" : {
         "ja" : {
@@ -33261,6 +36605,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已略過：%@。"
+          }
+        }
+      }
+    },
+    "Slides are scanned without paper." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リバーサルフィルムは印画紙を使わずにスキャンします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正片直接扫描，不使用相纸。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正片直接掃描，不使用相紙。"
+          }
+        }
+      }
+    },
+    "Small Thumbnails" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "小さいサムネール"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "小缩略图"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "小型縮圖"
           }
         }
       }
@@ -33397,6 +36785,28 @@
         }
       }
     },
+    "Some areas could not be selected reliably." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一部の領域を正確に選択できませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分区域无法可靠选取。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分區域無法可靠選取。"
+          }
+        }
+      }
+    },
     "Some pictures could not be deleted" : {
       "localizations" : {
         "ja" : {
@@ -33415,6 +36825,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "有些照片無法刪除"
+          }
+        }
+      }
+    },
+    "Some records changed or are read-only. Review Trash and try again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一部の記録が変更されたか、読み取り専用です。ゴミ箱を確認して再試行してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分记录已更改或只读。请检查废纸篓后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分記錄已更改或唯讀。請檢查垃圾桶後重試。"
           }
         }
       }
@@ -35047,6 +38479,28 @@
         }
       }
     },
+    "Teeth" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "歯"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "牙齿"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "牙齒"
+          }
+        }
+      }
+    },
     "Temperature" : {
       "localizations" : {
         "ja" : {
@@ -35197,28 +38651,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "LUT 列表已損毀，已另存為 %@。"
-          }
-        }
-      }
-    },
-    "The LUTs you imported, as SpektraLab keeps them. Remove them in Edit Combinations, on its LUTs side." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "読み込んだ LUT（SpektraLab が保管）。編集の組み合わせの LUT 側で取り除けます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你导入的 LUT，由 SpektraLab 保存。可在编辑组合的 LUT 页面中移除。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你匯入的 LUT，由 SpektraLab 保存。可在編輯組合的 LUT 頁面中移除。"
           }
         }
       }
@@ -35817,6 +39249,28 @@
         }
       }
     },
+    "The edit changed. Start a new export to use it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編集内容が変わりました。変更を反映するには新しく書き出してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑已更改。如需使用新版本，请重新导出整批照片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編輯已變更。如需使用新版本，請重新輸出整批照片。"
+          }
+        }
+      }
+    },
     "The edit had changed since its last step, and is now the newest step. That step is no longer in the history." : {
       "localizations" : {
         "ja" : {
@@ -36099,28 +39553,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "檔案沒有寫出"
-          }
-        }
-      }
-    },
-    "The files go to the system's Trash, where Finder can still put them back." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ファイルはシステムのゴミ箱に移動し、Finder で元に戻せます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "文件会移到系统废纸篓，仍可在访达中放回原处。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "檔案會移到系統垃圾桶，仍可在 Finder 中放回原處。"
           }
         }
       }
@@ -37137,6 +40569,28 @@
         }
       }
     },
+    "The picture is no longer open." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真はすでに閉じられています。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "照片已关闭。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "照片已關閉。"
+          }
+        }
+      }
+    },
     "The picture is still developing" : {
       "localizations" : {
         "ja" : {
@@ -37199,6 +40653,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "原圖"
+          }
+        }
+      }
+    },
+    "The pictures and their edits stay in this library." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真と編集内容はこのライブラリに残ります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "照片和编辑会保留在此图库中。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "照片與編輯內容仍會保留在此圖庫中。"
           }
         }
       }
@@ -37463,6 +40939,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "僅影響日後匯入照片的預覽；放大與輸出仍使用完整尺寸。尺寸越大，佔用的記憶體與磁碟越多：3,840 px 的像素是 2,560 px 的 2.25 倍，沖洗一張照片時約多佔 0.6 GB 記憶體。"
+          }
+        }
+      }
+    },
+    "The table differs from the missing LUT." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選んだテーブルが見つからない LUT と一致しません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所选表与缺失的 LUT 不一致。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所選表與遺失的 LUT 不一致。"
           }
         }
       }
@@ -37841,28 +41339,6 @@
         }
       }
     },
-    "These LUTs expect" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "これらの LUT の想定"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这些 LUT 适用于"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這些 LUT 適用於"
-          }
-        }
-      }
-    },
     "These pictures are in a folder linked by an earlier SpektraLab: reconnect it in Settings › Library, under Folders linked as frames." : {
       "localizations" : {
         "ja" : {
@@ -37995,28 +41471,6 @@
         }
       }
     },
-    "They were copied into SpektraLab, so their originals go with them." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "元ファイルはSpektraLab内にあるため、一緒に削除されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这些照片的原件存于 SpektraLab，将一并删除。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這些照片的原始檔存於 SpektraLab，將一併刪除。"
-          }
-        }
-      }
-    },
     "This Collection" : {
       "localizations" : {
         "ja" : {
@@ -38061,24 +41515,24 @@
         }
       }
     },
-    "This LUT expects" : {
+    "This Look requires a different input or camera." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この LUT の想定"
+            "value" : "このプロファイルには別の入力または特定のカメラが必要です。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这个 LUT 适用于"
+            "value" : "此创意配置文件需要其他输入或特定相机。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "這個 LUT 適用於"
+            "value" : "此創意描述檔需要其他輸入或特定相機。"
           }
         }
       }
@@ -38281,6 +41735,28 @@
         }
       }
     },
+    "This also upgrades the library. Older versions cannot open it. Back it up first." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ライブラリもアップグレードされます。旧バージョンでは開けなくなるため、先にバックアップしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此操作也会升级图库，旧版将无法打开。请先备份图库。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此操作也會升級圖庫，舊版將無法開啟。請先備份圖庫。"
+          }
+        }
+      }
+    },
     "This app" : {
       "localizations" : {
         "ja" : {
@@ -38321,6 +41797,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這個 App 建置時沒有帶引擎。"
+          }
+        }
+      }
+    },
+    "This area is no longer available. The mask is unchanged." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この領域を再検出できませんでした。元のマスクを保持します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法重新识别这个区域，已保留原蒙版。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法重新辨識此區域，已保留原遮罩。"
           }
         }
       }
@@ -38585,6 +42083,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這組底片和相紙印不出遞增的影調"
+          }
+        }
+      }
+    },
+    "This film and paper use a calibrated print profile." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフィルムと印画紙には調整済みのプリントプロファイルが使われます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这组胶片与相纸使用已校准的印放配置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這組膠片與相紙使用已校準的印放設定。"
           }
         }
       }
@@ -39095,6 +42615,28 @@
         }
       }
     },
+    "This library cannot remove records. You can still put back pictures in an independent library." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このライブラリでは記録を削除できません。独立したライブラリでは写真を元に戻せます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此图库无法删除记录。在独立图库中仍可放回照片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此圖庫無法刪除記錄。在獨立圖庫中仍可放回照片。"
+          }
+        }
+      }
+    },
     "This library does not keep variants." : {
       "localizations" : {
         "ja" : {
@@ -39223,6 +42765,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這個半格組正在輸出"
+          }
+        }
+      }
+    },
+    "This permanently removes records, variants and their edits from this library. All originals, including managed copies, stay in place. No original file space is freed." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このライブラリの記録、バリアント、編集内容を完全に削除します。管理対象のコピーを含むすべての原本は元の場所に残り、原本の保存容量は解放されません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此操作将永久删除本图库中的记录、变体及其编辑。所有原片（包括图库托管的副本）均保留在原位，不会释放原片占用的空间。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此操作將永久刪除此圖庫中的記錄、變體及其編輯。所有原片（包括圖庫管理的副本）均保留在原位，不會釋放原片佔用的空間。"
           }
         }
       }
@@ -39553,6 +43117,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此設定檔在這裡不校正色差。"
+          }
+        }
+      }
+    },
+    "This profile lacks the required rendering tables." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このプロファイルには必要な変換テーブルがありません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此配置文件缺少所需的转换表。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此描述檔缺少所需的轉換表。"
           }
         }
       }
@@ -40591,6 +44177,28 @@
         }
       }
     },
+    "Unavailable" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用不可"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不可用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法使用"
+          }
+        }
+      }
+    },
     "Unavailable materials" : {
       "localizations" : {
         "ja" : {
@@ -40609,6 +44217,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "材料無法使用"
+          }
+        }
+      }
+    },
+    "Unavailable with this film filter." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のフィルムの絞り込み条件では使用できません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不适用于当前胶片筛选条件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不適用於目前的膠片篩選條件。"
           }
         }
       }
@@ -40697,6 +44327,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "復原"
+          }
+        }
+      }
+    },
+    "Undo Batch Edit" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一括編集を取り消す"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撤销批量编辑"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "還原批次編輯"
           }
         }
       }
@@ -40943,6 +44595,28 @@
         }
       }
     },
+    "Unsupported RGB table format, colour space or amount" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この RGB テーブルの形式、色空間または適用量には対応していません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不支持此 RGB 表的格式、色彩空间或强度"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不支援此 RGB 表的格式、色彩空間或強度"
+          }
+        }
+      }
+    },
     "Untitled" : {
       "localizations" : {
         "ja" : {
@@ -41053,6 +44727,28 @@
         }
       }
     },
+    "Update the library helper to delete records." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "記録の削除にはライブラリヘルパーの更新が必要です。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请更新图库助手后再删除记录。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請更新圖庫助手後再刪除記錄。"
+          }
+        }
+      }
+    },
     "Update to This Layout" : {
       "localizations" : {
         "ja" : {
@@ -41097,6 +44793,28 @@
         }
       }
     },
+    "Updated %@ pictures" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 枚の写真を更新しました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已更新 %@ 张照片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已更新 %@ 張照片"
+          }
+        }
+      }
+    },
     "Updates" : {
       "localizations" : {
         "ja" : {
@@ -41119,6 +44837,50 @@
         }
       }
     },
+    "Upgrade and Apply" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップグレードして適用"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "升级并应用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "升級並套用"
+          }
+        }
+      }
+    },
+    "Upgrade this library?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ライブラリをアップグレードしますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "升级此图库？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "升級此圖庫？"
+          }
+        }
+      }
+    },
     "Use Default" : {
       "localizations" : {
         "ja" : {
@@ -41137,6 +44899,72 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "恢復預設"
+          }
+        }
+      }
+    },
+    "Use the negative’s hues for new optical colour prints. Existing pictures keep their setting." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しい写真の光学カラープリントにネガの色相を使います。既存の写真の設定は変わりません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新照片在彩色光学放大时使用负片的色相。已有照片保留原设置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新照片在彩色光學放大時使用負片的色相。已有照片保留原設定。"
+          }
+        }
+      }
+    },
+    "Use the negative’s hues instead of the optical print’s hues." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネガの色相に合わせて光学プリントの色相を補正します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以负片的色相校正光学印放的色相。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以負片的色相校正光學印放的色相。"
+          }
+        }
+      }
+    },
+    "Use the same input and output space. Rec. 709 uses gamma 2.4. Log conversions are unsupported." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "入出力が同じ色空間の LUT を選んでください。Rec. 709 はガンマ 2.4 です。Log 変換には対応していません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择输入和输出相同的色彩空间。Rec. 709 使用伽马 2.4。不支持 Log 转换。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選擇輸入和輸出相同的色彩空間。Rec. 709 使用伽瑪 2.4。不支援 Log 轉換。"
           }
         }
       }
@@ -41445,6 +45273,72 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請等待按預設沖洗完成，或將其停止。"
+          }
+        }
+      }
+    },
+    "Wait for export to finish." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書き出しが完了するまでお待ちください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请等待导出完成。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請等待輸出完成。"
+          }
+        }
+      }
+    },
+    "Wait for the export to finish before changing the LUT library." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書き出しが完了してから LUT ライブラリを変更してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在导出完成后再更改 LUT 库。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請在匯出完成後再變更 LUT 資料庫。"
+          }
+        }
+      }
+    },
+    "Wait for the finished picture, then try again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仕上がり画像の処理が完了してから、もう一度お試しください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请等待成片处理完成后再试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請等待成片處理完成後再試。"
           }
         }
       }

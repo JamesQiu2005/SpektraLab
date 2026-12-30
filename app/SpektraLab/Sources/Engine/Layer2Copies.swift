@@ -82,6 +82,12 @@ final class Layer2Copies {
         return copy.picture
     }
 
+    /// Unlike a browsing tile, the proof meter must wait for the current edit.
+    func currentPicture(_ frame: LibraryFrame) -> PictureRef? {
+        guard let picture = served(frame), let want = wanted(frame), copies[frame.id]?.key == want.key else { return nil }
+        return picture
+    }
+
     /// The library to keep copies for: watched from now on, its copies found
     /// on disk, and what is left of others swept.
     func watch(_ library: FrameCatalog) {

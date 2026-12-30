@@ -1,0 +1,831 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>SpektraLab · 并行任务</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #16181c;
+      --panel: #202329;
+      --line: #363a41;
+      --ink: #f4f4f5;
+      --dim: #a7adb7;
+      --gold: #e8b264;
+      --green: #75d2b3;
+      --red: #ff9487;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font:
+        14px/1.5 -apple-system,
+        BlinkMacSystemFont,
+        "PingFang SC",
+        sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    header,
+    .row,
+    nav,
+    .spread,
+    .agent {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .spread,
+    header {
+      justify-content: space-between;
+    }
+    header {
+      padding: 18px 4%;
+      border-bottom: 1px solid var(--line);
+      background: #1c1e23;
+    }
+    header strong {
+      font-size: 18px;
+      letter-spacing: -0.5px;
+    }
+    .logo {
+      display: flex;
+      gap: 3px;
+      align-items: center;
+      height: 27px;
+    }
+    .logo i {
+      background: var(--gold);
+      width: 4px;
+      height: 45%;
+      border-radius: 5px;
+    }
+    .logo i:nth-child(2) {
+      height: 100%;
+    }
+    .logo i:nth-child(3) {
+      height: 72%;
+    }
+    small,
+    .muted,
+    .path {
+      font-size: 12px;
+      color: var(--dim);
+    }
+    .path {
+      overflow-wrap: anywhere;
+      font-family: ui-monospace, monospace;
+    }
+    button,
+    label {
+      cursor: pointer;
+      padding: 7px 14px;
+      border-radius: 22px;
+      background: #33373e;
+      font: inherit;
+      color: inherit;
+      border: 0;
+      font-weight: 500;
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+    button:hover,
+    label:hover {
+      filter: brightness(1.18);
+    }
+    button:focus-visible,
+    label:focus-within {
+      outline: 2px solid var(--gold);
+    }
+    #download {
+      background: var(--gold);
+      color: #20190f;
+    }
+    input {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+    }
+    main {
+      width: 92%;
+      max-width: 1560px;
+      margin: 26px auto 50px;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 23px;
+      font-weight: 600;
+    }
+    h2 {
+      font-size: 16px;
+    }
+    h3 {
+      font-size: 14px;
+    }
+    section {
+      margin-top: 20px;
+    }
+    .panel,
+    .lane {
+      border: 1px solid var(--line);
+      background: var(--panel);
+      border-radius: 13px;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .stats,
+    .board {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .stats {
+      grid-template-columns: 1.5fr 1fr 1fr 1fr;
+      gap: 0;
+    }
+    .stats > div {
+      padding: 16px 20px;
+      border-right: 1px solid var(--line);
+    }
+    .stats > div:last-child {
+      border: 0;
+    }
+    .num {
+      font-size: 23px;
+      font-weight: 560;
+      letter-spacing: -0.4px;
+      margin: 4px 0;
+    }
+    .track {
+      display: flex;
+      gap: 3px;
+      height: 5px;
+      overflow: hidden;
+      border-radius: 4px;
+      background: #40444b;
+      margin: 10px 0 6px;
+    }
+    .track i {
+      background: var(--gold);
+    }
+    .pill,
+    .tag {
+      font-size: 12px;
+      color: var(--dim);
+      white-space: nowrap;
+    }
+    .pill {
+      padding: 4px 10px;
+      background: #33373e;
+      border-radius: 14px;
+    }
+    .green,
+    .passed,
+    .done,
+    .normal {
+      color: var(--green);
+    }
+    .red,
+    .failed,
+    .pause {
+      color: var(--red);
+    }
+    .amber,
+    .running,
+    .active,
+    .queued,
+    .throttle {
+      color: var(--gold);
+    }
+    .agent {
+      gap: 6px;
+      margin-top: 5px;
+      overflow-wrap: anywhere;
+      font-size: 13px;
+    }
+    .agent b {
+      font-weight: 500;
+    }
+    .top {
+      padding: 14px 16px;
+    }
+    .task {
+      padding: 14px 16px;
+      border-top: 1px solid var(--line);
+      box-shadow: inset 3px 0 transparent;
+      overflow-wrap: anywhere;
+    }
+    .task.isactive {
+      background: #2b2926;
+      box-shadow: inset 3px 0 var(--gold);
+    }
+    .task h3 {
+      flex: 1;
+      min-width: 100px;
+      font-weight: 550;
+    }
+    .key {
+      color: var(--gold);
+      margin-right: 8px;
+      font:
+        600 13px ui-monospace,
+        monospace;
+    }
+    .task p {
+      margin-top: 6px;
+    }
+    .deps {
+      margin-top: 8px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .deps button {
+      padding: 2px 7px;
+      border-radius: 5px;
+      font:
+        12px ui-monospace,
+        monospace;
+    }
+    .task:target {
+      outline: 2px solid var(--gold);
+      outline-offset: -2px;
+    }
+    a {
+      color: inherit;
+    }
+    .task:focus {
+      outline: 2px solid var(--gold);
+      outline-offset: -2px;
+    }
+    .scroll {
+      overflow: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      white-space: nowrap;
+      text-align: left;
+      font-size: 13px;
+    }
+    th,
+    td {
+      padding: 10px 16px;
+      border-top: 1px solid var(--line);
+    }
+    th {
+      background: #1d2025;
+      color: var(--dim);
+      font-weight: 500;
+    }
+    td:last-child {
+      max-width: 410px;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .scroll {
+      max-height: 370px;
+    }
+    #notice {
+      color: var(--gold);
+      margin: 12px 0;
+    }
+    #blank {
+      padding: 72px 16px;
+      text-align: center;
+    }
+    #blank p {
+      margin: 8px 0;
+      color: var(--dim);
+    }
+    #history {
+      display: flex;
+      gap: 2px;
+      align-items: end;
+      height: 32px;
+      margin-top: 4px;
+    }
+    #history i {
+      background: #78b8ba;
+      flex: 1;
+      min-width: 1px;
+      max-width: 6px;
+      border-radius: 1px;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    button.selected {
+      background: var(--ink);
+      color: #17181b;
+    }
+    nav button {
+      padding: 4px 11px;
+      font-size: 13px;
+    }
+    @media (max-width: 950px) {
+      .board {
+        grid-template-columns: 1fr;
+      }
+      .stats {
+        grid-template-columns: 1fr 1fr;
+      }
+      .stats > div {
+        border-bottom: 1px solid var(--line);
+      }
+    }
+    @media (max-width: 520px) {
+      .stats {
+        grid-template-columns: 1fr;
+      }
+      header .row {
+        gap: 7px;
+      }
+      button,
+      label {
+        font-size: 13px;
+      }
+    }
+  </style>
+  <header>
+    <div class="row">
+      <span class="logo" aria-hidden="true"><i></i><i></i><i></i></span><strong>SpektraLab</strong
+      ><span class="muted"> /　并行任务</span><span id="mode" class="pill">离线</span>
+    </div>
+    <div class="row">
+      <button id="resume" hidden>返回实时</button
+      ><label>打开 JSON<input type="file" id="file" accept=".json,application/json" /></label
+      ><button id="download" disabled>下载 JSON ↓</button>
+    </div>
+  </header>
+  <main>
+    <div id="notice" role="status"></div>
+    <section id="blank" class="panel">
+      <h1>查看运行记录</h1>
+      <p>打开本机保存的 session JSON，回看任务、依赖和锁的使用情况。</p>
+    </section>
+    <div id="view" hidden>
+      <div class="spread">
+        <div>
+          <h1 id="title"></h1>
+          <div class="muted" id="meta"></div>
+        </div>
+        <span id="fresh" class="muted"></span>
+      </div>
+      <section class="panel stats" id="stats"></section>
+      <section class="panel" id="locks"></section>
+      <section class="spread">
+        <h2>开发主线</h2>
+        <nav id="filter">
+          <button class="selected" data-f="all">全部</button><button data-f="active">进行中</button
+          ><button data-f="blocked">等待依赖</button><button data-f="deferred">已顺延</button>
+        </nav>
+      </section>
+      <section class="board" id="board"></section>
+      <section class="panel">
+        <div class="top spread">
+          <h2>Agent 状态</h2>
+          <small>按领取任务与运行记录统计</small>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Agent</th>
+                <th>当前任务</th>
+                <th>状态</th>
+                <th>已完成</th>
+                <th>累计等锁</th>
+                <th>最近进展</th>
+              </tr>
+            </thead>
+            <tbody id="agents"></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="top spread">
+          <h2>命令记录</h2>
+          <span class="muted" id="total"></span>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>入队时间</th>
+                <th>任务 / Agent</th>
+                <th>命令</th>
+                <th>等锁</th>
+                <th>执行</th>
+                <th>结果</th>
+                <th>工作目录 / 原因</th>
+              </tr>
+            </thead>
+            <tbody id="jobs"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+  <!-- session -->
+  <script>
+    "use strict";
+    const $ = (id) => document.getElementById(id);
+    const text = (v) =>
+      String(v ?? "").replace(
+        /[&<>"']/g,
+        (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+      );
+    const when = (t) =>
+      t
+        ? new Date(t).toLocaleString("zh-CN", {
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hour12: false,
+          })
+        : "—";
+    const duration = (s) =>
+      s >= 3600
+        ? Math.floor(s / 3600) + " 小时 " + Math.floor((s % 3600) / 60) + " 分"
+        : s >= 60
+          ? Math.floor(s / 60) + " 分 " + Math.floor(s % 60) + " 秒"
+          : Math.max(0, s).toFixed(1) + " 秒";
+    const elapsed = (a, b) => (a && b ? duration((+new Date(b) - Date.parse(a)) / 1000) : "—");
+    const labels = {
+      active: "进行中",
+      pending: "待领取",
+      blocked: "等待依赖",
+      deferred: "已顺延",
+      done: "已完成",
+      queued: "排队",
+      running: "持锁",
+      passed: "通过",
+      failed: "失败",
+      incomplete: "未完成",
+      normal: "正常",
+      pause: "暂停",
+      throttle: "降载",
+    };
+    const tag = (k) =>
+      '<span class="tag ' + (Object.hasOwn(labels, k) ? k : "") + '">● ' + text(labels[k] || k) + "</span>";
+    const who = (j) => [j.agent, j.task, j.command].filter(Boolean).map(text).join(" · ");
+    let data,
+      filter = "all",
+      live = location.protocol === "http:",
+      loading = false,
+      revision = 0;
+    function draw(d) {
+      const now = live ? Date.now() : (d.capturedAt || d.savedAt || d.sampledAt || d.delivery) * 1000;
+      const tasks = Object.entries(d.tasks),
+        jobs = d.jobs || [],
+        l = d.limits,
+        q = d.hostQueue,
+        m = d.config.monitor;
+      const end = d.delivery * 1000,
+        cut = d.cutoff * 1000,
+        final = d.frozen || now >= cut,
+        closed = now >= end;
+      const done = tasks.filter(([, v]) => v.state === "done").length,
+        n = tasks.length;
+      const active = tasks.filter(([, v]) => v.state === "active").length;
+      $("title").textContent = closed
+        ? "交付窗口已结束"
+        : final
+          ? "开发已冻结 · " +
+            (!d.finalRun
+              ? "等待 Debug 验证"
+              : d.finalRun.code == null
+                ? "Debug 验证中"
+                : d.finalRun.code === 0
+                  ? "Debug 通过"
+                  : d.finalRun.code === 3
+                    ? "Debug 未完成"
+                    : "Debug 失败")
+          : "开发中 · 距截止 " + duration((cut - now) / 1000);
+      $("meta").textContent =
+        "开发截止 " +
+        when(cut) +
+        "　 /　交付 " +
+        when(end) +
+        "　 /　Debug 预留 " +
+        d.config.deadline.debugMinutes +
+        " 分钟";
+      $("fresh").textContent = (live ? "实时刷新" : "记录时间") + "　" + when(now);
+      $("mode").textContent = live ? "● 实时" : "离线回看";
+      $("mode").className = "pill " + (live ? "green" : "");
+      $("notice").textContent = d.warning || (d.demo ? "演示快照 · 仅模拟锁竞争，未运行产品任务。" : "");
+      const threshold = m.swapUsedBytes.pauseAt / 1e9;
+      const metric = (name, value, info) =>
+        "<div><small>" +
+        text(name) +
+        '</small><div class="num">' +
+        value +
+        '</div><div class="muted">' +
+        info +
+        "</div></div>";
+      const history = (d.metrics || [])
+        .slice(-40)
+        .map(
+          (p) =>
+            '<i title="' +
+            text(when(p.at * 1000)) +
+            " · " +
+            Number(p.swapBytes / 1e9).toFixed(2) +
+            ' GB" style="height:' +
+            Math.max(6, Math.min(100, (100 * p.swapBytes) / m.swapUsedBytes.pauseAt)) +
+            '%"></i>',
+        )
+        .join("");
+      $("stats").innerHTML =
+        metric(
+          "任务进度",
+          done +
+            " / " +
+            n +
+            '<div class="track"><i style="width:' +
+            (done / Math.max(1, n)) * 100 +
+            '%"></i></div>',
+          tasks.filter(([, v]) => v.state === "deferred").length + " 项顺延",
+        ) +
+        metric(
+          "活跃 Agent",
+          active + " / " + text(l.workers),
+          "编译上限 " + text(l.compile) + "　CPU 测试 " + text(l.tests),
+        ) +
+        metric(
+          "系统 Swap",
+          Number(l.swapBytes / 1e9).toFixed(2) + " <small>/ " + text(threshold) + " GB</small>",
+          (d.metrics || []).length > 1 ? '<div id="history">' + history + "</div>" : "按系统已用量",
+        ) +
+        metric(
+          "主机状态",
+          tag(l.mode),
+          "可用磁盘 " +
+            text(l.freeGiB) +
+            " GiB<br>内存预算 " +
+            text(l.memory) +
+            " GiB · " +
+            text(l.cpu) +
+            " 核",
+        );
+      const held = q ? q.holder : jobs.find((j) => j.state === "running"),
+        queue = q ? q.waiting : jobs.filter((j) => j.state === "queued");
+      const agents = new Set(tasks.map(([, v]) => v.agent).filter(Boolean));
+      $("agents").innerHTML = Array.from(agents, (agent) => {
+        const assigned = tasks.filter(([, v]) => v.agent === agent);
+        const current = assigned.find(([, v]) => v.state === "active");
+        const last = assigned
+          .filter(([, v]) => v.started)
+          .sort((a, b) => b[1].started.localeCompare(a[1].started))[0];
+        const owned = jobs.filter((j) => j.agent === agent);
+        const busy = owned.find((j) => ["running", "queued"].includes(j.state));
+        const wait = owned.reduce(
+          (sum, j) =>
+            sum + (j.waited ?? ((Date.parse(j.started || j.finished) || now) - Date.parse(j.queued)) / 1000),
+          0,
+        );
+        const status = busy ? tag(busy.state) : current ? tag("active") : last ? tag(last[1].state) : "待命";
+        const cells = [
+          text(agent),
+          text(current?.[0] || "—"),
+          status,
+          assigned.filter(([, v]) => v.state === "done").length,
+          duration(wait),
+          text(last?.[1].note || "—"),
+        ];
+        return "<tr>" + cells.map((cell) => "<td>" + cell + "</td>").join("") + "</tr>";
+      }).join("");
+      $("locks").innerHTML =
+        '<div class="top"><div class="spread"><div class="row"><h2>共享锁</h2><span class="path">' +
+        text(d.config.coordination.sharedLock) +
+        '</span></div><span class="pill">' +
+        queue.length +
+        ' 项排队</span></div><div class="agent">' +
+        (held
+          ? tag("running") + " " + who(held) + " <small>PID " + text(held.pid) + "</small>"
+          : '<span class="green">● 空闲</span>') +
+        "</div>" +
+        (held ? '<div class="path">' + text(held.cwd) + "</div>" : "") +
+        queue
+          .map(
+            (j, i) =>
+              '<div class="agent muted">' +
+              (i + 1) +
+              "　" +
+              who(j) +
+              "　" +
+              elapsed(j.queued, now) +
+              "</div>",
+          )
+          .join("") +
+        "</div>";
+      const lines = { A: "图库与 SDK", B: "胶片与渲染", C: "输出与色彩" };
+      const ready = (k) => d.tasks[k]?.state === "done";
+      const card = ([id, v], i) => {
+        const deps = v.after || [],
+          k = v.state === "pending" && deps.some((x) => !ready(x)) ? "blocked" : v.state;
+        if (filter !== "all" && filter !== k) return "";
+        const j = jobs.find((j) => j.task === id && ["running", "queued"].includes(j.state));
+        return (
+          '<article class="task is' +
+          (k === "active" ? "active" : "") +
+          '" tabindex="-1" id="item' +
+          i +
+          '"><div class="spread"><h3><span class="key">' +
+          text(id) +
+          "</span>" +
+          text(v.title === id ? "" : v.title) +
+          "</h3>" +
+          tag(k) +
+          '</div><div class="agent muted"><b>' +
+          text(v.agent || "未分配") +
+          "</b> · " +
+          (v.role === "review" ? "审阅" : "开发") +
+          (j ? "　" + tag(j.state) : "") +
+          (v.started ? "　" + elapsed(v.started, v.finished || now) : "") +
+          "</div>" +
+          (v.note ? "<p>" + text(v.note) + "</p>" : "") +
+          (v.reason
+            ? '<p class="muted">' +
+              text(v.reason === "development cutoff" ? "开发窗口已关闭" : v.reason) +
+              "</p>"
+            : "") +
+          (deps.length
+            ? '<div class="deps"><small>依赖</small>' +
+              deps
+                .map(
+                  (x) =>
+                    '<button class="' +
+                    (ready(x) ? "done" : "") +
+                    '" data-to="' +
+                    tasks.findIndex(([key]) => key === x) +
+                    '">' +
+                    text(x) +
+                    (ready(x) ? " ✓" : "") +
+                    "</button>",
+                )
+                .join("") +
+              "</div>"
+            : "") +
+          (v.cwd ? '<p class="path">' + text(v.cwd) + "</p>" : "") +
+          "</article>"
+        );
+      };
+      $("board").innerHTML = Object.keys(d.config.defaults.lanes)
+        .map((key) => {
+          const items = tasks.filter(([, v]) => v.lane === key);
+          const body = tasks.map((t, i) => (t[1].lane === key ? card(t, i) : "")).join("");
+          return (
+            '<div class="lane"><div class="top spread"><h2>' +
+            text(key) +
+            "　" +
+            text(lines[key] || "") +
+            "</h2><small>" +
+            items.filter(([, v]) => v.state === "done").length +
+            " / " +
+            items.length +
+            "</small></div>" +
+            (body || '<div class="top muted">暂无匹配任务</div>') +
+            "</div>"
+          );
+        })
+        .join("");
+      $("total").textContent =
+        jobs.length +
+        " 次调用　累计等锁 " +
+        duration(
+          jobs.reduce(
+            (sum, j) =>
+              sum +
+              (j.waited ?? ((Date.parse(j.started || j.finished) || now) - Date.parse(j.queued)) / 1000),
+            0,
+          ),
+        );
+      $("jobs").innerHTML =
+        jobs
+          .slice()
+          .reverse()
+          .map(
+            (j) =>
+              "<tr><td>" +
+              text(when(j.queued)) +
+              "</td><td>" +
+              text(j.task) +
+              "　" +
+              text(j.agent) +
+              "</td><td>" +
+              text(j.command) +
+              "</td><td>" +
+              (j.waited != null ? duration(j.waited) : elapsed(j.queued, j.started || j.finished || now)) +
+              "</td><td>" +
+              (j.elapsed != null ? duration(j.elapsed) : elapsed(j.started, j.finished || now)) +
+              "</td><td>" +
+              tag(j.state) +
+              '</td><td class="path">' +
+              text(j.cwd) +
+              (j.reason ? " · " + text(j.reason) : "") +
+              "</td></tr>",
+          )
+          .join("") || '<tr><td colspan="7" class="muted">尚无命令</td></tr>';
+      $("blank").hidden = true;
+      $("view").hidden = false;
+      $("download").disabled = false;
+      $("resume").hidden = live || location.protocol !== "http:" || !!$("snapshot");
+    }
+    function select(f) {
+      filter = f;
+      document
+        .querySelectorAll("nav button")
+        .forEach((b) => b.classList.toggle("selected", b.dataset.f === filter));
+      draw(data);
+    }
+    $("filter").onclick = (e) => {
+      if (e.target.dataset.f) select(e.target.dataset.f);
+    };
+    $("board").onclick = (e) => {
+      const i = e.target.dataset.to;
+      if (i !== undefined) {
+        select("all");
+        $("item" + i)?.focus();
+      }
+    };
+    async function poll() {
+      if (!live || loading) return;
+      const token = revision;
+      loading = true;
+      try {
+        const r = await fetch("/session.json", { cache: "no-store" });
+        if (!r.ok) throw Error("HTTP " + r.status);
+        const d = await r.json();
+        if (live && token === revision) {
+          draw(d);
+          data = d;
+        }
+      } catch (e) {
+        if (live) $("notice").textContent = "连接中断，保留上次数据。" + e.message;
+      } finally {
+        loading = false;
+      }
+    }
+    $("file").onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      e.target.value = "";
+      const prior = live;
+      try {
+        const d = JSON.parse(await file.text());
+        if (
+          d.format !== "spektralab-swarm-1" ||
+          !d.tasks ||
+          !Array.isArray(d.jobs) ||
+          !d.config?.defaults?.lanes
+        )
+          throw Error("请选择 SpektraLab 运行记录");
+        live = false;
+        revision++;
+        draw(d);
+        data = d;
+        select("all");
+      } catch (err) {
+        live = prior;
+        if (data) draw(data);
+        $("notice").textContent = "读取失败 · " + err.message;
+      }
+    };
+    $("resume").onclick = () => {
+      live = true;
+      revision++;
+      poll();
+    };
+    $("download").onclick = () => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+      a.download = "swarm-" + (data.capturedAt || data.sampledAt || Math.floor(Date.now() / 1000)) + ".json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
+    if ($("snapshot")) {
+      live = false;
+      data = JSON.parse($("snapshot").textContent);
+      draw(data);
+    } else if (live) {
+      poll();
+      setInterval(poll, 2000);
+    }
+  </script>
+</html>

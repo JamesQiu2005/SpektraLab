@@ -53,6 +53,10 @@ final class Layer2Live {
     /// The page's picture with the edit, at the size the canvas asked for. Nil
     /// until the first pass lands, and while the layer is neutral.
     private(set) var shown: CGImage?
+    // A drag can still show its previous pass. A pinned reference must never keep
+    // that pass (or a failed refresh) as the finished edit.
+    private var finished = false
+    var finishedImage: CGImage? { finished ? shown : nil }
     /// The edit `shown` was made with (what `--edit-refresh-check` holds the canvas to).
     @ObservationIgnored private(set) var shownAdjustments: Adjustments?
     /// The histogram of the picture as shown (`wantsHistogram`).
@@ -81,6 +85,10 @@ final class Layer2Live {
     /// The picture the pass reads: the page's develop. Nil where there is none
     /// it can adjust as the page shows it (`picture(for:)`).
     private(set) var picture: PictureRef?
+    // Thumbnail consumers observe just the inputs to this pass. A completed
+    // pass, histogram, or display size change is not another source photo.
+    let thumbnailSession = UUID()
+    private(set) var thumbnailChange: UInt64 = 0
     @ObservationIgnored private(set) var adjustments = Adjustments()
     /// The edit's 成片 layers, with the finished canvas's matrix: nil, today's pass.
     @ObservationIgnored private(set) var layers: FinishedLayers?
@@ -153,6 +161,7 @@ final class Layer2Live {
     func show(picture next: PictureRef?) {
         guard next != picture else { return }
         picture = next
+        thumbnailChange &+= 1
         schedule()
     }
 
@@ -160,6 +169,7 @@ final class Layer2Live {
         guard next != adjustments else { return }
         let was = isActive
         adjustments = next
+        thumbnailChange &+= 1
         if !isActive {
             // Nothing to draw: the picture and the pass's copy of the page's picture go.
             shown = nil; shownAdjustments = nil
@@ -174,6 +184,7 @@ final class Layer2Live {
         guard next != layers else { return }
         let was = isActive
         layers = next
+        thumbnailChange &+= 1
         if !isActive {
             shown = nil; shownAdjustments = nil
             if was { work.dropDisplay() }
@@ -187,6 +198,7 @@ final class Layer2Live {
         guard next != marks else { return }
         let was = isActive
         marks = next
+        thumbnailChange &+= 1
         if !isActive {
             shown = nil; shownAdjustments = nil
             if was { work.dropDisplay() }
@@ -231,6 +243,7 @@ final class Layer2Live {
     // MARK: the pass
 
     private func schedule() {
+        finished = false
         guard picture != nil else { return }
         let wantsImage = isActive && displayPixel != nil
         guard wantsImage || wantsHistogram else { return }
@@ -251,7 +264,12 @@ final class Layer2Live {
         // Only what is still of the page's picture and its layer: a pass for an
         // edit since put back to zero is not drawn.
         if ask.picture == picture {
-            if let image = answer.image, isActive { shown = image; shownAdjustments = ask.adjustments }
+            if let image = answer.image, isActive {
+                shown = image
+                shownAdjustments = ask.adjustments
+                finished = !again && displayPixel != nil && ask.adjustments == adjustments
+                    && ask.layers == layers && ask.marks == marks
+            }
             if let h = answer.histogram, wantsHistogram { histogram = h }
         }
         if let t = answer.timing {

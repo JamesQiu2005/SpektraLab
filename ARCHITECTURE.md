@@ -2,7 +2,8 @@
 
 How SpektraLab 2 is put together: a Mac Catalyst app with the SpektraLab engine, a C++/Metal render
 engine, linked into it, and a library helper, `spklib-host`, running beside it. Written for someone
-about to change the pipeline, the app or the release. Current as of **2.5.0, 2026-12-26**.
+about to change the pipeline, the app or the release. Current as of **2.5.1, 2026-12-30**; the engine's
+direct passes (§8.4–§8.7, §8.11) as of 2026-12-27, after that release.
 
 The SpektraLab engine is a C++/Metal implementation derived from spektrafilm by Andrea Volpato
 (GPL-3.0-or-later). The engine's sections (§1–§4, §6, §8) carry over from 1.x except where they
@@ -240,7 +241,7 @@ xcodebuild … archive                       a release: Release, ARCHS='arm64 x8
 - **The engine is built for Catalyst by `build_engine_mac.sh`**, from the same sources and with
   the same safe-math kernels as `engine/build.sh` (§8.4), because a Catalyst app cannot link a
   plain macOS object. It writes `build/engine-macosx/`, which the project links and copies.
-- **Versions** live in `gen_project.py`: the default is the current release (2.5.0); a release
+- **Versions** live in `gen_project.py`: the default is the current release (2.5.1); a release
   passes `--version`, `--build <yyyyMMddHHmm>` and `--bundle-id com.spektralab.mac`, and the
   generated project is committed with it. A build without `--version` shows the default in
   Settings › General › About.
@@ -304,7 +305,8 @@ At 45 MP on an M3 Max a live reprint is ~0.01 s and a full render ~0.87 s
 float bitmap, not the engine.
 
 The model is **spatial-dominated**: halation and DIR diffusion were the two
-largest nodes in the reference's 12.9 s 45 MP profile, and neither fuses.
+largest nodes in the reference's 12.9 s 45 MP profile, and as nodes neither fuses. The direct passes
+(§8.11) make their wide blurs on coarse grids and read the sums in the tile that needs them.
 Per-node engine timings need `SPEKTRALAB_NODE_TIMINGS=1` (§8.9).
 
 On the Mac the RAW is decoded by Core Image once at the frame's preview size and kept (`RawProxy`), so
@@ -730,6 +732,11 @@ operations (the matrices are not composed). The shared CAM16 shader body keeps
 the standalone and fused entry points consistent. Vulkan keeps its existing
 kernels. Completion barriers remain at stage boundaries.
 
+Those are the nodes' kernels. On Metal a render seldom runs them: the direct passes of 2026-12-23,
+extended on 2026-12-27, stand for whole runs of nodes (§8.11). The app compiles the kernels for macOS 14
+and `engine/build.sh` for macOS 15, so what the older Metal lacks (a lambda, 2026-12-27) stops the app's
+build and not the engine's; `engine_check.sh` compiles every kernel for the app's floor too.
+
 ### 8.5 Caches, and why a slider is fast
 
 | what | why it is expensive | keyed on |
@@ -737,6 +744,8 @@ kernels. Completion barriers remain at stage boundaries.
 | CAM16 `C_max` table | ~830,000 CAM16 inversions | output colourspace |
 | Hanatos `tc_lut` | 192×192×81 contraction + a ray-polygon remap | stock **and the sensitivity array** |
 | the session's negative | the whole film side | invalidated by a `shoot`-layer edit only |
+| the direct passes' tables | integrals, curves, the grain's and the veil's draws (§8.11) | the bytes of everything each is made from; 80 MB, the one longest unread goes first |
+| the film's exposure with its halation | everything before the couplers (§8.11) | the session, the picture and the wire but for what acts after the light; one plane for the engine |
 
 Cold CAM16 setup first reads a tracked `resources/cam16/` float64 artifact for
 one of six output spaces. Its exact setup metadata, algorithm revision, file
@@ -805,7 +814,9 @@ shifts: at most 1 value in 200 more than one code away (measured 0.19 % at worst
 of the values until 2026-12-23). The harness ends by putting the print exposure alone
 0.3 % off, 1.2 of an 8-bit step, which must be red. `parity_lut.py` keeps 3e-5 but for the one
 row that needs more (6e-5). With `SPK_FILM_NODES=1 SPK_PRINT_NODES=1
-SPK_BLUR_EXACT=1` the engine runs the nodes and meets the old bar (`defaults`: 8.9e-6). Do not
+SPK_BLUR_EXACT=1` the engine runs the nodes and meets the old bar (`defaults`: 8.9e-6). The wider
+reach of 2026-12-27 leaves the bar where it is: 27 cases, 0 failed, `coupler_amount` the worst at
+3.09e-4 as before. What holds the direct passes to their nodes is a bar of its own (§8.11). Do not
 tighten the bar to float32 epsilon; do not loosen it without saying what you measured.
 `parity_session.py` exists because a fresh session per case never took the
 user's path — open once, move sliders — and that gap hid a bug that broke
@@ -823,6 +834,25 @@ rebuild them, or three harnesses grade a stale engine green.
 | full 7800×5800 | 0.87 s | 0.17 s | 47 ms |
 
 Opening a 24 MP RAW is ~2.0 s, ~1.6 s of it Core Image.
+
+That table is older than the direct passes. The engine alone after 2026-12-27 (§8.11), against 2.5.0's,
+on an M3 Max: interleaved runs, load 6 to 8, no RAW decode.
+
+| | 2.5.0 | 2026-12-27 |
+|---|---|---|
+| 45 MP film side, grain amount 1 | 74.7 ms | 54.7 ms |
+| the same at grain amount 0.8 | 97.3 ms | 55.0 ms |
+| the same with a film edge | 265.5 ms | 95.8 ms |
+| 45 MP print | 23.4 ms | 13.7 ms |
+| the same with a film edge | 212.9 ms | 26.7 ms |
+| the same with EDR | 119.4 ms | 22.1 ms |
+| a 1:1 region, a tick of the exposure slider, whole call | 43.3 ms | 7.0 ms |
+| first preview after open | 119 ms | 54 ms |
+| whole render at 45 MP, peak footprint | 4,185 MiB | 2,853 MiB |
+| the same with a film edge | 6,649 MiB | 4,293 MiB |
+
+A stock's own grain amount is what the app sends, and for 115 of the 116 films it is not 1: 0.8 is nearer
+the app's case than 1.
 
 **The 2.2.0 app is 68 MB** (measured on the released DMG's app): the executable 27.8 MB (app and
 engine, arm64 and x86_64), `EngineResources/` 24.8 MB (6.1 MB of profiles, 6.3 MB of minilab tables,
@@ -852,7 +882,8 @@ not.
 
 - **`overscan.cpp` + `shaders/overscan.metal`** hold the formats, the layout
   (`OverscanLayout`), the CPU raster of the edge print and the kernel's
-  parameter block (`P_*`, mirrored in both files). `spk_overscan_geometry`
+  parameter block (`P_*`, mirrored in `overscan.cpp` and, since 2026-12-27, `shaders/overscan.h`: the
+  canvas's geometry, which the nodes' `overscan.metal` and the direct passes share). `spk_overscan_geometry`
   returns where the gates are, normalised, so the app never guesses. A hole's
   edge has the softness a scan shows (σ 17 µm plus the pixel).
 - **Native-only wire fields** go immediately before `preview_long_edge`, in
@@ -864,6 +895,106 @@ not.
   end, 0.014 stop, invisible. The scale says what a unit is; default 1 is the
   reference, the app sends 40. A control that is wired is not thereby visible:
   its *end* is measured against the neutral (`EnlargerFilterTests`).
+
+### 8.11 The direct passes, and what still runs the nodes
+
+The nodes are the engine's reference and write a plane each. A direct pass stands for a run of them and
+writes only what the next pass reads. The round of 2026-12-23 made three — the film side
+(`film_direct`), the print (`print_direct`) and the mixtures' wide Gaussians on coarse grids
+(`pyramid`) — and 2.5.0 took the first two only for the plain case. A film edge, a date back, a light
+leak, an edge burn, a lens blur, the highlight boost, the headroom, halation or the couplers off, a few
+films' coupler curves, EDR, the Digital Intermediate, a slide's HDR scan, the contrast mask and a
+scanner's blur all went back to the nodes, and nearly every develop in the app drew its grain in the grain's
+node after the pass, for an amount that is the stock's own and not 1. The round of 2026-12-27 brought all of
+those over, but for what is listed here.
+
+**What still runs the nodes** (`film_direct_wanted`, `print_direct_wanted`, and each `declined`):
+
+| | why |
+|---|---|
+| the film side of a frame under 64 px a side | the code's floor since 2026-12-23; nothing records what it was measured from |
+| couplers past 1.5 times, on a film whose coupler curve needs the cells with a knot in them (or the node's search) | the curve is so nearly upright that its axis's last bit is more than 8 codes: 10.5 mm of Portra 400 was 527 off at 1.8 times and 42,170 at 2, and is 2 at 1.5, where the app's ruler ends |
+| a film's or a paper's own curve that the even grid cannot hold to 3e-5 of density, a minilab pair's inverted one to 1e-4, or an axis that turns back | the table would not be the curve |
+| a contrast mask under EDR | the pixels EDR hands back to the nodes would come back without the mask |
+| EDR with more than 1 pixel in 256 (and 64) that its curve cannot be read for, or with any such pixel under a scanner's blur | the nodes print the whole frame, after the direct pass has tried |
+| an unsharp mask the recursion would make, or one past the finish's own reads under EDR | not on the wire: every print's is 0.7 px |
+| the mask's research switches; `SPK_FILM_NODES`, `SPK_PRINT_NODES`, `SPK_BLUR_EXACT` | the comparison is what they are for |
+| `spk_export_di`, `spk_preview_stock_lut`; `spk_render_digital_intermediate` in a region session | paths of their own; the last hands back the region with its context |
+| Windows and Linux | the passes are Metal's |
+
+A 1:1 region of a film-edge picture is not one of these: `spk_region_plan` refuses it (API-SPEC §26), and
+the host renders the whole frame, on the direct passes.
+
+**The film side** (`film_direct.{cpp,metal}`, `film_variants.*`, `canvas_direct.metal`), in the nodes' order:
+
+1. *Expose and lift.* The meter's gain, the spectral upsample and the exposure in one pass; the highlight
+   boost and the headroom in place after it, by the maximum that pass found.
+2. *The canvas and its light.* With a film edge, a leak, an edge burn or a date the picture is laid on
+   the canvas and the light on it, and from there the canvas is the frame. The factory's print has a
+   halation of its own: it is halated as patches round its lines of type and added last. The type's masks
+   are kept (32 MB at most).
+3. *Lens blur*, where there is one.
+4. *Scatter.* The exposure is halved once. The wide scatter and the bounces are one half-size sum — a
+   bounce is a blur of the scattered light, whose quarter-size plane is a sum of what is at half size
+   already — and the small Gaussians and that sum are read in one tile. A bounce under 8 px, or a scatter
+   no tile holds, goes the general mixture's way.
+5. *Couplers and develop.* The inhibition is made at half size; the develop reads it, the curves and the
+   plain grain with the grain's blur in one 32 × 32 tile. Dye clouds, Grain Softness, the micro-structure
+   and a restored checkpoint are drawn over the clean negative in one more visit (`grain_visit`).
+
+**One exposure is kept.** Halation is linear, so the exposure's gain is given after it, and the plane it
+leaves is every exposure's. From the second develop of the same light on, that plane is kept — one for
+the engine — and a tick of the exposure, the couplers or the grain starts at step 5. Where something on the
+way is not in proportion to the exposure (a lift, the canvas's light; Scene Latitude, a 场景 layer, the
+Decode curve) the exposure is in the key. At most 224 MB for a region and 112 for a whole frame, so a
+45 MP frame's own is not kept. It goes with its session, a stock change, new layers and memory pressure.
+
+**The print** (`print_direct.{cpp,metal}`, `print_variants.*`) is a pass over each pixel and a finish (the
+unsharp mask and the encode):
+
+- *The table route* (`spk_print_read_*`). From the paper's dyes to the output's light — the scan's
+  integral, the black/white correction, the matrices, CAM16's compression — is one function of three
+  densities, so it is one read: 65 a side, 97 for a scanned film. A hue print turns with the negative in the
+  middle of that, and has a table for its gamut alone. A cell that does not hold half a code sends its pixels
+  the long way, gathered per group. A film edge and a contrast mask are variants of these kernels; a
+  scanner's blur or a wide mask goes between the two passes, on three floats a pixel. With the output's
+  gamut compression off, or `SPK_PRINT_XYZ=1`, it is the pass before that (`spk_print_xyz_*`).
+- *The veil* (the print's glare) is drawn and blurred once, on a 512 square that joins itself at its edges, and
+  read a square at a time from places the print's seed chooses.
+- *EDR's own route.* Its first pass is the table's at half the error, paper white the long way, and its
+  curve is in a finish of its own. That curve scales a pixel by what its luminance becomes over what it is,
+  and beside a hard edge the unsharp mask leaves nearly none: a table's last digit was up to 12,798 codes there. The
+  finish finds those pixels and the nodes print them. Under a film edge EDR fades by a weight, kept as 16
+  bits of one channel.
+- *The Digital Intermediate* is one pass (`spk_print_di`), with a kernel beside it for the films whose inverted
+  curve is too steep for the table.
+
+**Which pixels moved.** The veil is another realisation of the same distribution than 2.5.0 drew, in every
+print that has one: over a flat field the mean is the node's to 0.04 %, the spread to 1 %, a
+neighbour's correlation to 0.002. So is the grain where 2.5.0 sampled each sub-layer by rejection (dye clouds,
+the micro-structure). The plain grain of one `grain_seed` keeps its draws, and Grain Softness from
+1.5 px keeps them under a coarser blur, held as a distribution. In the built app, one 45 MP NEF
+through the command line, 2.5.0 against this: with grain and glare off the exported JPEG differs by 0.010 of
+255 on average, 6 at worst; with them on by about 0.8, 10 at worst, no bias. A grain edit and back is the
+picture it was, to the bit.
+
+**The bars.** `engine/tests/direct_*_checks.py`, codes of 65,535, grain and glare off, each beside a render
+0.2 % off that must fail:
+
+- a pass against its nodes: at most **8 codes** anywhere, a mean under 1. Two rows of the film pass stand at
+  9, both Vision3 500T on 2383 at 10.5 mm (2,400 px and 45 MP): 2.5.0 is 9 there as well;
+- everything against everything, the coarse blurs included: a mean under 1, nothing past 257. EDR
+  multiplies what the film side differs by, on 2.5.0 too (5,300 codes, by its print nodes): there the bar is that
+  figure and 8. At 45 MP the frame's last rows, where a lamp is cut by the edge, are held to what 2.5.0 had
+  (1,437 on Portra 400);
+- `parity_render` against the Python reference is §8.6's, unchanged.
+
+These are the checks' frames. Over the catalogue the print has a few pixels past 8, in the paper's white, as
+2.5.0's had: when the variants were made, 26 of 160 EDR renders (54 at worst), 38 of 162 with a contrast mask
+(253), a slide's HDR scan 10 at worst over 108. That sweep was not repeated after the table route took them.
+
+What the round cost and gave is in §8.7; what each step measured is in its commit
+(`git log`, 2026-12-27, `perf(engine)` and `fix(engine)`).
 
 ---
 

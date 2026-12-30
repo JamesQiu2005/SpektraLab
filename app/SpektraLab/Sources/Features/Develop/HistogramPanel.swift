@@ -50,13 +50,23 @@ struct HistogramPanel: View {
     @State private var shown = Shown()
 
     private var collapsed: Bool { prefs.histogramCollapsed }
+    private var supportsSamples: Bool {
+        !session.edit.hdr && session.frame?.isComposite == false && session.repairPick == nil &&
+            session.watermarkPick == nil && !MaskTools.shared.aloneShown(session)
+    }
+    private var sampling: Bool { supportsSamples && session.colourSampler.visible }
+    private var title: String { sampling ? L("Colour samples") : L("Histogram") }
 
     var body: some View {
         VStack(spacing: 0) {
             head
             if !collapsed {
-                plot.frame(height: Self.plot)
-                footer.frame(height: Self.footer)
+                if sampling {
+                    ColourSamplerPanel(session: session).id(ObjectIdentifier(session))
+                } else {
+                    plot.frame(height: Self.plot)
+                    footer.frame(height: Self.footer)
+                }
             }
         }
         .padding(.horizontal, 14)
@@ -64,7 +74,10 @@ struct HistogramPanel: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .padding(.horizontal, 12).padding(.vertical, Self.margin)
         .onChange(of: collapsed) { _, folded in
-            if folded { session.layer2.releaseHistogram(holder) } else { session.layer2.holdHistogram(holder) }
+            if folded {
+                session.colourSampler.dismiss()
+                session.layer2.releaseHistogram(holder)
+            } else { session.layer2.holdHistogram(holder) }
         }
         // Asked once the page's first frame is on the screen (made for each frame, 2.4.0 A2b): its pass and its plot
         // landing in the turn after a change of photograph held that frame back ~30–50 ms in a Debug build.
@@ -75,7 +88,13 @@ struct HistogramPanel: View {
                 if shown.on, !DevelopPanelPrefs.shared.histogramCollapsed, session.isHeld { session.layer2.holdHistogram(holder) }
             }
         }
-        .onDisappear { shown.on = false; session.layer2.releaseHistogram(holder) }
+        .onChange(of: supportsSamples) { _, allowed in if !allowed { session.colourSampler.dismiss() } }
+        .onChange(of: MaskTools.shared.lit) { _, tool in if tool != nil { session.colourSampler.dismiss() } }
+        .onDisappear {
+            shown.on = false
+            session.layer2.releaseHistogram(holder)
+            session.colourSampler.dismiss()
+        }
         .modifier(HDRZoneFeed(session: session))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("v5.histogram")
@@ -89,15 +108,36 @@ struct HistogramPanel: View {
                 HStack(spacing: 7) {
                     Icon(.chevronDown, size: 13, color: Theme.secondaryText)
                         .rotationEffect(.degrees(collapsed ? -90 : 0))
-                    Text(L("Histogram")).font(Theme.Font.ui(13, .semibold)).foregroundStyle(Theme.text)
+                    Text(title).font(Theme.Font.ui(13, .semibold)).foregroundStyle(Theme.text)
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, minHeight: Self.head, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(L("Histogram"))
+            .accessibilityLabel(title)
             .accessibilityHint(collapsed ? L("Shows the plot") : L("Folds the plot away"))
+            if supportsSamples {
+                Button {
+                    if sampling { session.colourSampler.dismiss() }
+                    else {
+                        prefs.histogramCollapsed = false
+                        session.neutralPick = nil
+                        session.neutralNote = nil
+                        MaskTools.shared.putDown()
+                        session.colourSampler.visible = true
+                        session.colourSampler.placing = session.colourSampler.pins.firstIndex(of: nil)
+                    }
+                } label: {
+                    Image(systemName: sampling ? "chart.bar" : "scope")
+                        .font(Theme.Font.ui(15)).frame(width: 32, height: Self.head)
+                        .foregroundStyle(sampling ? Theme.accent : Theme.secondaryText)
+                }
+                .buttonStyle(.plain)
+                .help(sampling ? L("Histogram") : L("Colour samples"))
+                .accessibilityLabel(sampling ? L("Histogram") : L("Colour samples"))
+                .accessibilityIdentifier("sampler.toggle")
+            }
         }
         .frame(height: Self.head)
     }

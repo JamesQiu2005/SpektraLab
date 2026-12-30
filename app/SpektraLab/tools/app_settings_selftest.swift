@@ -44,6 +44,17 @@ struct AppSettingsSelfTest {
         preferences.advanceAfterRating = false
         expect(!AppSettings(defaults: fresh).advanceAfterRating, "rating: remember opt-out")
 
+        // The three light leak memories travel with the settings, never a library.
+        expect(preferences.leakMemories.isEmpty, "no saved leaks on first launch")
+        for slot in ["A", "B", "C"] { preferences.leakMemories[slot] = Data(slot.utf8) }
+        let reopened = AppSettings(defaults: fresh)
+        expect(reopened.leakMemories == preferences.leakMemories && reopened.leakMemories.count == 3, "all three leak slots relaunch")
+        reopened.leakMemories["B"] = Data("replaced".utf8)
+        let again = AppSettings(defaults: fresh)
+        expect(again.leakMemories == ["A": Data("A".utf8), "B": Data("replaced".utf8), "C": Data("C".utf8)], "replace just B")
+        fresh.set(["A": 17, "B": Data("B".utf8)], forKey: "settings.leakMemories")
+        expect(AppSettings(defaults: fresh).leakMemories == ["B": Data("B".utf8)], "ignore just a corrupt slot")
+
         // A library kept by 2.4.0: its other settings, no such key.
         let older = suite("older")
         older.set(true, forKey: "settings.cropRemapsFrame")

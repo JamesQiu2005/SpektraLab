@@ -32,6 +32,7 @@ enum MacStockGridCheck {
     static func startIfAsked(model: AppServices, arguments: [String] = CommandLine.arguments) {
         guard let i = MacCheckFolder.index(of: "--stock-grid-check", in: arguments) else { return }
         let out = URL(fileURLWithPath: arguments[i + 1])
+        DevelopPanelPrefs.shared.stockPreviewCheck = .list
         var pictures: [URL] = []
         if let p = arguments.firstIndex(of: "--export-check-pictures") {
             pictures = arguments[(p + 1)...].prefix { !$0.hasPrefix("--") }.map { URL(fileURLWithPath: $0) }
@@ -110,6 +111,123 @@ enum MacStockGridCheck {
         return Laid(film: f, paper: p, column: outer.flatMap { o in all.first { $0.view === o } })
     }
 
+    // The background window cannot receive a reliable AppKit hover. Start at
+    // the very same dwell handler, then observe the real strip, window and scroll.
+    static func modes(_ strip: StockStrip, session: OpenFrameSession, before: StockPerf.Tally,
+                      check: (Bool, String) -> Void) async {
+        let prefs = DevelopPanelPrefs.shared
+        defer { prefs.stockPreviewCheck = .automatic }
+        let cards = strip.filmCards
+        let initial = session.edit
+        func idle() -> Bool {
+            let now = StockPerf.tally
+            return strip.shown.isEmpty && now.plans == before.plans && now.submitted == before.submitted && now.feeds == before.feeds
+        }
+        await MacMasksCheck.pause(0.6)
+        check(idle(), "list only: no plans, decode feeds or submissions on opening")
+        await MacMasksCheck.capture("stock-list")
+        prefs.stockPreviewCheck = .onDemand
+        await MacMasksCheck.pause(0.7)
+        check(idle(), "on demand at rest: no plans, decode feeds or submissions")
+        guard let peek = StockPeek.mounted,
+              let chosen = cards.first(where: { $0.stock == initial.params.filmStock }),
+              let scroll = scrolls().first(where: { entry in
+                  let layout = StockGridLayout(groups: StockPreviewRules.groups(cards).map { (!$0.brand.isEmpty, $0.cards.count) },
+                                               width: Double(entry.view.bounds.width), list: true)
+                  return abs(Double(entry.content.height) - layout.content - layout.trailing(window: Double(entry.view.bounds.height))) < 1
+              })?.view, let window = scroll.window else {
+            check(false, "on demand: mounted list with a selected film")
+            return
+        }
+        func floating() -> Bool { window.subviews.contains { $0.accessibilityIdentifier == "stock.peek" } }
+        peek.request(chosen, immediately: false)
+        peek.cancel(chosen)
+        await MacMasksCheck.pause(0.3)
+        check(idle(), "passing over a row cancels before it renders")
+        peek.request(chosen, immediately: false)
+        _ = await MacMasksCheck.until(40, every: 100) { floating() }
+        check(strip.shown == [chosen] && floating() && session.edit == initial, "one preview beside its row, no edit")
+        await MacMasksCheck.capture("stock-dwell")
+        let y = scroll.contentOffset.y
+        scroll.setContentOffset(CGPoint(x: 0, y: y > 50 ? y - 40 : y + 40), animated: false)
+        await MacMasksCheck.pause(0.6)
+        check(strip.shown.isEmpty && !floating(), "scroll releases the preview and the floating picture")
+        peek.request(chosen, immediately: true)
+        _ = await MacMasksCheck.until(3, every: 50) { strip.shown == [chosen] }
+        check(strip.shown == [chosen], "keyboard focus requests a single card")
+        prefs.stockPreviewCheck = .list
+        await MacMasksCheck.pause(0.5)
+        check(strip.shown.isEmpty && !floating() && session.edit == initial, "switching modes ends preview without applying")
+    }
+
+    static var curveIndex: Int?
+    static var visibleCurve: String?
+    static var doneCurve: (() -> Void)?
+
+    static func curves(_ strip: StockStrip, session: OpenFrameSession, before: StockPerf.Tally,
+                       check: (Bool, String) -> Void) async {
+        let initial = session.edit
+        await MacMasksCheck.pause(0.7)
+        guard let viewer = StockCurveViewer.mounted else { check(false, "mounted stock workspace"); return }
+        // The paper grid includes unavailable papers, plus the two scan choices.
+        for cards in [strip.filmCards, StockPreviewRules.paperShelf(under: initial.params.filmStock)] {
+            let groups = StockPreviewRules.groups(cards).map { (!$0.brand.isEmpty, $0.cards.count) }
+            let layout = StockGridLayout(groups: groups, width: 210, list: true)
+            let found = scrolls().contains {
+                let height = Double($0.view.bounds.height)
+                return abs(Double($0.content.height) - layout.content - layout.trailing(window: height)) < 1
+                    && layout.rows.count >= 3 && height >= layout.rows[2].top + layout.rowHeight
+            }
+            check(found, "room for three names, including group headings: " + (cards.first?.strip.rawValue ?? "empty"))
+        }
+        await MacMasksCheck.capture("list-room")
+        // Dispatch the real registrations without posting system-wide events.
+        // Include disabled commands so this also checks a one-picture library.
+        let registry = MacShortcutRegistry.shared
+        let left = UIKeyCommand.inputLeftArrow, right = UIKeyCommand.inputRightArrow
+        let escape = UIKeyCommand.inputEscape
+        let inputs = [left, right, escape, UIKeyCommand.inputDelete]
+        func scope() -> [[String]] { inputs.map { registry.registrations(of: $0).sorted() } }
+        let normal = scope()
+        let originalFrame = session.frame?.id
+        func press(_ input: String, title: String) -> Bool {
+            guard registry.registrations(of: input).first == title,
+                  let key = registry.keyCommands.first(where: { $0.input == input && $0.modifierFlags.isEmpty }),
+                  registry.canPerform(key) else { return false }
+            registry.perform(key)
+            return true
+        }
+        for id in ["cinestill_800t", "ilford_multigrade_iv_rc"] {
+            guard let stock = StockCatalog.shared.stock(id) else { check(false, "stock " + id); continue }
+            viewer.inspect(stock)
+            _ = await MacMasksCheck.until(6, every: 100) { visibleCurve == id }
+            check(visibleCurve == id, "curve drawn from bundled profile " + id)
+            await MacMasksCheck.capture("curve-" + id)
+            let at = curveIndex ?? -1
+            let movedRight = press(right, title: L("Characteristic Curve") + " →")
+            let next = await MacMasksCheck.until(1, every: 40) { curveIndex == at + 1 }
+            let movedLeft = press(left, title: L("Characteristic Curve") + " ←")
+            let back = await MacMasksCheck.until(1, every: 40) { curveIndex == at }
+            check(at >= 0 && movedRight && next && movedLeft && back && session.frame?.id == originalFrame,
+                  "arrows move one curve sample without changing photographs")
+            let keys = scope().flatMap { $0 }
+            check(!keys.contains(where: { $0.hasPrefix(L("Previous photo")) || $0.hasPrefix(L("Next photo")) }),
+                  "photo registrations leave while viewing " + id)
+            if id == "cinestill_800t" {
+                doneCurve?()
+            } else {
+                check(press(escape, title: L("Done")), "Escape dispatches to the curve card")
+            }
+            let closed = await MacMasksCheck.until(5, every: 100) { visibleCurve == nil && viewer.stock == nil }
+            check(closed, "curve closes " + id)
+            let restored = await MacMasksCheck.until(2, every: 50) { scope() == normal }
+            check(restored && session.frame?.id == originalFrame, "original key scope and photograph restored")
+            if !closed { break }
+            await MacMasksCheck.pause(0.3)
+        }
+        check(initial == session.edit && before.submitted == StockPerf.tally.submitted, "read-only curves submit no preview")
+    }
+
     static func run(_ model: AppServices, out: URL, picture: URL?) async -> [String: Any] {
         let fm = FileManager.default
         var failures: [String] = [], facts: [String: Any] = [:]
@@ -129,8 +247,19 @@ enum MacStockGridCheck {
               let id = (try? await store.frames(for: [row.id], focus: nil).frames)?[row.id] else {
             return ["failures": failures + ["the picture is a frame"]]
         }
+        let before = StockPerf.tally
         guard let s = await MacMasksCheck.develop(model, id) else { return ["failures": failures + ["the frame opens in Develop"]] }
         let strip = model.stockPreviews.strip(for: id)
+        if CommandLine.arguments.contains("--stock-curves-only") {
+            await curves(strip, session: s, before: before, check: check)
+            return ["failures": failures]
+        }
+        await modes(strip, session: s, before: before, check: check)
+        if CommandLine.arguments.contains("--stock-modes-only") {
+            _ = await MacMasksCheck.until(5, every: 100) { strip.shown.count > 1 }
+            check(strip.shown.count > 1, "returning to Automatic requests the visible grid")
+            return ["failures": failures]
+        }
         let defaults = UserDefaults.standard
         func kept() -> [Double?] { [StockGridHeights.filmKey, StockGridHeights.paperKey].map { defaults.object(forKey: $0) as? Double } }
         func words(_ k: [Double?]) -> String { k.map { $0.map { String($0) } ?? "none" }.joined(separator: ", ") }

@@ -12,6 +12,10 @@
 
 set -euo pipefail
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+# A whole invocation owns the host slot. Nested engine steps inherit it.
+if [[ -n "${SPK_SWARM_SESSION:-}" && -z "${SPK_SWARM_HELD:-}" ]]; then
+  exec python3 "$here/tools/gate/swarm.py" run -- /bin/bash "$0" "$@"
+fi
 out=""
 derived=""
 while [[ $# -gt 0 ]]; do
@@ -28,7 +32,7 @@ destination='platform=macOS,variant=Mac Catalyst'
 mkdir -p "$derived" "$out"
 out=$(cd "$out" && pwd)
 log="$derived/tour-build.log"
-if ! xcodebuild -project "$here/SpektraLab.xcodeproj" -scheme SpektraLab -configuration Debug \
+if ! xcodebuild ${SPK_BUILD_JOBS:+-jobs "$SPK_BUILD_JOBS"} -project "$here/SpektraLab.xcodeproj" -scheme SpektraLab -configuration Debug \
      -destination "$destination" -derivedDataPath "$derived" build > "$log" 2>&1; then
   grep -E "\.swift:[0-9]+:[0-9]+: error|error:" "$log" | sort -u | head -40
   echo "BUILD FAILED (full log: $log)"

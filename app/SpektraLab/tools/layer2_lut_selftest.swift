@@ -118,13 +118,14 @@ struct Mutation {
     // MARK: the checks the mutations must break
 
     static func kernelChecks(_ r: Layer2Renderer) {
+        expect(LUTEncoding(rawValue: "lookAdobe") != nil, "Look tables require explicit interpolation and colour semantics")
         let src = source(r, card)
         let plain = floats(r, src, Adjustments())
         let plainCodes = codes(r, src, Adjustments())
         // The identity, at every size, encoding and intensity: the picture as it was.
         for n in [2, 17, 33, 65] {
             let id = CubeLUT.identity(size: n)
-            for e in LUTEncoding.allCases {
+            for e in LUTEncoding.cubeChoices {
                 LUTRegistry.shared.register(id, encoding: e)
                 for k in [30.0, 50.0, 100.0] {
                     let got = floats(r, src, edit(id.id, k))
@@ -156,6 +157,20 @@ struct Mutation {
                     expect(worst(got, before) > 0.02, "\(name) under \(e.title): it moves the picture")
                 }
             }
+        }
+        // A nonlinear cube distinguishes tetrahedral interpolation from trilinear.
+        // Red at (0.6,0.3,0.2) is min(x,y,z), not x*y*z. The profile's base amount
+        // multiplies the slider before decoding back into linear P3.
+        let cross = CubeLUT.made(size: 2) { p in SIMD3(p.x * p.y * p.z, p.y, p.z) }
+        expect(abs(cross.lookup([0.6, 0.3, 0.2], tetrahedral: true).x - 0.2) < 1e-6, "Look tetrahedron")
+        for mode in [LUTEncoding.lookSRGB, .lookAdobe, .lookAdobeExtended, .lookSRGBExtended, .lookProPhoto] {
+            let table = CubeLUT(size: 2, values: cross.values, look: mode, amount: 0.45)
+            let id = LUTRegistry.shared.register(table, encoding: mode)
+            let block = Layer2LUT.uniforms(size: 2, domainMin: .zero, domainMax: .one,
+                                            encoding: mode, intensity: 0.75, amount: 0.45)
+            let want = plain.map { Layer2LUT.apply($0, table: table, block) }
+            let got = floats(r, src, edit(id, 75))
+            expect(worst(got, want) < 2e-4, "Look interpolation and amount, \(mode.rawValue)")
         }
         // In Display P3 a swap is exact: the pixel's own B, G, R.
         let id = LUTRegistry.shared.register(swap, encoding: .displayP3)

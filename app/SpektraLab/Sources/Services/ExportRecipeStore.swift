@@ -195,6 +195,7 @@ final class ExportRecipeStore {
         case .colour?: return strictly(ExportRecipe.Colour.self)
         case .destination?: return strictly(ExportRecipe.Destination.self)
         case .naming?: return strictly(ExportRecipe.Naming.self)
+        case .jpegByteLimit?: return strictly(Int64.self)
         case .quality?, .ppi?: return strictly(Int.self)
         case .tagsResolution?: return strictly(Bool.self)
         case .title?: return strictly(String.self)

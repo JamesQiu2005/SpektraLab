@@ -311,7 +311,10 @@ struct MacPrintFileRows: View {
                     .accessibilityIdentifier("print.format")
             }
             .modifier(PrintSeparated())
-            QualitySliderRow(recipe: Binding(get: { recipe.forSheet }, set: { recipe.quality = $0.quality }))
+            QualitySliderRow(recipe: Binding(get: { recipe.forSheet }, set: {
+                recipe.quality = $0.quality
+                recipe.jpegByteLimit = $0.jpegByteLimit
+            }))
                 .modifier(PrintSeparated())
             ColourRow(recipe: $recipe)
         }

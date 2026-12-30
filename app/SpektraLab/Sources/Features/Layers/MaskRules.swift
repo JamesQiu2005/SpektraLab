@@ -13,12 +13,29 @@
 
 import Foundation
 
+extension PortraitRegion {
+    var title: String {
+        switch self {
+        case .wholePerson: L("Entire Person")
+        case .wholeFace: L("Entire Face")
+        case .facialSkin: L("Facial Skin")
+        case .bodySkin: L("Body Skin")
+        case .eyebrows: L("Eyebrows")
+        case .eyeWhites: L("Eye Whites")
+        case .irisAndPupil: L("Iris and Pupil")
+        case .lips: L("Lips")
+        case .teeth: L("Teeth")
+        case .hair: L("Hair")
+        }
+    }
+}
+
 enum MaskRules {
     // MARK: names
 
     /// How a layer was made, for its name (MASKS-SPEC §4.1): + makes 图层 1 with an empty mask.
     enum Made: String, CaseIterable, Sendable {
-        case empty, subject, background, person, allPeople, gradient, brush
+        case empty, subject, background, person, face, allPeople, gradient, brush
 
         /// "主体 3": the kind's word and its number, as the catalogue spells it. 全部人物 is its own name, numbered only
         /// from its second (MASKS-SPEC §4.1 names 人物 n; the brief: "全部人物 for all").
@@ -29,6 +46,7 @@ enum MaskRules {
             case .subject: L("Subject \(n)")
             case .background: L("Background \(n)")
             case .person: L("Person \(n)")
+            case .face: L("Face \(n)")
             case .gradient: L("Gradient \(n)")
             case .brush: L("Brush \(n)")
             }
@@ -45,10 +63,17 @@ enum MaskRules {
 
     /// A person's layer from 人's menu: 人物 n as the menu numbers them (drawing 10: "点一行即成图层「人物 2」"), or the
     /// smallest number free where that one is taken.
-    static func personName(_ number: Int, among layers: LocalLayers?) -> String {
+    static func personName(_ number: Int, among layers: LocalLayers?, face: Bool = false) -> String {
+        let kind: Made = face ? .face : .person
         let taken = Set((layers?.items ?? []).map(\.name))
-        let wanted = Made.person.name(number)
-        return taken.contains(wanted) ? name(.person, among: layers) : wanted
+        let wanted = kind.name(number)
+        return taken.contains(wanted) ? name(kind, among: layers) : wanted
+    }
+
+    static func portraitTitle(_ number: Int, regions: Set<PortraitRegion>) -> String {
+        let label = Made.person.name(number)
+        if regions == [.wholePerson] { return label }
+        return label + " · " + PortraitRegion.allCases.filter(regions.contains).map(\.title).joined(separator: " + ")
     }
 
     /// A duplicate's name: the original's, numbered on (主体 1 → 主体 2), or "… copy" where it ends in no number.
@@ -78,8 +103,8 @@ enum MaskRules {
     static var perStage: Int { LocalLayers.perStage }
 
     /// Why one more layer of `stage` cannot be made, or nil when it can.
-    static func refusal(adding stage: LayerStage, to layers: LocalLayers?) -> String? {
-        (layers ?? LocalLayers()).canAdd(stage) ? nil : stage == .finished
+    static func refusal(adding stage: LayerStage, to layers: LocalLayers?, count: Int = 1) -> String? {
+        count <= perStage - (layers?.of(stage).count ?? 0) ? nil : stage == .finished
             ? L("A photograph holds at most 8 Finished layers.") : L("A photograph holds at most 8 Scene layers.")
     }
 
@@ -222,7 +247,12 @@ enum MaskRules {
             if f.invert { return L("Background") }
             switch f.what {
             case .subject: return L("Subject")
-            case .person: return L("Person \(f.instance + 1)")
+            case .person:
+                if let regions = f.portraitRegions {
+                    if regions == [.wholeFace] { return Made.face.name(max(1, f.instance)) }
+                    return PortraitRegion.allCases.filter(regions.contains).map(\.title).joined(separator: " + ")
+                }
+                return (f.isFace ? Made.face : Made.person).name(max(1, f.instance))
             case .people: return L("All People")
             }
         }
@@ -234,7 +264,7 @@ enum MaskRules {
         case .linear: "linear"
         case .radial: "radial"
         case .brush: "paintbrush.pointed"
-        case .found: part.found?.invert == true ? "photo" : part.found?.what == .subject ? "person.crop.rectangle" : "person.fill"
+        case .found: part.found?.invert == true ? "photo" : part.found?.what == .subject ? "person.crop.rectangle" : part.found?.isFace == true ? "face.dashed" : "person.fill"
         }
     }
 

@@ -28,6 +28,9 @@ check_app_isolate() {
   check_app_dir=$(mktemp -d "${TMPDIR:-/tmp}/spk-check-app.XXXXXX")
   local tag; tag=$(basename "$check_app_dir" | tr -cd 'A-Za-z0-9' | tr 'A-Z' 'a-z')
   check_bundle_id="com.spektralab.mac.check.$tag"
+  if [[ -n "${SPK_GATE_CHECK_IDS:-}" ]]; then
+    printf '%s\n' "$check_bundle_id" >> "$SPK_GATE_CHECK_IDS" || return 2
+  fi
   ditto "$source_app" "$check_app_dir/SpektraLab.app"
   /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $check_bundle_id" "$check_app_dir/SpektraLab.app/Contents/Info.plist"
   # The Info.plist is sealed by the outer signature only; the dylibs inside keep their own.

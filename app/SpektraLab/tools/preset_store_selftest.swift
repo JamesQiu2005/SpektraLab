@@ -78,11 +78,33 @@ extension PresetStore { var held: [HeldPreset] { [] } }
                                      "lens", "watermark", "decodeTemperature", "decodeTint", "decodeCurve"]
         var e = FrameEdit()
         e.repairs = [RepairLayer()]
+        e.adjustments.lut = LUTReference(id: String(repeating: "a", count: 32), name: "Warm", intensity: 43)
         let url = dir.appendingPathComponent("downgrade.json")
         let s = PresetStore(url: url)
         expect(s.save(name: "Everything", clip: SettingsClip(groups: Set(ClipboardGroup.allCases), settings: e, sourceName: "")),
                "downgrade: a combination of every group is saved")
         let written = entries(object(url)).first
+        let reference = written?["lut"] as? [String: Any]
+        expect(reference?["intensity"] as? Double == 43, "LUT survives outside the strict legacy group list")
+        let reopened = PresetStore(url: url)
+        expect(reopened.presets.first?.applicableClip.settings.adjustments.lut == e.adjustments.lut, "reopen a mixed combination")
+        expect(reopened.save(name: "Only", clip: SettingsClip(groups: [.lut], settings: e, sourceName: "")), "save a LUT alone")
+        let only = PresetStore(url: url).presets.last
+        expect(only?.clip.groups.isEmpty == true && only?.applicableClip.groups == [.lut]
+               && only?.applicableClip.settings.adjustments.lut == e.adjustments.lut, "LUT alone survives a relaunch")
+        let absent = only?.resolvedClip(selected: nil) { _ in .missing }
+        expect(absent?.clip.groups.isEmpty == true && absent?.missingLUT == "Warm", "skip an unavailable LUT alone")
+        let mixed = reopened.presets.first
+        let available = mixed?.resolvedClip(selected: [.lut, .light]) { _ in .present }
+        expect(available?.clip.groups == [.lut, .light], "intersect with checked groups")
+        let excluded = mixed?.resolvedClip(selected: [.light]) { _ in .missing }
+        let ev = RelativeExposure(tenths: 3)
+        let moved = ev.applied(to: -0.285)
+        expect(abs(moved.value - 0.015) < 1e-12 && !moved.clipped, "relative EV preserves sub-hundredth offsets")
+        expect(ev.applied(to: 2.8) == (3, true) && ev.applied(to: 2.7) == (3, false), "count clipped highlights only")
+        expect(RelativeExposure(tenths: -2).applied(to: -2.97) == (-3, true), "clip at minimum EV")
+        expect(excluded?.clip.groups == [.light] && excluded?.missingLUT == nil, "an unchecked LUT raises no warning")
+        expect(mixed?.resolvedClip(selected: nil) { _ in .loading }.loading == true, "wait for the library")
         let groups = ((written?["clip"] as? [String: Any])?["groups"] as? [String]) ?? []
         let unknown = Set(groups).subtracting(known242)
         expect(!groups.isEmpty && unknown.isEmpty, "downgrade: every group word written is one 2.4.2 reads (not: \(unknown.sorted()))")

@@ -34,7 +34,8 @@ BASE = {"film_stock": "kodak_portra_400", "print_stock": "kodak_supra_endura", "
         "glare_active": False, "auto_exposure": False}
 NEW_DEFAULTS = {"leak_kind": "off", "leak_amount": 1.0, "leak_rate": 1.0, "leak_front": -1.0,
                 "date_imprint_data_placement": "gap", "date_imprint_data_leader": "",
-                "overscan_perforation": "none", "overscan_falloff": 0.0, "leak_seed": 0, "leak_edge": 0.0}
+                "overscan_perforation": "none", "overscan_falloff": 0.0, "leak_seed": 0, "leak_edge": 0.0,
+                "leak_camera_seed": -1, "leak_frame_seed": -1}
 
 failures = 0
 
@@ -502,9 +503,8 @@ def leak_seed_spot_edge(e, base):
 
     # the seed
     names = [f["name"] for f in e.params_schema().get("fields", [])]
-    # (then `leak_edge`, 2026-11-16, the last native field before preview_long_edge: `leak_edge_layer`)
-    check("leak_seed" in names and names.index("leak_seed") + 2 == names.index("preview_long_edge"),
-          "leak_seed is in the schema, followed by leak_edge and then preview_long_edge")
+    check("leak_seed" in names and names.index("leak_seed") + 4 == names.index("preview_long_edge"),
+          "leak_seed is in the schema, followed by leak_edge, the two captured seeds and then preview_long_edge")
     if "leak_seed" not in names:
         return
     dark = flat(1200, 800, 0.03)
@@ -664,8 +664,8 @@ def leak_edge_layer(e, base):
     by = {f["name"]: f for f in fields}
     le = by.get("leak_edge") or {}
     check("leak_edge" in names and names.index("leak_edge") == names.index("leak_seed") + 1
-          and names.index("leak_edge") + 1 == names.index("preview_long_edge"),
-          "leak_edge is in the schema after leak_seed, the last native field before preview_long_edge")
+          and names[names.index("leak_edge")+1:names.index("preview_long_edge")] == ["leak_camera_seed", "leak_frame_seed"],
+          "leak_edge is in the schema after leak_seed, before both captured seeds")
     if "leak_edge" not in names:
         return
     check(le.get("type") == "float" and le.get("layer") == "shoot" and not le.get("live") and le.get("default") == 0
@@ -1157,6 +1157,32 @@ def sprocket(e, base=None):
 
 
 
+def leak_memory(e):
+    """§21.8: a camera leak recalled on another frame keeps both random streams."""
+    by = {f["name"]: f for f in e.params_schema()["fields"]}
+    pair = dict(leak_camera_seed=3, leak_frame_seed=2)
+    for key in pair:
+        f = by.get(key, {})
+        check(f.get("default") == -1 and f.get("type") == "int" and f.get("layer") == "shoot"
+              and not f.get("live") and list(f.get("range") or []) == [-1, 2147483647], key)
+    if not pair.keys() <= by.keys():
+        return
+    im = flat(480, 320, 0.03)
+    for kind in ("band", "auto", "spot", "wash", "off"):
+        origin = dict(overscan_camera_seed=3, overscan_frame_seed=2, leak_kind=kind,
+                      leak_edge=1.0, halation_active=False, overscan_format="135")
+        target = dict(origin, overscan_camera_seed=11, overscan_frame_seed=5)
+        ref, other = render(e, im, origin), render(e, im, target)
+        check(not np.array_equal(ref, other) and np.array_equal(ref, render(e, im, dict(target, **pair))),
+              f"{kind} + edge: captured layout reproduces source on another photograph")
+    for key, val in pair.items():
+        check(np.array_equal(other, render(e, im, dict(target, **{key: val}))), f"single {key} ignored")
+    check(np.array_equal(render(e, im, dict(target, leak_seed=7)),
+                         render(e, im, dict(target, leak_seed=7, **pair))), "shuffle wins over captured seeds")
+    q = dict(target, overscan_active=True, leak_edge=0.0)
+    check(np.array_equal(render(e, im, q), render(e, im, dict(q, **pair))), "captured seeds leave edge geometry alone")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dylib", type=Path)
@@ -1167,11 +1193,18 @@ def main():
     ap.add_argument("--only-seed", action="store_true", help="run only §21.8-§21.9's checks (seed, spot anywhere, edge)")
     ap.add_argument("--edge-base-dylib", type=Path,
                     help="an engine from 2026-11-15 with leak_kind = edge (integration head 71f2d0cf), for §21.9's 2026-11-16 move")
+    ap.add_argument("--only-memory", action="store_true")
     a = ap.parse_args()
     e = spk.Engine(a.dylib)
     base = spk.Engine(a.base_dylib) if a.base_dylib else None
     seed_base = spk.Engine(a.seed_base_dylib) if a.seed_base_dylib else None
     edge_base = spk.Engine(a.edge_base_dylib) if a.edge_base_dylib else None
+    if a.only_memory:
+        try:
+            leak_memory(e)
+        finally:
+            e.close()
+        return 1 if failures else 0
     if a.only_seed:
         try:
             leak_seed_spot_edge(e, seed_base)
@@ -1201,6 +1234,7 @@ def main():
         imprints(e)
         ks65(e)
         sprocket(e, base)
+        leak_memory(e)
         leak_seed_spot_edge(e, seed_base)
         leak_edge_layer(e, edge_base)
     finally:

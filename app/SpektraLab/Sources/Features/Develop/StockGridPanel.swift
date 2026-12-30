@@ -40,6 +40,8 @@ struct StockGrid: View {
     let name: String
     /// The slots of the cards on screen; the page that holds the grid asks for those.
     @Binding var visible: Set<String>
+    let mode: StockPreviewMode
+    let peek: StockPeek
     /// Whether a card is offered beyond what the strip can render (the film strip's shelf, for the papers).
     var serves: (StockPreviewCard) -> Bool = { _ in true }
     /// False with Apply Film Emulation off: every card is still and grey.
@@ -65,6 +67,7 @@ struct StockGrid: View {
     /// Where the strip is asked to scroll to (`StripScrolling`): the strip's open and a newly chosen card's reveal.
     @State private var ask: StripScrollAsk?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     /// A line of the grid, where `StockGridLayout` puts it: a maker's name, or a row of its cards (the row's place among
     /// the layout's rows).
@@ -85,7 +88,7 @@ struct StockGrid: View {
     /// a wheel or a trackpad finds the rows it brings in already laid.
     static func laid(_ now: StockGridLayout.Shown, layout: StockGridLayout, window: Double) -> Range<Int> {
         guard !layout.rows.isEmpty else { return 0..<0 }
-        let reach = Int((window / max(layout.rowHeight + StockGridRule.gap, 1)).rounded(.up)) + 1
+        let reach = Int((window / max(layout.rowPitch, 1)).rounded(.up)) + 1
         let lo = max(0, min(now.rows.lowerBound, layout.rows.count) - reach)
         let hi = min(layout.rows.count, max(now.rows.upperBound, lo) + reach)
         return lo..<max(hi, lo)
@@ -114,9 +117,9 @@ struct StockGrid: View {
         let live: (StockPreviewCard) -> Bool = { [active, serves] card in
             active && (card.strip == .film || papers.contains(card)) && serves(card)
         }
-        let across = StockGridRule.columns(width: Double(width))
-        let cell = CGFloat(StockGridRule.cell(width: Double(width)))
-        let layout = StockGridLayout(groups: groups.map { (headed: !$0.brand.isEmpty, count: $0.cards.count) }, width: Double(width))
+        let across = mode == .automatic ? StockGridRule.columns(width: Double(width)) : 1
+        let cell = mode == .automatic ? CGFloat(StockGridRule.cell(width: Double(width))) : max(1, width - CGFloat(2 * StockGridRule.margin))
+        let layout = StockGridLayout(groups: groups.map { (headed: !$0.brand.isEmpty, count: $0.cards.count) }, width: Double(width), list: mode != .automatic)
         let named = groups.filter { !$0.brand.isEmpty }
         return GeometryReader { viewport in
             let window = Double(viewport.size.height)
@@ -164,7 +167,11 @@ struct StockGrid: View {
             // Where the strip is, at every step of a scroll (kept, not drawn), and what it shows there as that changes:
             // a name held or pushed, a row gone under it, a row come in. Moved where it is asked to (`ask`).
             .modifier(StripScrolling(ask: ask, reduceMotion: reduceMotion, window: window,
-                                     at: { offset, tall in scrolled.window = tall; scrolled.offset = offset },
+                                     at: { offset, tall in
+                                         if mode == .onDemand && abs(offset - scrolled.offset) > 0.1 { peek.cancel() }
+                                         scrolled.window = tall
+                                         scrolled.offset = offset
+                                     },
                                      shownAt: { offset, tall in layout.shown(at: offset, window: tall) },
                                      shown: { next in show(next, layout: layout) }))
             .onAppear {
@@ -173,7 +180,9 @@ struct StockGrid: View {
                 rest(on: selected, layout: layout, window: window)
             }
             // The cards are others (another shelf's, another film's papers), or laid in other rows.
+            .onChange(of: scenePhase) { _, phase in if phase != .active { peek.cancel() } }
             .onChange(of: layout) { _, next in
+                peek.cancel()
                 let tall = scrolled.window > 0 ? scrolled.window : window
                 // A maker's All | Edge Print changed (DESIGN 2.5.0 §17): the makers above keep their rows, so its header
                 // has not moved; where the strip was scrolled into its cards, it goes to that maker's rest.
@@ -225,6 +234,7 @@ struct StockGrid: View {
     /// What the strip shows where it now is: drawn (the held name, the rows gone under it), and its cards asked for.
     private func show(_ next: StockGridLayout.Shown, layout: StockGridLayout) {
         if shown != next { shown = next }
+        guard mode == .automatic else { return }
         let asked = Set(next.rows.flatMap { layout.rows[$0].cards }.filter { $0 < cards.count }.map { cards[$0].slot })
         let mine = Set(cards.map(\.slot))
         let kept = visible.subtracting(mine).union(asked)
@@ -266,7 +276,14 @@ struct StockGrid: View {
     private func rowLine(_ row: StockGridLayout.Row, cell: CGFloat, live: @escaping (StockPreviewCard) -> Bool) -> some View {
         HStack(alignment: .top, spacing: CGFloat(StockGridRule.gap)) {
             ForEach(cards[row.cards.clamped(to: 0..<cards.count)], id: \.stock) { card in
-                self.cell(card, live: live(card)).frame(width: cell)
+                if mode == .automatic {
+                    self.cell(card, live: live(card)).frame(width: cell)
+                } else {
+                    StockListRow(session: session, strip: strip, card: card, selected: card.stock == selected,
+                                 live: live(card), previews: pictured && mode == .onDemand, peek: peek,
+                                 tapped: { scrolled.tapped = card.stock })
+                        .frame(width: cell).id(card.id)
+                }
             }
         }
     }
@@ -280,6 +297,139 @@ struct StockGrid: View {
                           imageHeight: CGFloat(StockGridRule.imageHeight(width: Double(width))))
         }
     }
+}
+
+/// One dwell per panel. Removing the old target before the delay releases its job
+/// immediately. The previous row may receive its exit after the new row's entry.
+@MainActor @Observable
+final class StockPeek {
+    #if DEBUG
+    static weak var mounted: StockPeek?
+    #endif
+    private(set) var target: StockPreviewCard?
+    @ObservationIgnored private var pending: StockPreviewCard?
+    @ObservationIgnored private var dwell: Task<Void, Never>?
+
+    func request(_ card: StockPreviewCard, immediately: Bool) {
+        cancel()
+        pending = card
+        if immediately { target = card; return }
+        dwell = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+            guard !Task.isCancelled, let self, self.pending == card else { return }
+            self.target = card
+        }
+    }
+
+    func cancel(_ card: StockPreviewCard? = nil) {
+        guard card == nil || card == pending else { return }
+        dwell?.cancel()
+        dwell = nil
+        pending = nil
+        target = nil
+    }
+}
+
+private struct StockListRow: View {
+    let session: OpenFrameSession
+    let strip: StockStrip
+    let card: StockPreviewCard
+    let selected: Bool
+    let live: Bool
+    let previews: Bool
+    let peek: StockPeek
+    let tapped: () -> Void
+    @FocusState private var focused: Bool
+    @State private var hovered = false
+
+    var body: some View {
+        let showing = previews && live && peek.target == card
+        StockCardButton(session: session, strip: strip, card: card, selected: selected, live: live,
+                        pictured: showing, tapped: { peek.cancel(); tapped() }) { state, starred in
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark").opacity(selected ? 1 : 0).frame(width: 12)
+                if card.strip == .paper, StockCatalog.shared.isRecommendedPairing(film: card.film, paper: card.stock) {
+                    Circle().fill(StockCatalog.shared.stock(card.film)?.color ?? Theme.text).frame(width: 6, height: 6)
+                }
+                Text(focused ? (StockCatalog.shared.stock(card.stock)?.name ?? card.shownName) : card.shownName)
+                    .lineLimit(2).minimumScaleFactor(11.0 / 12)
+                Spacer(minLength: 0)
+                if StockPreviewRules.wearsCinePill(card) { CinePill() }
+                if starred { Image(systemName: "star.fill").foregroundStyle(Theme.accent) }
+                if state == .failed { Image(systemName: "arrow.clockwise") }
+            }
+            .font(Theme.Font.ui(12, selected ? .semibold : .medium))
+            .foregroundStyle(selected ? Theme.text : Theme.secondaryText)
+            .padding(.horizontal, 7)
+            .frame(height: CGFloat(StockGridLayout.listHeight))
+            .background(hovered || focused ? Theme.card : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Theme.selectionFrame : .clear) }
+            .opacity(live ? 1 : Theme.disabledOpacity)
+            .contentShape(Rectangle())
+            .background {
+                if showing, let image = state?.image {
+                    StockPreviewAnchor(image: image).allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+        }
+        .focused($focused)
+        .onHover { inside in
+            hovered = inside
+            if inside && previews && live { peek.request(card, immediately: false) }
+            else { peek.cancel(card) }
+        }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { _ in peek.cancel(card) }
+        .onChange(of: focused) { _, on in
+            if on && previews && live { peek.request(card, immediately: true) }
+            else { peek.cancel(card) }
+        }
+        .onChange(of: live && previews) { _, on in if !on { peek.cancel(card) } }
+        .onDisappear { peek.cancel(card) }
+    }
+}
+
+/// The strip and its enclosing inspector both clip. Place the picture beside the
+/// row in its own window's coordinates, without taking a click or keyboard focus.
+private struct StockPreviewAnchor: UIViewRepresentable {
+    let image: UIImage
+    final class Anchor: UIView {
+        let picture = UIImageView()
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            picture.removeFromSuperview()
+            guard let window else { return }
+            window.addSubview(picture)
+            place()
+        }
+
+        override func layoutSubviews() { super.layoutSubviews(); place() }
+
+        func place() {
+            guard let window else { return }
+            let row = convert(bounds, to: window)
+            let area = window.bounds.inset(by: window.safeAreaInsets).insetBy(dx: 10, dy: 10)
+            let size = min(200, max(0, max(area.maxX - row.maxX, row.minX - area.minX) - 14), max(0, area.height))
+            let x = row.maxX + 14 + size <= area.maxX ? row.maxX + 14 : row.minX - 14 - size
+            let y = min(max(area.minY, row.midY - size / 2), area.maxY - size)
+            picture.frame = CGRect(x: x, y: y, width: size, height: size)
+        }
+    }
+
+    func makeUIView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.isUserInteractionEnabled = false
+        anchor.picture.accessibilityIdentifier = "stock.peek"
+        anchor.picture.isUserInteractionEnabled = false
+        anchor.picture.accessibilityElementsHidden = true
+        anchor.picture.contentMode = .scaleAspectFit
+        anchor.picture.backgroundColor = .secondarySystemBackground
+        anchor.picture.layer.cornerRadius = 8
+        anchor.picture.clipsToBounds = true
+        return anchor
+    }
+
+    func updateUIView(_ view: Anchor, context: Context) { view.picture.image = image; view.place() }
+    static func dismantleUIView(_ view: Anchor, coordinator: ()) { view.picture.removeFromSuperview() }
 }
 
 /// A maker's name over its cards: small capitals and a hairline to the strip's edge. It stays at the strip's top

@@ -90,5 +90,10 @@ grep "^canvas-motion-check:" "$out/run.log" || true
 fails=$(grep -c "^canvas-motion-check: FAIL" "$out/run.log" || true)
 echo "ran $(( $(date +%s) - start )) s, $fails failed"
 grep -q "^canvas-motion-check: done" "$out/run.log" || { echo "the app ended before the check did"; exit 1; }
+if grep -q "^canvas-motion-check: OCCLUDED bind" "$out/run.log"; then
+  [[ "$fails" == 0 ]] || exit 1
+  echo "canvas-motion: window still covered, bind incomplete"
+  exit 3
+fi
 if [[ $selftest -eq 1 ]]; then [[ "$fails" != 0 ]] && echo "self-test: caught" || { echo "self-test: MISSED"; exit 1; }; exit 0; fi
 [[ "$fails" == 0 ]]

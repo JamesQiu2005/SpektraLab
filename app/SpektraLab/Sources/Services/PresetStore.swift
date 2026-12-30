@@ -5,7 +5,7 @@
 //  (`LookPreset`, `PresetStore`), and a library saved by 2.4.2 opens with every one. 编辑's own Presets, Layer 2's
 //  groups alone, are `EditPresetStore`.
 //
-//  **The file is 2.4.2's, byte for byte in shape**: `{"version": 1, "presets": [{"id", "name", "clip"}, …]}`, written
+//  **The base clip retains 2.4.2’s shape**: `{"version": 1, "presets": [{"id", "name", "clip"}, …]}`, written
 //  whole, atomically, with sorted keys; the ids are the presets' own; a field this build does not know survives an edit
 //  (each entry is merged over what was read). `tools/persisted_check.swift` holds it to 2.1.4's fixture.
 //
@@ -26,10 +26,39 @@ import Observation
 
 struct LookPreset: Codable, Equatable, Identifiable, Sendable {
     /// The keys as they are written: renaming a property must not move its key.
-    enum CodingKeys: String, CodingKey { case id = "id", name = "name", clip = "clip" }
+    enum CodingKeys: String, CodingKey { case id = "id", name = "name", clip = "clip", lut = "lut" }
     var id = UUID()
     var name: String
     var clip: SettingsClip
+    /// 2.4.2 decodes every group word strictly. Keep the optional reference beside the
+    /// legacy clip so older apps can read and rewrite the other groups safely.
+    var lut: LUTReference? = nil
+
+    /// A batch must be able to skip the LUT alone without clearing a target's own choice.
+    func resolvedClip(selected: Set<ClipboardGroup>?, availability: (String) -> LUTAvailability)
+        -> (clip: SettingsClip, missingLUT: String?, loading: Bool) {
+        var result = applicableClip
+        if let selected { result.groups.formIntersection(ClipboardGroup.expanded(selected)) }
+        guard result.groups.contains(.lut), let ref = result.settings.adjustments.lut else {
+            return (result, nil, false)
+        }
+        switch availability(ref.id) {
+        case .present: return (result, nil, false)
+        case .loading: return (result, nil, true)
+        case .missing:
+            result.groups.remove(.lut)
+            return (result, ref.name, false)
+        }
+    }
+
+    var applicableClip: SettingsClip {
+        var result = clip
+        if FeatureFlags.luts, let lut {
+            result.groups.insert(.lut)
+            result.settings.adjustments.lut = lut
+        }
+        return result
+    }
 }
 
 /// A saved preset this build keeps and lists but cannot apply (`PresetStore`'s header).
@@ -134,7 +163,10 @@ struct HeldPreset: Identifiable, Equatable, Sendable {
         let name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
         guard !name.isEmpty, !clip.groups.isEmpty else { return false }
         guard !taken(name) else { error = L("A combination with this name already exists"); return false }
-        return commit(presets + [LookPreset(name: String(name.prefix(80)), clip: clip.transferable)])
+        let lut = FeatureFlags.luts && clip.groups.contains(.lut) ? clip.settings.adjustments.lut : nil
+        let base = clip.transferable
+        guard !base.groups.isEmpty || lut != nil else { return false }
+        return commit(presets + [LookPreset(name: name, clip: base, lut: lut)])
     }
     @discardableResult func rename(_ id: UUID, to name: String) -> Bool {
         let name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))

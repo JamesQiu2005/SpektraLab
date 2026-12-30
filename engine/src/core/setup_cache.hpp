@@ -70,13 +70,23 @@ public:
     gpu::BufferRef device_table(const std::string& key) {
         std::lock_guard<std::mutex> guard(lock_);
         auto it = device_.find(key);
-        return it == device_.end() ? gpu::BufferRef{} : it->second;
+        if (it == device_.end()) return {};
+        it->second.used = ++device_clock_;
+        return it->second.table;
     }
     void keep_device_table(const std::string& key, const gpu::BufferRef& table, size_t bytes) {
         std::lock_guard<std::mutex> guard(lock_);
-        if (device_bytes_ + bytes > kMaxDeviceBytes) { device_.clear(); device_bytes_ = 0; }
-        device_[key] = table;
-        device_bytes_ += bytes;
+        // The one longest unread goes first. All of them went until 2026-12-27, and a couplers slider, whose
+        // every step is a curve and a grain of its own, made the print's tables again each few steps.
+        while (!device_.empty() && device_bytes_ + bytes > kMaxDeviceBytes) {
+            auto old = device_.begin();
+            for (auto it = device_.begin(); it != device_.end(); ++it) if (it->second.used < old->second.used) old = it;
+            device_bytes_ -= old->second.bytes;
+            device_.erase(old);
+        }
+        Table& at = device_[key];
+        device_bytes_ += bytes - at.bytes;
+        at = {table, bytes, ++device_clock_};
     }
     // A minilab pair's table, once it is on the device (`device_table`, under the same key): what is
     // read of it besides its values. The file was opened, read and hashed at every rebuild -- 5.6 of
@@ -91,8 +101,51 @@ public:
     }
     void keep_minilab(const std::string& key, const MinilabHeld& held) { std::lock_guard<std::mutex> guard(lock_); minilab_held_[key] = held; }
 
-    size_t device_bytes() { std::lock_guard<std::mutex> guard(lock_); return device_bytes_; }
-    void drop_device() { std::lock_guard<std::mutex> guard(lock_); device_.clear(); device_bytes_ = 0; }
+    // A line of the film's edge print as the canvas takes it (`Pipeline::overscan_imprints`), by everything it was
+    // drawn from: 11 ms of type and softening at 45 MP that a tick of any film slider did again. Beside the tables and
+    // not among them: at that size it is a quarter of their room, and what does not fit there empties it.
+    struct HeldMask { int x = 0, y = 0, w = 0, h = 0; gpu::BufferRef mask; };
+    bool ink(const std::string& key, std::vector<HeldMask>& out) {
+        std::lock_guard<std::mutex> guard(lock_);
+        const auto it = ink_.find(key);
+        if (it == ink_.end()) return false;
+        out = it->second;
+        return true;
+    }
+    void keep_ink(const std::string& key, const std::vector<HeldMask>& masks, size_t bytes) {
+        std::lock_guard<std::mutex> guard(lock_);
+        if (ink_bytes_ + bytes > kMaxInkBytes) { ink_.clear(); ink_bytes_ = 0; }
+        if (bytes > kMaxInkBytes) return;
+        ink_[key] = masks;
+        ink_bytes_ += bytes;
+    }
+
+    // The film's exposure with its halation, as `film_direct` left it: the last session's that was moving a
+    // slider past it, and one for the whole engine: a
+    // preview's 60 MB, or a 1:1 region of 45 MP's 193. `key` is everything it was made from.
+    static constexpr size_t kMaxExposedBytes = 224u << 20;
+    // `bounces`: the half-size sum it is still owed, where it is. `packed`: 8 bytes a pixel, `spk_pack`'s.
+    struct Exposed { gpu::BufferRef plane, bounces; };
+    Exposed exposed(const std::string& key) {
+        std::lock_guard<std::mutex> guard(lock_);
+        return key == exposed_key_ ? exposed_ : Exposed{};
+    }
+    void keep_exposed(const std::string& owner, const std::string& key, const Exposed& planes) {
+        std::lock_guard<std::mutex> guard(lock_);
+        exposed_owner_ = owner; exposed_key_ = key; exposed_ = planes;
+    }
+    void release_exposed(const std::string& owner = "") {        // "": whoever's
+        std::lock_guard<std::mutex> guard(lock_);
+        if (owner.empty() || owner == exposed_owner_) { exposed_owner_.clear(); exposed_key_.clear(); exposed_ = Exposed{}; }
+    }
+
+    size_t device_bytes() { std::lock_guard<std::mutex> guard(lock_); return device_bytes_ + ink_bytes_; }
+    void drop_device() {
+        std::lock_guard<std::mutex> guard(lock_);
+        device_.clear(); device_bytes_ = 0;
+        ink_.clear(); ink_bytes_ = 0;
+        exposed_owner_.clear(); exposed_key_.clear(); exposed_ = Exposed{};
+    }
 
     // For `capabilities`, and for anyone wondering whether a slider was slow
     // because of a miss.
@@ -112,8 +165,15 @@ private:
     };
 
     static constexpr size_t kMaxDeviceBytes = size_t(80) << 20;
-    std::unordered_map<std::string, gpu::BufferRef> device_;
+    struct Table { gpu::BufferRef table; size_t bytes = 0; uint64_t used = 0; };
+    std::unordered_map<std::string, Table> device_;
+    uint64_t device_clock_ = 0;
     size_t device_bytes_ = 0;
+    static constexpr size_t kMaxInkBytes = size_t(32) << 20;
+    std::unordered_map<std::string, std::vector<HeldMask>> ink_;
+    size_t ink_bytes_ = 0;
+    std::string exposed_owner_, exposed_key_;
+    Exposed exposed_;
     std::unordered_map<std::string, MinilabHeld> minilab_held_;
     MinilabCatalog minilab_;
     std::string cam16_baked_dir_;

@@ -1,22 +1,6 @@
-//  LUTTool.swift — the LUT: Edit's tool (`AdjustTool.lut`), the manager on the Edit Combinations sheet's LUTs side,
-//  and the import they share (DESIGN 2.5.0 §7).
-//
-//      ▾ ◻ LUT                                              ●  ↺  ⠿
-//         (on)  Kodak 2383 D65                                    ▾
-//         Intensity   ─────────────●───                        80 %
-//
-//  - **The tool** (Mac's column): `SpkToggle` (the choice and the intensity kept while off), a pop-up of the managed
-//    LUTs — None, the list, Import LUT…, Manage LUTs… — then Intensity, 0 to 100 %, 100 at rest. Off, None or 0 %: the
-//    pass does not run. Every change is one step of Undo; Intensity's drag is one step (`beganEdit` … `endedEdit`), as
-//    every slider of Edit's is. **Missing** (the asset gone, or its copy): *Missing: name* in `Theme.danger` where the
-//    name was, with Import LUT… and Remove; the picture is drawn without it everywhere. **HDR**: the LUT is not
-//    applied to an HDR picture (`Layer2LUT`'s header says why), and the tool says so under the slider.
-//  - **The manager**: a row a LUT — its name, its size and declared encoding in `Theme.dim`, and `ellipsis`: Rename ·
-//    Encoding ▸ (sRGB · Display P3 · Rec. 709) · Remove, which asks first and names the presets that use it. Import
-//    LUT… under the list. Each file of an import is read off the main actor and joins the list or is refused, one line
-//    each, in a list that stays until dismissed; a batch asks once what its tables expect (`LUTEncodingAsk`).
-//
-//  The model is `LUTLibrary` (`Services/LUTStore.swift`); the pass is `Layer2LUT`.
+//  LUTTool.swift — selecting a managed LUT is an edit. Browsing or organizing
+//  the library is not. Settings › LUTs owns import, recovery and reports.
+//  A missing or paused LUT keeps its reference. See Layer2LUT for HDR handling.
 
 import SwiftUI
 import UIKit
@@ -97,288 +81,173 @@ enum LUTImportPanel {
     }
 }
 
-/// An import under way: the files picked, waiting for the batch's answer to what they expect.
-struct LUTImportAsk: Identifiable, Equatable {
-    let id = UUID()
-    var files: [URL]
-}
-
-/// "These LUTs expect": asked once a batch, sRGB preselected (DESIGN §7).
-struct LUTEncodingAsk: View {
-    let ask: LUTImportAsk
-    let go: (LUTEncoding) -> Void
-    let cancel: () -> Void
-    @State private var encoding = LUTEncoding.default
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(ask.files.count == 1 ? L("This LUT expects") : L("These LUTs expect"))
-                .font(Theme.Font.ui(13, .semibold)).foregroundStyle(Theme.text)
-            SegmentedSwitch(options: LUTEncoding.allCases, selection: $encoding, title: \.title)
-                .accessibilityIdentifier("luts.import.encoding")
-            Text(L("A LUT made for video or for most photo editors expects sRGB or Rec. 709."))
-                .font(Theme.Font.note).foregroundStyle(Theme.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(L("It can be changed for each LUT afterwards."))
-                .font(Theme.Font.note).foregroundStyle(Theme.dim)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Spacer()
-                TextButton(title: L("Cancel"), font: Theme.Font.ui(12.5), action: cancel)
-                TextButton(title: L("Import"), color: Theme.accent, font: Theme.Font.ui(12.5, .semibold)) { go(encoding) }
-                    .accessibilityIdentifier("luts.import.confirm")
-            }
-        }
-        .padding(16)
-        .frame(width: 340)
-        .background(Theme.sheet)
-        .macPageActions(confirmTitle: L("Import"), confirm: { go(encoding) }, cancel: cancel)
-    }
-}
-
-/// The last import's lines, one a file, until dismissed.
-struct LUTOutcomes: View {
-    let library: LUTLibrary
-    var body: some View {
-        if !library.outcomes.isEmpty {
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(library.outcomes) { o in
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: o.refused ? "xmark.circle" : "checkmark.circle")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(o.refused ? Theme.danger : Theme.secondaryText)
-                        Text(o.file + Fmt.dot + o.line)
-                            .font(Theme.Font.note).foregroundStyle(o.refused ? Theme.danger : Theme.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("luts.outcome")
-                }
-                TextButton(title: L("Dismiss"), color: Theme.accent, font: Theme.Font.ui(12, .semibold)) { library.dismissOutcomes() }
-                    .accessibilityIdentifier("luts.outcomes.dismiss")
-            }
-        }
-    }
-}
-
-/// Edit's LUT tool, in its section of the column.
+/// Choosing and bypassing remain separate. A missing reference belongs to the
+/// photograph until the user explicitly clears or replaces it.
 struct LUTToolControls: View {
     let session: OpenFrameSession
     @Environment(AppServices.self) private var model
     private var library: LUTLibrary { .shared }
-    @State private var asking: LUTImportAsk?
-    @State private var managing = false
-    @State private var note: String?
+    @State private var locate = 0
 
     var body: some View {
-        let a = session.shownAdjustments
-        let ref = a.lut
+        let ref = session.shownAdjustments.lut
         let state = library.state(of: ref)
         #if DEBUG
-        // What this body draws, recorded as it is made (an `onChange` action can run seconds late in a never-active app).
         let _ = LUTToolShown.record(LUTToolShown(session: session, library: library))
         #endif
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                SpkToggle(isOn: Binding(get: { ref?.on ?? false }, set: { session.switchLUT($0) }), size: .compact)
-                    .rowEnabled(ref != nil)
-                    .accessibilityLabel(L("LUT"))
-                    .accessibilityIdentifier("edit.lut.on")
-                if case .missing(let name) = state {
-                    Text(L("Missing: \(name)")).font(Theme.Font.ui(12.5, .medium)).foregroundStyle(Theme.danger)
-                        .fixedSize(horizontal: false, vertical: true)
+            if library.loaded && library.present.isEmpty && ref == nil {
+                HStack(spacing: 8) {
+                    Button(action: importFirst) {
+                        Label(L("Import LUT…"), systemImage: "plus")
+                            .frame(minHeight: 28).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).foregroundStyle(Theme.accent)
+                    .font(Theme.Font.ui(12.5, .semibold))
+                    .disabled(library.importing || library.looking || !library.canWrite || session.exportHolds())
+                    .accessibilityIdentifier("edit.lut.import")
+                    Spacer(minLength: 0)
+                    if library.importing { ProgressView().controlSize(.small) }
+                    LUTManageButton(action: manage)
+                }
+            } else {
+                HStack(spacing: 8) {
+                    SpkToggle(isOn: Binding(get: { ref?.on ?? false }, set: {
+                        session.cancelLUTAudition()
+                        session.switchLUT($0)
+                    }), size: .compact)
+                        .rowEnabled(ref != nil)
+                        .accessibilityLabel(L("LUT"))
+                        .accessibilityIdentifier("edit.lut.on")
+                    switch state {
+                    case .missing(let name):
+                        // The edit still points at this file. Keep its name and
+                        // one recovery action. File errors belong in Settings.
+                        Button(action: manage) {
+                            Label {
+                                Text(name).lineLimit(1).truncationMode(.middle)
+                            } icon: {
+                                Image(systemName: "questionmark.folder")
+                            }
+                            .frame(minHeight: 26).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).foregroundStyle(Theme.secondaryText)
+                        .help(L("Missing: \(name)") + Fmt.dot + L("Reimport LUT…"))
+                        .accessibilityLabel(L("Missing: \(name)"))
+                        .accessibilityHint(L("Reimport LUT…"))
                         .accessibilityIdentifier("edit.lut.missing")
-                    Spacer(minLength: 4)
-                } else {
-                    picker(ref)
+                    case .available(let asset):
+                        Button { locate += 1 } label: {
+                            Text(asset.name).lineLimit(1).truncationMode(.middle)
+                        }
+                        .buttonStyle(.plain).help(asset.name + Fmt.dot + L("Show Selected LUT"))
+                        .accessibilityIdentifier("edit.lut.choice")
+                    case .loading(let name): Text(name)
+                    case .none: Text(L("None")).foregroundStyle(Theme.secondaryText)
+                    }
+                    Spacer(minLength: 0)
+                    if ref != nil {
+                        Button(L("Clear")) { select(nil) }
+                            .buttonStyle(.plain).foregroundStyle(Theme.secondaryText)
+                            .fixedSize().frame(minHeight: 26)
+                            .accessibilityIdentifier(library.isMissing(ref) ? "edit.lut.missing.remove" : "edit.lut.none")
+                    }
+                }
+                .font(Theme.Font.ui(12.5, .medium)).foregroundStyle(Theme.text)
+                .fixedSize(horizontal: false, vertical: true).frame(minHeight: 26)
+                EditSlider(title: L("Intensity"), value: Binding(
+                    get: { ref?.intensity ?? LUTReference.intensityRange.upperBound },
+                    set: { v in session.moveEdit { if $0.lut != nil { $0.lut?.intensity = min(max(v, 0), 100) } } }),
+                    range: LUTReference.intensityRange, rest: 100, text: { "\(Int($0.rounded())) %" }, detentAtRest: true,
+                    editing: {
+                        if $0 { session.cancelLUTAudition(); session.beganEdit() }
+                        else { session.endedEdit() }
+                    })
+                    .rowEnabled(ref != nil)
+                    .accessibilityIdentifier("edit.lut.intensity")
+                if ref != nil, session.edit.holdsLUTForHDR {
+                    Text(L("Not applied to an HDR picture"))
+                        .font(Theme.Font.note).foregroundStyle(Theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("edit.lut.hdr")
+                }
+                if library.loaded && !library.present.isEmpty {
+                    LUTBrowser(session: session, selected: ref?.id, locate: locate, manage: manage, select: select)
+                        .id(session.frameID)
+                } else if !library.loaded {
+                    ProgressView().controlSize(.small)
                 }
             }
-            .frame(minHeight: 26)
-            if case .missing = state {
-                HStack(spacing: 12) {
-                    TextButton(title: L("Import LUT…"), color: Theme.accent, font: Theme.Font.ui(12, .semibold)) { startImport() }
-                        .accessibilityIdentifier("edit.lut.missing.import")
-                    TextButton(title: L("Remove"), color: Theme.accent, font: Theme.Font.ui(12, .semibold)) { session.chooseLUT(nil) }
-                        .accessibilityIdentifier("edit.lut.missing.remove")
-                }
-            }
-            EditSlider(title: L("Intensity"), value: Binding(
-                get: { ref?.intensity ?? LUTReference.intensityRange.upperBound },
-                set: { v in session.moveEdit { if $0.lut != nil { $0.lut?.intensity = min(max(v, 0), 100) } } }),
-                range: LUTReference.intensityRange, rest: 100, text: { "\(Int($0.rounded())) %" }, detentAtRest: true,
-                editing: { $0 ? session.beganEdit() : session.endedEdit() })
-                .rowEnabled(ref != nil)
-                .accessibilityIdentifier("edit.lut.intensity")
-            if ref != nil, session.edit.holdsLUTForHDR {
-                Text(L("Not applied to an HDR picture"))
-                    .font(Theme.Font.note).foregroundStyle(Theme.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("edit.lut.hdr")
-            }
-            if let note {
-                Text(note).font(Theme.Font.note).foregroundStyle(Theme.danger).fixedSize(horizontal: false, vertical: true)
-            }
-            LUTOutcomes(library: library)
         }
+        .coordinateSpace(name: LUTBrowser.toolSpace)
         .onDisappear { session.endedEdit() }
-        .sheet(item: $asking) { ask in
-            LUTEncodingAsk(ask: ask, go: { e in asking = nil; run(ask, e) }, cancel: { asking = nil })
-        }
-        .sheet(isPresented: $managing) { PresetSheet(session: session, side: .luts).appEnvironment(model) }
         #if DEBUG
-        // The check's Manage LUTs…, through the tool's own sheet (`MacLUTCheck`).
-        .onReceive(NotificationCenter.default.publisher(for: LUTToolShown.manage)) { _ in managing = true }
+        .onReceive(NotificationCenter.default.publisher(for: LUTToolShown.browse)) { note in
+            if note.object as? String == "import", library.present.isEmpty { importFirst() }
+            if note.object as? String == "settings" { manage() }
+        }
         #endif
     }
 
-    private func picker(_ ref: LUTReference?) -> some View {
-        Menu {
-            Button { session.chooseLUT(nil) } label: { check(L("None"), ref == nil) }
-            if !library.assets.isEmpty { Divider() }
-            ForEach(library.assets) { asset in
-                Button { session.chooseLUT(asset) } label: { check(asset.name, ref?.id == asset.id) }
-                    .disabled(!library.present.contains(asset.id))
-            }
-            Divider()
-            Button(L("Import LUT…")) { startImport() }
-            Button(L("Manage LUTs…")) { managing = true }
-        } label: {
-            HStack(spacing: 4) {
-                // The library not read yet (a launch's first moments): the name it was chosen under, never None or Missing.
-                // Whole, wrapped where it must: never cut to "…" (PAGES.md rule 4).
-                Text(ref.flatMap { library.asset($0.id)?.name ?? (library.loaded ? nil : $0.name) } ?? L("None"))
-                    .font(Theme.Font.ui(12.5, .medium)).foregroundStyle(Theme.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .multilineTextAlignment(.leading)
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.dim)
-            }
-            .contentShape(Rectangle())
-        }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-        .accessibilityLabel(L("LUT"))
-        .accessibilityValue(ref.flatMap { library.asset($0.id)?.name } ?? L("None"))
-        .accessibilityIdentifier("edit.lut.choice")
+    private func manage() {
+        session.cancelLUTAudition()
+        LUTSettings.open(model.router, reference: session.shownAdjustments.lut)
     }
 
-    @ViewBuilder private func check(_ title: String, _ on: Bool) -> some View {
-        if on { Label(title, systemImage: "checkmark") } else { Text(title) }
-    }
-
-    private func startImport() {
-        note = nil
+    /// The first import uses Finder directly. Populating the library must not
+    /// apply the first file or change the picture under an open file panel.
+    private func importFirst() {
+        guard !session.exportHolds(), !library.importing, !library.looking, library.canWrite else { return }
         Task {
-            guard let urls = await LUTImportPanel.choose(), !urls.isEmpty else { return }
-            asking = LUTImportAsk(files: urls)
+            guard let files = await LUTImportPanel.choose(), !files.isEmpty else { return }
+            let outcomes = await library.importFiles(files)
+            guard !outcomes.contains(where: { !$0.refused }), session.isHeld,
+                  model.openSession(session.frameID) === session, session.surface == .edit,
+                  model.router.cover == nil, model.router.sheets.isEmpty else { return }
+            manage()
         }
     }
 
-    /// The batch imported; the first LUT it added (or brought back) chosen for this frame where the page still shows
-    /// the frame it was asked on and no export reads it (trap 34).
-    private func run(_ ask: LUTImportAsk, _ e: LUTEncoding) {
-        let frame = session.frameID
-        Task {
-            let out = await library.importFiles(ask.files, encoding: e)
-            let first = out.lazy.compactMap { o -> LUTAsset? in
-                switch o.result { case .added(let a), .restored(let a): a; case .refused: nil }
-            }.first
-            guard let first else { return }
-            if session.chooseImported(first, askedOn: frame, shownBy: model) == .exporting {
-                note = L("This picture is being exported. Its edit waits until the export is done.")
-            }
-        }
+    private func select(_ asset: LUTAsset?) {
+        session.cancelLUTAudition()
+        guard !session.exportHolds(), session.isHeld, model.openSession(session.frameID) === session else { return }
+        guard let asset else { session.chooseLUT(nil); return }
+        guard library.present.contains(asset.id), let current = library.asset(asset.id) else { return }
+        _ = session.chooseImported(current, askedOn: session.frameID, shownBy: model)
     }
 }
 
-/// The LUTs side of the Edit Combinations sheet.
-struct LUTManagerList: View {
-    let presets: EditPresetStore
-    private var library: LUTLibrary { .shared }
-    @State private var asking: LUTImportAsk?
-    @State private var renaming: LUTAsset?
-    @State private var rename = ""
-    @State private var removing: LUTAsset?
+extension View {
+    /// Catalyst presents sheets in their own coordinate system. Match the app scale
+    /// without changing the size of the native navigation bar or its Done button.
+    func lutManagementList() -> some View {
+        self.font(Theme.Font.ui(14))
+            .listSectionSpacing(.compact)
+            .environment(\.defaultMinListRowHeight, 38)
+            .interfaceScaled(.macPoints)
+    }
+}
 
-    var body: some View {
-        Section {
-            if library.loaded && library.assets.isEmpty {
-                Text(L("No LUTs yet")).foregroundStyle(Theme.secondaryText).accessibilityIdentifier("luts.empty")
-            }
-            ForEach(library.assets) { a in
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(a.name).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
-                        if !library.present.contains(a.id) {
-                            Text(L("Missing: \(a.name)")).font(.caption).foregroundStyle(Theme.danger)
-                        }
-                    }
-                    Spacer(minLength: 8)
-                    Text(a.detail).font(.caption).foregroundStyle(Theme.dim).lineLimit(1).fixedSize()
-                    Menu {
-                        Button(L("Rename")) { renaming = a; rename = a.name }
-                        Menu(L("Encoding")) {
-                            ForEach(LUTEncoding.allCases) { e in
-                                Button { Task { await library.setEncoding(a.id, e) } } label: {
-                                    if e == a.encoding { Label(e.title, systemImage: "checkmark") } else { Text(e.title) }
-                                }
-                            }
-                        }
-                        Divider()
-                        // Not while an export runs (`LUTLibrary.removeRefusal`): it says why, in the words an export's
-                        // other refusals use.
-                        Button(L("Remove"), role: .destructive) { removing = a }
-                            .disabled(library.removeRefusal?() != nil)
-                        if let why = library.removeRefusal?() { Text(why) }
-                    } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
-                        .accessibilityLabel(a.name + ", " + L("More"))
-                        .accessibilityIdentifier("luts.more")
-                }
-                .frame(minHeight: 44)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("luts.row")
-            }
-            if let error = library.error { Text(error).foregroundStyle(Theme.danger) }
-        }
-        Section {
-            Button(L("Import LUT…")) { startImport() }
-                .disabled(!library.canWrite || library.importing)
-                .accessibilityIdentifier("luts.import")
-            if !library.outcomes.isEmpty { LUTOutcomes(library: library) }
-        }
-        .sheet(item: $asking) { ask in
-            LUTEncodingAsk(ask: ask, go: { e in asking = nil; Task { await library.importFiles(ask.files, encoding: e) } },
-                           cancel: { asking = nil })
-        }
-        .alert(L("Rename"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField(L("Name"), text: $rename)
-            Button(L("Save")) { if let a = renaming { let n = rename; Task { await library.rename(a.id, to: n) } }; renaming = nil }
-            Button(L("Cancel"), role: .cancel) { renaming = nil }
-        }
-        .confirmationDialog(removing.map { L("Remove “\($0.name)”?") } ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                            titleVisibility: .visible) {
-            Button(L("Remove"), role: .destructive) { if let a = removing { Task { await library.remove(a.id) } }; removing = nil }
-            Button(L("Cancel"), role: .cancel) { removing = nil }
-        } message: {
-            Text(removing.map { Self.removeLine(for: $0, presets: presets) } ?? "")
-        }
+@MainActor enum LUTSettings {
+    static func open(_ router: AppRouter, reference: LUTReference? = nil) {
+        guard router.cover == nil else { return }
+        router.dismissAllSheets()
+        SettingsRequest.next = .luts(id: reference?.id, name: reference?.name)
+        router.show(.settings)
     }
 
     /// What Remove says first (DESIGN §7): the presets that use it, by name, and what becomes of the pictures.
-    @MainActor static func removeLine(for a: LUTAsset, presets: EditPresetStore) -> String {
+    @MainActor static func removeLine(for a: LUTAsset, presets: EditPresetStore, combinations: [LookPreset] = []) -> String {
         let users = presets.presets.filter { $0.groups.contains(.lut) && $0.adjustments.lut?.id == a.id }.map(\.name)
-        let pictures = L("Pictures that use it will be drawn without it and will say so.")
+        let combinationsUsing = combinations.filter { $0.lut?.id == a.id }.map(\.name)
+        let warning = L("Pictures that use it will be drawn without it and will say so.")
+        let pictures = combinationsUsing.isEmpty ? warning : LUTWords.sentences([warning, L("Combinations") + Fmt.dot + LUTWords.names(combinationsUsing)])
         guard !users.isEmpty else { return pictures }
         let used = users.count == 1 ? L("Used by 1 preset: \(users[0]).")
             : L("Used by \(users.count) presets: \(LUTWords.names(users)).")
         return LUTWords.sentences([used, pictures])
     }
 
-    private func startImport() {
-        Task {
-            guard let urls = await LUTImportPanel.choose(), !urls.isEmpty else { return }
-            asking = LUTImportAsk(files: urls)
-        }
-    }
 }
 
 #if DEBUG
@@ -397,10 +266,21 @@ struct LUTToolShown: Equatable {
         if case .missing(let n) = library.state(of: ref) { missing = n }
         hdrLine = ref != nil && session.edit.holdsLUTForHDR
     }
+    @MainActor static var galleryHeight: CGFloat = 0
+    @MainActor static var galleryFits = false
+    @MainActor static var emptyTextFits = false
+    @MainActor static var visibleCursor: String?
+    @MainActor static var fittingTiles: Set<String> = []
+    @MainActor static var visibleStars: Set<String> = []
+    @MainActor static var auditionBadge: String?
+    @MainActor static var columns = 0
+    @MainActor static var cursor: String?
+    static let browse = Notification.Name("spk.drive.lut.browse")
+    @MainActor static var choiceRows: [String]?
+    @MainActor static var managerRows: [String]?
     @MainActor static var last: LUTToolShown?
     @MainActor static func record(_ s: LUTToolShown) { last = s }
-    /// Manage LUTs… pressed (the check's).
-    static let manage = Notification.Name("spk.drive.lut.manage")
+    static let search = Notification.Name("spk.drive.lut.search")
 }
 #endif
 
@@ -409,20 +289,26 @@ extension MacExportRun {
     /// picture is drawn without it, and the export's summary says so). Nil when there are none. **Of each file as it was
     /// made** (`Line.withoutLUT`, recorded when the file started), never of the library as it is now: a LUT removed after
     /// the batch said the batch lacked it (2026-11-25). (`library` is no longer read; kept for the page's call.)
-    @MainActor func missingLUTLine(_ library: FrameCatalog, luts: LUTLibrary = .shared) -> String? {
-        let names = lines.compactMap { l -> String? in
-            guard case .saved = l.state else { return nil }
+    @MainActor func missingLUTLine(_ library: FrameCatalog, luts supplied: LUTLibrary? = nil) -> String? {
+        #if DEBUG
+        let luts = supplied ?? .shared
+        #endif
+        var missing = MissingLUTPictures()
+        for line in lines {
+            guard case .saved(let url) = line.state, let id = line.frameID else { continue }
             #if DEBUG
             if Self.brokenSummary {
                 // The rule before 2026-11-25: the library as it is now.
-                guard let id = l.frameID, let f = library.frame(id) else { return nil }
+                guard let f = library.frame(id) else { continue }
                 let a = f.edit.drawnAdjustments
-                guard a.enabled, let ref = a.lut, ref.acts, luts.isMissing(ref) else { return nil }
-                return l.name
+                guard a.enabled, let ref = a.lut, ref.acts, luts.isMissing(ref) else { continue }
+                missing.record(id, name: url.lastPathComponent)
+                continue
             }
             #endif
-            return l.withoutLUT != nil ? l.name : nil
+            if line.withoutLUT != nil { missing.record(id, name: url.lastPathComponent) }
         }
+        let names = missing.names
         guard !names.isEmpty else { return nil }
         return names.count == 1 ? L("\(names[0]) was exported without its LUT, which is missing.")
             : L("\(names.count) pictures were exported without their LUT, which is missing: \(LUTWords.names(names)).")

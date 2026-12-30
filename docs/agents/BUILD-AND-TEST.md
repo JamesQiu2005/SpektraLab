@@ -127,24 +127,34 @@ SPEKTRALAB_ENGINE_RESOURCES=/path/to/SpektraLab.app/Contents/Resources/EngineRes
     PYTHONPATH="$REF/src" "$REF/.venv/bin/python" engine/tests/parity_lut.py
 ```
 
-### The Mac app's gates (`tools/gate.py`, 2026-11-15)
+### The Mac app's gates (`tools/gate.py`)
 
-`app/SpektraLab/tools/gate.py` chooses and runs the tests by **component** (the owner's schema, 2026-11-14): within a
-component for most changes; across components only where shared code or a contract changed; everything before a merge to
-`main` and at a release. `tools/gate_components.json` is the table: its contracts (the engine wire, `FrameEdit`, `FilmParams`, the
+Follow [Choosing checks](../../AGENTS.md#choosing-checks) for local work. A commit or an approved local merge
+can use existing focused results for the same inputs. Batch related checks from one worktree in one command.
+Keep the build and fixtures isolated. For a change to shared code or a contract, include affected consumers.
+Preview the scope before asking the shared queue to run a larger suite. Record any gaps, including tests that
+could not run. When `main` has moved, pass the original base revision to `--changed`.
+
+`tools/gate_components.json` lists its contracts (the engine wire, `FrameEdit`, `FilmParams`, the
 persisted formats, the agent table), its shared code (`Model/` core, `DesignSystem`, `Diagnostics`, `HostCut`,
 `AppSettings`), and 12 components, each with its paths, its in-app checks and the components it depends on.
 `tools/selftests.json` lists the self-tests (`tools/selftest.sh` runs them all through `gate.py selftest`).
 
-```bash
-cd app/SpektraLab
-python3 tools/gate.py change [--changed REF] [--plan] [--dependents]   # before a commit (REF defaults to main)
-python3 tools/gate.py full     # before a merge to main, by hand on the Mac mini (the nightly is paused)
-python3 tools/gate.py release  # at a GitHub release: full, every check's --self-test, then the timing rows
-python3 tools/gate.py timing   # the cost and transition rows alone; graded only at load ≤ cores/4
-python3 tools/gate.py self-test   # the gate's own rules; run after editing either table
-python3 tools/gate.py sweep    # the empty defaults suites past self-test runs left in ~/Library/Preferences
-```
+From `app/SpektraLab`, pick the command that covers the current question.
+
+| Purpose | Command |
+| --- | --- |
+| Run related self-tests together | `python3 tools/gate.py selftest --only <id>,<id>` |
+| Preview coverage relative to a base revision | `python3 tools/gate.py change --plan --changed <base>` |
+| Run the reviewed component scope | `python3 tools/gate.py change --changed <base>` |
+| Validate the integrated revision for upstream main | `python3 tools/gate.py full` |
+| Validate an authorized release, including full and broken-rule checks | `python3 tools/gate.py release` |
+| Grade cost and transition rows at load ≤ cores/4 | `python3 tools/gate.py timing` |
+| Verify the gate's own rules after editing its logic or tables | `python3 tools/gate.py self-test` |
+| Remove empty test defaults suites left in `~/Library/Preferences` | `python3 tools/gate.py sweep` |
+
+Omitting `--changed <base>` from `change` compares with local `main`. Include `--dependents` on both the preview
+and the run when testing downstream components. The plan also sees uncommitted changes and untracked files.
 
 - **`change`** runs the self-tests whose compile list reaches a changed file (what each one actually compiled, recorded
   by the `tools/gate/swiftc` shim, not a second list kept by hand), and the in-app checks of the components that own the
@@ -164,15 +174,18 @@ python3 tools/gate.py sweep    # the empty defaults suites past self-test runs l
   `lens_profile_selftest` at `-Onone` ran 47 min), eight at once. Measured on the Mac mini (M6, 2026-11-15, load 3–9):
   `selftest.sh` cold **116 s** and warm **56 s** (54 of 55 builds from the cache), against **965 s** on `main`'s
   serial script.
-- **Timing is its own gate.** The cost and transition rows run in `gate.py timing` and the release only: `--function`
+- See [SWARM.md](../../app/SpektraLab/tools/gate/SWARM.md) for shared build limits, deadlines and the local dashboard.
+  New crash reports matching this gate's isolated bundle IDs fail the gate, including broken-rule checks.
+  Canvas motion retries confirmed window occlusion twice before measuring. Persistent occlusion exits 3.
+- **Timing is its own gate.** The cost and transition rows run in `gate.py timing` alone. Both `--function`
   and `full` (`masks_check.sh --untimed`) leave them out, so another session's load cannot turn a function gate red.
   `timing` refuses to grade above load cores/4 and says so (exit 3, never a pass).
 - **Exit 3 is "incomplete", never a pass**: a timing row on a busy Mac, and a release with anything listed as not run.
 - **A silent check is killed** with its process group (the app, its watcher and the watcher's `tail -F`): 600 s by
   default, a check's own `quiet` in the table. Every check script makes `--out` absolute, and the app refuses a relative
   folder aloud (`MacCheckFolder`).
-- **Read the summary line.** It prints the scope, what ran and why, and the time; a commit records it (trap 26: a short
-  run where a long one was due is a skip, and is seen).
+- **Read the summary line.** Record the scope, reason, duration and any missing cases in the commit or handoff.
+  If a fixture run ends unusually quickly, check for skipped inputs (trap 26).
 
 **What a run needs, a clone has** (2026-12-22; until then the RAW sets, a sibling repository and commits of the private
 history were read from the owner's Macs, and five self-tests failed in every other clone). `tools/setup_tests.sh` looks
@@ -202,10 +215,12 @@ the owner's decision). It runs in `full`, and in `change` where the export compo
 The in-app checks run the Debug app at `build/DerivedData` (build it first: a stale build tests stale code), in a
 logged-in GUI session.
 
-**Before a merge to `main`: `gate.py full` by hand** on the Mac mini, in any checkout, with the larger RAW set and the Python reference named
-(above), after building the engine and the Debug app, in a logged-in session; record its summary line in the
-merge's message. This replaces the nightly while it is paused (the owner, 2026-11-15): merges are rare and made by hand,
-so the whole suite runs before a change lands rather than the morning after.
+**Upstream promotion and release.** Use one integrated revision with a current engine and Debug app,
+a logged-in GUI session, the larger RAW set and the Python reference described above. Run `gate.py full`
+once before promoting to upstream main. When the same revision is being released, run `gate.py release`
+once to cover both. Record the summary, any missing cases and the revision. Keep timing on a quiet Mac.
+In a coordinated session `swarm.py final` requests a full run. Use `freeze` for a local handoff and
+run any separately authorized release validation outside the development session.
 
 **The nightly: paused** (`gh workflow disable Nightly`, 2026-11-15; `gh workflow enable Nightly` brings it back). Its one
 run (43715853541) was killed in the Debug build by the runner's 6 GB cap and left the runner unable to restart (below).

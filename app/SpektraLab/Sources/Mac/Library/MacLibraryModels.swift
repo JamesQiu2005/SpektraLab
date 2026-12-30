@@ -83,8 +83,8 @@ struct MacSource: Identifiable, Codable, Hashable, Sendable {
     var isReadOnly: Bool { kind == .captureOneCatalog || kind == .captureOneSession }
     /// A referenced folder can be added and kept in step (Capture One's own library is Capture One's).
     var acceptsFolders: Bool { kind == .catalog || kind == .session }
-    /// A picture in its 废纸篓 can be deleted (the file to the system's Trash): never Capture One's.
-    var deletesFiles: Bool { kind == .catalog || kind == .session || kind == .folder }
+    /// Only independent sources own their records. File ownership never follows.
+    var managesRecords: Bool { kind == .catalog || kind == .session || kind == .folder }
     /// Files can be imported into it, by reference or by copy: SpektraLab's own catalogs and sessions only.
     /// **Never a Capture One catalog or session** (the owner, 2026-11-16: "limit the app-side behaviour of 'import
     /// image' while we're reading Capture One's catalog / session"). 2.4.0 imported into a Capture One catalog's
@@ -98,12 +98,8 @@ struct MacSource: Identifiable, Codable, Hashable, Sendable {
     var isHelperBacked: Bool { kind != .appLibrary }
     /// *Update from Capture One* applies: a SpektraLab catalog made by *Copy to SpektraLab Catalog…*.
     var isCopiedFromCaptureOne: Bool { kind == .catalog && copiedFrom != nil }
-    /// One of Capture One's own pictures (2026-11-16): every picture of a Capture One session (its folder's files),
-    /// and in a Capture One catalog's mirror the rows Capture One made, not SpektraLab's (a pair's, a double's, one
-    /// 2.4.0 imported). Remove from SpektraLab takes only SpektraLab's edits of one; it stays where Capture One has it.
-    func isCaptureOnes(_ image: MacImage) -> Bool {
-        kind == .captureOneSession || (kind == .captureOneCatalog && image.fromCaptureOne)
-    }
+    /// The source owns the policy, including legacy local rows in a linked mirror.
+    func isCaptureOnes(_ image: MacImage) -> Bool { isReadOnly }
 }
 
 /// Where a copied catalog came from (`library.info`'s `copied_from`, spklib 0.3.0).
@@ -279,6 +275,8 @@ struct MacImage: Identifiable, Hashable, Sendable {
     let capturedLocal: String?
     /// The same wall clock as a `Date` in this Mac's time zone, for formatting and sorting only.
     let captureDate: Date?
+    var isRejected = false
+    var clockOffset = 0
     var rating: Int
     var colorLabel: MacColorLabel?
     let cameraMake: String?
@@ -364,6 +362,7 @@ struct MacImageQuery: Equatable, Sendable {
     var lenses: Set<String?> = []
     var keywords: Set<String> = []
     /// Only pictures SpektraLab has made a frame of (opened in Develop).
+    var rejectedOnly = false
     var developedOnly = false
     /// A folder's images and its subfolders' (Capture One shows a folder's own).
     var includeSubfolders = false
@@ -371,7 +370,7 @@ struct MacImageQuery: Equatable, Sendable {
     var isFiltered: Bool {
         !text.isEmpty || !ratings.isEmpty || minimumRating != nil || !colorLabels.isEmpty || !kinds.isEmpty
             || capturedFrom != nil || capturedTo != nil || !cameras.isEmpty || !lenses.isEmpty || !keywords.isEmpty
-            || developedOnly
+            || developedOnly || rejectedOnly
     }
 
     /// Every tick off, the order kept.
@@ -387,6 +386,7 @@ extension MacImageQuery {
     /// Whether one variant's own rating and label pass the stars and labels ticked (PRD-G: a grid cell is a variant,
     /// and the helper's filter matches an image when one of its variants does). 0 is "no stars", "no label".
     func shows(_ v: LibraryVariant) -> Bool {
+        if rejectedOnly && v.rejected != true { return false }
         guard acceptsRating(v.rating ?? 0) else { return false }
         if !colorLabels.isEmpty, !colorLabels.contains(v.colorTag ?? 0) { return false }
         return true
@@ -418,6 +418,7 @@ struct MacFacets: Equatable, Sendable {
     var lenses: [Value<String?>] = []
     var keywords: [Value<String>] = []
     /// Pictures SpektraLab has made a frame of, in this collection.
+    var rejected = 0
     var developed = 0
     /// Files a folder sync found whose headers are still being read: their date, camera and lens fill in.
     var undescribed = 0
@@ -569,10 +570,13 @@ protocol MacLibraryData: AnyObject, Observable {
     func setColorLabel(_ label: MacColorLabel?, for images: [MacImage.ID]) async throws
     /// 从 SpektraLab 中移除 into the source's 回收站, or 放回 out of it; nothing on disk moves.
     func setTrashed(_ trashed: Bool, for images: [MacImage.ID]) async throws
-    /// From 废纸篓 only: the files to the system's Trash and their rows forgotten.
-    func moveToSystemTrash(_ images: [MacImage.ID]) async throws
-    /// The same for all of the selected source's 废纸篓.
-    func emptyTrash() async throws
+    var supportsRecordRemoval: Bool { get }
+    var supportsAdjustments: Bool { get }
+    var needsLibraryUpgrade: Bool { get }
+    var sourceRevision: Int { get }
+    func forgetTrashed(_ images: [MacImage.ID], revision: Int, upgrade: Bool) async throws
+    func emptyTrash(revision: Int, upgrade: Bool) async throws
+    func deleteAlbum(_ album: MacCollection.ID, revision: Int) async throws
     /// The picture in the existing Develop page: its frame in the app's library, made the first time.
     func openInDevelop(_ image: MacImage.ID) async throws
     /// Develop on `focus`, its filmstrip `images` in that order instead of the whole app library.
@@ -616,4 +620,20 @@ protocol MacLibraryData: AnyObject, Observable {
     /// *Update from Capture One* on a copied catalog (nil: the selected one): `capture_one.update`,
     /// SpektraLab's changes winning; its counts said in the activity line; the tree and rows read again.
     func updateFromCaptureOne(_ source: MacSource.ID?) async throws -> MacUpdateReport
+}
+
+
+extension MacLibraryData {
+    /// Follow only the current physical folder, or Capture in a session's All Images.
+    var captureFolder: URL? {
+        guard let source = selectedSource, let row = tree.find(selectedCollectionID) else { return nil }
+        if row.kind == .folder, source.kind != .captureOneCatalog { return row.folder }
+        guard row.kind == .allImages, let path = source.path else { return nil }
+        let root = URL(fileURLWithPath: path, isDirectory: true)
+        switch source.kind {
+        case .folder: return root
+        case .session, .captureOneSession: return root.appendingPathComponent("Capture", isDirectory: true)
+        default: return nil
+        }
+    }
 }

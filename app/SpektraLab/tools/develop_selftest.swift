@@ -933,7 +933,85 @@ func leakSeedChecks(_ c: inout Checker, _ rules: Rules) {
     c.expect(sent(e)["leak_seed"] == nil, "an engine without leak_seed is never sent one")
     e.leak.seed = 0
     c.expect(sent(e)["leak_seed"] == nil, "nor its rest")
+    let stored = Data(#"{"kind":"band","captured":{"camera":0,"frame":79}}"#.utf8)
+    EngineFeatures.publish(["leak_kind", "leak_camera_seed", "leak_frame_seed", "leak_seed"])
+    e.leak = try! JSONDecoder().decode(LeakSettings.self, from: stored)
+    let recalled = sent(e)
+    var original = FrameEdit.default
+    original.frameSeed = 53
+    original.leak.kind = .wash
+    original.leak.edge = 1.7
+    let a = original.savedLeak(bodySeed: 601)
+    original.filmEdge.cameraSeed = 32
+    let b = original.savedLeak(bodySeed: 601)
+    original.leak.seed = 83
+    let third = original.savedLeak(bodySeed: 601)
+    c.expect(a.captured == .init(camera: 601, frame: 53) && b.captured == .init(camera: 32, frame: 53)
+             && third.seed == 83 && third.captured == nil, "independent saves use each source's effective camera or shuffle")
+    for memory in [a, b, third] {
+        let data = try! JSONEncoder().encode(memory)
+        c.expect(LeakSettings.memory(from: data) == memory, "saved slots keep the effective streams or shuffle")
+    }
+    let old = Data(#"{"kind":"wash","amount":1}"#.utf8)
+    let oldPhoto = try! JSONDecoder().decode(LeakSettings.self, from: old)
+    c.expect(oldPhoto.kind == .wash && oldPhoto.usesCamera, "old sidecar keeps its own camera")
+    for data in [old, Data("{}".utf8), Data(#"{"kind":"wash","amount":1,"captured":{"camera":-1,"frame":9}}"#.utf8),
+                 Data(#"{"kind":"wash","amount":12,"seed":1}"#.utf8)] {
+        c.expect(LeakSettings.memory(from: data) == nil, "an incomplete slot must never replace the current leak")
+    }
+    var target = FrameEdit.default
+    let before = target
+    target.leak = try! JSONDecoder().decode(LeakSettings.self, from: JSONEncoder().encode(a))
+    c.expect(target.savedLeak(bodySeed: 8) == a && target.leak.edge == 1.7, "recall and re-save preserve original streams and edge")
+    target.leak = before.leak
+    c.expect(target == before, "recall changed only the leak")
+    target.leak = a
+    target.leak.seed = 0
+    c.expect(target.leak.usesCamera, "Camera's Own releases a captured leak")
+    EngineFeatures.publish(["leak_kind", "leak_camera_seed"])
+    c.expect(!e.leakWire(bodySeed: 8).contains { $0.name == "leak_camera_seed" }, "never send half a captured pair")
+    EngineFeatures.publish(["leak_kind", "leak_seed", "leak_camera_seed", "leak_frame_seed"])
+    c.expect(recalled["leak_camera_seed"] == .double(0) && recalled["leak_frame_seed"] == .double(79), "recall keeps even a zero camera seed")
+    e.leak.seed = 3
+    let shuffled = sent(e)
+    c.expect(shuffled["leak_camera_seed"] == .double(-1) && shuffled["leak_frame_seed"] == .double(-1), "shuffle clears the recalled streams in the same session")
     EngineFeatures.publish([])
+}
+
+// A pre-switch sidecar and the same frame expressly saved with the node off.
+// Exercise the actual decoder, reprint delta, and the engine client's step in both directions.
+func negativeHueChecks(_ c: inout Checker) {
+    do {
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        var fields = try JSONSerialization.jsonObject(with: encoder.encode(FilmParams.default)) as! [String: Any]
+        fields.removeValue(forKey: "negativeHueCorrection")
+        func read() throws -> FilmParams {
+            try decoder.decode(FilmParams.self, from: JSONSerialization.data(withJSONObject: fields))
+        }
+        let old = try read()
+        fields["negativeHueCorrection"] = false
+        let off = try read()
+        let key = "negative_hue_correction"
+        c.expect(old.fullDelta[key] == .bool(true), "legacy sidecar retains the existing hue correction")
+        c.expect(off.fullDelta[key] == .bool(false), "explicit off reaches the print")
+        let again = try decoder.decode(FilmParams.self, from: encoder.encode(off))
+        c.expect(again.fullDelta[key] == .bool(false), "off survives a second opening")
+        c.expect(off.delta(from: old).layers == [.print], "hue reprints the negative without a new exposure")
+        var source = FrameEdit.default
+        source.params = off
+        let clip = SettingsClip(groups: [.enlarger], settings: source, sourceName: "print")
+        let pasted = clip.applied(to: .default, picture: PixelSize(width: 100, height: 80))
+        c.expect(!pasted.params.negativeHueCorrection && pasted.initialNegativeHueCorrection,
+                 "copy only the current hue choice, not the target’s reset baseline")
+        c.expect(pasted.resetting(.enlarger).params.negativeHueCorrection, "reset returns to import preference")
+        source.initialNegativeHueCorrection = false
+        source.params = old
+        c.expect(!source.resetting(.enlarger).params.negativeHueCorrection, "reset honours an off import preference")
+        var open = old.fullDelta
+        let down = FilmParams.step(from: &open, to: off.fullDelta)
+        let up = FilmParams.step(from: &open, to: old.fullDelta)
+        c.expect(down == [key: .bool(false)] && up == [key: .bool(true)], "session toggles both ways")
+    } catch { c.expect(false, "hue sidecar: \(error)") }
 }
 
 @main
@@ -956,6 +1034,7 @@ struct DevelopSelfTest {
             silverChecks(&c, rules, catalog: catalog)
             pageChecks(&c, rules, catalog: catalog)
             leakSeedChecks(&c, rules)
+            negativeHueChecks(&c)
             return c
         }
         if CommandLine.arguments.contains("--self-test") {

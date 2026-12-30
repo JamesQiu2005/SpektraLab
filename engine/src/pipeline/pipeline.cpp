@@ -5,9 +5,13 @@
 #include "windows_unported.hpp"
 #endif
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <functional>
+#include <mutex>
+#include <thread>
 
 namespace spk {
 
@@ -65,6 +69,82 @@ constexpr double kMeterFloor = kMidgray / 4096.0;
 constexpr double kMinEffectiveBlurSigma = 0.4;
 
 void fill3(double dst[3], double v) { dst[0] = dst[1] = dst[2] = v; }
+
+// --- the meter's arithmetic, on the cores there are ------------------------------------------------
+//
+// The meter reads 1.7 million doubles seven ways, and on one core that was 55 to 100 ms of an opened
+// photograph's first picture, more than the picture (2026-12-27). What is spread over the cores is
+// each sample's own logarithm or weight; the sums are still taken in the frame's order. Of 42 meters
+// (7 of 6 frames) 41 are the plain loops' to the last bit and one is off by that bit, 4e-16 EV.
+void spread(size_t n, const std::function<void(size_t, size_t)>& run) {
+    const size_t cores = n < 65536 ? 1 : std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), 12);
+    const size_t each = (n + cores - 1) / cores;
+    std::vector<std::thread> others;
+    for (size_t i = 1; i < cores; ++i)
+        others.emplace_back([&run, i, each, n] { run(std::min(n, i * each), std::min(n, (i + 1) * each)); });
+    run(0, std::min(n, each));
+    for (std::thread& t : others) t.join();
+}
+
+// The values at these 0-based ranks of the sorted sample. A double's bits, turned so that they count
+// up with it, put it in one of 65,536 bins; only the bins the ranks fall in are looked at again.
+std::vector<double> at_ranks(const std::vector<double>& v, const std::vector<size_t>& ranks) {
+    constexpr size_t kBins = 65536;
+    const auto bin = [](double d) {
+        uint64_t b;
+        std::memcpy(&b, &d, sizeof b);
+        return size_t((b >> 63 ? ~b : b | (uint64_t(1) << 63)) >> 48);
+    };
+    std::mutex lock;
+    std::vector<size_t> count(kBins, 0);
+    spread(v.size(), [&](size_t from, size_t to) {
+        std::vector<uint32_t> mine(kBins, 0);
+        for (size_t i = from; i < to; ++i) ++mine[bin(v[i])];
+        std::lock_guard<std::mutex> guard(lock);
+        for (size_t b = 0; b < kBins; ++b) count[b] += mine[b];
+    });
+    std::vector<size_t> where, before;
+    for (size_t k : ranks) {
+        size_t b = 0, below = 0;
+        while (below + count[b] <= k) below += count[b++];
+        where.push_back(b);
+        before.push_back(below);
+    }
+    std::vector<uint8_t> wanted(kBins, 0);
+    for (size_t b : where) wanted[b] = 1;
+    std::vector<std::vector<double>> held(kBins);
+    spread(v.size(), [&](size_t from, size_t to) {
+        std::vector<std::pair<size_t, double>> mine;
+        for (size_t i = from; i < to; ++i) if (const size_t b = bin(v[i]); wanted[b]) mine.emplace_back(b, v[i]);
+        std::lock_guard<std::mutex> guard(lock);
+        for (const auto& [b, d] : mine) held[b].push_back(d);
+    });
+    std::vector<double> out;
+    for (size_t q = 0; q < ranks.size(); ++q) {
+        std::vector<double>& h = held[where[q]];
+        const auto at = h.begin() + long(ranks[q] - before[q]);
+        std::nth_element(h.begin(), at, h.end());
+        out.push_back(*at);
+    }
+    return out;
+}
+
+// The centre-weighted grid: a Gaussian falloff from the centre, sigma 0.2 of the long edge.
+std::vector<double> centre_weights(uint32_t sh, uint32_t sw) {
+    const double m_edge = double(std::max(sh, sw));
+    const double norm_h = double(sh) / m_edge, norm_w = double(sw) / m_edge;
+    constexpr double sigma = 0.2;
+    std::vector<double> xs(sw), ys(sh), w(size_t(sh) * sw);
+    for (size_t j = 0; j < sw; ++j) xs[j] = (double(j) / double(sw) - 0.5) * norm_w;
+    for (size_t i = 0; i < sh; ++i) ys[i] = (double(i) / double(sh) - 0.5) * norm_h;
+    spread(w.size(), [&](size_t from, size_t to) {
+        for (size_t q = from; q < to; ++q) {
+            const size_t i = q / sw, j = q % sw;
+            w[q] = std::exp(-(xs[j] * xs[j] + ys[i] * ys[i]) / (2.0 * sigma * sigma));
+        }
+    });
+    return w;
+}
 
 // The (K, 3) axis and its reciprocal steps, for an axis that is *not* a scaled
 // log-exposure -- grain's density axis. `interp_tables`'s `1/dx` with 0 where
@@ -463,8 +543,9 @@ bool Pipeline::build(const Params& params, std::string& error) {
         // optical print (`print_spectral`), on the Mac inside `spk_print_fused`.
         {
             const char* sw = std::getenv("SPK_NEGATIVE_HUE");
-            const bool off = std::getenv("SPK_V2_REFERENCE_OPTICAL") || (sw && std::string(sw) == "0");
-            const bool force = sw && std::string(sw) == "force" && !std::getenv("SPK_V2_REFERENCE_OPTICAL");
+            const bool off = !params_.io.negative_hue_correction || std::getenv("SPK_V2_REFERENCE_OPTICAL") ||
+                             (sw && std::string(sw) == "0");
+            const bool force = !off && sw && std::string(sw) == "force";
             if (force && minilab_active_) { minilab_active_ = false; minilab_table_ = {}; }
             // A colour negative on a colour paper, said positively: a black-and-white stock is
             // "bw" here, three layers that record one thing, and has no hue to read.
@@ -871,10 +952,12 @@ bool Pipeline::exposure_sample_y(const Image& in, bool stride, std::vector<doubl
     // `autoexposure._luminance_y`: the Y row of RGB->XYZ, no adaptation.
     sh = small.h; sw = small.w;
     Y.assign(size_t(sh) * size_t(sw), 0.0);
-    for (size_t i = 0; i < size_t(sh) * size_t(sw); ++i)
+    spread(Y.size(), [&](size_t from, size_t to) {
+    for (size_t i = from; i < to; ++i)
         Y[i] = rgb_to_xyz_ae_.m[1][0] * double(host[3 * i]) +
                rgb_to_xyz_ae_.m[1][1] * double(host[3 * i + 1]) +
                rgb_to_xyz_ae_.m[1][2] * double(host[3 * i + 2]);
+    });
     return true;
 }
 
@@ -886,27 +969,19 @@ bool Pipeline::legacy_exposure_ev(const std::vector<double>& Y, uint32_t sh, uin
         for (double v : Y) sum += v;
         exposure = (sum / double(Y.size())) / kMidgray;
     } else if (method == "median") {
-        std::vector<double> sorted = Y;
-        std::sort(sorted.begin(), sorted.end());
-        const size_t m = sorted.size();
-        const double median = m % 2 ? sorted[m / 2] : 0.5 * (sorted[m / 2 - 1] + sorted[m / 2]);
+        const size_t m = Y.size();
+        const std::vector<double> mid = at_ranks(Y, {(m - 1) / 2, m / 2});
+        const double median = m % 2 ? mid[1] : 0.5 * (mid[0] + mid[1]);
         exposure = median / kMidgray;
     } else if (method == "center_weighted") {
         // center_weighted: a Gaussian falloff from the centre, sigma 0.2 of
         // the long edge, normalised to sum 1.
-        const double m_edge = double(std::max(sh, sw));
-        const double norm_h = double(sh) / m_edge, norm_w = double(sw) / m_edge;
-        constexpr double sigma = 0.2;
-        std::vector<double> xs(sw), ys(sh);
-        for (size_t j = 0; j < sw; ++j) xs[j] = (double(j) / double(sw) - 0.5) * norm_w;
-        for (size_t i = 0; i < sh; ++i) ys[i] = (double(i) / double(sh) - 0.5) * norm_h;
+        const std::vector<double> w = centre_weights(sh, sw);
         double mass = 0.0, weighted = 0.0;
-        for (size_t i = 0; i < sh; ++i)
-            for (size_t j = 0; j < sw; ++j) {
-                const double w = std::exp(-(xs[j] * xs[j] + ys[i] * ys[i]) / (2.0 * sigma * sigma));
-                mass += w;
-                weighted += Y[i * sw + j] * w;
-            }
+        for (size_t i = 0; i < w.size(); ++i) {
+            mass += w[i];
+            weighted += Y[i] * w[i];
+        }
         exposure = (weighted / mass) / kMidgray;
     } else {
         // Unreachable through the wire (`validate_delta` rejects a name this
@@ -930,19 +1005,18 @@ ExposureEvs Pipeline::exposure_evs_from(const std::vector<double>& raw, uint32_t
     // edge of a scan, the letterbox of a video grab — from running away with
     // the mean. 0.184 * 2^-12 is twelve stops under mid-grey.
     std::vector<double> y(n);
-    for (size_t i = 0; i < n; ++i) y[i] = std::max(raw[i], kMeterFloor);
+    spread(n, [&](size_t from, size_t to) { for (size_t i = from; i < to; ++i) y[i] = std::max(raw[i], kMeterFloor); });
 
     // `P(q)`: the element at 0-based rank k of the sorted sample, **k in exact
     // integer division**. Computing `q/100 * (n-1)` in floating point is the
     // trap this avoids: 0.01 and 0.995 are not representable, and either can
     // land one rank low, which the Python side will not do.
-    std::vector<double> sorted = y;
-    auto rank = [&](int q10) {
-        const size_t k = (size_t(q10) * (n - 1)) / 1000u;
-        std::nth_element(sorted.begin(), sorted.begin() + k, sorted.end());
-        return sorted[k];
-    };
-    const double p1 = rank(10), p5 = rank(50), p99 = rank(990), p995 = rank(995);
+    const auto rank = [&](int q10) { return (size_t(q10) * (n - 1)) / 1000u; };
+    const std::vector<double> p = at_ranks(y, {rank(10), rank(50), rank(990), rank(995)});
+    const double p1 = p[0], p5 = p[1], p99 = p[2], p995 = p[3];
+    std::vector<double> ln(n);
+    spread(n, [&](size_t from, size_t to) { for (size_t i = from; i < to; ++i) ln[i] = std::log(y[i]); });
+    const std::vector<double> w = centre_weights(sh, sw);
 
     ExposureEvs out;
     // The trim set: P(1)..P(99) inclusive, by rank. The log mean is what a
@@ -950,28 +1024,26 @@ ExposureEvs Pipeline::exposure_evs_from(const std::vector<double>& raw, uint32_t
     // region and only needs the trim for the near-black one (RFC-015 §2.2).
     double ln_sum = 0.0;
     size_t count = 0;
-    for (size_t i = 0; i < n; ++i)
-        if (y[i] >= p1 && y[i] <= p99) { ln_sum += std::log(y[i]); ++count; }
-    out.balanced = -std::log2(std::exp(ln_sum / double(count)) / kMidgray);
-
+    std::thread trimmed([&] {
+        double sum = 0.0;
+        size_t k = 0;
+        for (size_t i = 0; i < n; ++i)
+            if (y[i] >= p1 && y[i] <= p99) { sum += ln[i]; ++k; }
+        ln_sum = sum;
+        count = k;
+    });
     // `center` is the same statistic through today's centre-weighted grid:
     // the weights move *where* the mean is taken, not what is trimmed, and
-    // they are the same xs/ys and sigma `center_weighted` uses.
-    const double m_edge = double(std::max(sh, sw));
-    const double norm_h = double(sh) / m_edge, norm_w = double(sw) / m_edge;
-    constexpr double sigma = 0.2;
-    std::vector<double> xs(sw), ys(sh);
-    for (size_t j = 0; j < sw; ++j) xs[j] = (double(j) / double(sw) - 0.5) * norm_w;
-    for (size_t i = 0; i < sh; ++i) ys[i] = (double(i) / double(sh) - 0.5) * norm_h;
+    // they are the same weights `center_weighted` uses.
     double mass = 0.0, weighted = 0.0;
-    for (size_t i = 0; i < sh; ++i)
-        for (size_t j = 0; j < sw; ++j) {
-            const double v = y[i * sw + j];
-            if (v < p1 || v > p99) continue;
-            const double w = std::exp(-(xs[j] * xs[j] + ys[i] * ys[i]) / (2.0 * sigma * sigma));
-            mass += w;
-            weighted += std::log(v) * w;
-        }
+    for (size_t i = 0; i < n; ++i) {
+        if (y[i] < p1 || y[i] > p99) continue;
+        mass += w[i];
+        weighted += ln[i] * w[i];
+    }
+    trimmed.join();
+    out.balanced = -std::log2(std::exp(ln_sum / double(count)) / kMidgray);
+
     out.center = -std::log2(std::exp(weighted / mass) / kMidgray);
 
     // The protect modes are **bounds on balanced, not meters of their own**:
@@ -1048,10 +1120,18 @@ bool Pipeline::measure_meter_evs(const Image& in, ExposureEvs& out, std::string&
     std::vector<double> Y;
     uint32_t sh = 0, sw = 0;
     if (!exposure_sample_y(framed, /*stride=*/false, Y, sh, sw, error)) return false;
+    // Side by side: each is mostly a sum in the frame's order, which is one core's work.
+    double weighted = 0.0, average = 0.0, median = 0.0;
+    std::string why[3];
+    bool good[3] = {};
+    std::thread a([&] { good[0] = legacy_exposure_ev(Y, sh, sw, "center_weighted", weighted, why[0]); });
+    std::thread b([&] { good[1] = legacy_exposure_ev(Y, sh, sw, "average", average, why[1]); });
+    std::thread c([&] { good[2] = legacy_exposure_ev(Y, sh, sw, "median", median, why[2]); });
     out = exposure_evs_from(Y, sh, sw);
-    return legacy_exposure_ev(Y, sh, sw, "center_weighted", out.center_weighted, error) &&
-           legacy_exposure_ev(Y, sh, sw, "average", out.average, error) &&
-           legacy_exposure_ev(Y, sh, sw, "median", out.median, error);
+    a.join(); b.join(); c.join();
+    out.center_weighted = weighted; out.average = average; out.median = median;
+    for (int i = 0; i < 3; ++i) if (!good[i]) { error = why[i]; return false; }
+    return true;
 }
 
 bool Pipeline::node_auto_exposure(const Image& in, Image& out, std::string& error) {
@@ -1067,6 +1147,7 @@ bool Pipeline::node_auto_exposure(const Image& in, Image& out, std::string& erro
     // the frame, exactly as the CPU path narrows it, so the two agree bit for
     // bit rather than nearly.
     const double gain = double(float(std::pow(2.0, ev)));
+    if (meter_gain_waits_) { meter_gain_ = float(gain); out = in; return true; }
     double s[3], t0[3];
     fill3(s, gain);
     fill3(t0, 0.0);
@@ -1442,9 +1523,16 @@ bool Pipeline::node_lens_blur(const Image& in, Image& out, std::string& error) {
     const double sigma_px = lens_blur_sigma();
     if (sigma_px <= 0.0) { out = in; return true; }
     Timer t(this, "filming.expose.lens_blur");
-    double sigma[3];
-    fill3(sigma, sigma_px);
-    return blur_.gaussian(in, sigma, out, error);
+    return lens_blurred(in, out, error);
+}
+
+// By a mixture of one where that is short (`pyramid.cpp`, or a tile): the two passes of a plane each are SPK_BLUR_EXACT's.
+bool Pipeline::lens_blurred(const Image& in, Image& out, std::string& error) {
+    Blur::Component whole;
+    fill3(whole.weight, 1.0);
+    fill3(whole.sigma, lens_blur_sigma());
+    if (blur_.pyramid_wanted(in, {whole}) || blur_.small_wanted(in, {whole})) return blur_.mixture(in, {whole}, out, error);
+    return blur_.gaussian(in, whole.sigma, out, error);
 }
 
 bool Pipeline::node_halation(const Image& in, Image& out, std::string& error) {
@@ -1970,10 +2058,23 @@ bool Pipeline::node_digital_intermediate(const Image& in, Image& out, std::strin
                   /*log_out=*/true, di_rows_.n, log_t, error)) return false;
     if (!curve_interp(log_t, baked_.di_curve_x, baked_.di_curve_inv, baked_.di_curve_y,
                       di_.curve.k, positive, error)) return false;
+    float p[42];
+    di_encode_block(p);
+    gpu::BufferRef p_buf = gpu_->upload(p, sizeof p, error);
+    if (!p_buf) return false;
+    if (!alloc_like(positive, out, error)) return false;
+    const uint32_t n[1] = {uint32_t(positive.pixels())};
+    return gpu_->dispatch("spk_di_encode",
+                          {gpu::Arg::buf(positive.buf), gpu::Arg::buf(p_buf), gpu::Arg::inline_bytes(n, 1),
+                           gpu::Arg::buf(out.buf)},
+                          positive.pixels(), error);
+}
+
+// `spk_di_encode`'s block, for that kernel and for the direct pass (`print_variants.cpp`).
+void Pipeline::di_encode_block(float p[42]) const {
     double live[3];
     di_live_offsets(params_, live);
     const bool comp = params_.io.digital_intermediate_blue_compensation;
-    float p[42] = {};
     for (int i = 0; i < 9; ++i) p[i] = float(di_.matrix[i]);
     for (int i = 0; i < 3; ++i) p[9 + i] = float(live[i]);
     for (int i = 0; i < 9; ++i) p[12 + i] = float(di_.to_lms[i]);
@@ -1990,14 +2091,6 @@ bool Pipeline::node_digital_intermediate(const Image& in, Image& out, std::strin
     p[39] = float(kDiCineonMax);
     p[40] = float(di_.positive_floor);
     p[41] = float(di_cineon_black_offset());
-    gpu::BufferRef p_buf = gpu_->upload(p, sizeof p, error);
-    if (!p_buf) return false;
-    if (!alloc_like(positive, out, error)) return false;
-    const uint32_t n[1] = {uint32_t(positive.pixels())};
-    return gpu_->dispatch("spk_di_encode",
-                          {gpu::Arg::buf(positive.buf), gpu::Arg::buf(p_buf), gpu::Arg::inline_bytes(n, 1),
-                           gpu::Arg::buf(out.buf)},
-                          positive.pixels(), error);
 }
 
 bool Pipeline::node_bw_correction(const Image& in, Image& out, std::string& error) {
@@ -2618,20 +2711,8 @@ bool Pipeline::film_blurs(const Chain& in, Chain& out, std::string& error) {
     SPK_NODE(node_lens_blur(cur, next, error)); cur = next;
     SPK_NODE(node_halation(cur, next, error)); cur = next;
     if (factory_exposure_.buf) {
-        // Factory lettering is a separate exposure event. Keep scene spill and
-        // date exposure in the camera path; factory back-return is fixed at 2%.
-        auto& halation = params_.film_render.halation;
-        const auto saved = halation;
-        struct Restore {
-            HalationParams& value;
-            HalationParams saved;
-            ~Restore() { value = saved; }
-        } restore{halation, saved};
-        halation.halation_amount = 1.0;
-        halation.scatter_amount = 1.0;
-        halation.halation_spatial_scale = 1.0;
-        halation.scatter_spatial_scale = 1.0;
-        for (int c = 0; c < 3; ++c) halation.halation_strength[c] *= 0.02;
+        // Scene spill and the date's exposure stay in the camera path (`FactoryHalation`).
+        FactoryHalation fixed(params_.film_render.halation);
         Image factory;
         if (!node_halation(factory_exposure_, factory, error)) return false;
         const double one[3] = {1, 1, 1};
@@ -2874,8 +2955,23 @@ bool Pipeline::run_film_checkpoint(const Image& in, Image& out, Image* restored,
         cur.cur = std::move(*restored);
         last_ae_ev_ = cached_ev;
         film_seed_ = draw_film_seed();   // the same draw `film_prefix` makes, `grain_seed` included
+#ifdef __APPLE__
+        const GrainParams& g = params_.film_render.grain;
+        if (film_direct_wanted() && g.active && g.amount > 0.0) {
+            Timer t(this, "filming.direct");
+            Image grained;
+            grained.h = cur.cur.h; grained.w = cur.cur.w; grained.c = 3;
+            if (take_negative_plane_) grained.buf = take_negative_plane_(grained.bytes());
+            negative_in_place_ = static_cast<bool>(grained.buf);
+            bool declined = true;
+            if (!grain_visit(cur.cur, grained, declined, error)) return false;
+            if (!declined) { out = grained; return gpu_->flush(error); }
+            negative_in_place_ = false;
+        }
+#endif
     } else {
         last_ae_ev_.reset();
+        MeterGainWait wait(*this);
         if (!film_prefix(in, FrameShape{in.h, in.w}, cur.cur, error)) return false;
         if (film_direct_wanted()) {
             Image scene = cur.cur, before;
@@ -2886,6 +2982,7 @@ bool Pipeline::run_film_checkpoint(const Image& in, Image& out, Image* restored,
                 return true;
             }
         }
+        if (!settle_meter_gain(cur.cur, error)) return false;
     }
     for (size_t i = restored ? cut : 0; i < kFilmStageCount; ++i) {
         if (!restored && i == cut && observe) {
@@ -2900,6 +2997,28 @@ bool Pipeline::run_film_checkpoint(const Image& in, Image& out, Image* restored,
     return true;
 }
 
+// The meter's gain is one more factor of the light the film is exposed to, and the direct pass
+// multiplies by one already. As a pass of its own it read and wrote the whole frame (4.2 ms at 45 MP)
+// and held a second full-size scene through the whole film side. Not where something else reads the
+// scene in its own units first (`scene_reads_exposure`).
+bool Pipeline::meter_gain_can_wait() const {
+    return film_direct_wanted() && !scene_reads_exposure();
+}
+
+// The film went to the nodes after all: the gain, as they expect to have had it.
+bool Pipeline::settle_meter_gain(Image& scene, std::string& error) {
+    if (!meter_gain_waits_) return true;
+    meter_gain_waits_ = false;
+    double s[3], t0[3];
+    fill3(s, double(meter_gain_));
+    fill3(t0, 0.0);
+    meter_gain_ = 1.0f;
+    Image next;
+    if (!blur_.affine(scene, s, t0, next, error)) return false;
+    scene = next;
+    return true;
+}
+
 bool Pipeline::run_film(const Image& in, Image& out, Progress* progress, std::string& error) {
     struct Cleanup { Image& image; ~Cleanup() { image = Image{}; } } cleanup{factory_exposure_};
 
@@ -2909,12 +3028,14 @@ bool Pipeline::run_film(const Image& in, Image& out, Progress* progress, std::st
     last_ae_ev_.reset();
 
     Image cur;
+    MeterGainWait wait(*this);
     if (!film_prefix(in, FrameShape{in.h, in.w}, cur, error)) return false;
     bool declined = true;
     if (film_direct_wanted()) {
         Image scene = cur;
         if (!scene_nodes(scene, error) || !film_direct(scene, out, nullptr, declined, error)) return false;
     }
+    if (declined && !settle_meter_gain(cur, error)) return false;
     if (declined && !film_segment(cur, out, error)) return false;
     progress_ = nullptr;
     return true;

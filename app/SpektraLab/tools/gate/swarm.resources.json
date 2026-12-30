@@ -1,0 +1,228 @@
+{
+  "schemaVersion": 2,
+  "status": "active",
+  "scope": "one-mac-all-worktrees-and-sdk",
+  "hardware": {
+    "source": "sysctl",
+    "detectAtStartup": true,
+    "keys": {
+      "memoryBytes": "hw.memsize",
+      "physicalCores": "hw.physicalcpu",
+      "performanceCores": "hw.perflevel0.physicalcpu",
+      "efficiencyCores": "hw.perflevel1.physicalcpu"
+    },
+    "reference": {
+      "cpu": "Apple M3 Max",
+      "memoryBytes": 38654705664,
+      "physicalCores": 14,
+      "performanceCores": 10,
+      "efficiencyCores": 4
+    }
+  },
+  "defaults": {
+    "parentSlots": 1,
+    "maxWorkerAgents": 6,
+    "maxNestedAgents": 0,
+    "maxActivePerLane": 2,
+    "maxActivePerLaneWithLoan": 2,
+    "lanes": {
+      "A": 4,
+      "B": 4,
+      "C": 4
+    },
+    "initialWorkerAgents": 3,
+    "reserveMemoryGiB": 8,
+    "workerAllowanceGiB": 2,
+    "compileJobAllowanceGiB": 4,
+    "coresPerWorker": 2,
+    "compileJobsCeiling": 4,
+    "cpuTestJobsCeiling": 2,
+    "reserveEfficiencyCores": 2,
+    "reservePhysicalCoresWhenTopologyUnknown": 2,
+    "parentAllowanceGiB": 2,
+    "lightWorkerAllowanceGiB": 1,
+    "maxWritersPerLane": 1,
+    "maxLightWorkersPerLane": 1,
+    "sessionSlotsSource": "runtime",
+    "rampStepWorkers": 1,
+    "healthyWindowsPerStep": 1,
+    "fallbackSessionSlotsIncludingParent": 4
+  },
+  "referenceLimits": {
+    "workers": 6,
+    "compileJobs": 4,
+    "cpuTestJobs": 2,
+    "mixedTestJobs": 1,
+    "maxHeavyTasks": 1,
+    "cpuBudgetCores": 12,
+    "physicalMemoryBudgetGiB": 28,
+    "workerSlotsInCurrentSession": 3,
+    "requiredSessionSlotsForFullConcurrency": 7,
+    "primaryWorkers": 3,
+    "lightWorkers": 3
+  },
+  "coordination": {
+    "sharedLock": ".spektralab-tests.lock",
+    "lockRelativeTo": "per-user-host-directory",
+    "lockMode": "exclusive-flock",
+    "maxHeavyTasks": 1,
+    "queueOrder": "fifo",
+    "nestedTasks": "inherit-parent-budget",
+    "reuseAcrossDifferentInputs": false,
+    "baselineFullGateRunsPerIntegration": 1
+  },
+  "workloads": {
+    "edit": {
+      "exclusive": false,
+      "jobs": 1
+    },
+    "coldBuild": {
+      "exclusive": true,
+      "jobs": "compileJobs",
+      "scratchGiB": 6
+    },
+    "incrementalBuild": {
+      "exclusive": true,
+      "jobs": "compileJobs",
+      "scratchGiB": 2
+    },
+    "catalystEngine": {
+      "exclusive": true,
+      "jobs": "compileJobs",
+      "serialArchitectures": true
+    },
+    "xcodebuild": {
+      "exclusive": true,
+      "jobs": "compileJobs",
+      "serialConfigurations": true
+    },
+    "standaloneEngine": {
+      "exclusive": true,
+      "jobs": 1
+    },
+    "sdkBuildAndTest": {
+      "exclusive": true,
+      "jobs": 1,
+      "scratchGiB": 2
+    },
+    "cpuOnlySelftest": {
+      "exclusive": true,
+      "jobs": "cpuTestJobs"
+    },
+    "gpuOrGuiTest": {
+      "exclusive": true,
+      "jobs": 1
+    },
+    "mixedOrUnknownTest": {
+      "exclusive": true,
+      "jobs": 1
+    },
+    "integrationGate": {
+      "exclusive": true,
+      "jobs": 1,
+      "scratchGiB": 18
+    },
+    "timing": {
+      "exclusive": true,
+      "jobs": 1,
+      "requireQuietHost": true
+    },
+    "lightReview": {
+      "exclusive": false,
+      "jobs": 1,
+      "mayBuild": false,
+      "mayTest": false,
+      "mayModifyProduct": false
+    }
+  },
+  "disk": {
+    "minFreeGiB": 80,
+    "budgetGiB": {
+      "A": 6,
+      "B": 6,
+      "C": 6,
+      "integration": 18,
+      "sdk": 2,
+      "sharedScratch": 22
+    },
+    "reviewAtGiB": 45,
+    "maxGrowthGiB": 60,
+    "autoDelete": false
+  },
+  "monitor": {
+    "sampleSeconds": 15,
+    "windowSeconds": 60,
+    "normalWindowsToRecover": 2,
+    "swapoutMiBPerWindow": {
+      "throttleAt": 128,
+      "pauseAbove": 512
+    },
+    "throttledCaps": {
+      "workers": 2,
+      "compileJobs": 2,
+      "testJobs": 1
+    },
+    "pauseOn": [
+      "criticalMemoryPressure",
+      "belowDiskFloor",
+      "excessiveSwapout",
+      "swapUsedAtLimit",
+      "swapUsageUnavailable"
+    ],
+    "throttleOn": [
+      "memoryWarning",
+      "thermalWarning",
+      "insufficientRemainingDiskBudget",
+      "elevatedSwapout",
+      "swapUsedNearLimit"
+    ],
+    "swapUsedBytes": {
+      "source": "vm.swapusage.used",
+      "scope": "system",
+      "throttleAt": 12000000000,
+      "pauseAt": 15000000000,
+      "resumeBelow": 12000000000,
+      "mode": "admission-control"
+    },
+    "requireBaselineBeforeRamp": true,
+    "maxCompiledAndAgentCpuSlots": 12,
+    "additionalWorkersRequireNoInteractiveWorkload": true,
+    "missingCriticalProbe": "pause"
+  },
+  "hostProtection": {
+    "autoQuitApps": false,
+    "autoKillProcesses": false,
+    "changeNetworkSettings": false,
+    "protectedServices": [
+      "Cisco Secure Client",
+      "vpnagentd",
+      "ciscod",
+      "acnvmagent",
+      "com.cisco.anyconnect.macos.acsockext",
+      "all-cisco-components",
+      "CorpLink",
+      "Clash",
+      "UURemote",
+      "VPN",
+      "DNS",
+      "network-extensions",
+      "ChatGPT",
+      "Codex",
+      "user-SpektraLab",
+      "user-spklib-host"
+    ],
+    "autoDeleteCaches": false
+  },
+  "activeProfile": "overnight",
+  "interactiveOverrides": {
+    "reserveMemoryGiB": 12,
+    "maxWorkerAgents": 3,
+    "maxActivePerLane": 1,
+    "initialWorkerAgents": 2,
+    "coresPerWorker": 3
+  },
+  "deadline": {
+    "debugMinutes": 40,
+    "defaultTaskMinutes": 5
+  }
+}

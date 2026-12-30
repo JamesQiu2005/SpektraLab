@@ -41,6 +41,7 @@ extension AppServices {
             }
         } else if side == nil, [.enlarger, .preflash].contains(scope) {
             changePair(session.frameID) { piece, look in
+                if scope == .enlarger { look.params.negativeHueCorrection = look.initialNegativeHueCorrection }
                 let fields: [PrintField] = scope == .enlarger ? [.brightness, .yellow, .magenta] : [.preflash]
                 for field in fields { piece.print(field, 0, on: .film, look: &look.params) }
             }
@@ -92,6 +93,7 @@ extension AppServices {
             guard let side else {
                 let from = HalfFramePair.PrintTrim(clip.settings.params)
                 if clip.groups.contains(.enlarger) {
+                    look.params.negativeHueCorrection = clip.settings.params.negativeHueCorrection
                     for field in [PrintField.brightness, .yellow, .magenta] { piece.print(field, from[field], on: .film, look: &look.params) }
                 }
                 if clip.groups.contains(.preflash) { piece.print(.preflash, from.preflashExposure, on: .film, look: &look.params) }
@@ -112,5 +114,18 @@ extension AppServices {
             if clip.groups.contains(.enlarger) || clip.groups.contains(.preflash) { piece[side]?.print = trim }
         }
         if let decodeSide { keepDecode(of: decodeSide, in: session.frameID) }
+    }
+}
+
+extension LookPreset {
+    /// The preview and commit read the same selected groups. Recheck when committing:
+    /// the library may have changed while the confirmation was open.
+    @MainActor func batchClip(selected: Set<ClipboardGroup>? = nil, library provided: LUTLibrary? = nil)
+        -> (clip: SettingsClip, missingLUT: String?, loading: Bool) {
+        let library = provided ?? .shared
+        return resolvedClip(selected: selected) { id in
+            guard library.loaded else { return .loading }
+            return library.present.contains(id) ? .present : .missing
+        }
     }
 }

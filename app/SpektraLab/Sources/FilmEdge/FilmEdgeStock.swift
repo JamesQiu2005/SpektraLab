@@ -36,6 +36,7 @@ enum Edge135: Sendable {
     /// along the top band, the name in a square 5 × 7 face reading upside down
     /// along the bottom one (HP5 Plus).
     case ilford
+    case fp4
 }
 
 /// What the manufacturer printed on the rebate of 120 film.
@@ -45,6 +46,9 @@ enum Edge120: Sendable {
     /// One edge only, in 5 × 7 dots: the maker's mark (the host's first word),
     /// the number, a tack, the name.
     case fuji
+    /// AF3-207U pp. 19 and 79. Maker above and the number after an outlined arrow below.
+    case fujiDual
+    case delta400
 }
 
 struct EdgeLook: Sendable {
@@ -70,6 +74,18 @@ struct EdgeLook: Sendable {
     /// or bars on any gauge, the film edge and the date back as ever, Fujifilm's 135 stripes where the family
     /// carries them (the engine's `EdgeLook::print`; the owner, 2026-12-21).
     var print = true
+    enum GuidePrint: Sendable { case both, only135, only120 }
+    var guide: GuidePrint? = nil
+    var photographed: Bool { k135 == .fp4 || k120 == .delta400 }
+
+    func prints(on gauge: String) -> Bool {
+        guard let guide else { return print }
+        switch gauge {
+        case "135": return guide != .only120
+        case "120": return guide != .only135
+        default: return false
+        }
+    }
 
     /// Fujifilm's red and green factory stripes on every 135-gauge edge (135, half, XPan, 135 Full Width), never
     /// on 120: the colour negatives' edge (the owner, 2026-11-11), so every stock with Fujifilm's negative 135
@@ -122,6 +138,10 @@ struct EdgeLook: Sendable {
         "kodak_tri_x_400": EdgeLook(k135: .kodak, k120: .kodak, lightNumbers: true, ink135: (1, 1, 1), ink120: (1, 1, 1)),
         "kodak_tmax_100": EdgeLook(k135: .kodak, k120: .kodak, ink135: (1, 1, 1), ink120: (1, 1, 1)),
         "fujifilm_neopan_acros_100_ii": EdgeLook(k135: .fujiSlide, k120: .fuji, ink135: (1, 1, 1), ink120: (1, 1, 1)),
+        // The observed side is specific to one gauge. The other entry is
+        // inactive, even when a client explicitly supplies lettering.
+        "ilford_fp4_plus_125": EdgeLook(k135: .fp4, k120: .kodak, ink135: (1, 1, 1), guide: .only135),
+        "ilford_delta_400": EdgeLook(k135: .kodak, k120: .delta400, ink120: (1, 1, 1), guide: .only120),
         "ilford_hp5_plus_400": EdgeLook(k135: .ilford, k120: .kodak, dx: 1753, ink135: (1, 1, 1), ink120: (1, 1, 1)),
         "kodak_vision3_250d": EdgeLook(k135: .cine, k120: .kodak, ink135: (0.86, 0.86, 1), ink120: (0.86, 0.86, 1)),
         "kodak_vision3_50d": EdgeLook(k135: .cine, k120: .kodak, ink135: (0.86, 0.86, 1), ink120: (0.86, 0.86, 1)),
@@ -131,17 +151,27 @@ struct EdgeLook: Sendable {
         // layout (`Edge135::CineStill`, `Edge120::CineStill`: the name alone, no bars); the page's
         // nearest is Kodak's without a DX number, in the engine's orange (1, .45, 0).
         "cinestill_800t": EdgeLook(k135: .kodak, k120: .kodak, ink135: (1, 0.45, 0), ink120: (1, 0.45, 0)),
-        // Fujifilm colour negatives made in 135 with no strip of their own: no print, Fujifilm's stripes (the
-        // engine's rows; not Fujifilm 200 and 400, Kodak-made, nor Nexia, APS).
-        "fujifilm_pro_160s": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
-        "fujifilm_pro_160c": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
-        "fujifilm_npl_160": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
-        "fujifilm_pro_800z": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
-        "fujifilm_superia_reala": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
-        "fujifilm_superia_100": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
-        "fujifilm_superia_200": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
-        "fujifilm_true_definition_400": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
-        "fujifilm_superia_xtra_800": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
+        // FUJIFILM AF3-207U, pp. 18–20, 79. Same family templates and gauges
+        // as kEdgeLooks. The printer colours are the family's, not new fits.
+        "fujifilm_pro_160s": EdgeLook(k135: .fujiNeg, k120: .fuji, ink135: (1, 0.95, 0.57), ink120: (1, 0.95, 0.57), guide: .both),
+        "fujifilm_pro_160c": EdgeLook(k135: .fujiNeg, k120: .fuji, ink135: (1, 0.95, 0.57), ink120: (1, 0.95, 0.57), guide: .both),
+        "fujifilm_npl_160": EdgeLook(k135: .fujiNeg, k120: .fuji, ink135: (1, 0.95, 0.57), ink120: (1, 0.95, 0.57), guide: .only120),
+        "fujifilm_pro_800z": EdgeLook(k135: .fujiNeg, k120: .fuji, ink135: (1, 0.95, 0.57), ink120: (1, 0.95, 0.57), guide: .both),
+        "fujifilm_superia_reala": EdgeLook(k135: .fujiNeg, k120: .fuji, ink135: (1, 0.95, 0.57), ink120: (1, 0.95, 0.57), guide: .both),
+        "fujifilm_superia_100": EdgeLook(k135: .fujiNeg, k120: .fuji, ink135: (1, 0.95, 0.57), ink120: (1, 0.95, 0.57), guide: .both),
+        "fujifilm_superia_200": EdgeLook(k135: .fujiNeg, k120: .fuji, ink135: (1, 0.95, 0.57), ink120: (1, 0.95, 0.57), guide: .only135),
+        "fujifilm_true_definition_400": EdgeLook(k135: .fujiNeg, k120: .fuji, ink135: (1, 0.95, 0.57), ink120: (1, 0.95, 0.57), guide: .only135),
+        "fujifilm_superia_xtra_800": EdgeLook(k135: .fujiNeg, k120: .fuji, ink135: (1, 0.95, 0.57), ink120: (1, 0.95, 0.57), guide: .only135),
+        "fujifilm_neopan_400": EdgeLook(k135: .fujiSlide, k120: .fujiDual, ink135: (1, 1, 1), ink120: (1, 1, 1), guide: .only120),
+        "fujifilm_velvia_50": EdgeLook(k135: .fujiSlide, k120: .fujiDual, ink135: (1, 0.89, 0.41), ink120: (1, 0.62, 0.18), guide: .both),
+        "fujifilm_velvia_100f": EdgeLook(k135: .fujiSlide, k120: .fuji, ink135: (1, 0.89, 0.41), ink120: (1, 0.62, 0.18), guide: .both),
+        "fujifilm_astia_100f": EdgeLook(k135: .fujiSlide, k120: .fuji, ink135: (1, 0.89, 0.41), ink120: (1, 0.62, 0.18), guide: .both),
+        "fujifilm_provia_400f": EdgeLook(k135: .fujiSlide, k120: .fujiDual, ink135: (1, 0.89, 0.41), ink120: (1, 0.62, 0.18), guide: .both),
+        "fujifilm_64t_type_ii": EdgeLook(k135: .fujiSlide, k120: .fujiDual, ink135: (1, 0.89, 0.41), ink120: (1, 0.62, 0.18), guide: .both),
+        "fujifilm_sensia_100": EdgeLook(k135: .fujiSlide, k120: .fuji, ink135: (1, 0.89, 0.41), ink120: (1, 0.62, 0.18), guide: .only135),
+        "fujifilm_sensia_200": EdgeLook(k135: .fujiSlide, k120: .fuji, ink135: (1, 0.89, 0.41), ink120: (1, 0.62, 0.18), guide: .only135),
+        "fujifilm_sensia_400": EdgeLook(k135: .fujiSlide, k120: .fuji, ink135: (1, 0.89, 0.41), ink120: (1, 0.62, 0.18), guide: .only135),
+        // The diagram and table differ for Superia 1600. Retain only stripes.
         "fujifilm_superia_1600": EdgeLook(k135: .fujiNeg, k120: .fuji, print: false),
     ]
 
@@ -168,9 +198,9 @@ struct EdgeLook: Sendable {
     /// Whether the name lies along the far band of a format's film — the one
     /// the layout's `t` runs toward — and not the near one, where Kodak and
     /// Fujifilm print it: Ilford's 135 print, turned half a turn, and the cine
-    /// line beside the bottom perforations. Never on 120.
+    /// line beside the bottom perforations. Delta 400 has a far-band name on 120.
     func nameOnFarBand(on format: FilmEdgeFormat) -> Bool {
-        format.isPerforated && (k135 == .ilford || k135 == .cine)
+        (format.isPerforated && (k135 == .ilford || k135 == .cine)) || (format.gauge == "120" && k120 == .delta400)
     }
 
     func ink(on format: FilmEdgeFormat) -> Color {
@@ -235,6 +265,26 @@ enum EdgeWords {
         "kodak_portra_400nc": ("KODAK 400NC", "KODAK 400NC-3"),
         "kodak_portra_400vc": ("KODAK 400VC", "KODAK 400VC-3"),
         "kodak_ektachrome_100": ("KODAK E100", "KODAK E100"),
+        // Guide designations, only where the diagram matches our renderer.
+        // Blank means the other gauge has no verified print in this family.
+        "fujifilm_pro_160s": ("PRO 160S", "FUJI PRO160S"),
+        "fujifilm_pro_160c": ("PRO 160C", "FUJI PRO160C"),
+        "fujifilm_npl_160": ("", "FUJI NPL 160"),
+        "fujifilm_pro_800z": ("800", "FUJI PRO 800Z"),
+        "fujifilm_superia_reala": ("REALA", "FUJI REALA"),
+        "fujifilm_superia_100": ("S-100", "FUJI S-100"),
+        "fujifilm_superia_200": ("S-200", ""),
+        "fujifilm_true_definition_400": ("TD400", ""),
+        "fujifilm_superia_xtra_800": ("S-800", ""),
+        "fujifilm_neopan_400": ("", "FUJI NP400PR"),
+        "fujifilm_velvia_50": ("FUJI RVP", "FUJI RVP"),
+        "fujifilm_velvia_100f": ("FUJI RVP100F", "FUJI RVP100F"),
+        "fujifilm_astia_100f": ("FUJI RAP100F", "FUJI RAP100F"),
+        "fujifilm_provia_400f": ("FUJI RHPIII", "FUJI RHPIII"),
+        "fujifilm_64t_type_ii": ("FUJI RTPII", "FUJI RTPII"),
+        "fujifilm_sensia_100": ("FUJI RA", ""),
+        "fujifilm_sensia_200": ("FUJI RM", ""),
+        "fujifilm_sensia_400": ("FUJI RH", ""),
         "fujifilm_c200": ("FUJI 200", "FUJI 200"),
         "fujifilm_xtra_400": ("S-400", "FUJI S-400"),
         "fujifilm_pro_400h": ("PRO400H", "FUJI PRO400H"),
@@ -247,6 +297,8 @@ enum EdgeWords {
         "kodak_tri_x_400": ("KODAK 400TX", "KODAK 400TX"),
         "kodak_tmax_100": ("KODAK 100TMX", "KODAK 100TMX"),
         "fujifilm_neopan_acros_100_ii": ("FUJI 100 ACROS II", "FUJI 100 ACROS II"),
+        "ilford_fp4_plus_125": ("ILFORD FP4 PLUS", ""),
+        "ilford_delta_400": ("", "ILFORD DELTA 400 PRO"),
         "ilford_hp5_plus_400": ("ILFORD HP5 PLUS", "ILFORD HP5 PLUS"),
     ]
 }
@@ -274,7 +326,7 @@ extension Stock {
     /// and "KODAK 200" on 120.
     func edgeText(gauge: String) -> String {
         // No print known: nothing to say (`EdgeLook.print`).
-        guard edgeLook.print else { return "" }
+        guard edgeLook.prints(on: gauge) else { return "" }
         if let own = EdgeWords.table[id] { return gauge == "120" ? own.k120 : own.k135 }
         var words = name
         if let open = words.firstIndex(of: "(") { words = String(words[..<open]) }

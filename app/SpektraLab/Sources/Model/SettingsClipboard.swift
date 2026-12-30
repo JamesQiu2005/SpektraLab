@@ -21,10 +21,8 @@
 //
 //  **LUT** (2.5.0, DESIGN §7): the LUT reference (`Adjustments.lut`: which managed LUT, on, intensity) is a group of
 //  its own, after Colour and ticked with Edit's three by default: a paste of it gives the target the same LUT, which
-//  each Mac finds among its own managed LUTs (missing where it has none). **Never part of an Edit Combination**
-//  (`transferable` takes it out, as it takes Lens Correction): a combination's groups are read by 2.4.2, whose
-//  `ClipboardGroup` has no `lut` and would refuse the word; the LUT's portable home is Edit's own Presets, whose store
-//  holds a group it does not know (`EditPresetStore`).
+//  each Mac finds among its own managed LUTs (missing where it has none). In 2.5.1 a combination stores the reference
+//  alongside the transferable clip (LookPreset.lut), keeping 2.4.2's strict group vocabulary.
 //
 //  **High Dynamic Range** (2026-11-06, D5; PRD-B 2026-11-09): Decode's
 //  高动态范围 group as it is drawn — the print's EDR (`FilmParams.extendedDynamicRange`, which Film & Paper carried
@@ -71,7 +69,7 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
     /// (`DecodeSettings.lensFields`) — how a chosen lens reaches every selected photograph, by Paste Settings onto the
     /// selection; a RAW's own, so unticked by default as the film edge is, and never part of a preset (`transferable`).
     case lensCorrection = "lensCorrection"
-    /// The LUT (DESIGN 2.5.0 §7): Layer 2's last step, its reference. A paste's and a preset's; never a combination's.
+    /// The LUT (DESIGN 2.5.0 §7): Layer 2's last step, its reference. Saved separately for combinations.
     case lut = "lut"
 
     var id: String { rawValue }
@@ -198,6 +196,7 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
         case .decodeCurve:
             return p.sceneCurve.isIdentity ? L("Off") : L("Curve")
         case .enlarger: return Fmt.signed(p.printBrightnessStops) + " EV" + Fmt.dot + Fmt.signed(p.yFilterShift) + Fmt.dot + Fmt.signed(p.mFilterShift)
+            + Fmt.dot + L("Negative Hue Correction") + " " + (p.negativeHueCorrection ? L("On") : L("Off"))
         case .couplers: return Fmt.times(p.effects.couplers)
         case .preflash: return String(format: "%.3f", p.preflashExposure)
         case .filmAndPaper:
@@ -424,6 +423,7 @@ struct SettingsClip: Codable, Equatable, Sendable {
         else if tint { out.decode.takeTint(from: s.decode) }
         if decodeAll || groups.contains(.decodeCurve) { out.params.sceneCurve = s.params.sceneCurve }
         if groups.contains(.enlarger) {
+            out.params.negativeHueCorrection = s.params.negativeHueCorrection
             out.params.printBrightnessStops = s.params.printBrightnessStops
             out.params.yFilterShift = s.params.yFilterShift; out.params.mFilterShift = s.params.mFilterShift
         }
@@ -481,7 +481,7 @@ extension SettingsClip {
         // An As Shot axis keeps no camera's number: the preset's own paste reads the target's.
         clean.decode = clean.decode.withoutCameraNumbers(DecodeSettings().temperature, tint: DecodeSettings().tint)
         clean.filmEdge.framing = nil; clean.filmEdge.cameraSeed = 0
-        // No LUT in a combination (the header): its reference stays out of the settings too.
+        // Keep the LUT reference outside the legacy clip (LookPreset.lut).
         clean.adjustments.lut = nil
         // Nor a photograph's repairs: its spots and lines lie where that photograph's dust was. And a group word 2.4.2
         // does not know ("repair", "lensCorrection") in `look-presets.json` fails 2.4.2's strict read of the whole file,

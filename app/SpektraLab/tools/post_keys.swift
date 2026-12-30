@@ -12,6 +12,9 @@ import CoreGraphics
 import Foundation
 
 let args = CommandLine.arguments
+if args.dropFirst().first == "--preflight" {
+    exit(CGPreflightPostEventAccess() ? 0 : 1)
+}
 guard args.count >= 3, let pid = pid_t(args[1]) else { print("usage: post_keys <pid> <key>..."); exit(2) }
 let source = CGEventSource(stateID: .hidSystemState)
 for token in args.dropFirst(2) {

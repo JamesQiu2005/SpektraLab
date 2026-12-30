@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """gen_project.py -- write SpektraLab.xcodeproj (and its shared scheme) from this file.
 
-    gen_project.py [--team TEAMID] [--bundle-id ID] [--no-engine] [--version 2.5.0] [--build N]
+    gen_project.py [--team TEAMID] [--bundle-id ID] [--no-engine] [--version 2.5.1] [--build N]
                    [--mac-idiom pad|mac] [--unhardened]
 
 The project is generated rather than kept, so what it builds is readable here and
@@ -148,7 +148,7 @@ def main() -> None:
     ap.add_argument("--bundle-id", default=None)
     ap.add_argument("--no-engine", action="store_true",
                     help="do not link the engine even where tools/build_engine_mac.sh has built it")
-    ap.add_argument("--version", default="2.5.0", help="the app's version (CFBundleShortVersionString)")
+    ap.add_argument("--version", default="2.5.1", help="the app's version (CFBundleShortVersionString)")
     ap.add_argument("--build", default="1", help="the build's number (CFBundleVersion): higher for every release")
     ap.add_argument("--update-feed", default="https://spektralab.app/updates/mac.json",
                     help="where Check for Updates reads the latest Mac release's manifest (Info.plist SPKUpdateFeedURL)")
@@ -270,6 +270,12 @@ def main() -> None:
                   'dst=\\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/EngineResources\\"\\n'
                   'if [ -d \\"$src\\" ]; then mkdir -p \\"$dst\\" && rsync -a --delete \\"$src/\\" \\"$dst/\\"; '
                   'else rm -rf \\"$dst\\"; fi\\n'
+                  'set -e\\n'
+                  'm=\\"$PROJECT_DIR/../../vendor/mediapipe\\"\\n'
+                  'r=\\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\\"\\n'
+                  'mkdir -p \\"$r/FaceMatte.mlmodelc\\" \\"$r/Licenses/MediaPipe\\"\\n'
+                  'rsync -a --delete \\"$m/FaceMatte.mlmodelc/\\" \\"$r/FaceMatte.mlmodelc/\\"\\n'
+                  'rsync -a --delete \\"$m/notices/\\" \\"$r/Licenses/MediaPipe/\\"\\n'
                   # The Mac: the 2.0 library helper (vendor/spklib, API-SPEC-library-helper.md) in
                   # Contents/Helpers, signed with the app's identity and the hardened runtime before the
                   # app is sealed (modern_UI's Tools/sign-library-helper.sh says why).

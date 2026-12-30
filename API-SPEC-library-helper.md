@@ -3,11 +3,19 @@
 | | |
 |---|---|
 | **Status** | The binary is in the repository, and the 2.0 app embeds and launches it (§9). This document is the contract the 2.0 library work builds against. |
-| **Binary** | `vendor/spklib/macos/spklib-host`, `spklib 0.4.0+f4aced84f483 (abi 1, schema 3)`, built by `./build.sh release` from SpektraLab_library `f4aced8`, the public tag [`v0.4.0`](https://github.com/JamesQiu2005/SpektraLab_library/releases/tag/v0.4.0). SHA-256 `b171e61d9abda38008f105fceb010bb17468f2b4091be05423c5a795dead026c`, also in `spklib-host.sha256` beside it. |
-| **Platform** | Universal (arm64 + x86_64), macOS 13.0 or later (the app needs 15.0). Stripped, ad-hoc signed. |
+| **Binary** | `vendor/spklib/macos/spklib-host`, `spklib 0.5.1+665771872716 (abi 1, schema 4)`, built by `./build.sh release` from SpektraLab_library `665771872716`, the public tag [`v0.5.1`](https://github.com/JamesQiu2005/SpektraLab_library/releases/tag/v0.5.1). SHA-256 `f7bf4c20287db9f5d160052f7211a8a75bf84bb85b68a960cd7588ad1ff78318`, also in `spklib-host.sha256` beside it. |
+| **Platform** | Universal (arm64 + x86_64), macOS 13.0 or later (the app needs 14.0). Stripped, ad-hoc signed. |
 | **Source** | [JamesQiu2005/SpektraLab_library](https://github.com/JamesQiu2005/SpektraLab_library) (public, MIT). Built there by `./build.sh release`, at the tag named above. |
 | **Licence** | MIT (the SDK repository's `LICENSE`). It is a separate program that SpektraLab starts and talks to over pipes; this repository carries the built binary, not its source. |
 | **Date** | 2026-10-18; 0.2.0 on 2026-10-23 (the Mac's library data layer, `app/SpektraLab/MAC-LIBRARY-DATA.md`); 0.2.1 on 2026-10-24 (an import into a Capture One mirror is a Recent Imports album, under a row of SpektraLab's); **0.3.0** on 2026-10-24 (`capture_one.copy`, `capture_one.update`, `images.add recent_import_at`, `library.info.copied_from`; schema 3, and a 0.2.x helper refuses a library 0.3.0 has opened); **0.3.1** on 2026-10-25 (`images.remove`, and the kind `pair` for a half-frame pair's `.spektrapair`; schema 3 unchanged, so a 0.3.0 helper still opens the same libraries and calls such a row `other`); **0.4.0** on 2026-11-13 (`variant.delete`, and a variant's own keys in filters and facets, §4; PRD-G, variants). The SDK's `API-SPEC.md` at the published tag is authoritative for them |
+
+**2.5.1 contract.**
+SDK 0.5.1 adds `rejected` on each variant (list and detail), `clock_offset` on full images,
+a `rejected: true` filter matched on the same variant as rating and colour, and the distinct-image
+`rejected` facet count. Never issue this filter on an unupgraded library or an older helper.
+
+The independent-library additions below target SDK 0.5.1, schema 4, ABI 1. Probe `sdk.methods` at runtime.
+With 0.4.0, the app must keep record deletion unavailable. An explicit upgrade is never implicit in Open.
 
 SpektraLab 2.0 manages libraries the way Capture One does: catalogs, sessions, albums, folders,
 variants, ratings and colour tags. It can also open an existing Capture One catalog. All of that lives
@@ -23,7 +31,7 @@ app still decodes, renders, caches and exports exactly as it does in 1.x.
 | Images, variants, albums, folders, smart albums, ratings, colour tags, trash flags | Reading EXIF from files; it passes what `ImageDecoder` read to `images.add` |
 | SpektraLab's edits: the `Sidecar` JSON, stored per variant, verbatim, with a revision | What the JSON means (`Sidecar.swift` stays the schema's owner) |
 | Reading a Capture One catalog, one way, through a snapshot | Anything Capture One renders: its previews, adjustments, styles |
-| Moving files between a SpektraLab session's folders, never overwriting | Deleting files: it moves them to the macOS Trash itself |
+| Moving files between a SpektraLab session's folders, never overwriting | Forget independent library records only. Never move originals. |
 
 **Capture One is read-only, always.** The helper never opens a Capture One database. It copies the
 file to a temporary place, checks that the copy is a complete database, and reads only the copy. It
@@ -126,6 +134,9 @@ stale. `sdk.methods` lists the table from the binary itself. *L* means the metho
 | `edit.delete` | L | `variant` | `deleted` |
 | `meta.set` | L | `variants[]` or `images[]`, `rating` 0–5 or null, `color_tag` 0–7 or null | `updated`. null hands the value back to Capture One |
 | `images.trash` | L | `images[]`, `trashed` true, false or null | `updated`. A flag only; no file moves |
+| `library.upgrade` | L | — | `schema_version: 4`. Explicit and transactional. Require consent before calling it on schema 3. Linked catalogs refuse it. |
+| `library.adjust` | L | `kind` reject or clock, `changes[] {id,from,to}` | SDK 0.5.1. `updated`, `files_moved: false`. Independent schema 4 only. Reject uses variant IDs and 0/1 values. Clock uses image IDs and signed 32-bit cumulative seconds, shifting captured_local by the difference. Stale, unavailable or duplicate targets abort the transaction. Undo swaps from/to. |
+| `images.forget_trashed` | L | `images[]` | `removed`, `refused[] {image, code}`, `files_moved: false`. Deduplicated local records, current Trash membership checked inside the transaction. Refusals are `not_found`, `read_only`, `not_trashed`, `identity_unavailable`. Removes records, variants, edits, keywords and memberships. Prune only local import batches emptied by this operation. No filesystem access. |
 | `images.remove` | L | `images[]` | `removed`, `refused[] {image, code}`: forgets rows whose file is gone (`file_present` while it is there, `read_only` for Capture One's), with their variants, edits and album places; never a file. The app uses it for a half-frame pair's row once it has deleted the pair's file (0.3.1) |
 | `variant.create` | L | `image`, `from_variant`? | `variant`, `position`, `edit_copied`: a second print from one negative. The position is one past the highest left (0.4.0: positions are never renumbered) |
 | `variant.delete` | L | `variant` | `{variant, image, deleted: true, files_moved: false}` (0.4.0). See below |
@@ -203,7 +214,9 @@ images.
   Capture One's `Cache/` is never read.
 - `exists: false` (from `check_files`) and `locations.list` drive the offline badge and **Locate
   Folder…**, which calls `location.relink`.
-- Ratings and colour tags are `meta.set`. Delete is `images.trash`.
+- Ratings and colour tags are `meta.set`. Remove and Put Back use `images.trash`, only for an independent source.
+- Hide a local Recent Imports child while its reported unfiltered count is zero. Keep an unknown count,
+  user album, Recent Capture or linked source intact. Put Back restores a batch that still has members.
 - A half-frame pair is a row too (0.3.1): the app adds its recipe file, `<app support>/Pairs/<name>.spektrapair`, by reference (kind `pair`), and forgets the row with `images.remove` after deleting that file (`app/SpektraLab/MAC-LIBRARY-DATA.md` §2i). The helper never reads the file.
 - Filters are the `filter` object; a saved filter is a smart album.
 
@@ -233,10 +246,14 @@ one negative. Each variant has its own edit, rating and tag.
 **Sessions.**
 
 - *Shooting.* While shooting, a folder watcher on `Capture/` triggers `session.scan`.
-- *Culling.* **Move to Selects** and **Move to Trash** are `session.move`; **Put Back** is
-  `session.restore`.
-- *Empty Trash.* `session.trash.plan`, then `FileManager.trashItem` for each path, then
-  `session.trash.commit` with the paths that actually moved.
+- *Culling and Empty Trash.* The Mac app never calls session file moves. For an independent catalog,
+  session or folder, Delete Records and Empty Trash both use `images.forget_trashed`. Check `sdk.methods`
+  for this method and `library.upgrade`. With an older helper, disable them and retain Put Back.
+  Preserve original paths and files including managed copies. Enumerate all unfiltered pages before a
+  clear, and abort pending work if selection changes to another source. Each write rechecks Trash membership.
+  Scan exclusions use the library's stored volume UUID, file number and birth time. Explicit `images.add`
+  lifts the exclusion. For watched legacy records with no reliable snapshot, put back, check the file,
+  then move it to Trash again. Without a reliable identity the record stays.
 - *Exports* go to `Output/` by default.
 - *One writer.* A session open in another SpektraLab answers `in_use`. Say who has it; do not retry
   in a loop.
@@ -264,8 +281,9 @@ In [`SpektraLab_library`](https://github.com/JamesQiu2005/SpektraLab_library):
 3. Copy `build/release/spklib-host` and `spklib-host.sha256` here.
 4. Commit with the version line in the message.
 
-A change to the protocol or schema bumps `abi` or `schema` in `sdk.version`. Libraries are migrated
-forward on open; an older helper refuses a newer library rather than misreading it.
+A change to the protocol or schema bumps `abi` or `schema` in `sdk.version`. Schemas 1 and 2 migrate to 3
+on open as before. Schema 3 remains at 3 until an explicit upgrade. Moving to Trash may store identity
+in an optional cache. New libraries use schema 4. Older helpers refuse schema 4.
 
 ## 8. What was verified, and what was not
 

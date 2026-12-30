@@ -24,6 +24,8 @@ enum StockPerf {
         var panelBodies = 0
         /// `EngineRouter.cardPlan` asked by the strips (`StockPreviews.pump`).
         var plans = 0
+        /// Registrations for a card-sized copy of a foreground decode.
+        var feeds = 0
         /// Card jobs handed to the scheduler, and how they ended.
         var submitted = 0, rendered = 0, cancelled = 0, failed = 0
         /// Cards served without a render: from the memory cache (a state set from it), and read back from disk.

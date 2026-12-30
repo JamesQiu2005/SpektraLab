@@ -174,6 +174,11 @@ NATIVE_ONLY = {
         "path": "print_render.glare.amount", "type": "float", "layer": "print",
         "default": 1.0, "live": False, "range": [0.0, 30.0],
     },
+    # §18: product optical-print refinement. The original optical model has no such stage.
+    "negative_hue_correction": {
+        "path": "io.negative_hue_correction", "type": "bool", "layer": "print",
+        "default": True, "live": False, "range": None,
+    },
     # RFC-028's Digital Intermediate: replaces the paper, so print layer; the
     # blue-sector compensation is off by default (the user's decision).
     "digital_intermediate": {
@@ -517,6 +522,14 @@ NATIVE_ONLY = {
     "leak_edge": {
         "path": "film_render.leak.edge", "type": "float", "layer": "shoot",
         "default": 0.0, "live": False, "range": [0.0, 4.0],
+    },
+    "leak_camera_seed": {
+        "path": "film_render.leak.camera_seed", "type": "int", "layer": "shoot",
+        "default": -1, "live": False, "range": [-1, 2147483647],
+    },
+    "leak_frame_seed": {
+        "path": "film_render.leak.frame_seed", "type": "int", "layer": "shoot",
+        "default": -1, "live": False, "range": [-1, 2147483647],
     },
 }
 

@@ -1,0 +1,75 @@
+[
+  {
+    "shortDescription" : "MediaPipe selfie multiclass segmentation, float32\/1. Converted from LiteRT. Local face selection only.",
+    "metadataOutputVersion" : "3.0",
+    "outputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 1 × 256 × 256 × 6)",
+        "shortDescription" : "",
+        "shape" : "[1, 256, 256, 6]",
+        "name" : "scores",
+        "type" : "MultiArray"
+      }
+    ],
+    "version" : "1",
+    "modelParameters" : [
+
+    ],
+    "author" : "Google (Adel Ahmadyan). Converted to Core ML for local evaluation in SpektraLab.",
+    "specificationVersion" : 7,
+    "storagePrecision" : "Float32",
+    "license" : "Apache License 2.0",
+    "mlProgramOperationTypeHistogram" : {
+      "Ios16.mul" : 18,
+      "Ios16.resizeBilinear" : 3,
+      "Transpose" : 56,
+      "UpsampleNearestNeighbor" : 3,
+      "Ios16.conv" : 85,
+      "Ios16.add" : 25,
+      "Ios16.relu" : 31,
+      "Ios16.softmax" : 6,
+      "Ios16.reduceSum" : 6,
+      "Ios16.convTranspose" : 1,
+      "Identity" : 1,
+      "Ios16.reshape" : 20
+    },
+    "computePrecision" : "Mixed (Float32, Int32)",
+    "stateSchema" : [
+
+    ],
+    "isUpdatable" : "0",
+    "availability" : {
+      "macOS" : "13.0",
+      "tvOS" : "16.0",
+      "visionOS" : "1.0",
+      "watchOS" : "9.0",
+      "iOS" : "16.0",
+      "macCatalyst" : "16.0"
+    },
+    "modelType" : {
+      "name" : "MLModelType_mlProgram"
+    },
+    "inputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 1 × 256 × 256 × 3)",
+        "shortDescription" : "",
+        "shape" : "[1, 256, 256, 3]",
+        "name" : "rgb",
+        "type" : "MultiArray"
+      }
+    ],
+    "userDefinedMetadata" : {
+      "com.github.apple.coremltools.version" : "9.0",
+      "com.github.apple.coremltools.conversion_date" : "2026-12-29",
+      "com.github.apple.coremltools.source" : "milinternal"
+    },
+    "generatedClassName" : "FaceMatte",
+    "method" : "predict"
+  }
+]

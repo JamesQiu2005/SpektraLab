@@ -120,6 +120,61 @@ enum MacClipboardCheck {
             + "interactions=\(v.interactions.map { String(describing: type(of: $0)) }) text=\(((v as? UITextView)?.text ?? "").prefix(30))"
     }
 
+    private static func checkBatch(_ model: AppServices, _ r: Report, rows: [MacImage]) async throws {
+        let store = model.macLibrary
+        let stack = store.adjustmentHistory
+        let ids = rows.compactMap(\.develop?.frameID)
+        guard ids.count == 3 else { r.check(false, "batch fixture needs three frames"); return }
+        func edits() -> [FrameEdit] { ids.compactMap { model.library.frame($0)?.edit } }
+        func move(_ back: Bool) async {
+            stack.move(back: back, store: store)
+            _ = await wait(10) { !stack.busy }
+        }
+        if store.supportsAdjustments {
+            let variants = [rows[0], rows[2]]
+            let picked = Set(variants.map(\.id))
+            func rejected() -> Set<MacImage.ID> { Set(store.images.filter(\.isRejected).map(\.id)) }
+            MacLibraryActions.shared.reject(variants, store: store)
+            _ = await wait(10) { !stack.busy }
+            r.check(rejected() == picked, "reject chosen variants only")
+            await store.reload(keepingRows: true)
+            r.check(rejected() == picked, "rejection survives another query")
+            await move(true)
+            r.check(rejected().isEmpty, "one undo clears both rejection flags")
+            r.note("rejection on independent variants", ["targets": picked.count])
+        }
+        let selection = BatchEditSelection(rows: rows, revision: store.sourceRevision)
+        let before = edits()
+        let batch = LibraryBatch(selection: selection, operation: .exposure(RelativeExposure(tenths: 25)))
+        let plan = batch.review(model)
+        r.check(plan.clipped == 3 && edits() == before, "review counts clamps without edits")
+        try await batch.apply(plan, model: model)
+        r.check(edits().map(\.adjustments.exposure) == [3, 3, 3] &&
+                edits().map(\.params.exposureCompensationEV) == before.map(\.params.exposureCompensationEV),
+                "exposure clips on Edit only")
+        await move(true)
+        r.check(edits().map(\.adjustments) == before.map(\.adjustments), "one exposure undo restores every variant")
+        await move(false)
+        r.check(edits().map(\.adjustments.exposure) == [3, 3, 3], "redo restores the entire batch")
+        await move(true)
+        var look = FrameEdit.default
+        look.adjustments.exposure = -0.4
+        look.params.exposureCompensationEV = -1
+        let clip = SettingsClip(groups: [.filmExposure, .light], settings: look, sourceName: "Batch")
+        let name = "Batch-" + UUID().uuidString
+        guard model.presets.save(name: name, clip: clip), let preset = model.presets.presets.first(where: { $0.name == name })
+        else { r.check(false, "create a temporary combination"); return }
+        defer { model.presets.delete(preset.id) }
+        let combination = LibraryBatch(selection: selection, operation: .combination(preset, [.light]))
+        try await combination.apply(combination.review(model), model: model)
+        r.check(edits().map(\.adjustments.exposure) == [-0.4, -0.4, -0.4] &&
+                edits().map(\.params.exposureCompensationEV) == before.map(\.params.exposureCompensationEV),
+                "unchecked Film Exposure stays untouched")
+        await move(true)
+        r.check(edits().map(\.adjustments) == before.map(\.adjustments), "one combination undo restores all variants")
+        r.note("batch exposure and combination", ["frames": ids.count, "clipped": plan.clipped])
+    }
+
     private static func choose(_ rows: [MacImage]) {
         let browser = MacLibraryBrowser.shared
         browser.selection = Set(rows.map(\.id))
@@ -307,6 +362,8 @@ enum MacClipboardCheck {
             r.check(framesPerFile == [2, 1] && Set(landed.compactMap(\.develop?.frameID)).count == 3,
                     "the first file has a frame for each of its variants, the second one (\(framesPerFile))")
             r.check(exposures == [0.7, 0.7, 0.7], "and every one was pasted onto (\(exposures))")
+
+            try await checkBatch(model, r, rows: landed)
 
             // 8. Selectable text: Info's rows on the first picture.
             choose([store.images.first { $0.id == upright.id } ?? upright])

@@ -209,6 +209,12 @@ extension Color {
         expect(MaskRules.duplicateName(of: "Gradient 1", among: layers) == "Gradient 2" && MaskRules.duplicateName(of: "Sky", among: nil) == "Sky 2",
                "a duplicate is numbered on")
 
+        let face = FoundMask(what: .person, instance: 2, width: 4, height: 4, detector: FoundMask.faceDetector)
+        let person = FoundMask(what: .person, instance: 2, width: 4, height: 4)
+        expect(MaskRules.word(.found(face, asset: "face")) == "Face 2"
+               && MaskRules.word(.found(person, asset: "person")) == "Person 2",
+               "the parts list keeps the menu's one-based face and person numbers")
+
         // 8 a stage.
         var full = LocalLayers()
         for i in 0..<8 { full.items.append(LocalLayer(name: "Layer \(i + 1)", stage: .scene)) }
@@ -218,6 +224,19 @@ extension Color {
         expect(refused(.scene, full) != nil && refused(.finished, full) == nil && refused(.scene, layers) == nil,
                "8 a stage: a ninth 场景 layer is refused, a 成片 one is not")
         expect(MaskRules.stage(for: .develop) == .scene && MaskRules.stage(for: .edit) == .finished, "+ makes the mode in front's stage")
+
+        let seven = LocalLayers(items: Array(full.items.prefix(7)))
+        expect(MaskRules.refusal(adding: .scene, to: seven, count: 2) != nil &&
+               MaskRules.refusal(adding: .scene, to: seven, count: 1) == nil &&
+               MaskRules.refusal(adding: .finished, to: seven, count: 2) == nil,
+               "separate portraits refuse before partially filling a stage")
+        var detail = face
+        detail.detector = FoundMask.segmentedFaceDetector + "/facialSkin+bodySkin"
+        expect(detail.portraitRegions == [.facialSkin, .bodySkin] &&
+               MaskRules.word(.found(detail, asset: "skin")) == "Facial Skin + Body Skin",
+               "a combined part names the regions without repeating the layer’s person or detector index")
+        detail.detector += "+unknown"
+        expect(detail.isFace && detail.portraitRegions == nil, "unsupported areas must not re-find a full face")
 
         // Each stage's controls.
         func tools(_ stage: LayerStage) -> [String] {

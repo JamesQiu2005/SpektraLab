@@ -115,8 +115,8 @@ final class MacVariantActions {
         if cells.contains(where: { perImage[$0.id.source.uuidString + "/" + $0.id.image] ?? 0 >= $0.variantCount }) {
             return L("Every variant of a picture is chosen. One must stay: Remove from SpektraLab removes the picture.")
         }
-        let frames = Set(cells.compactMap { $0.develop?.frameID })
-        if model.exporter.activeFrameIDs.contains(where: { frames.contains($0) }) {
+        let locks = LibraryLocks(model)
+        if cells.contains(where: { locks.contains(picture: $0.id, frame: $0.develop?.frameID) }) {
             return L("This variant is being exported. Delete it when the export is done.")
         }
         return nil
@@ -125,6 +125,8 @@ final class MacVariantActions {
     // MARK: doing it
 
     /// New or Clone of `cells` (one per image, `targets`), or Delete Variant asked of `cells`.
+    private var deletingRevision = 0
+
     func perform(_ act: Act, _ cells: [MacImage], model: AppServices) {
         let actions = MacLibraryActions.shared
         if let why = Self.refusal(act, cells, model: model) {
@@ -135,6 +137,7 @@ final class MacVariantActions {
         switch act {
         case .new, .clone: make(clone: act == .clone, Self.targets(cells), model: model)
         case .delete:
+            deletingRevision = model.macLibrary.sourceRevision
             deleting = cells
             confirmingDelete = true
         }
@@ -146,11 +149,13 @@ final class MacVariantActions {
         let store = model.macLibrary
         let browser = MacLibraryBrowser.shared
         let focus = browser.focus
+        let visit = LibraryVisit(source: cells.first?.id.source, revision: store.sourceRevision)
         Task {
             defer { busy = false }
             var made: [CatalogSourcesStore.MadeVariant] = []
             var focused: CatalogSourcesStore.MadeVariant?
             for c in cells {
+                guard visit.matches(store.selectedSourceID, store.sourceRevision) else { return }
                 do {
                     #if DEBUG && SPK_ENGINE
                     TransitionMarks.mark("helper>")
@@ -165,7 +170,7 @@ final class MacVariantActions {
                     break
                 }
             }
-            guard let focused else { return }
+            guard let focused, visit.matches(store.selectedSourceID, store.sourceRevision) else { return }
             // The new cells chosen, the focused image's in focus: what a person looks at next.
             browser.selection = Set(made.map(\.cell))
             browser.focus = focused.cell
@@ -175,7 +180,11 @@ final class MacVariantActions {
             // selection is on the screen: in the same turn the page's change of frame held the new cell's selection
             // back with it (2.4.0 A2b: ~250–370 ms from the helper's answer, Debug, the transitions case).
             if MacShellPath.develop(model.router.path) != nil {
-                AfterFrame.run(after: 2) { MacShellBar.shared.develop?.open(focused.frame) }
+                AfterFrame.run(after: 2) {
+                    guard visit.matches(store.selectedSourceID, store.sourceRevision),
+                          browser.focus == focused.cell, !model.exporter.isExporting, !MacExportRun.shared.isRunning else { return }
+                    MacShellBar.shared.develop?.open(focused.frame)
+                }
             }
         }
     }
@@ -184,7 +193,8 @@ final class MacVariantActions {
     func delete(model: AppServices) {
         let cells = deleting
         deleting = []
-        guard !cells.isEmpty, !busy else { return }
+        let visit = LibraryVisit(source: cells.first?.id.source, revision: deletingRevision)
+        guard !cells.isEmpty, !busy, visit.matches(model.macLibrary.selectedSourceID, model.macLibrary.sourceRevision) else { return }
         if let why = Self.refusal(.delete, cells, model: model) {
             MacLibraryActions.shared.refusalTitle = Act.delete.title
             MacLibraryActions.shared.refusal = why
@@ -207,9 +217,11 @@ final class MacVariantActions {
                 neighbour = staying.first { s in (siblings.firstIndex { $0.id == s.id } ?? 0) > at } ?? staying.last
             }
             if let neighbour, let open {
+                guard visit.matches(store.selectedSourceID, store.sourceRevision), !model.exporter.isExporting, !MacExportRun.shared.isRunning else { return }
                 if let frame = neighbour.develop?.frameID {
                     open.open(frame)
                 } else if let made = try? await store.frames(for: [neighbour.id]), let frame = made.frames[neighbour.id] {
+                    guard visit.matches(store.selectedSourceID, store.sourceRevision), !model.exporter.isExporting, !MacExportRun.shared.isRunning else { return }
                     open.open(frame)
                 }
                 // The page lets go of the frame before it goes.
@@ -219,6 +231,7 @@ final class MacVariantActions {
             }
             var gone = 0
             for c in cells {
+                guard visit.matches(store.selectedSourceID, store.sourceRevision) else { return }
                 do {
                     try await store.deleteVariant(c.id)
                     gone += 1
@@ -228,7 +241,7 @@ final class MacVariantActions {
                     break
                 }
             }
-            if gone > 0 {
+            if gone > 0, visit.matches(store.selectedSourceID, store.sourceRevision) {
                 // The image's cells were numbered again; the neighbour (or the image's first) is chosen.
                 let pick = neighbour.flatMap { n in store.images.first { $0.develop?.frameID != nil && $0.develop?.frameID == n.develop?.frameID } }
                     ?? store.images.first { c in cells.contains { $0.id.source == c.id.source && $0.id.image == c.id.image } }

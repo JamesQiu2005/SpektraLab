@@ -85,6 +85,31 @@ enum DevelopStamp { static let decoder = "decode.1" }
         try await files()
         try await sweep()
         try await finderTag()
+        try await portraitProxy()
+        thresholdGeometry()
+        try await faces()
+        let env = ProcessInfo.processInfo.environment
+        let model = env["SPK_FACE_TEST_MODEL"].map { URL(fileURLWithPath: $0) }
+        let portraits = SubjectFinder(files: FoundMaskFiles(folder: scratch.appendingPathComponent("portrait-masks")),
+                                      faceModelURL: model)
+        if let file = env["SPK_FACE_TEST_PHOTO"] {
+            try await portrait(URL(fileURLWithPath: file), finder: portraits, output: env["SPK_FACE_TEST_OUTPUT"])
+        }
+        if let folder = env["SPK_FACE_TEST_FOLDER"], let output = env["SPK_FACE_TEST_OUTPUT"] {
+            let urls = try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: folder),
+                                                                   includingPropertiesForKeys: nil)
+            let photos = urls.filter { ["jpg", "jpeg", "png"].contains($0.pathExtension.lowercased()) }
+            expect(!photos.isEmpty, "local face samples are present")
+            for file in photos.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                let dir = URL(fileURLWithPath: output).appendingPathComponent(file.lastPathComponent)
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                guard try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty else {
+                    expect(false, "use a fresh directory for the face samples")
+                    continue
+                }
+                try await portrait(file, finder: portraits, output: dir.path, measure: true)
+            }
+        }
         await unavailable()
         await tidies()
         try await phantom(street: URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
@@ -287,6 +312,280 @@ enum DevelopStamp { static let decoder = "decode.1" }
         expect(detector.calls.count == n1 + 1 && again.count == 1, "重新查找 asks the detector again")
         expect(first.people[0].thumbnail.width > 0 && abs(first.people[0].thumbnail.width * 96 - first.people[0].thumbnail.height * 64) < 1e-6,
                "a person's thumbnail is a square of the photograph's pixels")
+    }
+
+    // The left and right faces are deliberately delivered out of order. The third
+    // lies entirely outside the person matte, and a corrupt contour must be ignored.
+    struct Faces: MaskDetector {
+        var fail = false
+        func subject(_ image: CGImage) async throws -> FoundPicture? { nil }
+        func persons(_ image: CGImage) async throws -> [FoundPicture] { [] }
+        func people(_ image: CGImage) async throws -> FoundPicture? {
+            FoundPicture(width: 48, height: 32, bytes: (0..<(48 * 32)).map { $0 % 48 < 32 ? 255 : 0 })
+        }
+        func faceContours(_ image: CGImage) async throws -> [PortraitFeatures] {
+            if fail { throw SubjectFinder.Failure.failed("landmarks") }
+            func jaw(_ x: Int) -> [CGPoint] {
+                [CGPoint(x: x - 10, y: 14), CGPoint(x: x - 8, y: 22),
+                 CGPoint(x: x - 5, y: 27), CGPoint(x: x, y: 29),
+                 CGPoint(x: x + 5, y: 27), CGPoint(x: x + 8, y: 22), CGPoint(x: x + 10, y: 14)]
+            }
+            return [jaw(57), jaw(18), jaw(82), jaw(19), [], [CGPoint(x: CGFloat.nan, y: 1)]].map { PortraitFeatures(jaw: $0) }
+                + [PortraitFeatures(jaw: jaw(35), confidence: 0.1)]
+        }
+    }
+
+    /// A 1920 preview serves People with the original disconnected. A
+    /// smaller preview, or one made by another decoder, cannot stand in for it.
+    static func portraitProxy() async throws {
+        let file = scratch.appendingPathComponent("proxy.fixture")
+        let absent = scratch.appendingPathComponent("no-original.NEF")
+        func prepare(_ width: Int, _ how: String = "RAW 8") throws {
+            let header = RawProxy.Header(width: width, height: 48, how: how)
+            let data = Data(repeating: 0, count: width * 48 * RawProxy.bytesPerPixel)
+            _ = try data.withUnsafeBytes { try RawProxy.write(header, pixels: $0.baseAddress!, to: file) }
+        }
+        let probe = SlowDetector(delay: 0)
+        let finder = SubjectFinder(detector: probe, faceModelURL: nil)
+        let input = FindSource(frame: UUID(), url: absent, isRAW: true, decode: DecodeSettings(),
+                               proxy: file, decoder: .system)
+        try prepare(1920)
+        let matched = try? await finder.people(input, again: true)
+        expect(matched?.people.count == 1 && probe.calls.count == 1, "People uses a complete 1920 RAW proxy without another full decode")
+        if matched != nil {
+            let repeated = try await finder.people(input)
+            expect(repeated.tag == input.tag && probe.calls.count == 1, "a repeated People request reuses this frame’s memo")
+        }
+        try prepare(1919)
+        let small = try? await finder.people(input, again: true)
+        expect(small == nil, "a smaller proxy cannot silently lower portrait resolution")
+        try prepare(1920, "LibRaw")
+        let wrong = try? await finder.people(input, again: true)
+        expect(wrong == nil, "People rejects a proxy belonging to another RAW decoder")
+    }
+
+    static func thresholdGeometry() {
+        var agree = true
+        // Odd strides, unaligned rows, the exact 127/128 boundary, and a
+        // different resolution on either side of a fractional overlap.
+        for w in [1, 3, 7, 8, 9, 15, 16, 31, 32, 65] {
+            for seed in 0..<6 {
+                let h = 13
+                var a = picture(w, h, seed: seed)
+                if seed < 2 { a.bytes = [UInt8](repeating: seed == 0 ? 127 : 128, count: w * h) }
+                let indices = a.bytes.indices.filter { a.bytes[$0] >= 128 }
+                let xx = indices.map { $0 % w }, yy = indices.map { $0 / w }
+                var box: MaskRect?
+                if let x = xx.min(), let y = yy.min(), let r = xx.max(), let b = yy.max() {
+                    box = MaskRect(x: Double(x) / Double(w), y: Double(y) / Double(h),
+                                   width: Double(r - x + 1) / Double(w), height: Double(b - y + 1) / Double(h))
+                }
+                agree = agree && SubjectFinder.box(a) == box
+                for b in [picture(w, h, seed: 12), picture(w + 5, 9, seed: 9)] {
+                    var under = 0
+                    for i in indices {
+                        let x = Int((Double(i % w) + 0.5) / Double(w) * Double(b.width))
+                        let y = Int((Double(i / w) + 0.5) / Double(h) * Double(b.height))
+                        if b.bytes[y * b.width + x] >= 128 { under += 1 }
+                    }
+                    let fraction = indices.isEmpty ? 0 : Double(under) / Double(indices.count)
+                    agree = agree && SubjectFinder.overlap(a, under: b) == fraction &&
+                        SubjectFinder.overlap(a, under: b, within: box) == fraction
+                }
+            }
+        }
+        expect(agree, "mask bounds and centre-sampled overlap agree exactly with the per-pixel definition")
+    }
+
+    static func faces() async throws {
+        func confidence(_ score: Float, _ width: CGFloat = 120, _ support: Double = 0.86,
+                        _ details: Bool = true) -> PortraitConfidence {
+            PortraitConfidence.evaluate(landmarks: score, faceWidth: width, overlap: support, resolved: details)
+        }
+        expect(confidence(0.93) == .regions && confidence(0.73) == .wholeFace &&
+               confidence(0.92, 32) == .wholeFace && confidence(0.92, 120, 0.9, false) == .wholeFace,
+               "only sufficiently resolved faces offer individual regions")
+        expect(confidence(0.42) == .reject && confidence(.nan) == .reject && confidence(0.93, 120, 0.07) == .reject &&
+               confidence(0.93, 7) == .reject, "weak or unsupported faces yield no selection")
+        let file = scratch.appendingPathComponent("faces.png")
+        gradientPNG(file)
+        let source = FindSource(frame: UUID(), url: file, isRAW: false, decode: DecodeSettings())
+        let root = scratch.appendingPathComponent("faces/Masks")
+        let store = FoundMaskFiles(folder: root)
+        let finder = SubjectFinder(detector: Faces(), files: store)
+        let r = try await finder.people(source)
+        expect(r.faces.map(\.number) == [1, 2] && r.all != nil && r.count == 0,
+               "two distinct faces in one matte, with duplicate landmark observations removed")
+        if r.faces.count == 2 {
+            let left = r.faces[0].found, right = r.faces[1].found
+            var separated = r
+            // Person ordinals are deliberately in the opposite order from the faces.
+            separated.people = Array(r.faces.reversed()).enumerated().map { i, face in
+                var person = face
+                person.number = i + 1
+                person.found.mask.detector = SubjectFinder.personDetector
+                person.found.mask.instance = i + 1
+                return person
+            }
+            separated.resolvePortraits()
+            expect(separated.portraits.map(\.face) == [1, 2] && separated.portraits.map(\.person) == [2, 1] &&
+                   separated.portraits.map(\.number) == [1, 2],
+                   "one selector per person, matched by coverage, never by ordinal")
+            let torso = separated.people[0].found
+            var back = separated
+            back.faces = []
+            back.resolvePortraits()
+            expect(back.portraits.count == 2 && back.portraits.allSatisfy { $0.face == nil && $0.allowsBody },
+                   "a clear silhouette can offer body skin without a face selection")
+            var shared = separated
+            var pair = separated.people[0]
+            pair.found.picture.bytes = zip(left.picture.bytes, right.picture.bytes).map { max($0, $1) }
+            pair.found.box = SubjectFinder.box(pair.found.picture)
+            shared.people = [pair]
+            shared.resolvePortraits()
+            expect(shared.portraits.allSatisfy { !$0.allowsBody } && shared.portraits.compactMap(\.face).count == 2,
+                   "a shared silhouette cannot assign a person's arms to either face")
+            expect(FaceSelection.match(torso.box, in: separated.people, person: true)?.mask.instance == 1 &&
+                   FaceSelection.match(torso.box, in: [pair, pair], person: true) == nil,
+                   "re-find a body from its unique position or leave it untouched")
+            var area = torso.mask
+            area.detector = FoundMask.segmentedPersonDetector + "/bodySkin+hair"
+            expect(area.isPersonArea && !area.isFace && area.portraitRegions == [.bodySkin, .hair],
+                   "body details keep the silhouette as their independent anchor")
+            area.detector = FoundMask.segmentedPersonDetector + "/wholeFace"
+            expect(area.portraitRegions == nil, "unknown body provenance cannot reveal a face")
+            expect(PortraitRegion.toggling(.bodySkin, in: [.wholePerson]) == [.bodySkin] &&
+                   PortraitRegion.toggling(.wholePerson, in: [.facialSkin, .bodySkin]) == [.wholePerson] &&
+                   PortraitRegion.toggling(.wholeFace, in: [.facialSkin, .hair]) == [.wholeFace, .hair] &&
+                   PortraitRegion.toggling(.facialSkin, in: [.bodySkin, .wholeFace]) == [.facialSkin, .bodySkin],
+                   "the person is exclusive, face and body selections are siblings")
+            let a = left.picture, b = right.picture
+            expect(a.width == 96 && a.height == 64 && a.bytes[18 * 96 + 18] >= 240
+                   && a.bytes[28 * 96 + 10] == 0 && a.bytes[49 * 96 + 18] == 0
+                   && a.bytes[18 * 96 + 57] == 0 && b.bytes[18 * 96 + 57] >= 240
+                   && b.bytes[18 * 96 + 65] == 0 && a.bytes.contains(where: { $0 > 0 && $0 < 255 }),
+                   "a soft contour in source orientation, clipped to the person, never a face rectangle")
+            let part = try await finder.part(left)
+            let decoded = try JSONDecoder().decode(MaskPart.self, from: JSONEncoder().encode(part))
+            let reopened = FoundMaskFiles(folder: root)
+            let kept = try await reopened.read(decoded.asset ?? "", in: source.frame)
+            expect(decoded.faceBounds == left.box && decoded.faceBounds != nil &&
+                   FaceSelection.match(decoded.faceBounds, in: Array(r.faces.reversed()))?.picture.bytes == a.bytes,
+                   "re-find uses the saved position when the list is renumbered")
+            expect(FaceSelection.match(decoded.faceBounds, in: [r.faces[1]]) == nil &&
+                   FaceSelection.match(decoded.faceBounds, in: [r.faces[0], r.faces[0]]) == nil &&
+                   FaceSelection.match(nil, in: r.faces) == nil,
+                   "re-find refuses an adjacent, ambiguous or unanchored face")
+            try await bothPortraitStages(part, size: PixelSize(width: a.width, height: a.height), folder: root)
+            expect(decoded.found?.detector.contains("FaceLandmarks") == true && decoded.found?.instance == 1
+                   && kept?.bytes == a.bytes, "reopening reads the face matte and its provenance without redetection")
+        }
+        let noFaces = try await SubjectFinder(detector: Faces(fail: true), files: store).people(source)
+        expect(noFaces.all != nil && noFaces.faces.isEmpty && noFaces.faceDetectionFailed,
+               "landmark failure cannot disable whole-person masks")
+    }
+
+    /// The same mask file feeds both the pre-film and final-image paths.
+    static func bothPortraitStages(_ part: MaskPart, size: PixelSize, folder: URL) async throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { return expect(false, "Metal for portrait layers") }
+        FoundMaskFiles.shared.use(folder)
+        defer { FoundMaskFiles.shared.use(nil) }
+        var scene = LocalLayer(name: "Face 1", stage: .scene, parts: [part])
+        scene.scene?.exposure = 1
+        var printLayer = LocalLayer(name: "Face 1", stage: .finished, parts: [part])
+        printLayer.finished?.exposure = 1
+        guard let ask = SceneLayerWire.ask(LocalLayers(items: [scene]), source: size, hostCut: nil, decode: size),
+              let finished = FinishedLayers.of(LocalLayers(items: [printLayer]), adjustments: Adjustments(), source: size, toSource: .identity)
+        else { return expect(false, "portrait layer is routable before film and on the finished picture") }
+        let a = try SceneLayerWire.planes(for: ask, device: device)
+        let b = try await finished.planes(device: device)
+        expect(a.count == 1 && b.count == 1 && a.first?.values == b.first?.values &&
+               a.first?.values.contains(where: { $0 >= 32768 }) == true, "portrait coverage agrees before film and after it")
+    }
+
+    /// Optional local Vision probe. The portrait and outputs stay out of the app.
+    static func portrait(_ url: URL, finder: SubjectFinder, output: String?, measure: Bool = false) async throws {
+        let copy = scratch.appendingPathComponent(UUID().uuidString + "." + url.pathExtension)
+        try FileManager.default.copyItem(at: url, to: copy)
+        let source = FindSource(frame: UUID(), url: copy, isRAW: false, decode: DecodeSettings())
+        let result = try await finder.people(source)
+        if measure {
+            print("note  face sample: \(url.lastPathComponent) · \(result.faces.count) detected")
+            expect(!result.faceDetectionFailed, "face request completed")
+            if ProcessInfo.processInfo.environment["SPK_FACE_TEST_NEGATIVE"] == url.lastPathComponent {
+                expect(result.faces.isEmpty, "a negative control must not produce a face")
+            }
+        } else {
+            expect(!result.faces.isEmpty && !result.faceDetectionFailed, "Vision found a selectable facial contour")
+        }
+        for face in result.faces {
+            if ProcessInfo.processInfo.environment["SPK_FACE_TEST_MODEL"] != nil {
+                expect(face.found.mask.detector == FoundMask.segmentedFaceDetector, "used the local face segmentation model")
+            }
+            let a = face.found.picture
+            guard let box = face.found.box else { expect(false, "a face must have a box"); continue }
+            print("note  face \(face.number) in S: \(box)")
+            let pixels = a.bytes.filter { $0 >= 128 }.count
+            expect(pixels > 40 && Double(pixels) < Double(a.width * a.height) * box.width * box.height * 0.96,
+                   "the selected face does not fill its bounding box")
+            func save(_ picture: FoundPicture, _ name: String) {
+                guard let folder = output else { return }
+                let out = URL(fileURLWithPath: folder).appendingPathComponent(name + ".png")
+                let provider = CGDataProvider(data: Data(picture.bytes) as CFData)!
+                let image = CGImage(width: picture.width, height: picture.height, bitsPerComponent: 8, bitsPerPixel: 8,
+                                    bytesPerRow: picture.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: [],
+                                    provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+                guard let dest = CGImageDestinationCreateWithURL(out as CFURL, "public.png" as CFString, 1, nil) else {
+                    return expect(false, "could not open the output folder for the face probe")
+                }
+                CGImageDestinationAddImage(dest, image, nil)
+                expect(CGImageDestinationFinalize(dest), "wrote a mask for inspection")
+            }
+            save(a, "mask-\(face.number)")
+            guard ProcessInfo.processInfo.environment["SPK_FACE_TEST_REGIONS"] != nil else { continue }
+            let parts = try await finder.portraitRegions(face.number, source: source)
+            let regions = Set(parts.keys)
+            print("note  portrait \(face.number) \(regions.map(\.rawValue).sorted())")
+            expect(parts[.wholeFace]?.picture.bytes == a.bytes, "the entire face is unchanged by subdivision")
+            if !face.hasDetails { expect(regions == [.wholeFace], "weak landmarks yield only a whole face") }
+            for (region, part) in parts where region != .wholeFace {
+                save(part.picture, "region-\(face.number)-\(region.rawValue)")
+                expect(part.box == face.found.box && part.mask.portraitRegions == [region] &&
+                       part.picture.bytes.count == a.bytes.count && part.picture.bytes.contains(where: { $0 >= 128 }),
+                       "a region retains its face anchor and has nonempty coverage")
+                let outside = region == .bodySkin || region == .hair
+                let ok = zip(part.picture.bytes, a.bytes).allSatisfy { q, f in outside ? Int(q) + Int(f) <= 255 : q <= f }
+                expect(ok, "external masks exclude the face, details stay inside it")
+            }
+            if let whites = parts[.eyeWhites]?.picture, let iris = parts[.irisAndPupil]?.picture {
+                expect(zip(whites.bytes, iris.bytes).allSatisfy { Int($0) + Int($1) <= 255 }, "eye regions do not overlap")
+            }
+            if let lips = parts[.lips]?.picture, let points = face.features?.lips, !points.isEmpty,
+               let extent = SubjectFinder.box(lips) {
+                let landmarkY = points.map(\.y).reduce(0, +) / CGFloat(points.count)
+                let matteY = (extent.y + extent.height / 2) * Double(lips.height)
+                expect(abs(matteY - landmarkY) < Double(lips.height) * box.height * 0.08,
+                       "lip coverage follows source landmarks in top-left coordinates \(matteY) vs \(landmarkY)")
+            }
+            if url.lastPathComponent == "portrait.jpg", face.number == 1 {
+                let expected: Set<PortraitRegion> = [.teeth, .irisAndPupil, .eyeWhites, .hair, .bodySkin]
+                expect(expected.isSubset(of: regions), "visible eyes, teeth and hands of the reference portrait")
+                if let lips = parts[.lips]?.picture, let extent = SubjectFinder.box(lips) {
+                    expect(extent.y > 0.22 && extent.y + extent.height < 0.31, "lips cover the mouth, never the forehead")
+                }
+                let pair: Set<PortraitRegion> = [.facialSkin, .lips]
+                guard let union = PortraitRegions.combined(pair, from: parts) else {
+                    return expect(false, "a large frontal face has usable skin and lips")
+                }
+                expect(union.mask.portraitRegions == pair && union.box == face.found.box &&
+                       union.picture.bytes != a.bytes, "combined choices have distinct provenance and coverage")
+                let part = try await finder.part(union)
+                try await bothPortraitStages(part, size: PixelSize(width: a.width, height: a.height),
+                                             folder: scratch.appendingPathComponent("portrait-masks"))
+                let unknown = [PortraitRegion.wholeFace: face.found]
+                expect(PortraitRegions.combined(pair, from: unknown) == nil, "a failed detail never broadens to a face")
+            }
+        }
     }
 
     // MARK: K

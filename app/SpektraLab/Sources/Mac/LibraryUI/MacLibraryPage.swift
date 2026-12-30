@@ -34,8 +34,64 @@ struct MacLibraryPage: View {
 
     var body: some View {
         let store = MacLibraryUI.store(model)
-        let rows = store.images
+        let rows = browser.visibleCaptures(store.images)
+        let follow = browser.followID
         return presentations(window(store, rows), store)
+            .task(id: follow) {
+                if let follow { await followCaptures(store, id: follow) }
+            }
+            .onChange(of: browser.selection) { _, selection in
+                if browser.followID != nil && selection != browser.followedSelection { browser.followID = nil }
+            }
+            .onChange(of: browsing) { _, active in if !active { browser.followID = nil } }
+    }
+
+    private var browsing: Bool {
+        inFront && MacShellPath.split(router.path).stacked.isEmpty && !browser.modal
+    }
+
+    private func followCaptures(_ store: any MacLibraryData, id: UUID) async {
+        guard let folder = store.captureFolder, let source = store.selectedSourceID else { return }
+        let collection = store.selectedCollectionID, revision = store.sourceRevision
+        let monitor = CaptureMonitor()
+        func active() -> Bool {
+            !Task.isCancelled && browser.followID == id && browser.selection == browser.followedSelection && browsing &&
+                store.sourceRevision == revision && store.selectedSourceID == source && store.selectedCollectionID == collection &&
+                !model.exporter.isExporting && !MacExportRun.shared.isRunning && !MacBatchDevelop.shared.isRunning
+        }
+        defer { if browser.followID == id { browser.followID = nil } }
+        // A header refresh can supersede the sync's own reload. Keep the
+        // newest target until its row lands, unless the user takes over.
+        var pending: String?
+        var retry = 0
+        do {
+            while active() {
+                let batch = try await monitor.next(in: folder)
+                guard active() else { return }
+                if browser.incompleteCaptures != batch.incomplete { browser.incompleteCaptures = batch.incomplete }
+                if let url = batch.target { pending = CatalogSourcesStore.key(url.path); retry = 0 }
+                if batch.sync || (pending != nil && retry > 0 && retry % 5 == 0) {
+                    await store.synchronize(source)
+                    guard active() else { return }
+                }
+                if let path = pending, active() {
+                    retry += 1
+                    func match() -> MacImage? {
+                        store.images.first { CatalogSourcesStore.key($0.url.path) == path }
+                    }
+                    while match() == nil && store.hasMore && active() {
+                        let count = store.images.count
+                        await store.loadMore()
+                        if store.images.count == count { break }
+                    }
+                    if active(), let image = match(), !image.isOffline, !image.isTrashed {
+                        browser.follow(image)
+                        pending = nil
+                    } else if retry >= 30 { pending = nil }
+                }
+                try await Task.sleep(for: .seconds(1))
+            }
+        } catch { return }
     }
 
     /// The page's part of the window (`MainWindowLayout`, 2026-10-27): the column and the viewer. The bar,
@@ -157,9 +213,20 @@ struct MacLibraryPage: View {
     /// Buttons drawn nowhere, so a hardware keyboard reaches them (as the window pages do, `HiddenKeyEquivalent`).
     /// The arrows, Return and Delete stand down while a text field has the keyboard.
     private func keys(_ rows: [MacImage]) -> some View {
-        let typing = browser.typing || browser.modal || router.cover != nil || !router.sheets.isEmpty || actions.confirmingRemoval || actions.refusal != nil   // a field has the keys, or the import or export page is up
+        let typing = browser.typing || MacShortcutRegistry.shared.typing || browser.modal || router.cover != nil || !router.sheets.isEmpty || actions.confirmingRemoval || actions.refusal != nil   // a field has the keys, or the import or export page is up
         let step = max(browser.columns, 1)
+        let store = model.macLibrary
+        let choosing = !typing
+        let stack = store.adjustmentHistory
+        let history = choosing && stack.hasHistory ? UndoRedoActions(
+            undo: { stack.move(back: true, store: store) },
+            redo: { stack.move(back: false, store: store) }
+        ) : nil
         return Group {
+            HiddenKeyEquivalent(title: L("Reject"), key: "x", enabled: choosing && !browser.selection.isEmpty && store.supportsAdjustments && !stack.busy) {
+                guard !MacShortcutRegistry.shared.typing, !MacAppKitEdit.isKeyRepeat else { return }
+                actions.reject(browser.picked(in: rows), store: store)
+            }
             HiddenKeyEquivalent(title: L("Previous"), key: .leftArrow, enabled: !typing) { browser.move(-1, extend: false, in: rows) }
             HiddenKeyEquivalent(title: L("Next"), key: .rightArrow, enabled: !typing) { browser.move(1, extend: false, in: rows) }
             HiddenKeyEquivalent(title: L("Up"), key: .upArrow, enabled: !typing) { browser.move(-step, extend: false, in: rows) }
@@ -171,9 +238,14 @@ struct MacLibraryPage: View {
             HiddenKeyEquivalent(title: L("Open in Develop"), key: .return, enabled: !typing) {
                 if let image = browser.primary(rows) { open(image) }
             }
-            HiddenKeyEquivalent(title: L("Remove"), key: .delete, enabled: !typing) {
-                let ids = Set(rows.filter { browser.selection.contains($0.id) }.compactMap { $0.develop?.frameID })
-                if !ids.isEmpty { confirmRemoval(ids) }
+            HiddenKeyEquivalent(title: L("Remove"), key: .delete, enabled: choosing) {
+                guard !MacShortcutRegistry.shared.typing, !MacAppKitEdit.isKeyRepeat else { return }
+                let chosen = browser.picked(in: rows)
+                if store.tree.find(store.selectedCollectionID)?.kind == .trash {
+                    actions.askDiscard(chosen, store: store)
+                } else {
+                    actions.removeFromSpektraLab(chosen, frames: Set(chosen.compactMap { $0.develop?.frameID }), store: store)
+                }
             }
             // Esc: while a field is being edited it ends that (the owner, 2026-10-26); otherwise it lets
             // the selection go, as it always has.
@@ -191,5 +263,6 @@ struct MacLibraryPage: View {
             // The digits (ratings) are the window's (`MainWindowLayout.ratingKeys`): 冲洗 and 编辑 rate too.
         }
         .accessibilityHidden(true)
+        .focusedSceneValue(\.padEditActions, history)
     }
 }

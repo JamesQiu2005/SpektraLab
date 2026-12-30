@@ -2,6 +2,13 @@
  "about": "The self-tests `tools/selftest.sh` runs (`tools/gate.py selftest`), in its order: a step builds (`build`: swiftc's arguments, through tools/gate/swiftc) and runs (`run`: a bash line, in app/SpektraLab, with $here $src $out). `group`: run alone with its group (one binary built at one path). `weight`: seconds it runs, longest first. `reads`: what it reads besides its command line; `reads_only`: it compiles nothing, so `reads` and the line are all. Made from selftest.sh on 2026-11-14; a new self-test is a new step here. `component`: the step's own component, where its compile list alone would guess another (`gate.py self-test`).",
  "steps": [
   {
+   "id": "swarm_selftest",
+   "run": "python3 -B \"$here/tools/gate/swarm_selftest.py\"",
+   "reads": ["tools/gate/swarm.py", "tools/gate/swarm.resources.json", "tools/gate/check_health.py",
+             "tools/gate/swarm_dashboard.py", "tools/gate/swarm.html"],
+   "reads_only": true
+  },
+  {
    "id": "quick_fixes_check",
    "run": "bash \"$here/tools/quick_fixes_check.sh\""
   },
@@ -76,16 +83,67 @@
    ]
   },
   {
+   "id": "lut_thumbnail_selftest",
+   "build": [
+    "-O",
+    "-parse-as-library",
+    "-o",
+    "$out/lut_thumbnail_selftest",
+    "$src/Model/Format.swift",
+    "$src/Model/Localization.swift",
+    "$src/Model/FeatureFlags.swift",
+    "$src/Model/FilmParams.swift",
+    "$src/Model/FrameEdit.swift",
+    "$src/Model/Watermark.swift",
+    "$src/Model/LocalLayers.swift",
+    "$src/Model/Adjustments.swift",
+    "$src/Model/CurveMath.swift",
+    "$src/Model/Geometry.swift",
+    "$src/Model/FilmEdge.swift",
+    "$src/Model/LensEdge.swift",
+    "$src/Model/Stock.swift",
+    "$src/Model/HalfFramePair.swift",
+    "$src/Model/SettingsClipboard.swift",
+    "$src/Services/EditPresetStore.swift",
+    "$src/Model/CubeLUT.swift",
+    "$src/Model/AdobeLook.swift",
+    "$src/Services/LUTStore.swift",
+    "$src/Engine/Layer2LUT.swift",
+    "$src/Services/LUTThumbnailQueue.swift",
+    "$here/tools/selftest_theme_shim.swift",
+    "$here/tools/lut_thumbnail_selftest.swift"
+   ],
+   "run": "\"$out/lut_thumbnail_selftest\"",
+   "component": "develop"
+  },
+  {
    "id": "library_browser_selftest",
    "build": [
     "-O",
     "-parse-as-library",
     "$src/Services/LibraryBrowser.swift",
+    "$src/Mac/Library/LibraryMutation.swift",
     "$here/tools/library_browser_selftest.swift",
     "-o",
     "$out/library_browser_selftest"
    ],
    "run": "\"$out/library_browser_selftest\""
+  },
+  {
+   "id": "capture_follow_selftest",
+   "build": [
+    "-O",
+    "-parse-as-library",
+    "$src/Engine/LensProfile.swift",
+    "$src/Engine/LensProfileReader.swift",
+    "$src/Mac/Library/CaptureFeed.swift",
+    "$here/tools/capture_follow_selftest.swift",
+    "-o",
+    "$out/capture_follow_selftest"
+   ],
+   "run": "\"$out/capture_follow_selftest\"",
+   "reads": ["SampleSources/overscan/plain_bund.jpg"],
+   "component": "library"
   },
   {
    "id": "relink_selftest",
@@ -512,6 +570,7 @@
     "$src/Engine/PictureMemory.swift",
     "$src/Engine/Layer2Local.swift",
     "$src/Engine/Layer2LUT.swift",
+    "$src/Model/AdobeLook.swift",
     "$src/Services/LUTStore.swift",
     "$here/tools/selftest_theme_shim.swift",
     "$here/tools/layer2_lut_selftest.swift"
@@ -544,6 +603,8 @@
     "$src/Model/SettingsClipboard.swift",
     "$src/Services/EditPresetStore.swift",
     "$src/Model/CubeLUT.swift",
+    "$src/Model/AdobeLook.swift",
+    "$src/Services/LUTBrowseGrid.swift",
     "$src/Services/LUTStore.swift",
     "$src/Engine/Layer2LUT.swift",
     "$here/tools/selftest_theme_shim.swift",
@@ -965,6 +1026,8 @@
     "$src/Model/FrameEdit.swift",
     "$src/Model/Watermark.swift",
     "$src/Model/LocalLayers.swift",
+    "$src/Engine/GamutWarning.swift",
+    "$src/Engine/PrinterProof.swift",
     "$src/Model/Geometry.swift",
     "$src/Model/FilmEdge.swift",
     "$src/Model/LensEdge.swift",
@@ -979,6 +1042,7 @@
     "$src/Engine/Layer2LUT.swift",
     "$src/Engine/PictureMemory.swift",
     "$src/Engine/NeutralPick.swift",
+    "$src/Engine/ColourSample.swift",
     "$src/Engine/RawExposure.swift",
     "$src/Engine/LibRawDecode.swift",
     "$src/Engine/LensProfile.swift",

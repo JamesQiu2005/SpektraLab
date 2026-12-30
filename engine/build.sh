@@ -28,6 +28,10 @@
 set -euo pipefail
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# A whole invocation owns the host slot. Nested engine steps inherit it.
+if [[ -n "${SPK_SWARM_SESSION:-}" && -z "${SPK_SWARM_HELD:-}" ]]; then
+  exec python3 "$here/../app/SpektraLab/tools/gate/swarm.py" run -- /bin/bash "$0" "$@"
+fi
 out="$here/build"
 mkdir -p "$out"
 

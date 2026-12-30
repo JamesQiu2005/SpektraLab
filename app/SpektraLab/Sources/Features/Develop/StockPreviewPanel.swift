@@ -46,16 +46,21 @@ struct StockPreviewPanel: View {
     private var paperShelf: StockShelf { memory.shelf(.paper, otherwise: paperKind) }
     /// This page's claim on what the strip shows (`StripClients`).
     @State private var client = UUID()
+    @State private var peek = StockPeek()
+    private var mode: StockPreviewMode { DevelopPanelPrefs.shared.stockPreviews }
 
     private var filmCards: [StockPreviewCard] { filmShelf.cards(strip.filmCards) }
     /// **The film grid's cards** (DESIGN 2.5.0 §17): the shelf's, less what a maker's Edge Print leaves out. The grid's
     /// alone: the rows that scroll sideways have no makers' headers to carry the control, and are not narrowed.
     /// Whether a film has an edge print is `EdgeLook`'s to say, and nobody else's.
-    private static let hasEdgePrint: (String) -> Bool = { EdgeLook.of($0).print }
-    private var edgeChoices: Set<String> { StockPreviewRules.edgeChoices(filmCards, hasPrint: Self.hasEdgePrint) }
+    private var hasEdgePrint: (String) -> Bool {
+        let gauge = session.edit.filmEdge.format.gauge
+        return { EdgeLook.of($0).prints(on: gauge) }
+    }
+    private var edgeChoices: Set<String> { StockPreviewRules.edgeChoices(filmCards, hasPrint: hasEdgePrint) }
     private var gridFilmCards: [StockPreviewCard] {
         StockPreviewRules.edgeFiltered(filmCards, printOnly: prefs.edgePrintBrands, selected: session.edit.params.filmStock,
-                                       hasPrint: Self.hasEdgePrint)
+                                       hasPrint: hasEdgePrint)
     }
     /// Every paper, those that cannot print the film greyed (`StockPreviewRules.paperShelf`);
     /// live are `strip.paperCards` that also print a film on the film row's shelf.
@@ -70,7 +75,7 @@ struct StockPreviewPanel: View {
     /// What may be asked for: in the grid, the film cards its makers' choices leave (a card narrowed away is not on
     /// screen, and is not rendered).
     private var cards: [StockPreviewCard] {
-        ((room != nil && foldable ? gridFilmCards : filmCards) + paperCards).filter { strip.isLive($0) && serves($0) }
+        (((room != nil && foldable) || mode != .automatic ? gridFilmCards : filmCards) + paperCards).filter { strip.isLive($0) && serves($0) }
     }
     private var chosenPaper: String { StockPreviewRules.chosenPaper(session.edit.params) }
     /// Under a foldable strip's cards, before the next header.
@@ -94,27 +99,37 @@ struct StockPreviewPanel: View {
         }
         .onChange(of: session.edit, initial: true) { _, edit in strip.edit = edit }
         .follows(session.edit) { _ in if strip.edit != session.edit { strip.edit = session.edit } }
+        .id(mode)
+        .onChange(of: mode) { _, _ in peek.cancel(); show() }
+        .onChange(of: peek.target) { _, _ in show() }
         .onChange(of: visible) { _, _ in show() }
         .onChange(of: strip.paperCards) { _, _ in show() }
         .onChange(of: filmShelf) { _, _ in show() }
         .onChange(of: prefs.edgePrintBrands) { _, _ in show() }
-        .onChange(of: session.edit.params.filmStock) { _, _ in show() }
-        .onChange(of: appliesFilm) { _, _ in show() }
+        .onChange(of: session.edit.params.filmStock) { _, _ in peek.cancel(); show() }
+        .onChange(of: appliesFilm) { _, _ in peek.cancel(); show() }
         .onChange(of: paperShelf) { _, _ in show() }
         // A star put on or taken off changes what the Favourites shelf holds.
         .onChange(of: StockPersonal.shared.revision) { _, _ in show() }
         // A folded strip's cards are not on screen: they are not asked for.
-        .onChange(of: filmFolded) { _, folded in if folded { visible.subtract(filmCards.map(\.slot)) } }
-        .onChange(of: paperFolded) { _, folded in if folded { visible.subtract(paperCards.map(\.slot)) } }
+        .onChange(of: filmFolded) { _, folded in if folded { peek.cancel(); visible.subtract(filmCards.map(\.slot)) } }
+        .onChange(of: paperFolded) { _, folded in if folded { peek.cancel(); visible.subtract(paperCards.map(\.slot)) } }
         // SwiftUI may retain this panel and its unchanged geometry when a
         // different step covers it. Keep the viewport, but release the card
         // references/jobs; on return no preference change is guaranteed.
-        .onAppear { show() }
-        .onDisappear { StripClients.release(strip, by: client) }
+        .onAppear {
+            #if DEBUG
+            StockPeek.mounted = peek
+            #endif
+            show()
+        }
+        .environment(peek)
+        .onDisappear { peek.cancel(); StripClients.release(strip, by: client) }
         // Another frame on the kept page (2.4.0 A2b): its strip, given the edit and asked for the cards on screen; the
         // last frame's strip was let go with its session (`StockStrip.leave`). The shelves back to All, as a page made
         // for the frame opened; the rows' sideways places are kept (the same cards, in the same order).
         .onChange(of: ObjectIdentifier(strip)) { _, _ in
+            peek.cancel()
             filmKind = .all; paperKind = .all
             strip.edit = session.edit
             show()
@@ -154,8 +169,14 @@ struct StockPreviewPanel: View {
         let w = Double(width)
         func section(_ cards: [StockPreviewCard], folded: Bool, dragged: Double?, standard: Double) -> StripSplit.Section {
             let groups = StockPreviewRules.groups(cards).map { (headed: !$0.brand.isEmpty, count: $0.cards.count) }
-            return .init(open: !folded, min: StockGridRule.minHeight(width: w),
-                         content: StockGridRule.contentHeight(groups: groups, width: w), dragged: dragged, standard: standard)
+            let list = mode != .automatic
+            let layout = StockGridLayout(groups: groups, width: w, list: list)
+            let minimum = StockGridRule.padTop + StockGridRule.brandHeader + StockGridRule.gap + layout.rowHeight + StockGridRule.padBottom
+            // The first brand may contain just one film. Count intervening headers too.
+            let third = list ? layout.rows.prefix(3).last : nil
+            let preferred = third.map { $0.top + layout.rowHeight + StockGridRule.padBottom } ?? minimum
+            return .init(open: !folded, min: minimum, content: layout.content, dragged: dragged,
+                         standard: max(preferred, standard), preferredMin: preferred)
         }
         let header = ColumnSectionHeader<EmptyView>.height
         let grips = (filmFolded ? 0 : StripSplitGrip.height) + (paperFolded ? 0 : StripSplitGrip.height)
@@ -177,7 +198,7 @@ struct StockPreviewPanel: View {
                 if let crop { cropButton(crop).rowEnabled(appliesFilm) }
             }
             if !filmFolded {
-                filmGrid.frame(height: split.film).rowEnabled(filmLive)
+                filmGrid(width).frame(height: split.film)
                 grip(.film, layout, shown: split.film)
             }
             ColumnSectionHeader(title: L("Paper"), folded: paperFolded, id: "paper",
@@ -185,7 +206,7 @@ struct StockPreviewPanel: View {
                 paperPill(small: true).rowEnabled(appliesFilm)
             }
             if !paperFolded {
-                paperGrid.frame(height: split.paper).rowEnabled(appliesFilm)
+                paperGrid(width).frame(height: split.paper)
                 grip(.paper, layout, shown: split.paper)
             }
             rest
@@ -193,15 +214,15 @@ struct StockPreviewPanel: View {
     }
 
     // A new shelf is a new grid: it starts at its chosen card, or at its first.
-    private var filmGrid: some View {
+    private func filmGrid(_ width: CGFloat) -> some View {
         StockGrid(session: session, strip: strip, cards: gridFilmCards, selected: session.edit.params.filmStock,
-                  width: width, name: "film", visible: $visible, active: filmLive, pictured: appliesFilm,
+                  width: width, name: "film", visible: $visible, mode: mode, peek: peek, active: filmLive, pictured: appliesFilm,
                   edgeChoices: edgeChoices, edgePrintOnly: prefs.edgePrintBrands,
                   setEdge: { brand, filter in prefs.setEdgeFilter(filter, for: brand) }).id(filmShelf)
     }
-    private var paperGrid: some View {
+    private func paperGrid(_ width: CGFloat) -> some View {
         StockGrid(session: session, strip: strip, cards: paperCards, selected: chosenPaper,
-                  width: width, name: "paper", visible: $visible, serves: serves, active: appliesFilm).id(paperShelf)
+                  width: width, name: "paper", visible: $visible, mode: mode, peek: peek, serves: serves, active: appliesFilm).id(paperShelf)
     }
 
     /// A strip's grip, under its cards: it sizes the strip above it and nothing else (`StripSplit.drag`). Each step
@@ -298,12 +319,20 @@ struct StockPreviewPanel: View {
         StockShelfPill(title: L("Paper"), shelves: StockShelf.paper, shelf: memory.binding(.paper, kind: $paperKind), all: allPaperCards, small: small)
     }
     // A new shelf is a new row: it starts at its chosen card, or at its first.
-    private var filmRow: some View {
+    @ViewBuilder private var filmRow: some View {
+        if mode == .automatic { automaticFilmRow }
+        else { GeometryReader { geo in filmGrid(geo.size.width) }.frame(height: 142) }
+    }
+    private var automaticFilmRow: some View {
         StockPreviewRow(session: session, strip: strip, cards: filmCards, selected: session.edit.params.filmStock,
                         compact: compact, rows: rows, visible: $visible, active: filmLive, pictured: appliesFilm).id(filmShelf)
     }
     // Always there: under a slide, or a film shelf no paper serves, every card greyed.
-    private var paperRow: some View {
+    @ViewBuilder private var paperRow: some View {
+        if mode == .automatic { automaticPaperRow }
+        else { GeometryReader { geo in paperGrid(geo.size.width) }.frame(height: 142) }
+    }
+    private var automaticPaperRow: some View {
         StockPreviewRow(session: session, strip: strip, cards: paperCards, selected: chosenPaper,
                         compact: compact, rows: rows, visible: $visible, serves: serves, active: appliesFilm).id(paperShelf)
     }
@@ -311,7 +340,11 @@ struct StockPreviewPanel: View {
     /// The cards on screen are asked for; none while the film is off — they would be pictures of a film not applied.
     private func show() {
         guard appliesFilm else { StripClients.release(strip, by: client); return }
-        StripClients.show(cards.filter { visible.contains($0.slot) }, on: strip, by: client)
+        guard mode == .automatic || (mode == .onDemand && peek.target != nil) else {
+            StripClients.release(strip, by: client)
+            return
+        }
+        StripClients.show(mode.requests(cards, visible: visible, target: peek.target), on: strip, by: client)
     }
 
     private func pillsRow(cropInWords: Bool) -> some View {
@@ -353,15 +386,28 @@ struct EnlargerPaperRow: View {
     var compact = false
     @State private var visible: Set<String> = []
     @State private var client = UUID()
+    @State private var peek = StockPeek()
+    private var mode: StockPreviewMode { DevelopPanelPrefs.shared.stockPreviews }
 
     private var cards: [StockPreviewCard] {
         shelf.cards(StockPreviewRules.paperShelf(under: session.edit.params.filmStock))
     }
 
     var body: some View {
-        StockPreviewRow(session: session, strip: strip, cards: cards, selected: StockPreviewRules.chosenPaper(session.edit.params),
-                        compact: compact, visible: $visible, active: session.appliesFilm)
-            .id(shelf)
+        Group {
+            if mode == .automatic {
+                StockPreviewRow(session: session, strip: strip, cards: cards, selected: StockPreviewRules.chosenPaper(session.edit.params),
+                                compact: compact, visible: $visible, active: session.appliesFilm)
+            } else {
+                GeometryReader { geo in
+                    StockGrid(session: session, strip: strip, cards: cards, selected: StockPreviewRules.chosenPaper(session.edit.params),
+                              width: geo.size.width, name: "paper", visible: $visible, mode: mode, peek: peek, active: session.appliesFilm)
+                }.frame(height: 142)
+            }
+        }
+            .id(shelf).id(mode)
+            .onChange(of: mode) { _, _ in peek.cancel(); show() }
+            .onChange(of: peek.target) { _, _ in show() }
             .onChange(of: session.edit, initial: true) { _, edit in strip.edit = edit }
         .follows(session.edit) { _ in if strip.edit != session.edit { strip.edit = session.edit } }
             .onChange(of: visible) { _, _ in show() }
@@ -369,15 +415,21 @@ struct EnlargerPaperRow: View {
             .onChange(of: shelf) { _, _ in show() }
             .onChange(of: StockPersonal.shared.revision) { _, _ in show() }
             .onAppear { show() }
-            .onDisappear { StripClients.release(strip, by: client) }
+            .environment(peek)
+            .onDisappear { peek.cancel(); StripClients.release(strip, by: client) }
             // Another frame on the kept page (2.4.0 A2b): its strip, given the edit and asked for the cards on screen.
-            .onChange(of: ObjectIdentifier(strip)) { _, _ in strip.edit = session.edit; show() }
+            .onChange(of: ObjectIdentifier(strip)) { _, _ in peek.cancel(); strip.edit = session.edit; show() }
     }
 
     private func show() {
         // None while the film is off (Apply Film Emulation): pictures of a film not applied.
         guard session.appliesFilm else { StripClients.release(strip, by: client); return }
-        StripClients.show(cards.filter { strip.isLive($0) && visible.contains($0.slot) }, on: strip, by: client)
+        guard mode == .automatic || (mode == .onDemand && peek.target != nil) else {
+            StripClients.release(strip, by: client)
+            return
+        }
+        StripClients.show(mode.requests(cards.filter { strip.isLive($0) }, visible: visible, target: peek.target),
+                          on: strip, by: client)
     }
 }
 
@@ -578,6 +630,8 @@ extension StockPreviewCard {
 /// A stock card's button, whatever face it wears: a strip's row (`StockPreviewRow`) and the desktop's grid
 /// (`StockGrid`) have the one tap, right-click menu and VoiceOver element (out of `StockPreviewRow`, 2026-11-16).
 struct StockCardButton<Face: View>: View {
+    @Environment(StockPeek.self) private var peek
+    @Environment(StockCurveViewer.self) private var viewer
     let session: OpenFrameSession
     let strip: StockStrip
     let card: StockPreviewCard
@@ -597,16 +651,21 @@ struct StockCardButton<Face: View>: View {
         StockPerf.tally.cardBodies += 1
         // Each asked once a body: the star is a catalogue lookup and a pattern match on the id (`favouriteID`), which
         // the face, the menu and the VoiceOver name each asked again (a Release `sample`, 2026-11-24).
-        let starred = isStarred, state = strip.state(card), stockable = card.canBeStarred()
+        let starred = isStarred, state = live && pictured ? strip.state(card) : nil, stockable = card.canBeStarred()
         return Button(action: pick) { face(live && pictured ? state : nil, starred) }
             .buttonStyle(.plain)
+            .onKeyPress(.return) { guard live else { return .ignored }; pick(); return .handled }
+            .help(accessibilityName(starred: starred))
             .accessibilityLabel(accessibilityName(starred: starred))
             .accessibilityIdentifier("stock-preview." + card.slot)
-            .accessibilityValue(live && pictured && state.isRendering ? L("Developing") : "")
+            .accessibilityValue(state?.isRendering == true ? L("Developing") : "")
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityActions {
-                if stockable { Button(favouriteWord(starred)) { toggleFavourite() } }
-                if live { Button(L("Retry")) { strip.refresh() } }
+                if stockable {
+                    Button(favouriteWord(starred)) { toggleFavourite() }
+                    curveButton
+                }
+                if live && pictured { Button(L("Retry")) { strip.refresh() } }
             }
             .contextMenu { menu(starred: starred, stockable: stockable) }
     }
@@ -619,7 +678,11 @@ struct StockCardButton<Face: View>: View {
         // The chosen card again changes nothing (`StockPreviewRules.pick`).
         let p = session.edit.params
         switch StockPreviewRules.pick(card, film: p.filmStock, paper: StockPreviewRules.chosenPaper(p)) {
-        case .film(let film): session.change { $0.params.load(film: film) }
+        case .film(let film):
+            let slide = catalog.isSlide(film)
+            if slide { Log.note(.develop, "slide selected", ["film": film]) }
+            session.change { $0.params.load(film: film) }
+            if slide { Log.note(.develop, "slide applied", ["film": session.edit.params.filmStock]) }
         case .paper(let paper): session.change { $0.params.print(on: paper) }
         case .digitalIntermediate: session.change { $0.params.scanFilm = false; $0.params.digitalIntermediate = true }
         // The paper stays as it was: "which paper" and "is there a paper" are two questions, as for the DI.
@@ -636,15 +699,24 @@ struct StockCardButton<Face: View>: View {
         catalog.setFavourite(card.stock, !isStarred)
     }
 
+    @ViewBuilder private var curveButton: some View {
+        if let stock = catalog.stock(card.stock) {
+            Button { peek.cancel(); viewer.inspect(stock) } label: {
+                Label(L("Characteristic Curve"), systemImage: "chart.xyaxis.line")
+            }
+        }
+    }
+
     /// The right-click menu (2026-11-15): Favourite on every card of a stock, above Retry
     /// where the card is live. The Digital Intermediate's and No Paper's cards are no stock's: Retry alone, or none.
     @ViewBuilder private func menu(starred: Bool, stockable: Bool) -> some View {
         if stockable {
+            curveButton
             Button { toggleFavourite() } label: {
                 Label(favouriteWord(starred), systemImage: starred ? "star.slash" : "star")
             }
         }
-        if live { Button(L("Retry")) { strip.refresh() } }
+        if live && pictured { Button(L("Retry")) { strip.refresh() } }
     }
 
     /// The card's name; a cine stock says so, on a paper card the film's recommended paper says so, and a star.
@@ -652,6 +724,12 @@ struct StockCardButton<Face: View>: View {
         var name: String = catalog.stock(card.stock)?.name ?? card.shownName
         if StockPreviewRules.wearsCinePill(card) { name += L(", cine") }
         if card.strip == .paper, catalog.isRecommendedPairing(film: card.film, paper: card.stock) { name += L(", the film's own paper") }
+        if !live {
+            if !session.appliesFilm { name += " · " + L("Apply Film Emulation") }
+            else if catalog.isSlide(card.film) { name += " · " + L("Slides are scanned without paper.") }
+            else if card.isDigitalIntermediate { name += " · " + L("Digital Intermediate requires a colour negative.") }
+            else { name += " · " + (catalog.whyNotPrinted(film: card.film, on: card.stock) ?? L("Unavailable with this film filter.")) }
+        }
         return name + (starred ? L(", favourite") : "")
     }
 }
@@ -773,4 +851,232 @@ struct StripCardCaption<Leading: View>: View {
 
 extension StripCardCaption where Leading == EmptyView {
     init(title: String, size: CGFloat) { self.init(title: title, size: size) { EmptyView() } }
+}
+
+/// A single presenter per workspace, independent of the selected frame and of
+/// recycled rows. Catalyst can keep a second native window alive after the
+/// presenting row is gone. Dismiss this card in the workspace itself.
+@MainActor @Observable
+final class StockCurveViewer {
+    #if DEBUG
+    static weak var mounted: StockCurveViewer?
+    #endif
+    private(set) var stock: Stock?
+    func inspect(_ stock: Stock) { self.stock = stock }
+    func close() { stock = nil }
+}
+
+struct StockCurvePresentation: ViewModifier {
+    let viewer: StockCurveViewer
+
+    func body(content: Content) -> some View {
+        content
+            .environment(viewer)
+            .disabled(viewer.stock != nil)
+            .allowsHitTesting(viewer.stock == nil)
+            .accessibilityHidden(viewer.stock != nil)
+            .overlay {
+                if let stock = viewer.stock {
+                    ZStack {
+                        Color.black.opacity(0.35).contentShape(Rectangle()).onTapGesture { viewer.close() }
+                        StockCurveCard(stock: stock, close: viewer.close)
+                            .id(stock.id)
+                            .frame(maxWidth: 510, maxHeight: 372)
+                            .background(Theme.background, in: RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.secondaryText.opacity(0.35)))
+                            .shadow(color: .black.opacity(0.3), radius: 12)
+                            .padding(12)
+                            .accessibilityAddTraits(.isModal)
+                    }
+                }
+            }
+            #if DEBUG
+            .onAppear { StockCurveViewer.mounted = viewer }
+            #endif
+            .onDisappear { viewer.close() }
+    }
+}
+
+/// Deliberately has no edit/session reference. A disabled paper's profile can
+/// still be read without asking the strip for a preview or selecting the paper.
+private struct StockCurveCard: View {
+    let stock: Stock
+    @State private var curve: StockCurve?
+    @State private var loading = true
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L("Characteristic Curve")).font(Theme.Font.ui(13)).foregroundStyle(Theme.secondaryText)
+                    Text(stock.name).font(Theme.Font.ui(18, .semibold)).textSelection(.enabled)
+                }
+                Spacer()
+                Button(L("Done"), action: close).buttonStyle(.bordered).keyboardShortcut(.cancelAction)
+            }
+            if let curve {
+                StockCurveGraph(curve: curve)
+                    #if DEBUG && SPK_ENGINE && targetEnvironment(macCatalyst)
+                    .onAppear {
+                        MacStockGridCheck.visibleCurve = stock.id
+                        MacStockGridCheck.doneCurve = close
+                    }
+                    .onDisappear {
+                        MacStockGridCheck.visibleCurve = nil
+                        MacStockGridCheck.doneCurve = nil
+                        MacStockGridCheck.curveIndex = nil
+                    }
+                    #endif
+                Text(L("Curve source") + " · " + curve.source + ".json")
+                    .font(Theme.Font.ui(12)).foregroundStyle(Theme.secondaryText)
+                    .textSelection(.enabled)
+            } else if loading {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Text(L("Curve unavailable")).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(22).foregroundStyle(Theme.text)
+        .background { HiddenKeyEquivalent(title: L("Done"), key: .escape, action: close) }
+        .task(id: stock.id) {
+            let id = stock.id
+            let roots = Bundle.main.resourceURL.map { [$0.appendingPathComponent("EngineResources/profiles")] } ?? []
+            let result = await Task.detached(priority: .userInitiated) { StockCurve(stock: id, roots: roots) }.value
+            guard !Task.isCancelled else { return }
+            curve = result
+            loading = false
+        }
+    }
+}
+
+/// Readouts snap to the nearest actual exposure sample. Missing values break
+/// the trace and display a dash. The legend repeats each colour's line style.
+private struct StockCurveGraph: View {
+    let curve: StockCurve
+    @FocusState private var focused: Bool
+    @State private var selected: Int?
+    private var index: Int { selected ?? curve.x.count / 2 }
+    private var channels: Range<Int> { 0..<curve.channels }
+    private var xTitle: String { L("Log Exposure") + " (log₁₀ H)" }
+    private var yTitle: String { L("Profile Density") + " (D)" }
+    private func ink(_ i: Int) -> Color { curve.channels == 1 ? Theme.text : [Color.red, .green, .blue][i] }
+    private func style(_ i: Int) -> StrokeStyle { StrokeStyle(lineWidth: 2, dash: [[], [7, 4], [2, 3]][i]) }
+    private func read(_ i: Int) -> String {
+        let label = curve.channels == 1 ? "D" : ["R", "G", "B"][i]
+        return label + " " + (curve.y[index][i].map { String(format: "%.4f", $0) } ?? "—")
+    }
+    private var value: String {
+        ([String(format: "log₁₀ H %.4f", curve.x[index])] + channels.map(read)).joined(separator: ", ")
+    }
+    private func move(_ step: Int) { selected = min(max(0, index + step), curve.x.count - 1) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(yTitle).foregroundStyle(Theme.secondaryText)
+            GeometryReader { proxy in
+                graph
+                    .contentShape(Rectangle())
+                    .onContinuousHover { phase in
+                        if case let .active(point) = phase { select(point.x, width: proxy.size.width) }
+                    }
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { select($0.location.x, width: proxy.size.width) })
+            }
+            Text(xTitle).foregroundStyle(Theme.secondaryText).frame(maxWidth: .infinity)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) { legend }
+                VStack(alignment: .leading, spacing: 6) { legend }
+            }
+            .monospacedDigit()
+        }
+        .font(Theme.Font.ui(13))
+        .focusable()
+        .focused($focused)
+        .onAppear { focused = true }
+        .background {
+            HiddenKeyEquivalent(title: L("Characteristic Curve") + " ←", key: .leftArrow) { move(-1) }
+            HiddenKeyEquivalent(title: L("Characteristic Curve") + " →", key: .rightArrow) { move(1) }
+        }
+        #if DEBUG && SPK_ENGINE && targetEnvironment(macCatalyst)
+        .onChange(of: index, initial: true) { _, value in MacStockGridCheck.curveIndex = value }
+        #endif
+        .onKeyPress(.leftArrow) { move(-1); return .handled }
+        .onKeyPress(.rightArrow) { move(1); return .handled }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(xTitle + ", " + yTitle)
+        .accessibilityValue(value)
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: move(1)
+            case .decrement: move(-1)
+            @unknown default: break
+            }
+        }
+    }
+
+    @ViewBuilder private var legend: some View {
+        Text(verbatim: String(format: "log₁₀ H %.4f", curve.x[index]))
+        ForEach(channels, id: \.self) { i in
+            HStack(spacing: 4) {
+                Path { p in p.move(to: .zero); p.addLine(to: CGPoint(x: 20, y: 0)) }
+                    .stroke(ink(i), style: style(i)).frame(width: 20, height: 1)
+                Text(verbatim: read(i))
+            }
+        }
+    }
+
+    private func select(_ x: CGFloat, width: CGFloat) {
+        let fraction = (x - 40) / max(1, width - 60)
+        let value = curve.x[0] + fraction * (curve.x.last! - curve.x[0])
+        selected = curve.x.indices.min { abs(curve.x[$0] - value) < abs(curve.x[$1] - value) }
+    }
+
+    private var graph: some View {
+        Canvas { context, size in
+            let values = curve.y.flatMap { $0 }.compactMap { $0 }
+            let lo = floor((values.min() ?? 0) * 10) / 10
+            let hi = max(lo + 0.1, ceil((values.max() ?? 1) * 10) / 10)
+            let a = curve.x[0], b = curve.x.last!
+            let w = max(1, size.width - 60), h = max(1, size.height - 36)
+            func x(_ t: Double) -> Double { 40 + w * (t - a) / (b - a) }
+            func y(_ d: Double) -> Double { 10 + h * (hi - d) / (hi - lo) }
+            func line(_ p: CGPoint, _ q: CGPoint, _ opacity: Double) {
+                var path = Path()
+                path.move(to: p)
+                path.addLine(to: q)
+                context.stroke(path, with: .color(Theme.text.opacity(opacity)), lineWidth: 1)
+            }
+            func tick(_ value: Double, at point: CGPoint, anchor: UnitPoint) {
+                let label = Text(verbatim: String(format: "%.2f", value)).font(Theme.Font.ui(11)).foregroundColor(Theme.secondaryText)
+                context.draw(label, at: point, anchor: anchor)
+            }
+            for i in 0...5 {
+                let d = lo + Double(i) * (hi - lo) / 5
+                line(CGPoint(x: 40, y: y(d)), CGPoint(x: 40 + w, y: y(d)), 0.16)
+                tick(d, at: CGPoint(x: 34, y: y(d)), anchor: .trailing)
+            }
+            let n = max(2, min(8, Int(w / 52)))
+            for i in 0...n {
+                let t = a + Double(i) * (b - a) / Double(n)
+                line(CGPoint(x: x(t), y: 10), CGPoint(x: x(t), y: 10 + h), 0.16)
+                tick(t, at: CGPoint(x: x(t), y: 16 + h), anchor: .top)
+            }
+            let cursor = x(curve.x[index])
+            line(CGPoint(x: cursor, y: 10), CGPoint(x: cursor, y: 10 + h), 0.55)
+            for i in channels {
+                var trace = Path(), gap = true
+                for j in curve.x.indices {
+                    guard let d = curve.y[j][i] else { gap = true; continue }
+                    let point = CGPoint(x: x(curve.x[j]), y: y(d))
+                    if gap { trace.move(to: point) } else { trace.addLine(to: point) }
+                    gap = false
+                }
+                context.stroke(trace, with: .color(ink(i)), style: style(i))
+                if let d = curve.y[index][i] {
+                    let dot = Path(ellipseIn: CGRect(x: cursor - 3, y: y(d) - 3, width: 6, height: 6))
+                    context.fill(dot, with: .color(ink(i)))
+                }
+            }
+        }
+    }
 }

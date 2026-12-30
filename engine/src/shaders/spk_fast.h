@@ -77,6 +77,28 @@ SPK_INLINE float spk_curve_ends(device const float2* t, constant float* span, ui
 SPK_INLINE float3 spk_curve3_ends(device const float2* t, constant float* span, float3 v) {
     return float3(spk_curve_ends(t, span, 0u, v.x), spk_curve_ends(t, span, 1u, v.y), spk_curve_ends(t, span, 2u, v.z));
 }
+// The same three grids for a curve that bends hard between their steps: a cell keeps its value at the left, its slope to
+// the knot inside it, where that is and the slope after it, and is the curve wherever a cell holds one knot
+// (`knotted_curve`). Twice the bytes of the read above, for the films that one cannot hold. Such a curve can climb a
+// density in a hundredth of a stop, where the place in a cell must not lose bits to a count of 16,384: it is taken from
+// the cell's own left (span[3 + c] is the step here), with what `v - lo` rounded off.
+SPK_INLINE float spk_curve_knots(device const float4* t, constant float* span, uint c, float v) {
+    const float n = span[6], step_ = span[3u + c], hi = n * step_;
+    const df at = two_sum(v, -span[c]);
+    const bool in = at.hi > 0.0f && at.hi < hi;
+    const float d = clamp(at.hi, 0.0f, hi), rest = in ? at.lo : 0.0f, x = d / step_, edge = n / kEnd;
+    const float left = step(x, edge), right = step(n - edge, x), fine = left + right > 0.0f ? 1.0f / kEnd : 1.0f;
+    const float from = right * (n - edge), wide = step_ * fine;
+    float i = clamp(floor((x - from) / fine), 0.0f, n - 1.0f);
+    float f = (fma(-(from + i * fine), step_, d) + rest) / wide;
+    const float by = clamp(floor(f), -i, n - 1.0f - i);    // the count's rounding put it a cell off
+    if (by != 0.0f) { i += by; f = (fma(-(from + i * fine), step_, d) + rest) / wide; }
+    const float4 k = t[(c * 3u + uint(left + 2.0f * right)) * uint(n) + uint(i)];
+    return k.x + min(f, k.z) * k.y + max(f - k.z, 0.0f) * k.w;
+}
+SPK_INLINE float3 spk_curve3_knots(device const float4* t, constant float* span, float3 v) {
+    return float3(spk_curve_knots(t, span, 0u, v.x), spk_curve_knots(t, span, 1u, v.y), spk_curve_knots(t, span, 2u, v.z));
+}
 SPK_INLINE float3 spk_curve3(device const float2* t, constant float* span, float3 v) {
     return float3(spk_curve(t, span, 0u, v.x), spk_curve(t, span, 1u, v.y), spk_curve(t, span, 2u, v.z));
 }

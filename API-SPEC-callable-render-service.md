@@ -597,7 +597,8 @@ With `active` and at least one non-zero amount, and only for ordinary
 negative-to-paper printing (it is ignored under `scan_film`, on a positive
 print material, and in `lut_mode`), the print run has one extra whole-frame
 analysis step, and `printing.expose.enlarger_spectral` is replaced by
-`printing.expose.contrast_mask`. That node is pointwise and bands under
+`printing.expose.contrast_mask` (the nodes' way; since 2026-12-27 the direct print adds the same gain
+inside its own pass and a render's timings name `printing.direct`, but under EDR: `ARCHITECTURE.md` §8.11). That node is pointwise and bands under
 `striped`, and its output is byte-identical to the un-striped render. The
 masked exposure is `P·[2^δ·A + F]`: the gain applies to the image exposure
 before the existing pre-flash `F`, and `print_exposure` `P` keeps its meaning.
@@ -611,8 +612,10 @@ shadows. It is sampled at each analysis-grid cell, row-major, `grid_w` ×
 `grid_h`, in the frame's own aspect (at least 512 cells on the long edge, 4
 per σ).
 
-- It is exactly what the next print of `tier` applies. On a real frame it was
-  bit-identical to the third plane of `SPEKTRALAB_MASK_DUMP`.
+- It is what the next print of `tier` applies where the nodes print it: on a real frame it was
+  bit-identical to the third plane of `SPEKTRALAB_MASK_DUMP`. Since 2026-12-27 the direct print makes
+  the same mask from its own table and blurs it on the GPU; `direct_print_variants_checks.py` holds that
+  print within 8 codes of 65,535 of the nodes', and the two fields themselves were not compared.
 - It needs the tier's cached negative (render the tier first); otherwise it is
   refused.
 - With the mask off it returns `SPK_OK`, a NULL field and a 0 × 0 grid.
@@ -1167,6 +1170,17 @@ operate downstream. The optical paths retain the earlier control semantics.
 The dedicated DI/stock-LUT export APIs still return their own documented
 transforms, not a minilab approximation.
 
+**Negative hue correction (2.5.1).** The optional boolean `negative_hue_correction`
+maps to `io.negative_hue_correction` and defaults to `true` when opening a
+session. It is a non-live print field. Changing it rebuilds print setup and
+reprints the cached negative. On an optical colour negative to colour paper
+print, `false` skips the hue refinement and retains the optical print.
+`true` keeps the previous behaviour, including the optical result where the
+refinement is unavailable. A calibrated minilab pair, a scanned film, a
+positive, monochrome stock or a Digital Intermediate ignores the setting.
+The optical reference mode and `SPK_NEGATIVE_HUE=0` still suppress the
+refinement. This field never changes film exposure or measured profiles.
+
 Factory edge lettering is a separate exposure with fixed 2% factory back-return
 and unit effect multipliers. Camera scene spill and date exposure retain the
 camera path. This changes the v1 optical edge model to the approved v2 model;
@@ -1206,6 +1220,11 @@ each dye layer's curve moved above its own knee (family A, κ 0.8, one
 stop), three lifts solved on the host so the clear base scans to k × its own XYZ (untinted), the HDR
 density squeezed into the film's own range for the develop (grain reads a density below the base as
 the base) and expanded again by `spk_scan_hdr_expand` (Metal) before today's `spk_spectral_epilogue`.
+Those are the nodes. Since 2026-12-27 a slide's HDR scan takes the direct print, as a plain slide has since
+2026-12-23, with the same expansion inside its pass (`ARCHITECTURE.md` §8.11). **"Byte for byte" and "to the
+bit" between the variant and today's scan, below, are the nodes'** (`SPK_PRINT_NODES=1`): on the direct print the two
+are read from tables of different spans, each within 8 codes of 65,535 of its own nodes in
+`direct_print_variants_checks.py`. A session that sends none of these fields still renders a plain scan.
 
 | field | path | type | default | range | meaning |
 |---|---|---|---|---|---|
@@ -1218,8 +1237,9 @@ Native-only, declared after `scene_curve`, pinned in `parity_schema.py`'s `NATIV
 about where they act, and why:
 
 - **The scale node follows the whole of `print_linear`'s fused/unfused branch**, not only
-  `node_gamut_compress`: the Mac's default output path is the fused
-  `spk_xyz_cam16_compress`, so following only the unfused node would miss it. The HDR rendition's lightness roll-off is
+  `node_gamut_compress`: the nodes' default output path on the Mac is the fused
+  `spk_xyz_cam16_compress`, so following only the unfused node would miss it. (The direct print has the scale in
+  its pass, after the gamut.) The HDR rendition's lightness roll-off is
   dropped through the one flag both CAM16 kernels read (`baked_.cam16_lightness`, `meta[3]`).
 - **The grain seed is honoured at both film-side draw sites** (`Pipeline::draw_film_seed`):
   `film_prefix` and the pre-grain checkpoint's restore (§18), so a restored develop and a fresh one
@@ -1605,6 +1625,18 @@ is made on every format rather than on 120 alone. In the kernel's parameter bloc
 |---|---|---|---|---|---|
 | `leak_kind` | (§21.1) | str | `"off"` | (§21.1) | `spot` is made on **every** `overscan_format`. On 120 it is the window, exactly as in §21.1. Elsewhere it is a pinhole in the shutter curtain or a cracked back, smaller than the window: radius `len` 1.5–3.5 mm (**unconfirmed**: a first pass, which the owner has not judged), its scatter's e-length 1–2.5 mm and its across wobble ±1.5 mm, each × `leak_scale(format)` (the factor a smaller gauge's camera scales them by, the cine `small = min(1, 2·mech)`: 0.5 on `8_super`, 0.7 on `16_super`, 1 on every other format; §24, 2026-11-15). Its centre across the film is `gate_t0 + (0.3…0.7)·gate_across`: inside the gate, off the perforation rows |
 | `leak_seed` | `film_render.leak.seed` | int | `0` | 0–2³¹−1 | 0: the leak's draws are the camera's and the frame's, as before. ≠ 0: both leak streams (camera 21, frame 22) are seeded from it alone — where it falls, its edge, width, tilt, a spot's shape, an edge burn's (§21.9), the ±1.5 EV jitter, the wobble and whether it shows (`leak_rate`) — and no other stream reads it, so nothing else in the render moves. SHOOT, not live. Native-only, after `scene_layers` and before `preview_long_edge` (since 2026-11-16 with `leak_edge`, §21.9, between them; `parity_schema.py`'s `NATIVE_ONLY` likewise) |
+| `leak_camera_seed` | `film_render.leak.camera_seed` | int | `-1` | −1…2³¹−1 | Captured camera draw source, SHOOT, non-live |
+| `leak_frame_seed` | `film_render.leak.frame_seed` | int | `-1` | −1…2³¹−1 | Captured frame draw source, SHOOT, non-live |
+
+**Saved camera leaks (2.5.1).** The two optional native fields follow `leak_edge` in the order above.
+A nonzero `leak_seed` still wins. Otherwise, if both fields are nonnegative, substitute their values
+for the camera and frame seeds in §21.1 streams 21 and 22, including the edge burn. When the film edge
+is off, replay the leak's nominal gate offsets (stream 1) as well. A visible film edge always uses
+the destination gate, so its physical position relative to the leak can differ. Zero is valid.
+If either is absent (−1), both streams use the original overscan seeds. Reset both fields to −1 when
+leaving a saved leak in a reused session. The host checks both names before sending either.
+Replay preserves the draws. The target format still determines physical size and the auto kind mapping,
+and the target frame number and leak rate still determine batch weighting. No overscan parameters change.
 
 - **Draws.** A spot off 120 reads the same camera draws as the window, through the ranges above: no draw
   is added for it, and since a spot off 120 was refused before, no render that was made moves. `auto` on 135
@@ -2001,6 +2033,9 @@ though with this the blurred edge between canvas and film edge would need extra 
   stands down as before). The Vulkan path has no overscan and is not touched.
 - **Cost:** one extra full-canvas three-float plane for the weight and its blur, held inside `node_edr` only, and one
   Gaussian of σ ≈ 66 µm at the render's pitch (IIR above the FIR limit); only on a film-edge render with EDR on.
+  Since 2026-12-27 the direct print makes this picture (`ARCHITECTURE.md` §8.11): the weight is made the same way before
+  the print's own plane and kept as 16 bits of one channel. "To the bit" above is the nodes', and the check's EDR rows
+  hold both prints on them.
 - Check: `engine/tests/overscan_checks.py` (EDR under a film edge: the rebate and a hole the print without EDR, the
   gate's middle EDR's to the bit, the mix monotone across the gate's edge; byte identity without a film edge and with
   EDR off), on 135, 120 + `ks65`, 645, Super 8 and 16 mm.
@@ -2008,13 +2043,14 @@ though with this the blurred edge between canvas and film edge would need extra 
 ## 26. A region of the frame — `spk_region_plan` and `spk_set_region` (2026-12-22, branch `mac/perf-2026-12-22`)
 
 No wire field is added, renamed or moved, and no existing call changes: with this section's own change every whole render was
-byte-identical to the engine before it (the direct passes of 2026-12-23 are another change, and move it: `ARCHITECTURE.md` §8.6). Two calls and one struct (`spk_region`) let a host render what is looked at. At 1:1 a window shows two or
+byte-identical to the engine before it (the direct passes of 2026-12-23 and 2026-12-27 are other changes, and move it: `ARCHITECTURE.md` §8.6, §8.11). Two calls and one struct (`spk_region`) let a host render what is looked at. At 1:1 a window shows two or
 three of a frame's 45 MP, and the zoom rendered all of them.
 
 - **A region session** is `spk_open`/`spk_open_device` on the pixels of a rectangle of the frame (`x, y, width, height`),
   then `spk_set_region`. It renders the `full` tier only, and its result is `keep` alone (`keep_x … keep_height`, in the
   frame): the same rectangle of the whole frame's full render, within 1 code of 65,535. The rectangle holds `keep` and the
-  context the wire's blurs reach for; the engine sheds it stage by stage. `spk_set_params` and `spk_reprint` act as on any
+  context the wire's blurs reach for; the engine sheds it stage by stage (on the direct passes the last of them develops `keep`
+  into the plane the session keeps, but where the grain is a visit of its own). `spk_set_params` and `spk_reprint` act as on any
   session: the negative of `keep` is cached, so a print-side edit reprints it.
 - **`spk_region_plan(session, frame_width, frame_height, region, out_json)`** fills the rectangle for a `keep` under the
   session's wire. It renders nothing, and the session may be any one with that wire. `out_json` (caller-freed, may be NULL):
@@ -2028,12 +2064,15 @@ three of a frame's 45 MP, and the zoom rendered all of them.
   of 64 (or at 0): `spk_region_plan` puts them there. A host that makes its own rectangle must keep to it, or the region's wide
   blurs are of other cells than the whole frame's; `spk_set_region` does not check it.
 - **The frame's own numbers.** The pitch is the frame's (`frame_width`, `frame_height`), and grain and glare draw by the frame's
-  pixel (`spk_*_region` kernels), so regions side by side are of one field. `seed` stands for the draws a whole render takes
+  pixel (the nodes' `spk_*_region` kernels; the direct passes by the region's place in the frame), so regions side by side are of one field.
+  A light leak and a date back are laid out on the frame and the region shows its part of them; until 2026-12-27 each
+  region was given the whole of them. `seed` stands for the draws a whole render takes
   afresh each time: the glare's field, and the grain under a sampler other than `exact` with `grain_seed` 0.
 - **Refused**, by plan and by render, `SPK_ERR_USER` and `region: <why>`: `geometry` (any cut, turn or flip of the engine's; a
   host cuts its decode instead), `overscan`, `lens`, `auto_exposure`, `halation_boost_ev`, `halation_headroom`,
   `scene_latitude_split`, `contrast_mask`, `digital_intermediate`, `striped`. Each lays the frame out again or
-  reads a statistic of all of it; the host renders the whole frame then.
+  reads a statistic of all of it; the host renders the whole frame then. The direct passes of 2026-12-27 take most of these as
+  whole frames and widen nothing here: a 1:1 region under a film edge is still refused.
 - **场景 layers** (refused until the same day's second round): a region session is handed its set by `spk_set_scene_layers`
   with the whole frame's `frame_to_source`, and reads the masks at the frame's pixel.
 - **`spk_set_region` checks that the rectangle holds `keep`, not that it holds its context**: name what a plan filled.
@@ -2043,4 +2082,6 @@ three of a frame's 45 MP, and the zoom rendered all of them.
   grain is a continuous function of density (`grain_draw.h`); while its counts were Poisson draws, a millionth of a
   density could take another count, and the context had to be 14 σ.
 - **Memory**: the source rectangle and `keep`'s negative, in `spk_memory_report` as any session's. Released with the session.
+  Since 2026-12-27 also the region's exposure with its halation, from the second develop of the same light on: at most 224 MB, one
+  for the engine, not in `table_bytes`; released with the session and under memory pressure.
 - The CMake targets (Windows, Linux) refuse the plan.

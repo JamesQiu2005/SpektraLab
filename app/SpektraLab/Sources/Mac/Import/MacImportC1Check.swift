@@ -1,5 +1,5 @@
 //  MacImportC1Check.swift — a debug build's proof that a Capture One catalog or session is never an import
-//  destination, and that Remove from SpektraLab works on a picture 2.4.0 imported into one (2026-11-16, Round 4b E2).
+//  destination, and that removal is blocked even for pictures 2.4.0 imported into a mirror (#219).
 //
 //      CFFIXED_USER_HOME=<scratch>/home SpektraLab --import-c1-check <dir> \
 //          --import-c1-check-catalog <x.cocatalog> --import-c1-check-session <C1 session folder> \
@@ -17,9 +17,7 @@
 //  3. **A Capture One session** shown: the same.
 //  4. **A drop on the window** with the Capture One catalog shown (`MacImportDrop.perform`, the window's own way in):
 //     the page that opens imports to the SpektraLab catalog, with the note.
-//  5. **Remove from SpektraLab** on a row 2.4.0 put into the Capture One catalog's mirror (added here through the
-//     helper, as 2.4.0's import did): it leaves the grid for the catalog's Trash, and Put Back brings it back. On
-//     one of Capture One's own pictures with nothing of SpektraLab's: refused, with the reason, and it stays.
+//  5. **Remove from SpektraLab** is unavailable for every row of a linked source, including legacy imports.
 //  6. **Capture One's files**: the catalog package, its pictures and the session folder, name, size, mtime and
 //     SHA-256 of every entry, the same at the end as at the start.
 //
@@ -240,25 +238,12 @@ enum MacImportC1Check {
             r.check(ours?.fromCaptureOne == false, "2.4.0's import is a row of SpektraLab's in the mirror")
             let actions = MacLibraryActions.shared
             if let ours {
-                r.check(MacLibraryActions.removeRefusal([ours], frames: [], store: store) == nil, "Remove from SpektraLab is offered for it")
-                actions.refusal = nil
-                actions.removeFromSpektraLab([ours], frames: [], store: store)
-                let gone = await waitFor(5) { !store.images.contains { $0.id.image == ours.id.image } }
-                r.record("5 removed", ["gone": gone, "refusal": actions.refusal ?? "-", "listed": store.images.map(\.fileName)])
-                r.check(gone, "Remove from SpektraLab takes it out of the grid")
-                r.check(actions.refusal == nil, "with nothing refused")
-                if let trash = store.tree.fixed.first(where: { $0.kind == .trash }) {
-                    await store.select(collection: trash.id)
-                    let inTrash = store.images.first { $0.id.image == ours.id.image }
-                    r.check(inTrash?.isTrashed == true, "it is in the catalog's Trash")
-                    if let inTrash {
-                        actions.putBack([inTrash], store: store)
-                        r.check(await waitFor(5) { !store.images.contains { $0.id.image == ours.id.image } }, "Put Back takes it out of the Trash")
-                    }
-                    await store.select(collection: store.tree.defaultSelection)
-                    r.check(store.images.contains { $0.id.image == ours.id.image }, "and it is back in All Images")
-                } else {
-                    r.check(false, "the Capture One catalog has a Trash row")
+                r.check(MacLibraryActions.removeRefusal([ours], frames: [], store: store) != nil, "the linked mirror is read-only even for legacy imports")
+                do {
+                    try await store.setTrashed(true, for: [ours.id])
+                    r.check(false, "a legacy import cannot be trashed in a linked mirror")
+                } catch {
+                    r.check(store.images.contains { $0.id == ours.id && !$0.isTrashed }, "the legacy import stays")
                 }
             }
             if let theirs {

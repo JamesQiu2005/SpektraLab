@@ -147,6 +147,7 @@ const SchemaField kFields[] = {
     {"glare_amount",             "print_render.glare.amount",             F, PRINT, true, 0.0, 30.0, false},
     // RFC-028's Digital Intermediate, native-only and placed like the rest.
     // PRINT layer: it replaces the paper and reads the cached negative.
+    {"negative_hue_correction",  "io.negative_hue_correction",            B, PRINT, false, 0, 0, false},
     {"digital_intermediate",     "io.digital_intermediate",               B, PRINT, false, 0, 0, false},
     {"digital_intermediate_blue_compensation", "io.digital_intermediate_blue_compensation",
                                                                           B, PRINT, false, 0, 0, false},
@@ -280,6 +281,8 @@ const SchemaField kFields[] = {
     // default 0 (none: byte for byte as before), after `leak_seed`. It shares
     // the leak's seed, rate, front share and jitter; `leak_amount` is the kind's.
     {"leak_edge",                "film_render.leak.edge",                       F, SHOOT, true, 0.0, 4.0, false},
+    {"leak_camera_seed",         "film_render.leak.camera_seed",                I, SHOOT, true, -1.0, 2147483647.0, false},
+    {"leak_frame_seed",          "film_render.leak.frame_seed",                 I, SHOOT, true, -1.0, 2147483647.0, false},
     // The app's *preview resolution*: the `live` tier's long edge, and so the
     // size every interactive edit renders at. PRINT layer, because it is a
     // decision about the canvas rather than about the film -- but it is one of
@@ -397,6 +400,7 @@ bool* bool_slot(Params& p, const std::string& path) {
     if (path == "io.output_cctf_encoding") return &p.io.output_cctf_encoding;
     if (path == "io.scan_film") return &p.io.scan_film;
     if (path == "io.scan_hdr_stretch") return &p.io.scan_hdr_stretch;
+    if (path == "io.negative_hue_correction") return &p.io.negative_hue_correction;
     if (path == "io.digital_intermediate") return &p.io.digital_intermediate;
     if (path == "io.digital_intermediate_blue_compensation")
         return &p.io.digital_intermediate_blue_compensation;
@@ -455,6 +459,8 @@ int* int_slot(Params& p, const std::string& path) {
     if (path == "film_render.overscan.frame_number") return &p.film_render.overscan.frame_number;
     if (path == "settings.film_seed") return &p.settings.film_seed;
     if (path == "film_render.leak.seed") return &p.film_render.leak.seed;
+    if (path == "film_render.leak.camera_seed") return &p.film_render.leak.camera_seed;
+    if (path == "film_render.leak.frame_seed") return &p.film_render.leak.frame_seed;
     return nullptr;
 }
 

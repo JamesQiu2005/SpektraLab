@@ -4,7 +4,7 @@
 //
 //  A half-frame pair names its frames and never owns them: what goes is the pair (`PairWords`). And a
 //  frame that goes leaves a hole in a pair that stays — said before it goes, with the original's fate:
-//  an original copied in is the only copy; one in Photos or a folder stays where it is.
+//  managed and referenced originals alike stay in place.
 
 import Foundation
 
@@ -22,7 +22,7 @@ enum RemovalWords {
         let frames = all.filter { !$0.isPair }
         var said: [String] = []
         if !frames.isEmpty {
-            said.append(message(of: frames))
+            said.append(L("Its edit and preview copy go. The original stays where it is."))
             let going = Set(frames.map(\.id))
             let leavesHole = library.frames.contains { item in
                 guard let pair = item.pair, !ids.contains(item.id) else { return false }
@@ -32,15 +32,5 @@ enum RemovalWords {
         }
         if pairs > 0 { said.append(PairWords.removalNote(pairs: pairs)) }
         return said.joined(separator: " ")
-    }
-
-    private static func message(of frames: [LibraryFrame]) -> String {
-        let copied = frames.filter { $0.source == .copiedIn }.count
-        if copied == 0 { return L("Its edit and preview copy go. The original stays where it is.") }
-        if copied == frames.count {
-            return frames.count == 1 ? L("It was copied into SpektraLab, so its original goes with it.")
-                                     : L("They were copied into SpektraLab, so their originals go with them.")
-        }
-        return L("\(copied) of them were copied into SpektraLab; their originals go with them. The rest stay where they are.")
     }
 }

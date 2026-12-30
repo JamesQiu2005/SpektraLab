@@ -73,13 +73,7 @@ enum FeatureFlags {
     /// **LUTs** (DESIGN 2.5.0 §7): Edit's LUT tool, its manager in Edit Combinations, its Copy Settings group, the
     /// fourth group and mark of Edit's Presets, the Export page's missing-LUT line, Settings › Storage's row.
     ///
-    /// **Off in 2.5.0** (the owner, 2026-12-23: "准备打包的 2.5.0 版本会包含 LUT 相关代码，但是界面上不暴露"; DESIGN 2.5.0
-    /// §18): the code is built, compiled and tested, and nothing of it can be reached. This is the one switch: every
-    /// LUT control, row, page, message and wording asks it. An edit that carries a LUT draws it wherever the frame is
-    /// shown, whatever this says, and nothing kept is rewritten; nothing new puts a LUT on a picture while it is off.
-    ///
-    /// A `var` the app never sets. A check that holds the hidden pages turns it on for its own run: a Debug build's
-    /// launch with `--lut-interface`, which `--lut-check` implies (`AppServices.launch`, `tools/lut_check.sh`), and
-    /// the self-tests that hold the LUT's group set it themselves. A release build has no way to.
-    nonisolated(unsafe) static var luts = false
+    /// Held back in 2.5.0 (DESIGN §18). On for the Mac in 2.5.1, including Settings › Develop.
+    /// The old state is still exercised by the compatibility tests.
+    nonisolated(unsafe) static var luts = true
 }

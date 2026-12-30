@@ -43,8 +43,55 @@ struct EnlargerGroup: View {
     }
 
     /// Any of the four off its rest.
+    // The minilab index is the same one the engine reads. The calibrated
+    // pairs have no optical hue node. Avoid a second list of exceptions.
+    private static let calibrated: Set<String> = {
+        guard let url = Bundle.main.resourceURL?.appendingPathComponent("EngineResources/minilab/index.json"),
+              let data = try? Data(contentsOf: url),
+              let index = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let pairs = index["pairs"] as? [String: Any] else { return [] }
+        return Set(pairs.keys)
+    }()
+
+    private var wholePrint: Bool { pair?.pickedSide(session.layer) == nil }
+    private var hueReason: String? {
+        if let reason { return reason }
+        if !wholePrint { return L("Select the film layer to change both frames.") }
+        if StockCatalog.shared.isMonochrome(params.filmStock) || StockCatalog.shared.isMonochrome(params.printStock) {
+            return L("Available for colour negatives on colour paper.")
+        }
+        if Self.calibrated.contains(params.filmStock + "|" + params.printStock) {
+            return L("This film and paper use a calibrated print profile.")
+        }
+        return nil
+    }
+
+    private var hueControl: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(L("Negative Hue Correction")).font(Theme.Font.ui(12.5, .medium)).foregroundStyle(Theme.text)
+                Spacer(minLength: 6)
+                SpkToggle(isOn: Binding(get: { params.negativeHueCorrection }, set: { on in
+                    guard hueReason == nil else { return }
+                    session.change { $0.params.negativeHueCorrection = on }
+                }), size: .compact)
+                .accessibilityLabel(L("Negative Hue Correction"))
+                .accessibilityHint(hueReason ?? L("Use the negative’s hues instead of the optical print’s hues."))
+                .accessibilityIdentifier("v5.develop.enlarger.negative-hue")
+            }
+            .disabled(hueReason != nil)
+            .rowEnabled(hueReason == nil)
+            if reason == nil, let hueReason {
+                Text(hueReason).font(Theme.Font.ui(11)).foregroundStyle(Theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 6)
+    }
+
     private var moved: Bool {
         let t = trim
+        if wholePrint && params.negativeHueCorrection != edit.initialNegativeHueCorrection { return true }
         return t.brightnessStops != 0 || t.yFilterShift != 0 || t.mFilterShift != 0 || t.preflashExposure != 0
     }
 
@@ -73,6 +120,7 @@ struct EnlargerGroup: View {
                         sub: nil, text: { String(format: "%.2f", $0) }, id: "preflash", scale: FilmParams.preflashMax)
                 }
                 .rowEnabled(reason == nil)
+                hueControl
             }
         }
         .accessibilityElement(children: .contain)

@@ -177,7 +177,8 @@ struct MaskStage: View {
         let visible = shown.intersection(CGRect(origin: .zero, size: area))
         if let preview, visible.width > 1, visible.height > 1 {
             return MaskOverlay.Ask(layer: preview, source: source, shown: shown, toS: toS, visible: visible,
-                                   scale: min(scale, 2048 / max(visible.width, visible.height, 1)), mode: .overlay)
+                                   scale: min(scale, 2048 / max(visible.width, visible.height, 1)), mode: .overlay,
+                                   previewPictures: MaskFinding.shared.previewPictures)
         }
         guard let layer = stageLayer, visible.width > 1, visible.height > 1 else { return nil }
         let alone = tools.aloneShown(session)

@@ -341,7 +341,7 @@ func noPrintChecks(_ c: inout Checker) {
         return FilmLayout.layout(q)
     }
     let formats: [FilmEdgeFormat] = [.f135, .half, .xpan, .sprocket135, .f645, .f6x7, .f6x17]
-    for stock in ["kodak_pro_400mc", "kodak_kodachrome_64", "ilford_delta_400", "fujifilm_superia_200"] {
+    for stock in ["kodak_pro_400mc", "kodak_kodachrome_64", "ilford_delta_100", "fujifilm_superia_1600"] {
         let fuji = stock.hasPrefix("fujifilm_")
         for format in formats {
             guard let g = lay(format, stock) else { c.expect(false, "\(stock) \(format.label): no layout"); continue }
@@ -357,6 +357,101 @@ func noPrintChecks(_ c: inout Checker) {
             var edge = FilmEdgeSettings(); edge.active = true; edge.format = format
             c.expect(FilmEdgeOptions.frameNumberReason(edge, stockID: stock) != nil,
                      "\(stock) \(format.label): the frame number is open with no edge print")
+        }
+    }
+    // AF3-207U pp. 18–20. Unsupported gauges must stay blank even if
+    // a caller supplies arbitrary edge text. No DX numbers were inferred.
+    let guide = [
+        ("fujifilm_pro_160s", "PRO 160S", "FUJI PRO160S"),
+        ("fujifilm_pro_160c", "PRO 160C", "FUJI PRO160C"),
+        ("fujifilm_npl_160", "", "FUJI NPL 160"),
+        ("fujifilm_pro_800z", "800", "FUJI PRO 800Z"),
+        ("fujifilm_superia_reala", "REALA", "FUJI REALA"),
+        ("fujifilm_superia_100", "S-100", "FUJI S-100"),
+        ("fujifilm_superia_200", "S-200", ""),
+        ("fujifilm_true_definition_400", "TD400", ""),
+        ("fujifilm_superia_xtra_800", "S-800", ""),
+        ("fujifilm_neopan_400", "", "FUJI NP400PR"),
+        ("fujifilm_velvia_50", "FUJI RVP", "FUJI RVP"),
+        ("fujifilm_velvia_100f", "FUJI RVP100F", "FUJI RVP100F"),
+        ("fujifilm_astia_100f", "FUJI RAP100F", "FUJI RAP100F"),
+        ("fujifilm_provia_400f", "FUJI RHPIII", "FUJI RHPIII"),
+        ("fujifilm_64t_type_ii", "FUJI RTPII", "FUJI RTPII"),
+        ("fujifilm_sensia_100", "FUJI RA", ""),
+        ("fujifilm_sensia_200", "FUJI RM", ""),
+        ("fujifilm_sensia_400", "FUJI RH", ""),
+    ]
+    for (id, small, roll) in guide {
+        let stock = Stock(id: id, name: "Must not be printed", shortName: "", kind: "", stage: "filming")
+        for format in formats {
+            let words = format.gauge == "135" ? small : roll
+            c.expect(stock.edgeText(gauge: format.gauge) == words, "\(id) \(format.gauge): source text")
+            guard let g = lay(format, id, words: words.isEmpty ? "UNVERIFIED" : words) else {
+                c.expect(false, "\(id) \(format.label): missing geometry")
+                continue
+            }
+            c.expect(g.printedName.isEmpty == words.isEmpty && g.printedNumbers.isEmpty == words.isEmpty && g.dxCodes.isEmpty,
+                     "\(id) \(format.label): wrong gauge or unverified DX")
+            if format.gauge == "120" && !words.isEmpty {
+                let dual = ["fujifilm_neopan_400", "fujifilm_velvia_50", "fujifilm_provia_400f", "fujifilm_64t_type_ii"].contains(id)
+                let dots = g.edge.compactMap { mark -> Double? in
+                    if case .circle(_, let t, _) = mark { return t }
+                    return nil
+                }
+                c.expect(dots.contains { $0 < 2 } && dots.contains { $0 > g.filmW - 2 } == dual,
+                         "\(id) \(format.label): wrong printed edges")
+                c.expect(g.printedName == String(words.dropFirst(5)), "\(id): incomplete roll text")
+            }
+            if !words.isEmpty && format.isPerforated {
+                c.expect(g.printedName == words, "\(id) \(format.label): truncated lettering \(g.printedName)")
+            }
+        }
+    }
+    // The two photographed ILFORD strips have opposite name bands and
+    // arrow directions. Check the actual geometry, including the independent
+    // 120 name pitch, instead of accepting any non-empty print.
+    for (id, gauge, label) in [("ilford_fp4_plus_125", "135", "ILFORD FP4 PLUS"),
+                               ("ilford_delta_400", "120", "ILFORD DELTA 400 PRO")] {
+        let stock = Stock(id: id, name: "Do not fall back", shortName: "", kind: "", stage: "filming")
+        for format in formats {
+            let active = format.gauge == gauge
+            let words = stock.edgeText(gauge: format.gauge)
+            c.expect(words == (active ? label : ""), "\(id): text on \(format.label)")
+            guard let g = lay(format, id, words: active ? label : "NOT THIS GAUGE") else {
+                c.expect(false, "\(id): no layout on \(format.label)")
+                continue
+            }
+            c.expect(g.dxCodes.isEmpty && g.dxNumber == nil && !stock.edgeLook.stripes135, "\(id): no inferred codes or stripes")
+            if !active {
+                c.expect(g.edge.isEmpty && g.printedName.isEmpty && g.printedNumbers.isEmpty,
+                         "\(id): print escaped to \(format.label)")
+                continue
+            }
+            c.expect(g.printedName == label && !g.printedNumbers.isEmpty, "\(id): visible name and numbers \(format.label)")
+            let fp4 = gauge == "135"
+            c.expect(stock.edgeLook.nameOnFarBand(on: format) == !fp4, "\(id): turn hint")
+            var points: [Double] = [], starts: [Double] = []
+            for mark in g.edge {
+                guard case .poly(let v) = mark else { c.expect(false, "\(id): unexpected mark"); continue }
+                if v.count == 6 {
+                    c.expect((v[2] > v[0]) == fp4 && (v[3] > g.filmW - 2) == fp4, "\(id): triangle side and point")
+                    points.append(v[2])
+                } else if v.count == 8 && (fp4 ? v[1] < 2 : v[1] > g.filmW - 2) {
+                    starts.append(v[0])
+                }
+            }
+            let pitch = fp4 ? 38.0 : 41.0
+            c.expect(points.count > 1 && zip(points, points.dropFirst()).allSatisfy { abs($1 - $0 - pitch) < 0.001 },
+                     "\(id): numbered triangle pitch")
+            var runs: [[Double]] = []
+            for x in starts.sorted() {
+                if let end = runs.last?.last, x - end < 3 { runs[runs.count - 1].append(x) }
+                else { runs.append([x]) }
+            }
+            c.expect(runs.count > 1 && zip(runs, runs.dropFirst()).allSatisfy {
+                abs($1[0] - $0[0] - (fp4 ? 38 : 68)) < 0.001
+            }, "\(id): separate designation pitch")
+            c.expect(runs.first.map { (17...20).contains($0.last! - $0[0]) } == true, "\(id): measured label width")
         }
     }
     for (stock, words) in [("kodak_gold_200", "KODAK GB 200-7"), ("fujifilm_xtra_400", "FUJI S-400")] {

@@ -25,6 +25,22 @@
 //      command (`MacDriver.zoomHundred`) while a recorder outside the app takes the window at the display's rate
 //      (`tools/canvas_record.swift`); the times are printed on its clock. It works on any build, old or new.
 
+#if DEBUG && targetEnvironment(macCatalyst)
+/// One budget for the complete binding check. AppKit reports visible if
+/// any part of the window is visible (NSWindowOcclusionStateVisible).
+struct CanvasReadVisibility {
+    enum Action: Equatable { case read, retry(Int), incomplete }
+    private var retries = 0
+
+    mutating func next(bits: Int?) -> Action {
+        guard let bits, bits & 2 == 0 else { return .read }
+        guard retries < 2 else { return .incomplete }
+        retries += 1
+        return .retry(retries)
+    }
+}
+#endif
+
 #if DEBUG && SPK_ENGINE && targetEnvironment(macCatalyst)
 import CoreGraphics
 import Foundation
@@ -314,17 +330,35 @@ enum MacCanvasMotionCheck {
     /// **Read covered, a window is not what a person sees** (2026-12-23): a large ring is a layer of its own that takes its
     /// new pixels when the window server composites it, which it does not do for a window wholly behind others. There
     /// `drawHierarchy` read a ring 112 points off that `screencapture` had on its place; in view, 0.28 at most.
-    static func inView(_ on: Bool) async {
-        guard let w = MacHIDPost.window, let ns = MacDisplay.nsWindow(for: w) else { return }
-        _ = ns.perform(NSSelectorFromString(on ? "orderFrontRegardless" : "orderBack:"), with: nil)
-        guard on else { return }
-        // NSWindow.OcclusionState.visible is bit 1.
-        func seen() -> Bool { ((ns.value(forKey: "occlusionState") as? NSNumber)?.intValue ?? 0) & 2 != 0 }
-        if !(await MacMasksCheck.until(3, every: 50, seen)) { say("the window is not in view: what is drawn may be read late") }
+    private static func visibleForReading(_ window: NSObject?, budget: inout CanvasReadVisibility) async -> Bool {
+        guard let window else { return true }
+        func bits() -> Int? { (window.value(forKey: "occlusionState") as? NSNumber)?.intValue }
+        while true {
+            switch budget.next(bits: bits()) {
+            case .read:
+                return true
+            case .retry(let attempt):
+                say("another window covers the canvas, retrying visibility (\(attempt)/2)")
+                _ = window.perform(NSSelectorFromString("orderFrontRegardless"), with: nil)
+                _ = await MacMasksCheck.until(3, every: 50) { (bits() ?? 2) & 2 != 0 }
+                await turnLoop()
+            case .incomplete:
+                say("OCCLUDED bind: cannot read the covered window after two retries")
+                return false
+            }
+        }
     }
 
     static func bind(_ m: AppServices, _ photo: LibraryFrame, _ s: OpenFrameSession, _ out: URL) async {
-        await inView(true)
+        let window = MacHIDPost.window.flatMap { MacDisplay.nsWindow(for: $0) }
+        _ = window?.perform(NSSelectorFromString("orderFrontRegardless"), with: nil)
+        defer {
+            CanvasClock.byHand = false
+            _ = window?.perform(NSSelectorFromString("orderBack:"), with: nil)
+        }
+        var visibility = CanvasReadVisibility()
+        await turnLoop()
+        guard await visibleForReading(window, budget: &visibility) else { return }
         zoom(true); await DevelopCanvas.landed(); await MacMasksCheck.pause(4); await MacMasksCheck.settle(m)
         zoom(false); await DevelopCanvas.landed(); await MacMasksCheck.pause(1)
         // `--canvas-motion-overlays repair,repair`: these alone, as often as they are named.
@@ -336,11 +370,24 @@ enum MacCanvasMotionCheck {
                 CanvasClock.byHand = true
                 zoom(way)
                 await turnLoop()
-                guard let clock = DevelopCanvas.seen?.clock else { check(false, "bind: the canvas's clock"); continue }
+                guard let clock = DevelopCanvas.seen?.clock else {
+                    CanvasClock.byHand = false
+                    check(false, "bind: the canvas's clock"); continue
+                }
                 var worstRect = 0.0, worstSeen = 0.0, moved: Set<Int> = [], line: [String] = [], read = 0
                 for t in [0.01, 0.03, 0.05, 0.07, 0.09, 0.115, 0.14, 0.17, 0.2, 0.25, 0.32, 0.42] {
                     clock.step(to: t)
                     await turnLoop()
+                    // A window can also be covered *after* the initial zoom.
+                    // Hold the existing clock position. A bad reading already
+                    // observed in this loop is still a failure, never a skip.
+                    guard await visibleForReading(window, budget: &visibility) else {
+                        if worstRect >= 0.01 || worstSeen > 1 {
+                            check(false, "bind: \(overlay.rawValue) failed before the window was covered")
+                        }
+                        clock.step(to: 3)
+                        return
+                    }
                     let a = CanvasProbe.picture, b = CanvasProbe.overlays
                     worstRect = max(worstRect, abs(a.minX - b.minX), abs(a.minY - b.minY), abs(a.width - b.width), abs(a.height - b.height))
                     moved.insert(Int(a.width))
@@ -365,7 +412,6 @@ enum MacCanvasMotionCheck {
         }
         _ = await lay(.repair, m, s, photo.id)
         s.pick(row: .film); s.change { $0.repairs = [] }
-        await inView(false)
         await MacMasksCheck.settle(m)
     }
 

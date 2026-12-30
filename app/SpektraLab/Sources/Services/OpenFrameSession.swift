@@ -172,7 +172,7 @@ final class OpenFrameSession {
     /// What the controls bind to. Set it through `change`, so the session sees it.
     private(set) var edit: FrameEdit
     /// What the last finished render was made from.
-    @ObservationIgnored private var rendered: FrameEdit
+    private var rendered: FrameEdit
     /// A half-frame pair: the piece the last finished render was made from.
     /// The piece is the library's (`LibraryFrame.pair`), changed through
     /// `AppServices.changePair`; what a change of it owes the picture is told
@@ -205,6 +205,7 @@ final class OpenFrameSession {
     /// The neutral-grey eyedropper that is waiting for a click on the picture, if one is (`NeutralPick`,
     /// `pickNeutral(at:)`, 2026-11-11). Nil when no eyedropper is out.
     var neutralPick: NeutralPick.Target?
+    var colourSampler: ColourSampler
     /// What the last pick came to, for the canvas's line: "Neutral at 5,240 K, tint +6", or why none was set.
     var neutralNote: String?
     /// The page's own develop as a picture, for the print's eyedropper: what Layer 2 is applied to.
@@ -270,6 +271,8 @@ final class OpenFrameSession {
     /// Layer 2 on this page: the picture with Edit's Light, Curve and Colour,
     /// and the histogram the Curve draws behind it.
     @ObservationIgnored let layer2 = Layer2Live()
+    @ObservationIgnored let toolPreview = MacToolPreview()
+    @ObservationIgnored let lutAudition = LUTAudition()
     /// The histogram of this page's HDR picture, where its Enable HDR is on (`HDRZoneView.swift`): one set of
     /// counts for the histogram panel and Edit's curve, which on the Mac are on screen together.
     @ObservationIgnored let hdrZone = HDRZoneModel()
@@ -288,6 +291,7 @@ final class OpenFrameSession {
     init(frameID: LibraryFrame.ID, library: FrameCatalog, scheduler: RenderQueue, settings: AppSettings,
          darkroom: EngineRouter? = nil) {
         self.frameID = frameID
+        self.colourSampler = ColourSampler(frameID: frameID)
         self.library = library
         self.scheduler = scheduler
         self.settings = settings
@@ -1633,6 +1637,8 @@ final class OpenFrameSession {
         measured = nil
         placementMoved = nil
         pastedNote = nil
+        toolPreview.end()
+        colourSampler.dismiss()
         layer2.close()
         #if SPK_ENGINE
         fullView.close()
@@ -1900,6 +1906,28 @@ final class OpenFrameSession {
         guard layerAct(HistoryLabel("New Layer"), { $0.items.append(layer) }) else { return nil }
         maskPick = layer.id
         return layer.id
+    }
+
+    /// A request for separate portrait details is a single reversible
+    /// operation. Never insert only the subset that fits in a stage.
+    func makePortraitLayers(_ choices: [(String, MaskPart)], stage: LayerStage) -> Bool {
+        guard !choices.isEmpty, LayerRules.takesMasks(layerPiece) else { return false }
+        if let reason = MaskRules.refusal(adding: stage, to: edit.layers, count: choices.count) {
+            maskNote = reason
+            return false
+        }
+        var layers = edit.layers ?? LocalLayers()
+        let geometry = MaskMadeOn(lensCorrection: edit.decode.lensCorrection, lensWord: lensWord)
+        for (label, part) in choices {
+            let taken = layers.items.contains { $0.name == label }
+            let name = taken ? MaskRules.duplicateName(of: label, among: layers) : label
+            var layer = LocalLayer(name: name, stage: stage, parts: [part])
+            layer.madeOn = geometry
+            layers.items.append(layer)
+        }
+        guard layerAct(HistoryLabel("New Layer"), { $0 = layers }) else { return false }
+        maskPick = layers.items.last?.id
+        return true
     }
 
     /// What 主体 · 背景 · 人 find on (`SubjectFinder`, RFC-052 §5): the frame's own file and the decode the edit asks of

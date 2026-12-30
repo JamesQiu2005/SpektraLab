@@ -460,6 +460,9 @@ struct FrameEdit: Codable, Equatable, Sendable {
     var placementNeedsFit = false
     /// The advance and the scan: one per photograph (RFC-032 §26.1).
     var frameSeed = 1
+    /// Captured at first import. This is the reset and batch comparison baseline,
+    /// never a second switch or a value copied from another photograph.
+    var initialNegativeHueCorrection = true
     /// Layer 2: the scan of the print, adjusted afterwards (Edit's Light, Curve, Colour).
     var adjustments = Adjustments()
     var rawExposureFacts: RawExposureFacts? = nil
@@ -649,6 +652,7 @@ struct FrameEdit: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case schemaVersion = "schemaVersion", decoder = "decoder", decode = "decode", params = "params",
             geometry = "geometry", filmEdge = "filmEdge", dateBack = "dateBack", solvedEV = "solvedEV",
+            initialNegativeHueCorrection = "initialNegativeHueCorrection",
             placementNeedsFit = "placementNeedsFit", frameSeed = "frameSeed", adjustments = "adjustments",
             rawExposureFacts = "rawExposureFacts", printCrop = "printCrop", filmOff = "filmOff"
         case hdr = "hdr"
@@ -672,6 +676,7 @@ struct FrameEdit: Codable, Equatable, Sendable {
         dateBack = try c.decode(DateBackSettings.self, forKey: .dateBack)
         solvedEV = try c.decodeIfPresent(Double.self, forKey: .solvedEV)
         placementNeedsFit = try c.decode(Bool.self, forKey: .placementNeedsFit)
+        initialNegativeHueCorrection = try c.decodeIfPresent(Bool.self, forKey: .initialNegativeHueCorrection) ?? true
         frameSeed = try c.decode(Int.self, forKey: .frameSeed)
         adjustments = try c.decodeIfPresent(Adjustments.self, forKey: .adjustments) ?? Adjustments()
         rawExposureFacts = try c.decodeIfPresent(RawExposureFacts.self, forKey: .rawExposureFacts)
@@ -708,6 +713,8 @@ struct FrameEdit: Codable, Equatable, Sendable {
         try c.encode(dateBack, forKey: .dateBack)
         try c.encodeIfPresent(solvedEV, forKey: .solvedEV)
         try c.encode(placementNeedsFit, forKey: .placementNeedsFit)
+        // Keep the historic default implicit, independent of the current choice.
+        if !initialNegativeHueCorrection { try c.encode(false, forKey: .initialNegativeHueCorrection) }
         try c.encode(frameSeed, forKey: .frameSeed)
         try c.encode(adjustments, forKey: .adjustments)
         try c.encodeIfPresent(rawExposureFacts, forKey: .rawExposureFacts)
@@ -743,6 +750,9 @@ struct FrameEdit: Codable, Equatable, Sendable {
         }
         if params.yFilterShift != d.yFilterShift { parts.append(L("Yellow ") + Fmt.signed(params.yFilterShift, decimals: 2)) }
         if params.mFilterShift != d.mFilterShift { parts.append(L("Magenta ") + Fmt.signed(params.mFilterShift, decimals: 2)) }
+        if params.negativeHueCorrection != initialNegativeHueCorrection {
+            parts.append(L("Negative Hue Correction") + " " + (params.negativeHueCorrection ? L("On") : L("Off")))
+        }
         if params.preflashExposure != d.preflashExposure { parts.append(String(format: L("Pre-flash %.3f"), params.preflashExposure)) }
         if params.sceneLatitude.highlightPullBack > 0 {
             parts.append(String(format: L("Highlight %.2f"), params.sceneLatitude.highlightPullBack))
@@ -815,6 +825,7 @@ extension FrameEdit {
         case .curve: e.adjustments.reset(.curve)
         case .colour: e.adjustments.reset(.colour)
         case .enlarger:
+            e.params.negativeHueCorrection = initialNegativeHueCorrection
             e.params.printBrightnessStops = d.printBrightnessStops
             e.params.yFilterShift = d.yFilterShift; e.params.mFilterShift = d.mFilterShift
         case .placement:
@@ -869,6 +880,7 @@ extension FrameEdit {
         // A pair: the frame its placement is shown of stays the picked one.
         let right = params.placementIsRight
         params = .default
+        params.negativeHueCorrection = initialNegativeHueCorrection
         (params.filmStock, params.printStock) = stocks
         params.placementIsRight = right
         geometry = .default

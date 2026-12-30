@@ -168,7 +168,7 @@ def build_revision(rev, configs, base):
     step("engine", ["bash", "tools/build_engine_mac.sh"], app)
     step("project", ["python3", "gen_project.py"], app)
     for config in configs:
-        step(f"{config} build", ["xcodebuild", "-project", "SpektraLab.xcodeproj", "-scheme", "SpektraLab", "-configuration", config,
+        step(f"{config} build", ["xcodebuild", "-jobs", os.environ.get("SPK_BUILD_JOBS", "4"), "-project", "SpektraLab.xcodeproj", "-scheme", "SpektraLab", "-configuration", config,
                                  "-destination", "platform=macOS,variant=Mac Catalyst", "-derivedDataPath", "build/DerivedData", "build"], app)
     return sha, wt, app
 
@@ -254,6 +254,9 @@ def main():
     t = sub.add_parser("timing")
     t.add_argument("--app")
     args = p.parse_args()
+    if os.environ.get("SPK_SWARM_SESSION") and not os.environ.get("SPK_SWARM_HELD"):
+        runner = os.path.join(HERE, "tools", "gate", "swarm.py")
+        os.execv(sys.executable, [sys.executable, runner, "run", "--", sys.executable, *sys.argv])
     if args.cmd == "measure":
         apps = [tuple(x.split("=", 1)) for x in args.app] or \
             [(c.lower(), app_path(c)) for c in ("Debug", "Release") if os.path.isdir(app_path(c))]

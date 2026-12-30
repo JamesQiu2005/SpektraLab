@@ -31,6 +31,7 @@ struct LUTAsset: Codable, Identifiable, Equatable, Sendable {
     /// The keys as they are written: renaming a property must not move its key.
     enum CodingKeys: String, CodingKey, CaseIterable {
         case id = "id", name = "name", size = "size", encoding = "encoding", imported = "imported", file = "file"
+        case favorite = "favorite", assigned = "group", sourceGroup = "sourceGroup", ungrouped = "ungrouped"
     }
     /// The table's content hash (`CubeLUT.id`).
     var id: String
@@ -41,6 +42,17 @@ struct LUTAsset: Codable, Identifiable, Equatable, Sendable {
     var imported: Date
     /// The name of the file it was imported from (display only; never read again).
     var file: String?
+    // Organizational metadata never enters the table hash, a photo or an edit history.
+    var favorite = false
+    private var assigned: String?
+    var sourceGroup: String?
+    private var ungrouped: Bool?
+    // Derived on reading, never encoded. Old libraries carry only a filename.
+    private var family: String?
+    var automaticGroup: String? { isAdobe ? sourceGroup ?? family : nil }
+    var group: String? { assigned ?? (ungrouped == true ? nil : automaticGroup) }
+    var isAutomatic: Bool { assigned == nil && ungrouped != true }
+    var isAdobe: Bool { encoding.isLook }
 
     var sizeText: String { "\(size) × \(size) × \(size)" }
     /// "33 × 33 × 33 · sRGB": the manager's second column.
@@ -59,8 +71,36 @@ struct LUTAsset: Codable, Identifiable, Equatable, Sendable {
         encoding = try c.decode(LUTEncoding.self, forKey: .encoding)
         imported = try c.decodeIfPresent(Date.self, forKey: .imported) ?? .distantPast
         file = try c.decodeIfPresent(String.self, forKey: .file)
+        favorite = (try? c.decode(Bool.self, forKey: .favorite)) ?? false
+        func label(_ key: CodingKeys) -> String? {
+            guard let raw = try? c.decode(String.self, forKey: key) else { return nil }
+            let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return clean.isEmpty ? nil : String(clean.prefix(80))
+        }
+        assigned = label(.assigned)
+        sourceGroup = label(.sourceGroup)
+        ungrouped = try? c.decode(Bool.self, forKey: .ungrouped)
         guard id.count == 32, id.allSatisfy(\.isHexDigit), CubeLUT.sizes.contains(size), !name.isEmpty else {
             throw DecodingError.dataCorruptedError(forKey: .id, in: c, debugDescription: "not a LUT of this build's")
+        }
+    }
+
+    /// A numbered Adobe family needs two distinct ordinal numbers. Prefer the
+    /// original file stem so renaming a library row cannot move it to another group.
+    static func resolveFamilies(_ assets: inout [Self]) {
+        var members: [String: [(index: Int, number: Int)]] = [:]
+        for (i, asset) in assets.enumerated() where asset.isAdobe && asset.sourceGroup == nil {
+            let name = asset.file.map { ($0 as NSString).deletingPathExtension } ?? asset.name
+            let digits = name.reversed().prefix { $0.isASCII && $0.isNumber }
+            guard (1...3).contains(digits.count), let number = Int(String(digits.reversed())) else { continue }
+            let before = name.dropLast(digits.count)
+            guard let last = before.last, last == " " || last == "-" || last == "_" else { continue }
+            let base = before.trimmingCharacters(in: CharacterSet(charactersIn: " -_"))
+            guard base.contains(where: \.isLetter) else { continue }
+            members[base, default: []].append((i, number))
+        }
+        for (name, group) in members where Set(group.map(\.number)).count >= 2 {
+            for member in group { assets[member.index].family = name }
         }
     }
 
@@ -103,6 +143,7 @@ actor LUTFiles {
         case put(LUTAsset)
         /// Some keys of an entry set; every other key as it is.
         case set(String, [String: Data])
+        case group(Set<String>, String?, automatic: Bool)
         case remove(String)
     }
 
@@ -123,7 +164,13 @@ actor LUTFiles {
         return try? JSONDecoder().decode(LUTAsset.self, from: bytes)
     }
 
-    private func snapshot(_ list: [Any]) -> Snapshot {
+    func hasCopy(_ asset: LUTAsset) -> Bool {
+        guard let data = CubeLUT.copyBytes(at: tableURL(asset.id)),
+              let table = CubeLUT.read(data, expecting: asset.id) else { return false }
+        return table.look == (asset.encoding.isLook ? asset.encoding : nil)
+    }
+
+    private func snapshot(_ list: [Any], verified: Set<String>? = nil) -> Snapshot {
         var s = Snapshot()
         var seen = Set<String>()
         for item in list {
@@ -131,8 +178,9 @@ actor LUTFiles {
             s.assets.append(a)
             // Present is a copy that reads back as its id (a damaged copy is the missing state, as one deleted is): a
             // file that merely exists was listed as there, drawn by no pass, and its import again refused as a duplicate.
-            if let data = try? Data(contentsOf: tableURL(a.id)), CubeLUT.read(data, expecting: a.id) != nil { s.present.insert(a.id) }
+            if verified?.contains(a.id) ?? hasCopy(a) { s.present.insert(a.id) }
         }
+        LUTAsset.resolveFamilies(&s.assets)
         return s
     }
 
@@ -156,13 +204,13 @@ actor LUTFiles {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = tableURL(table.id)
         let bytes = table.normalisedBytes
-        if let there = try? Data(contentsOf: url), there == bytes { return }
+        if let there = CubeLUT.copyBytes(at: url), there == bytes { return }
         try bytes.write(to: url, options: .atomic)
     }
 
     /// `ops` applied to the index as it is now, written atomically; what it then holds. A table removed goes with its
     /// entry.
-    func apply(_ ops: [Op]) -> Snapshot {
+    func apply(_ ops: [Op], verified: Set<String>? = nil) -> Snapshot {
         var top: [String: Any] = ["version": Self.version]
         var list: [Any] = []
         switch load() {
@@ -185,8 +233,28 @@ actor LUTFiles {
                 guard let i = place(id), var o = list[i] as? [String: Any] else { continue }
                 for (k, v) in keys { o[k] = try? JSONSerialization.jsonObject(with: v, options: .fragmentsAllowed) }
                 list[i] = o
+            case .group(let ids, let label, let automatic):
+                // One scan, one atomic index replacement, no partial updates if
+                // a selected row disappeared while waiting for another writer.
+                var remaining = ids
+                for i in list.indices {
+                    guard var row = list[i] as? [String: Any], let id = row["id"] as? String,
+                          remaining.contains(id), let a = Self.entry(row) else { continue }
+                    remaining.remove(id)
+                    row["group"] = label
+                    if label == nil && !automatic && a.isAdobe { row["ungrouped"] = true }
+                    else { row.removeValue(forKey: "ungrouped") }
+                    list[i] = row
+                }
+                guard remaining.isEmpty else {
+                    var original = read(); original.note = .notSaved; return original
+                }
             case .remove(let id):
-                if let i = place(id) { list.remove(at: i); removed.append(id) }
+                // Match the same supported entries as snapshot. A duplicate must not resurface
+                // as a missing asset. Preserve opaque rows owned by newer builds.
+                let before = list.count
+                list.removeAll { ($0 as? [String: Any])?["id"] as? String == id && Self.entry($0) != nil }
+                if list.count != before, place(id) == nil { removed.append(id) }
             }
         }
         top["version"] = Self.version
@@ -198,7 +266,7 @@ actor LUTFiles {
             var s = read(); s.note = .notSaved; return s
         }
         for id in removed { try? FileManager.default.removeItem(at: tableURL(id)) }
-        return snapshot(list)
+        return snapshot(list, verified: verified)
     }
 
     /// The bytes the folder holds (Settings › Storage).
@@ -227,6 +295,102 @@ struct LUTImportOutcome: Identifiable, Equatable, Sendable {
     var refused: Bool { if case .refused = result { true } else { false } }
 }
 
+/// One immutable index per library snapshot. Focus changes must never rebuild all search
+/// labels or re-group thousands of names. Empty ID means None, nil means no keyboard focus.
+struct LUTChoiceIndex {
+    let assets: [LUTAsset]
+    let ambiguous: Set<String>
+    private let labels: [String]
+
+    init(_ assets: [LUTAsset]) {
+        self.assets = assets
+        let groups = Dictionary(grouping: assets) { [$0.name, $0.file ?? "", $0.detail] }
+        ambiguous = Set(groups.values.filter { $0.count > 1 }.flatMap { $0.map(\.id) })
+        labels = assets.map { [$0.name, $0.file ?? "", $0.detail, $0.group ?? ""].joined(separator: " ") }
+    }
+
+    func matching(_ query: String) -> [LUTAsset] {
+        let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else { return assets }
+        return assets.indices.compactMap { i in
+            // A short number in a name must not pick up incidental digits inside the digest.
+            let match = words.allSatisfy { word in
+                labels[i].localizedStandardContains(word) ||
+                (word.count >= 8 && assets[i].id.range(of: word, options: [.anchored, .caseInsensitive]) != nil)
+            }
+            return match ? assets[i] : nil
+        }
+    }
+
+    struct Choices {
+        let rows: [LUTAsset]
+        let ids: [String]
+        func step(_ cursor: String?, by direction: Int) -> String? {
+            guard !ids.isEmpty else { return nil }
+            guard let cursor, let i = ids.firstIndex(of: cursor) else {
+                return direction < 0 ? ids.last : ids.first
+            }
+            return ids[min(max(0, i + direction), ids.count - 1)]
+        }
+    }
+
+    func choices(_ query: String, present: Set<String>) -> Choices {
+        let rows = matching(query)
+        let ids = (query.isEmpty ? [""] : []) + rows.compactMap { present.contains($0.id) ? $0.id : nil }
+        return Choices(rows: rows, ids: ids)
+    }
+}
+
+/// Keep a read-only inventory, not hundreds of decoded tables. The install reads each
+/// eligible file afresh and checks the embedded table before writing our managed copy.
+struct LUTDiscovery: Identifiable, Sendable {
+    let url: URL
+    var id: URL { url }
+    let idForInstall: String?
+    let refusal: LUTRefusal?
+
+    enum Scope: CaseIterable { case compatible, skipped, all }
+
+    struct Report {
+        let all: [LUTDiscovery]
+        let available: [LUTDiscovery]
+        let installed: [LUTDiscovery]
+        let skipped: [LUTDiscovery]
+
+        init(_ rows: [LUTDiscovery], present: Set<String>) {
+            all = rows
+            available = rows.filter { $0.idForInstall.map { !present.contains($0) } == true }
+            installed = rows.filter { $0.idForInstall.map(present.contains) == true }
+            skipped = rows.filter { $0.idForInstall == nil }
+        }
+
+        // Inspection scope never changes the install set. Keep the scanner's
+        // stable order within a section and retain every refusal in All.
+        func rows(_ scope: Scope = .compatible) -> [LUTDiscovery] {
+            switch scope {
+            case .compatible: available + installed
+            case .skipped: skipped
+            case .all: all
+            }
+        }
+    }
+
+    static func inspect(_ urls: [URL]) -> [Self] {
+        var seen = [String: String]()
+        return urls.compactMap { url in
+            guard !Task.isCancelled else { return nil }
+            do {
+                let id = try AdobeLook.read(url).id
+                if let name = seen[id] { throw LUTRefusal.duplicate(name: name) }
+                seen[id] = url.lastPathComponent
+                return Self(url: url, idForInstall: id, refusal: nil)
+            } catch {
+                return Self(url: url, idForInstall: nil, refusal: error as? LUTRefusal ?? .unreadable)
+            }
+        }
+    }
+}
+
 /// What a reference finds: nothing chosen, the asset, that it is missing (with the name it was chosen under), or — the
 /// library not read yet, the first moments of a launch — that it is not known yet, which nothing treats as missing
 /// (2026-11-25: before the list was read every LUT read as missing).
@@ -242,7 +406,13 @@ enum LUTState: Equatable {
     static let shared = LUTLibrary(folder: nil)
 
     /// The LUTs, by name.
-    private(set) var assets: [LUTAsset] = []
+    private(set) var assets: [LUTAsset] = [] {
+        didSet { choiceIndex = LUTChoiceIndex(assets) }
+    }
+    private(set) var choiceIndex = LUTChoiceIndex([])
+    var groups: [String] {
+        Set(assets.compactMap(\.group)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
     /// The ids whose table is on disk.
     private(set) var present: Set<String> = []
     private(set) var loaded = false
@@ -252,6 +422,51 @@ enum LUTState: Equatable {
     /// The last import's lines, kept until dismissed (DESIGN §7: "a list that stays until dismissed").
     var outcomes: [LUTImportOutcome] = []
     private(set) var importing = false
+    private(set) var progress = 0
+    private(set) var total = 0
+    private(set) var scan: [LUTDiscovery]?
+    private(set) var looking = false
+    @ObservationIgnored private var install: Task<Void, Never>?
+    var installingLooks: Bool { importing && install != nil }
+
+    /// Detection is separate from installation. Only the latter writes to our own
+    /// managed directory. A cancelled install retains fully verified files.
+    func findLooks() {
+        guard !looking, !importing else { return }
+        looking = true
+        Task {
+            scan = await Task.detached(priority: .utility) {
+                LUTDiscovery.inspect(AdobeLook.installed())
+            }.value
+            looking = false
+        }
+    }
+
+    func installLooks(restoring id: String? = nil) {
+        guard !looking, !importing, install == nil else { return }
+        install = Task {
+            defer { install = nil }
+            if let id {
+                looking = true
+                let matches = await Task.detached(priority: .utility) {
+                    AdobeLook.installed().first { (try? AdobeLook.read($0).id) == id }
+                }.value
+                looking = false
+                guard let matches else { error = L("No matching LUTs"); return }
+                await importFiles([matches], encoding: .srgb, restoring: id)
+            } else if let scan {
+                var expected = [URL: String]()
+                let available = LUTDiscovery.Report(scan, present: present).available
+                let urls = available.map { item in
+                    expected[item.url] = item.idForInstall
+                    return item.url
+                }
+                if !urls.isEmpty { await importFiles(urls, discovered: expected) }
+            }
+        }
+    }
+
+    func stopInstalling() { install?.cancel() }
     /// Bytes the folder holds, measured at each change (Settings › Storage).
     private(set) var bytes: Int64 = 0
 
@@ -302,6 +517,21 @@ enum LUTState: Equatable {
         case .notSaved?: error = L("The LUT could not be saved")
         case nil: break
         }
+        publish()
+    }
+
+    /// A sync service may have removed or replaced a managed file while this session
+    /// was open. Check once per referenced table at export, not for each preview pixel.
+    func verifyCopy(_ id: String) async {
+        guard loaded, let a = asset(id) else { return }
+        let store = files
+        let found = await store.hasCopy(a)
+        guard !Task.isCancelled, store === files, a == asset(id), found != present.contains(id) else { return }
+        if found { present.insert(id) } else { present.remove(id) }
+        publish()
+    }
+
+    private func publish() {
         var entries: [String: LUTRegistry.Entry] = [:]
         for a in assets where present.contains(a.id) { entries[a.id] = .init(encoding: a.encoding, file: files.tableURL(a.id)) }
         registry.set(entries)
@@ -339,53 +569,100 @@ enum LUTState: Equatable {
     /// refused, one line each (`outcomes`). A table already here is refused as a duplicate — unless its copy is missing,
     /// when it is put back (every reference to it heals).
     @discardableResult
-    func importFiles(_ urls: [URL], encoding: LUTEncoding) async -> [LUTImportOutcome] {
+    func importFiles(_ urls: [URL], encoding: LUTEncoding = .srgb, restoring expected: String? = nil,
+                     discovered: [URL: String] = [:]) async -> [LUTImportOutcome] {
+        guard !importing, loaded else { return [] }
+        if let why = removeRefusal?() { error = why; return [] }
         guard canWrite else { error = L("LUTs could not be read"); return [] }
         importing = true
+        progress = 0; total = urls.count
+        error = nil
         defer { importing = false }
+        // The import owns mutations until its result is published. Let any earlier
+        // rename, folder move or star land before taking our copy of the index.
+        let store = files
+        await queue?.value
+        guard store === files, canWrite, loaded else { return [] }
         var out: [LUTImportOutcome] = []
+        var pending = [LUTFiles.Op]()
+        let known = Dictionary(assets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var batch: [String: String] = [:]          // id → the name it took in this batch
         for url in urls {
+            if Task.isCancelled { break }
+            defer { progress += 1 }
             let file = url.lastPathComponent
             let scoped = url.startAccessingSecurityScopedResource()
-            let parsed: Result<CubeLUT, LUTRefusal> = await Task.detached(priority: .userInitiated) {
+            let parsed: Result<(table: CubeLUT, group: String?), LUTRefusal> = await Task.detached(priority: .userInitiated) {
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                do { return .success(try CubeParser.parse(contentsOf: url)) } catch let r as LUTRefusal { return .failure(r) } catch {
+                do {
+                    if url.pathExtension.lowercased() == "xmp" { return .success(try AdobeLook.readGrouped(url)) }
+                    return .success((try CubeParser.parse(contentsOf: url), nil))
+                } catch let r as LUTRefusal { return .failure(r) } catch {
                     return .failure(.unreadable)
                 }
             }.value
             switch parsed {
             case .failure(let r): out.append(LUTImportOutcome(file: file, result: .refused(r)))
-            case .success(let table):
+            case .success(let input):
+                let table = input.table
                 #if LUT_BROKEN_dedupe
                 // `tools/lut_selftest.swift`'s mutant: assets told apart by their file's name, not their content.
                 let id = CubeLUT.hash(of: Data(file.utf8))
                 #else
                 let id = table.id
                 #endif
+                if let required = expected ?? discovered[url], required != id {
+                    out.append(LUTImportOutcome(file: file, result: .refused(.differentTable)))
+                    continue
+                }
                 if let name = batch[id] { out.append(LUTImportOutcome(file: file, result: .refused(.duplicate(name: name)))); continue }
-                if let there = asset(id), present.contains(id) {
+                if let there = known[id], present.contains(id), await store.hasCopy(there) {
                     out.append(LUTImportOutcome(file: file, result: .refused(.duplicate(name: there.name)))); continue
                 }
-                do { try await files.write(table) } catch {
+                if let why = removeRefusal?() { error = why; return [] }
+                do { try await store.write(table) } catch {
                     out.append(LUTImportOutcome(file: file, result: .refused(.unreadable))); continue
                 }
-                if let there = asset(id) {
+                if var there = known[id] {
+                    if let group = input.group { there.sourceGroup = group }
                     // Its copy was missing: back, under its own name and encoding.
-                    present.insert(id)
-                    await write([.put(there)])
+                    pending.append(.put(there))
                     out.append(LUTImportOutcome(file: file, result: .restored(there)))
                     batch[id] = there.name
                 } else {
                     let name = Self.name(for: url)
-                    let a = LUTAsset(id: id, name: name, size: table.size, encoding: encoding, file: file)
-                    await write([.put(a)])
+                    var a = LUTAsset(id: id, name: name, size: table.size, encoding: table.look ?? encoding, file: file)
+                    a.sourceGroup = input.group
+                    pending.append(.put(a))
                     out.append(LUTImportOutcome(file: file, result: .added(a)))
                     batch[id] = name
                 }
             }
         }
-        outcomes = out
+        // The index and the registry are published once per batch. Rebuilding them per file
+        // would reread every table N times and expose partially imported sets to an export.
+        guard store === files else { return [] }
+        if !pending.isEmpty {
+            if let why = removeRefusal?() { error = why; return [] }
+            // All other writers refuse while importing. Keep the final index update
+            // and the handoff together on the main actor. Publishing in write()'s
+            // child task used to expose the rows before setGroup/setFavorite could run.
+            let snapshot = await store.apply(pending)
+            guard store === files else { return [] }
+            let saved = snapshot.writable && snapshot.note == nil
+            for i in out.indices {
+                switch out[i].result {
+                case .added(let a), .restored(let a):
+                    if !saved || !snapshot.present.contains(a.id) { out[i].result = .refused(.notSaved) }
+                case .refused: break
+                }
+            }
+            outcomes = out
+            importing = false
+            take(snapshot)
+        } else {
+            outcomes = out
+        }
         return out
     }
 
@@ -396,15 +673,38 @@ enum LUTState: Equatable {
     }
 
     @discardableResult
+    func setFavorite(_ id: String, _ value: Bool) async -> Bool {
+        guard !importing, asset(id) != nil else { return false }
+        return await write([.set(id, ["favorite": try! JSONEncoder().encode(value)])], metadataOnly: true)
+    }
+
+    @discardableResult
+    func setGroup(_ id: String, _ value: String?) async -> Bool {
+        await setGroup([id], value)
+    }
+
+    /// nil removes the assignment. Adobe rows remember an explicit opt-out
+    /// unless the user asked to go back to automatic grouping.
+    @discardableResult
+    func setGroup(_ ids: Set<String>, _ value: String?, automatic: Bool = false) async -> Bool {
+        let clean = String((value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+        guard !importing, !ids.isEmpty, ids.isSubset(of: Set(assets.map(\.id))),
+              value == nil || !clean.isEmpty else { return false }
+        let group: String? = clean.isEmpty ? nil : groups.first { $0.localizedCaseInsensitiveCompare(clean) == .orderedSame } ?? clean
+        return await write([.group(ids, group, automatic: automatic)], metadataOnly: true)
+    }
+
+    @discardableResult
     func rename(_ id: String, to name: String) async -> Bool {
         let n = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
-        guard !n.isEmpty, asset(id) != nil else { return false }
-        return await write([.set(id, ["name": try! JSONSerialization.data(withJSONObject: n, options: .fragmentsAllowed)])])
+        guard !importing, !n.isEmpty, asset(id) != nil else { return false }
+        return await write([.set(id, ["name": try! JSONEncoder().encode(n)])], metadataOnly: true)
     }
 
     @discardableResult
     func setEncoding(_ id: String, _ e: LUTEncoding) async -> Bool {
-        guard asset(id) != nil else { return false }
+        if let why = removeRefusal?() { error = why; return false }
+        guard !importing, !e.isLook, asset(id)?.encoding.isLook == false else { return false }
         return await write([.set(id, ["encoding": try! JSONSerialization.data(withJSONObject: e.rawValue, options: .fragmentsAllowed)])])
     }
 
@@ -415,6 +715,7 @@ enum LUTState: Equatable {
     @discardableResult
     func remove(_ id: String) async -> Bool {
         if let why = removeRefusal?() { error = why; return false }
+        guard !importing, asset(id) != nil else { return false }
         return await write([.remove(id)])
     }
 
@@ -423,16 +724,21 @@ enum LUTState: Equatable {
 
     func dismissOutcomes() { outcomes = [] }
 
-    private func write(_ ops: [LUTFiles.Op]) async -> Bool {
+    private func write(_ ops: [LUTFiles.Op], metadataOnly: Bool = false) async -> Bool {
         guard canWrite else { error = L("LUTs could not be read"); return false }
         let before = queue
         let f = files
         let job = Task { @MainActor [weak self] () -> Bool in
             await before?.value
-            let s = await f.apply(ops)
-            guard let self else { return false }
+            guard let self, self.files === f else { return false }
+            // Starring one item must not decode every 65³ table or reset the rendering
+            // registry. Keep the latest presence check, including changes during the write.
+            let s = await f.apply(ops, verified: metadataOnly ? self.present : nil)
+            guard self.files === f else { return false }
             self.error = nil
-            self.take(s)
+            if metadataOnly, s.note == nil {
+                self.assets = s.assets.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            } else { self.take(s) }
             return s.writable && s.note == nil
         }
         queue = Task { _ = await job.value }
@@ -449,6 +755,47 @@ enum LUTState: Equatable {
         loaded = true
     }
     #endif
+}
+
+/// Saved files that lacked a table, in delivery order. Variants are distinct frames.
+struct MissingLUTPictures {
+    private(set) var names: [String] = []
+    private var position: [UUID: Int] = [:]
+
+    mutating func record(_ id: UUID, name: String) {
+        if let index = position[id] {
+            names[index] += Fmt.dot + name
+        } else {
+            position[id] = names.count
+            names.append(name)
+        }
+    }
+}
+
+/// A pair can resume after the LUT library has changed. FrameEdit contains the table id,
+/// but not its availability or working encoding. Pin those at the first actual file,
+/// after launch and the managed-copy check. A replacement recipe starts a fresh snapshot.
+@MainActor final class ExportEditSnapshot {
+    let edit: FrameEdit
+    // nil HDR choice follows the live default. An HDR file (or a file without
+    // a table) still resolves a look. Only the outer nil means no file yet.
+    private struct Look: Equatable {
+        let hdr: Bool
+        let lut: String?
+    }
+    private var first: Look?
+
+    init(_ edit: FrameEdit) { self.edit = edit }
+
+    func accepts(_ current: FrameEdit, effectiveHDR: Bool? = nil, registry: LUTRegistry = .shared) -> Bool {
+        guard edit == current else { return false }
+        let drawn = current.drawnAdjustments
+        let look = Look(hdr: effectiveHDR ?? current.holdsLUTForHDR,
+                        lut: drawn.enabled ? registry.word(drawn.lut) : nil)
+        if let first { return first == look }
+        first = look
+        return true
+    }
 }
 
 // MARK: an HDR picture (D6: `Layer2LUT.swift` says why)

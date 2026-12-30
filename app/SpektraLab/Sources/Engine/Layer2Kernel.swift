@@ -282,12 +282,29 @@ enum Layer2Kernel {
 
     // A transfer curve and its inverse, extended to every value by symmetry about zero, so a value past either end
     // goes there and comes back (what the clamp leaves of a colour is added back after the lookup).
+    static inline float lookToe(float x, uint curve) {
+        const float width = curve == 2u ? 0.0034800731f : 0.00082118790552f;
+        const float height = curve == 2u ? 0.0763027458f : 0.019310851f;
+        const float exponent = curve == 2u ? 2.2f : 1.8f;
+        const float t = x / width;
+        return t * ((1.0f-t) * (1.0f-t) * 32.0f * width + t * height * ((3.0f-2.0f*t) + (t-1.0f)/exponent));
+    }
     static inline float l2LutDecode(float v, uint curve) {
+        if (curve >= 2u) {
+            if (v >= (curve == 2u ? 0.0763027458f : 0.019310851f)) return pow(v, curve == 2u ? 2.2f : 1.8f);
+            float lo = 0.0f, hi = curve == 2u ? 0.0034800731f : 0.00082118790552f;
+            for (int j = 0; j < 20; ++j) {
+                float mid = (lo + hi) * 0.5f;
+                if (lookToe(mid, curve) < v) lo = mid; else hi = mid;
+            }
+            return (lo + hi) * 0.5f;
+        }
         float a = fabs(v), s = v < 0.0f ? -1.0f : 1.0f;
         float l = curve == 1u ? pow(a, 2.4f) : (a <= 0.04045f ? a / 12.92f : pow((a + 0.055f) / 1.055f, 2.4f));
         return s * l;
     }
     static inline float l2LutEncode(float l, uint curve) {
+        if (curve >= 2u) return l < (curve == 2u ? 0.0034800731f : 0.00082118790552f) ? lookToe(l, curve) : pow(l, 1.0f/(curve == 2u ? 2.2f : 1.8f));
         float a = fabs(l), s = l < 0.0f ? -1.0f : 1.0f;
         float v = curve == 1u ? pow(a, 1.0f / 2.4f) : (a <= 0.0031308f ? a * 12.92f : 1.055f * pow(a, 1.0f / 2.4f) - 0.055f);
         return s * v;
@@ -314,11 +331,37 @@ enum Layer2Kernel {
         const float3 x11 = mix(l2LutAt(t, n, i0.x, i1.y, i1.z), l2LutAt(t, n, i1.x, i1.y, i1.z), f.x);
         return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
     }
+    // Walk the tetrahedron from the low corner in descending fractional order.
+    static inline float3 lookLookup(device const float *t, uint n, float3 p) {
+        uint3 i = uint3(min(floor(p), float3(float(n - 2u))));
+        float3 f = p - float3(i);
+        uint a = (f.r >= f.g && f.r >= f.b) ? 0u : (f.g >= f.b ? 1u : 2u);
+        uint b = (a + 1u) % 3u, c = (a + 2u) % 3u;
+        if (f[b] < f[c]) { uint swap = b; b = c; c = swap; }
+        float3 value = (1.0f - f[a]) * l2LutAt(t, n, i.x, i.y, i.z);
+        i[a] += 1u;
+        value += (f[a] - f[b]) * l2LutAt(t, n, i.x, i.y, i.z);
+        i[b] += 1u;
+        value += (f[b] - f[c]) * l2LutAt(t, n, i.x, i.y, i.z);
+        i[c] += 1u;
+        return value + f[c] * l2LutAt(t, n, i.x, i.y, i.z);
+    }
     // The step: to the table's encoding, what it cannot hold clamped for the lookup and added back after, back to
     // Layer 2's values, mixed with the colour as it came by the intensity. The identity table is the identity for
     // every colour under every encoding.
     static inline float3 l2LutApply(float3 c, device const float *t, constant Layer2LutUniforms &L) {
         c = select(c, float3(0.0f), isnan(c));
+        if (L.convert >= 2u) {
+            const float3 lin = l2LutDecode3(c, 0u);
+            const float3 raw = float3(dot(L.inR.xyz, lin), dot(L.inG.xyz, lin), dot(L.inB.xyz, lin));
+            const float3 input = saturate(raw);
+            const float3 x = saturate(l2LutEncode3(input, L.curve));
+            const float3 y = lookLookup(t, L.n, x * float(L.n - 1u));
+            float3 back = l2LutDecode3(saturate(x + (y - x) * L.intensity), L.curve);
+            if (L.convert == 3u) back += raw - input;
+            const float3 out = float3(dot(L.outR.xyz, back), dot(L.outG.xyz, back), dot(L.outB.xyz, back));
+            return l2LutEncode3(saturate(out), 0u);
+        }
         float3 e = c;
         if (L.convert != 0u) {
             const float3 lin = l2LutDecode3(c, 0u);

@@ -15,11 +15,11 @@
 //    one page at macOS sizes — no drill-down pages, no 44-pt rows. The one page a row opens is General's
 //    *Supporters* (`MacSettingsSupporters`), which holds no setting: it takes General's place, under a
 //    way back.
-//  - **Eight sections**, from what the settings are: General (language, about and licences),
+//  - **Nine sections**, from what the settings are: General (language, about and licences),
 //    Appearance (the mode, the background, the interface scale: AppearancePage.swift, 2026-10-24), Library (the Mac
 //    library's catalogs, sessions and folders; Sources until 2.5.0, `MacSettingsSources`), Develop (what new frames
 //    develop with, the preview size, lens correction, the film edge's body),
-//    Export (the recipes, edited in place), Watermarks (水印's library, 2.4.1: `MacSettingsWatermarks`),
+//    LUTs (the full library and import reports), Export (the recipes, edited in place), Watermarks (水印's library, 2.4.1: `MacSettingsWatermarks`),
 //    Storage (what the app keeps, the three budgets and their usage), Diagnostics (the log, what it
 //    holds, this build).
 //  - **What the Mac leaves out of the window's Settings** is `MacSettingsCoverage`'s table, each with its
@@ -31,7 +31,7 @@ import SwiftUI
 /// The sections, in the sidebar's order (2.5.0 DESIGN §2): the window's mode row first — the app, then 图库, 冲洗,
 /// 导出 — and then the app's plumbing.
 enum MacSettingsSection: String, CaseIterable, Hashable {
-    case general, appearance, library, develop, export, watermarks, storage, diagnostics
+    case general, appearance, library, develop, luts, export, watermarks, storage, diagnostics
 
     var title: String {
         switch self {
@@ -39,6 +39,7 @@ enum MacSettingsSection: String, CaseIterable, Hashable {
         case .appearance: L("Appearance")
         case .library: L("Library")
         case .develop: L("Develop")
+        case .luts: L("LUTs")
         case .export: L("Export")
         case .watermarks: L("Watermarks")
         case .storage: L("Storage")
@@ -51,6 +52,7 @@ enum MacSettingsSection: String, CaseIterable, Hashable {
         case .general: "gearshape"
         case .appearance: "paintpalette"
         case .develop: "camera.filters"
+        case .luts: "cube.transparent"
         case .export: "square.and.arrow.up"
         case .watermarks: "signature"
         case .library: "books.vertical"
@@ -67,6 +69,7 @@ enum MacSettingsSection: String, CaseIterable, Hashable {
         case .storage?, .workingLimit?, .previewLimit?: self = .storage
         case .newFrames?, .previewSize?: self = .develop
         case .recipe?, .recipeEdit?: self = .export
+        case .luts?: self = .luts
         case .watermarks?: self = .watermarks
         case .diagnostics?: self = .diagnostics
         case .appearance?: self = .appearance
@@ -81,8 +84,14 @@ struct SettingsWindowRoot: View {
     /// General › About › Supporters is shown in the General section's place.
     @State private var supporters: Bool
 
+    @State private var lutReference: LUTReference?
+
     init() {
-        _section = State(initialValue: MacSettingsSection(SettingsRequest.take()))
+        let request = SettingsRequest.take()
+        _section = State(initialValue: MacSettingsSection(request))
+        if case .luts(let id?, let name?)? = request {
+            _lutReference = State(initialValue: LUTReference(id: id, name: name))
+        }
         var supporters = false
         #if DEBUG
         supporters = Self.supportersAsked
@@ -108,12 +117,17 @@ struct SettingsWindowRoot: View {
                     .frame(width: MacMetric.pt(MacSettingsMetric.sidebar))
                     .background(Theme.panel)
                 Rectangle().fill(Theme.wall).frame(width: 1)
-                content
+                if section == .luts {
+                    MacSettingsLUTs(reference: lutReference)
+                } else {
+                    content
+                }
             }
         }
         .background(Theme.background.ignoresSafeArea())
         .appColorScheme()
-        .macPageActions(confirm: { router.dismissCover() }, cancel: { router.dismissCover() })
+        .macPageActions(confirmEnabled: section != .luts, cancelEnabled: section != .luts,
+                        confirm: { router.dismissCover() }, cancel: { router.dismissCover() })
         .onAppear {
             #if DEBUG
             MacSettingsCheck.attach(section: section) { section = $0 }
@@ -159,7 +173,7 @@ struct SettingsWindowRoot: View {
     private var sidebar: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: MacMetric.pt(2)) {
-                ForEach(MacSettingsSection.allCases, id: \.self) { s in
+                ForEach(MacSettingsSection.allCases.filter { $0 != .luts || FeatureFlags.luts }, id: \.self) { s in
                     let on = s == section
                     Button { section = s; supporters = false } label: {
                         HStack(spacing: MacMetric.pt(6)) {
@@ -205,7 +219,8 @@ struct SettingsWindowRoot: View {
                 case .appearance: AppearanceSettings(style: .mac)
                 case .develop: MacSettingsDevelop()
                 case .export: MacSettingsRecipes()
-        case .watermarks: MacSettingsWatermarks()
+                case .watermarks: MacSettingsWatermarks()
+                case .luts: EmptyView() // Owns its scrollable panes above.
                 case .library: MacSettingsSources(close: { router.dismissCover() })
                 case .storage: MacSettingsStorage()
                 case .diagnostics: MacSettingsDiagnostics()

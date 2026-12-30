@@ -216,10 +216,11 @@ struct LibraryInfo: Decodable, Sendable, Equatable {
     let origin: Origin
     let counts: Counts
     let copiedFrom: CopiedFrom?
+    let schemaVersion: Int?
 
     enum CodingKeys: String, CodingKey {
         case uuid = "uuid", kind = "kind", name = "name", path = "path", origin = "origin", counts = "counts"
-        case copiedFrom = "copied_from"
+        case copiedFrom = "copied_from", schemaVersion = "schema_version"
     }
 }
 
@@ -315,6 +316,7 @@ struct LibraryVariant: Decodable, Sendable, Equatable, Identifiable {
     let uuid: String
     let position: Int
     let rating: Int?
+    var rejected: Bool? = nil
     let colorTag: Int?
     /// Nil or 0 when SpektraLab has never stored an edit for it. The helper
     /// answers `null`, not `0`, for a variant with none.
@@ -325,6 +327,7 @@ struct LibraryVariant: Decodable, Sendable, Equatable, Identifiable {
     var hasEdit: Bool { (editRevision ?? 0) > 0 }
 
     enum CodingKeys: String, CodingKey {
+        case rejected = "rejected"
         case uuid = "uuid", position = "position", rating = "rating", origin = "origin"
         case colorTag = "color_tag", editRevision = "edit_revision"
     }
@@ -394,6 +397,7 @@ struct LibraryImage: Decodable, Sendable, Equatable, Identifiable {
     let described: Bool?
     let importedAt: String?
     let addedAt: String?
+    var clockOffset: Int? = nil
     /// `removed` for a file a folder sync found gone (listed with `include_removed`).
     let originState: String?
 
@@ -408,6 +412,7 @@ struct LibraryImage: Decodable, Sendable, Equatable, Identifiable {
             exists = "exists", variants = "variants", width = "width", height = "height", camera = "camera",
             exposure = "exposure", described = "described"
         case fileName = "file_name", colorTag = "color_tag", capturedLocal = "captured_local"
+        case clockOffset = "clock_offset"
         case fileSize = "file_size", importedAt = "imported_at", addedAt = "added_at", originState = "origin_state"
     }
 
@@ -458,6 +463,7 @@ struct LibraryImageDetail: Decodable, Sendable, Equatable {
         let position: Int
         let rating: Int?
         let colorTag: Int?
+        var rejected: Bool? = nil
         let local: Values?
         let captureOne: Values?
         let editRevision: Int?
@@ -468,6 +474,7 @@ struct LibraryImageDetail: Decodable, Sendable, Equatable {
         enum CodingKeys: String, CodingKey {
             case uuid = "uuid", position = "position", rating = "rating", local = "local"
             case colorTag = "color_tag", captureOne = "capture_one"
+            case rejected = "rejected"
             case editRevision = "edit_revision", editModifiedAt = "edit_modified_at"
         }
     }
@@ -482,6 +489,7 @@ struct LibraryImageDetail: Decodable, Sendable, Equatable {
     let path: String
     let fileName: String
     let kind: String
+    var clockOffset: Int? = nil
     let capturedLocal: String?
     let exists: Bool?
     let width: Int?
@@ -496,6 +504,7 @@ struct LibraryImageDetail: Decodable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey {
         case uuid = "uuid", path = "path", kind = "kind", exists = "exists", width = "width", height = "height",
             camera = "camera", exposure = "exposure", origin = "origin", variants = "variants", albums = "albums"
+        case clockOffset = "clock_offset"
         case fileName = "file_name", capturedLocal = "captured_local", fileSize = "file_size"
     }
 }
@@ -742,10 +751,11 @@ struct LibraryFacets: Decodable, Sendable, Equatable {
     let keyword: [Count]
     let edited: Edited
     let undescribed: Int
+    var rejected: Int? = nil
 
     enum CodingKeys: String, CodingKey {
         case total = "total", rating = "rating", kind = "kind", captured = "captured", camera = "camera", lens = "lens",
-            keyword = "keyword", edited = "edited", undescribed = "undescribed"
+            keyword = "keyword", edited = "edited", undescribed = "undescribed", rejected = "rejected"
         case colorTag = "color_tag"
     }
 }
@@ -966,6 +976,36 @@ struct LibraryClient: Sendable {
     }
 
     func version() async throws -> SDKVersion { try await call("sdk.version", SDKVersion.self) }
+
+    func libraryCapabilities() async throws -> (removal: Bool, adjustment: Bool) {
+        struct Methods: Decodable {
+            struct Entry: Decodable { let method: String }
+            let methods: [Entry]
+        }
+        let names = try await call("sdk.methods", Methods.self).methods.map(\.method)
+        let upgrade = names.contains("library.upgrade")
+        return (names.contains("images.forget_trashed") && upgrade, names.contains("library.adjust") && upgrade)
+    }
+
+    func adjust(_ library: String, kind: String, changes: [(String, Int, Int)]) async throws {
+        let entries: [LibraryValue] = changes.map { id, from, to in
+            .object([("id", .string(id)), ("from", .int(from)), ("to", .int(to))])
+        }
+        _ = try await call("library.adjust", LibraryAck.self,
+                           [("library", .string(library)), ("kind", .string(kind)), ("changes", .array(entries))])
+    }
+
+    func upgrade(_ library: String) async throws {
+        _ = try await call("library.upgrade", LibraryAck.self, [("library", .string(library))])
+    }
+
+    func forgetTrashed(_ library: String, images: [String]) async throws -> LibraryRemoved {
+        try await call("images.forget_trashed", LibraryRemoved.self, [("library", .string(library)), ("images", .strings(images))])
+    }
+
+    func deleteAlbum(_ library: String, album: String) async throws {
+        _ = try await call("collection.delete", LibraryAck.self, [("library", .string(library)), ("collection", .string(album))])
+    }
 
     // MARK: libraries
 
@@ -1294,6 +1334,7 @@ struct LibraryQuery: Sendable, Equatable {
     var descending = false
     // 0.2.0: the facets' filters (any of each), and the page's shape.
     var ratings: [Int] = []
+    var rejectedOnly = false
     var kinds: [String] = []
     /// `nil` in the list is "not known".
     var cameraModels: [String?] = []
@@ -1310,7 +1351,7 @@ struct LibraryQuery: Sendable, Equatable {
     var includeTrashed = false
 
     var isFiltered: Bool {
-        minRating != nil || !colorTags.isEmpty || !text.isEmpty || hasEdit != nil || !ratings.isEmpty || !kinds.isEmpty
+        rejectedOnly || minRating != nil || !colorTags.isEmpty || !text.isEmpty || hasEdit != nil || !ratings.isEmpty || !kinds.isEmpty
             || !cameraModels.isEmpty || !lenses.isEmpty || !keywords.isEmpty || capturedFrom != nil || capturedTo != nil
             || images != nil
     }
@@ -1319,6 +1360,7 @@ struct LibraryQuery: Sendable, Equatable {
         func maybe(_ s: String?) -> LibraryValue { s.map { .string($0) } ?? .null }
         var filter: [(String, LibraryValue)] = []
         if let minRating { filter.append(("min_rating", .int(minRating))) }
+        if rejectedOnly { filter.append(("rejected", .bool(true))) }
         if !ratings.isEmpty { filter.append(("ratings", .array(ratings.map { .int($0) }))) }
         if !colorTags.isEmpty { filter.append(("color_tags", .array(colorTags.map { .int($0) }))) }
         if !kinds.isEmpty { filter.append(("kinds", .strings(kinds))) }

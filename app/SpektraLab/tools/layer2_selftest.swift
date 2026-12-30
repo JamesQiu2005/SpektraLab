@@ -227,13 +227,199 @@ func run(_ m: Mutation) -> Checks {
     gpu(c)
     gpuNewSteps(c)
     neutralPick(c)
+    colourSamples(c)
+    printerProof(c)
+    gamutWarningChecks(c)
     return c
+}
+
+/// Mask geometry and the bounds of the sampled fraction.
+func gamutWarningChecks(_ c: Checks) {
+    let locale = Locale(identifier: "en_US")
+    for total in [2000, 43776, 65536] {
+        let step = 1.0 / Double(total)
+        c.expect(GamutWarningMap.areaLabel(step, locale: locale) == "<0.1%", "one marked cell of \(total)")
+        c.expect(GamutWarningMap.areaLabel(1 - step, locale: locale) == ">99.9%", "one unmarked cell of \(total)")
+    }
+    c.expect(GamutWarningMap.areaLabel(0, locale: locale) == "0.0%", "empty grid stays zero")
+    c.expect(GamutWarningMap.areaLabel(1, locale: locale) == "100.0%", "full grid stays one hundred")
+    c.expect(GamutWarningMap.areaLabel(0.014, locale: Locale(identifier: "de_DE")).contains("1,4"), "localized decimal separator")
+
+    // At row 28 the exact centre is pixel 432, not 431. Exercise every
+    // boundary with an integer reference independent of the affine inverse.
+    if let grid = GamutSampleGrid(width: 3872, height: 2592, turnsAfter: 0, crop: Geometry()) {
+        c.expect(grid.width == 256 && grid.height == 171, "warning sample dimensions")
+        let matches = grid.offsets.enumerated().allSatisfy { index, value in
+            let x = (2 * (index % 256) + 1) * 3872 / 512
+            let y = (2 * (index / 256) + 1) * 2592 / 342
+            return value == y * 3872 + x
+        }
+        c.expect(matches, "integer centres stay in the correct source pixel")
+    } else { c.expect(false, "a valid frame has a warning grid") }
+    // The same visible rectangle, turned either by the crop or by the host before cropping.
+    var turned = Geometry()
+    turned.crop = CropRect(x: 0.125, y: 0.25, width: 0.5, height: 0.5)
+    turned.quarterTurns = 1
+    var upright = Geometry()
+    upright.crop = CropRect(x: 0.25, y: 0.125, width: 0.5, height: 0.5)
+    for (host, crop) in [(0, turned), (1, upright)] {
+        let grid = GamutSampleGrid(width: 8, height: 4, turnsAfter: host, crop: crop)
+        c.expect(grid?.width == 2 && grid?.height == 4 && grid?.offsets == [17, 9, 18, 10, 19, 11, 20, 12],
+                 "gamut samples follow the visible crop and quarter turn (host \(host))")
+    }
+    var geometry = Geometry()
+    geometry.vertical = 0.2
+    c.expect(GamutSampleGrid(width: 12, height: 10, turnsAfter: 0, crop: geometry) == nil, "unsupported perspective has no warning")
+    let samples: [SIMD4<Float>] = [.zero, .one, [-0.01, 0, 0, 1], [0, 1.01, 0, 1]]
+    let map = GamutWarningMap(width: 2, height: 2, linear: samples[...], white: .one)
+    c.expect(map?.flags == [0, 0, 255, 255] && map?.fraction == 0.5, "out-of-range channels, not neutral endpoints")
+    c.expect(map?.hatching()?.width == 8, "the hatch covers the sample grid")
+    c.expect(GamutWarningMap(width: 1, height: 1, linear: [[0, .nan, 0, 1]], white: .one) == nil, "invalid signal cannot mean zero")
+}
+
+/// A real output profile from macOS. The red and cyan patches must change without
+/// changing the original pixels, the image dimensions or the source colour space.
+func printerProof(_ c: Checks) {
+    let bytes: [UInt8] = [255, 0, 0, 255, 0, 255, 255, 255, 0, 0, 255, 255, 128, 128, 128, 255]
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    let image = CGImage(width: 2, height: 2, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 8,
+                        space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                        provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil,
+                        shouldInterpolate: false, intent: .defaultIntent)!
+    if let (w, h, pixels) = GamutSampleGrid.preview(image, crop: Geometry()) {
+        c.expect(w == 2 && h == 2 && pixels[0].x > pixels[0].y && pixels[1].y > pixels[1].x
+                 && pixels[2].z > pixels[2].x, "tagged preview samples respect top-left image coordinates")
+        let identity: [Float] = [1,0,0, 0,1,0, 0,0,1]
+        let direct = GamutWarningMap(width: w, height: h, pixels: pixels, matrix: identity, displayP3: true)
+        c.expect(direct?.count == 0, "RGB unit cube survives identity")
+        let vectors: [SIMD4<Float>] = [[1,0,0,1], [0,1,0,1], [0,0,1,1], .one]
+        let probe = GamutWarningMap(width: w, height: h, pixels: vectors,
+                                    matrix: [1,0,0, -0.2,0.9,0.3, 0,0,1], displayP3: false)
+        c.expect(probe?.flags == [255,0,0,0], "row-major matrix flags red, not green, and protects neutral white")
+    } else { c.expect(false, "sampled tagged preview") }
+    let file = URL(fileURLWithPath: "/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc")
+    do {
+        let profile = try Data(contentsOf: file)
+        for intent in PrinterProof.Intent.allCases {
+            let made = try PrinterProof.render(image, profile: profile, intent: intent)
+            c.expect(made.width == 2 && made.height == 2 && made.colorSpace == space, "proof keeps geometry and RGB profile")
+            guard let top = NeutralPick.inspect(made, at: CGPoint(x: 0.25, y: 0.25), radius: 0)?.mean,
+                  let right = NeutralPick.inspect(made, at: CGPoint(x: 0.75, y: 0.25), radius: 0)?.mean else {
+                c.expect(false, "read both proof samples in the original colour space")
+                continue
+            }
+            c.expect(top.x > 0.5 && top.x < 0.99 && top.x > top.z, "printable red in the same corner")
+            c.expect(right.y > right.x && right.z > right.x && right.y < 0.99, "cyan mapped into the print gamut")
+        }
+        c.expect((image.dataProvider!.data! as Data) == Data(bytes), "proof does not alter input pixels")
+        // The system printer shares its intent tables. Hide just the relative entry in
+        // memory to check that a perceptual-only profile cannot silently stand in for it.
+        var partial = profile
+        if let tag = partial.range(of: Data("B2A1".utf8), in: 132..<partial.count) {
+            partial[tag.lowerBound] = 120
+            do {
+                _ = try PrinterProof.render(image, profile: partial, intent: .relative)
+                c.expect(false, "relative proof requires the selected table")
+            } catch PrinterProof.Failure.missingTransform {
+                c.expect(true, "missing relative intent reported")
+            }
+            c.expect((try? PrinterProof.render(image, profile: partial, intent: .perceptual)) != nil,
+                     "perceptual proof uses its own table")
+        } else { c.expect(false, "expected a relative printer table") }
+        var broken = profile
+        broken[136] = 0xff
+        for bad in [Data(), Data(profile.dropLast()), broken, space.copyICCData()! as Data] {
+            c.expect((try? PrinterProof.render(image, profile: bad, intent: .relative)) == nil,
+                     "invalid, truncated or display profiles are rejected")
+        }
+    } catch {
+        c.expect(false, "macOS Generic CMYK soft proof failed: \(error)")
+    }
+}
+
+func colourSamples(_ c: Checks) {
+    let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+    let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
+    func patch(_ space: CGColorSpace, _ pixel: (Int, Int) -> SIMD3<UInt8>) -> CGImage {
+        var bytes = [UInt8]()
+        for y in 0..<11 {
+            for x in 0..<11 {
+                let rgb = pixel(x, y)
+                bytes += [rgb.x, rgb.y, rgb.z, 255]
+            }
+        }
+        return CGImage(width: 11, height: 11, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 44, space: space,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                       provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    }
+    let spot = patch(srgb) { x, y in
+        (3...7).contains(x) && (3...7).contains(y) ? [100, 150, 200] : .zero
+    }
+    let middle = CGPoint(x: 0.5, y: 0.5)
+    let rgb = ColourSample.read(spot, at: middle)!.rgb
+    c.near(rgb.x * 255, 100, 0.01, "read the centre five by five, without the dark rim")
+    let corner = patch(srgb) { x, y in (x == 4 && y == 4) ? [250, 0, 0] : .zero }
+    c.near(ColourSample.read(corner, at: .zero)!.rgb.x * 255, 10, 0.01, "keep 25 pixels at the corner")
+    for value in [0, 64, 128, 192, 255] {
+        let gray = patch(srgb) { _, _ in SIMD3(repeating: UInt8(value)) }
+        guard let read = ColourSample.read(gray, at: middle) else { c.expect(false, "read grey"); continue }
+        let v = Double(value) / 255
+        let y = v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        let lightness = y > 216.0 / 24389 ? 116 * cbrt(y) - 16 : y * 24389 / 27
+        c.near(read.lab.x, lightness, 0.05, "L* on the neutral ramp")
+        c.expect(abs(read.lab.y) < 0.05 && abs(read.lab.z) < 0.05, "a* and b* on the neutral ramp")
+    }
+    let red = patch(srgb) { _, _ in [255, 0, 0] }
+    // sRGB red, encoded in Display P3 and rounded to 8 bits.
+    let equivalent = patch(p3) { _, _ in [234, 51, 35] }
+    let wide = patch(p3) { _, _ in [255, 0, 0] }
+    guard let ref = ColourSample.read(red, at: middle), let same = ColourSample.read(equivalent, at: middle),
+          let different = ColourSample.read(wide, at: middle) else { c.expect(false, "profiled colours"); return }
+    c.expect(ref.profile == "sRGB" && same.profile == "Display P3", "report each actual encoding")
+    c.near(ref.lab.x, 54.29, 0.1, "sRGB red D50 lightness")
+    c.expect(same.deltaE76(from: ref) < 0.6 && different.deltaE76(from: ref) > 10, "equal colours, not equal codes")
+    c.expect(ColourSample.read(red, at: CGPoint(x: -0.1, y: 0.5)) == nil, "off picture is not an edge reading")
+    let point = CGPoint(x: 0.75, y: 0.3)
+    let pin = ColourPin(source: point, reference: ref)
+    let size = CGSize(width: 1200, height: 800)
+    var crop = Geometry.default
+    crop.crop = CropRect(x: 0, y: 0, width: 0.5, height: 1)
+    let cut = MaskFrame.view(finished: .identity, printCrop: crop, finishedSize: size)
+    c.expect(pin.location(in: cut) == nil && pin.location(in: .identity) == point, "hidden by crop and restored")
+    for turns in 0..<4 {
+        var geometry = Geometry.default
+        geometry.quarterTurns = turns
+        geometry.flipH = true
+        geometry.vertical = 0.1
+        let map = MaskFrame.finished(picture: geometry, source: size)
+        let shown = CGPoint(x: 0.37, y: 0.42)
+        let fixed = ColourPin(source: geometry.originalPoint(forOutput: shown, imageSize: size), reference: ref)
+        guard let found = fixed.location(in: map) else { c.expect(false, "visible after turn"); continue }
+        c.near(hypot(found.x - shown.x, found.y - shown.y), 0, 1e-7, "pin on the photograph through perspective and turn")
+    }
+
+    var meter = ColourSampler(frameID: UUID())
+    let zoomed = CGRect(x: -132, y: -90, width: 1200, height: 800)
+    let cursor = CGPoint(x: zoomed.minX + middle.x * zoomed.width, y: zoomed.minY + middle.y * zoomed.height)
+    for slot in 0...3 {
+        meter.placing = slot
+        meter.place(cursor, shown: zoomed, view: .identity, finished: .identity, image: red, frameID: meter.frameID)
+    }
+    c.expect(meter.pins.count == 3 && meter.pins.allSatisfy { $0?.source == middle }, "at most three source positions after pan and zoom")
+    let first = meter.pins.first!
+    meter.placing = 0
+    meter.place(.zero, shown: zoomed, view: .identity, finished: .identity, image: wide, frameID: UUID())
+    c.expect(meter.pins[0] == first && ColourSampler(frameID: UUID()).pins.allSatisfy { $0 == nil },
+             "a delayed tap cannot write to another frame")
+    c.expect(first?.read(wide, finishedToSource: .identity) == different && first?.reference == ref,
+             "an edit updates the reading without moving the reference")
 }
 
 /// Edit › Temperature's neutral-grey eyedropper (2026-11-11, `NeutralPick.printBalance`): the temperature and
 /// tint it solves, put through the very gains the kernel applies (`Layer2Uniforms.tone`'s `wbGain`, its first
 /// step), make the sampled print grey; out of the sliders' reach it says so and stays inside them.
 func neutralPick(_ c: Checks) {
+    neutralPatchChecks(c)
     let prints: [SIMD3<Double>] = [[0.52, 0.45, 0.38], [0.31, 0.36, 0.44], [0.6, 0.55, 0.62], [0.18, 0.2, 0.19], [0.5, 0.5, 0.5]]
     for p in prints {
         guard let b = NeutralPick.printBalance(r: p.x, g: p.y, b: p.z) else { c.expect(false, "a print of \(p) has a balance"); continue }
@@ -248,6 +434,43 @@ func neutralPick(_ c: Checks) {
                  "a colour no slider reaches is said so, and the balance stays in the sliders' range")
     }
     c.expect(NeutralPick.printBalance(r: 0, g: 0.1, b: 0.1) == nil, "black has no colour to balance")
+}
+
+/// All three symmetric patches have the same mean. Only the red channel of the third reaches an endpoint.
+func neutralPatchChecks(_ c: Checks) {
+    func patch(_ red: Int, _ blue: Int, level: Int = 32768, bias: Int = 0) -> CGImage {
+        var pixels: [UInt16] = []
+        for _ in 0..<7 {
+            for x in 0..<7 {
+                let side = x < 3 ? 1 : x > 3 ? -1 : 0
+                pixels += [UInt16(level + bias + red * side), UInt16(level), UInt16(level + blue * side), 65535]
+            }
+        }
+        let data = pixels.withUnsafeBytes { Data($0) }
+        return CGImage(width: 7, height: 7, bitsPerComponent: 16, bitsPerPixel: 64, bytesPerRow: 56,
+                       space: CGColorSpace(name: CGColorSpace.displayP3)!,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue),
+                       provider: CGDataProvider(data: data as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    }
+    let centre = CGPoint(x: 0.5, y: 0.5), image = patch(0, 0)
+    guard let grey = NeutralPick.inspect(image, at: centre),
+          let edge = NeutralPick.inspect(patch(12000, -12000), at: centre),
+          let red = NeutralPick.inspect(patch(32767, 0), at: centre),
+          let colour = NeutralPick.inspect(patch(0, 0, bias: 3000), at: centre),
+          let black = NeutralPick.inspect(patch(0, 0, level: 0), at: centre) else {
+        c.expect(false, "the print samples can be inspected"); return
+    }
+    c.expect(grey.mean == SIMD3(repeating: 32768.0 / 65535) && grey.mean == edge.mean && grey.mean == red.mean,
+             "identical means retain the same balance")
+    c.expect(grey.endpoints == .zero && !grey.varied && !colour.varied && colour.mean.x != colour.mean.y,
+             "uniform colour need not be grey")
+    c.expect(edge.varied && edge.endpoints == .zero, "a colour boundary without clipped samples")
+    c.expect(red.endpoints == SIMD3(21, 0, 0) && red.count == 49, "only red reaches the upper endpoint")
+    c.expect(black.spread == nil && black.endpoints == SIMD3(repeating: 49), "black has no chromaticity")
+    c.expect(NeutralPick.inspect(image, at: .zero)?.bounds == CGRect(x: 0, y: 0, width: 4, height: 4)
+             && NeutralPick.inspect(image, at: CGPoint(x: 1, y: 1))?.bounds == CGRect(x: 3, y: 3, width: 4, height: 4),
+             "corners display the actual clipped sample box")
+    c.expect(NeutralPick.inspect(image, at: CGPoint(x: -0.1, y: 0)) == nil, "no preview outside the image")
 }
 
 /// An edit's Layer 2 as the build before vibrance, HSL and the channel mixer wrote it: printed by
@@ -783,6 +1006,21 @@ func codable(_ c: Checks) {
     }
     c.expect(!read.params.antihalationRemoved, "schema 3 retains its backing layer by default")
     let again = (try? encoder.encode(read)) ?? Data()
+    let legacy = (try? JSONSerialization.jsonObject(with: again)) as? [String: Any]
+    let legacyParams = legacy?["params"] as? [String: Any]
+    c.expect(read.initialNegativeHueCorrection && read.params.negativeHueCorrection && legacyParams != nil &&
+             legacyParams?["negativeHueCorrection"] == nil && legacy?["initialNegativeHueCorrection"] == nil,
+             "a legacy edit needs no additional key to retain its negative hue correction")
+    var imported = read
+    imported.initialNegativeHueCorrection = false
+    imported.params.negativeHueCorrection = false
+    let reopened = (try? encoder.encode(imported)).flatMap { try? JSONDecoder().decode(FrameEdit.self, from: $0) }
+    c.expect(reopened?.params.negativeHueCorrection == false && reopened?.initialNegativeHueCorrection == false,
+             "the chosen off state and its import reset value both survive")
+    imported.params.negativeHueCorrection = true
+    let changed = (try? encoder.encode(imported)).flatMap { try? JSONDecoder().decode(FrameEdit.self, from: $0) }
+    c.expect(changed?.params.negativeHueCorrection == true && changed?.initialNegativeHueCorrection == false,
+             "turning correction back on cannot change the import value")
     let before = stripped(Data(schema3.utf8)), after = stripped(again)
     c.expect(before != nil && before == after, "written again, existing fields are byte-identical after default-false backing-layer migration")
     let text = String(decoding: again, as: UTF8.self)
@@ -807,6 +1045,7 @@ func codable(_ c: Checks) {
     c.expect(moved.params == FrameEdit.default.params && moved.params.delta(from: FrameEdit.default.params).layers.isEmpty,
              "moving Layer 2 moves none of the engine's settings")
     // The LUT's word only while LUTs are offered (`FeatureFlags.luts`, off in 2.5.0: DESIGN §18).
+    FeatureFlags.luts = false
     c.expect(moved.changedText == "Light · Curve · Colour", "Info's Changed row names the tools (\(moved.changedText))")
     FeatureFlags.luts = true
     c.expect(moved.changedText == "Light · Curve · Colour · LUT", "and the LUT with them while LUTs are offered (\(moved.changedText))")
@@ -814,6 +1053,7 @@ func codable(_ c: Checks) {
 }
 
 func clipboard(_ c: Checks) {
+    FeatureFlags.luts = false
     // The LUT's group only while LUTs are offered (`FeatureFlags.luts`, off in 2.5.0: DESIGN §18).
     c.expect(ClipboardGroup.offered.suffix(3) == [.light, .curve, .colour], "Copy Settings offers Light, Curve and Colour, last")
     c.expect(!AdjustTool.lut.isOffered && AdjustTool.allCases.filter(\.isOffered) == AdjustTool.stripCases, "Edit's column lists every tool but the LUT")

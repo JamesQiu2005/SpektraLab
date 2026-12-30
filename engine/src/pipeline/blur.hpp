@@ -87,6 +87,7 @@ public:
     // 0.5` here, because a second copy of that rounding is exactly how a halo
     // comes out a row short.
     static bool is_fir(double sigma) { return sigma > 0.0 && sigma < kSmallSigmaMax; }
+    static bool is_wide(double sigma) { return sigma >= kSmallSigmaMax; }
 
     /// Rows (and columns) a FIR gaussian at this sigma reads. Zero when the
     /// sigma is not a FIR sigma.
@@ -137,14 +138,21 @@ public:
 
     // A mixture's wide part as its half-size sum: `w` x `h` cells of the plane it is for (half of it,
     // rounded up), `pad` more stored on every side. What reads it doubles it (`spk_pyr_up`'s taps).
-    struct HalfSum { Image plane; uint32_t w = 0, h = 0, pad = 0; };
+    // `quarter`: what is still to be doubled onto it, where the reader does that in its own tile (`wide_sum`'s
+    // `split`): the pass that did was 1.1 ms at 45 MP, nearly all of it reading and writing `plane`.
+    struct HalfSum { Image plane; uint32_t w = 0, h = 0, pad = 0; Image quarter; };
     // The components below the crossover, and the rest a level each. Per channel: a component that
     // straddles is in both, its weight 0 where it is the other's.
     struct Wide { int level; Component c; };
     static void by_reach(const std::vector<Component>& components, std::vector<Component>& small, std::vector<Wide>& wide);
     // `half`: the frame (`full_w` x `full_h`) halved, as a HalfSum is stored. Given up on the way.
     bool wide_sum(HalfSum half, uint32_t full_w, uint32_t full_h, const std::vector<Wide>& wide, HalfSum& out,
-                  std::string& error);
+                  std::string& error, int top = 1, bool split = false,    // `top`: the level `half` is, and the sum
+                  const uint32_t* need = nullptr);        // {x, y, w, h} in its cells: all of the sum that is read
+    bool wide_again(HalfSum half, HalfSum& sum, const gpu::BufferRef& rim, const float taps[24], const float late[12],
+                    uint32_t full_w, uint32_t full_h, const std::vector<Wide>& wide, std::string& error);
+    static void five(double var, double fourth, double k[3]);
+    static void thirteen(double all, double x2, double x4, double x2y2, double k[4]);
     static uint32_t half_pad();
     // A region's image (region.cpp): whether its right and bottom edges are the frame's, where alone the
     // recursion's edge is (`EdgeTerm`). Its left and top must lie on multiples of `kGrid` of the frame,

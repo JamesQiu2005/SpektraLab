@@ -201,6 +201,24 @@ def main() -> int:
         check(np.array_equal(render(engine, small, d, **ON), render(engine, small, d, SPK_NEGATIVE_HUE=None, SPK_PRINT_UNFUSED="1")), tag)
     check(np.array_equal(render(engine, small, {}, **OFF), render(engine, small, {}, SPK_NEGATIVE_HUE="0", SPK_PRINT_UNFUSED="1")), "hue off")
 
+    print("wire: omitted is on, explicit off matches the optical print")
+    default = render(engine, small, {}, **ON)
+    optical = render(engine, small, {}, **OFF)
+    check(not np.array_equal(default, optical), "the optical pair actually exercises the switch")
+    check(np.array_equal(default, render(engine, small, {"negative_hue_correction": True}, **ON)), "legacy on")
+    check(np.array_equal(optical, render(engine, small, {"negative_hue_correction": False}, **ON)), "wire off")
+    check(np.array_equal(optical, render(engine, small, {"negative_hue_correction": False},
+                                         SPK_NEGATIVE_HUE=None, SPK_PRINT_UNFUSED="1")), "wire off, unfused")
+
+    with Env(**ON), engine.open(small, BASE) as session:
+        first, _ = session.render("full")
+        session.set_params({"negative_hue_correction": False})
+        off, _ = session.render("full", reprint=True)
+        session.set_params({"negative_hue_correction": True})
+        again, _ = session.render("full", reprint=True)
+        check(np.array_equal(first, default) and np.array_equal(off, optical) and np.array_equal(again, first),
+              "one open session: reprint off and back on")
+
     print("not mine: the same bits with the node on and off")
     for d, tag in (({"film_stock": "kodak_portra_400", "print_stock": "kodak_portra_endura"}, "the catalogued pair (its table)"),
                    ({"scan_film": True}, "a scanned negative"),
@@ -208,6 +226,8 @@ def main() -> int:
                    ({"digital_intermediate": True}, "the Digital Intermediate")):
         try:
             check(np.array_equal(render(engine, small, d, **ON), render(engine, small, d, **OFF)), tag)
+            check(np.array_equal(render(engine, small, d, **ON),
+                                 render(engine, small, dict(d, negative_hue_correction=False), **ON)), tag + " wire")
         except spk.EngineError as exc:
             check(False, f"{tag}: {exc}")
 

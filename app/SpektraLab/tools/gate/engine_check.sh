@@ -13,6 +13,10 @@
 #   which gate.py says again beside its verdict, and which a release is not passed with.
 set -uo pipefail
 here=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+# A whole invocation owns the host slot. Nested engine steps inherit it.
+if [[ -n "${SPK_SWARM_SESSION:-}" && -z "${SPK_SWARM_HELD:-}" ]]; then
+  exec python3 "$here/tools/gate/swarm.py" run -- /bin/bash "$0" "$@"
+fi
 repo=$(CDPATH= cd -- "$here/../.." && pwd)
 ref=${SPEKTRALAB_REFERENCE_ROOT:-${REF:-}}
 [[ -n "$ref" && ! -x "$ref/.venv/bin/python" ]] && { echo "engine_check: FAIL no .venv/bin/python under SPEKTRALAB_REFERENCE_ROOT ($ref)"; exit 2; }
@@ -99,6 +103,38 @@ if "$py" engine/tests/direct_pass_checks.py > "$here/build/engine-check-direct_p
   echo "engine_check: ok    direct_pass_checks ($(( $(date +%s) - t0 )) s)"
 else
   echo "engine_check: FAIL  direct_pass_checks ($(( $(date +%s) - t0 )) s): $(grep FAIL "$here/build/engine-check-direct_pass.log" | head -1)"; status=1
+fi
+# The cases the direct passes took on 2026-12-27, each against the nodes it stands for: a film edge, a leak, a date and
+# an edge burn (canvas), the film side's variants, the print's variants, and the two speed rounds' own rows.
+for h in direct_canvas_checks direct_film_variants_checks direct_print_variants_checks direct_film_speed_checks direct_print_speed_checks; do
+  t0=$(date +%s)
+  if "$py" engine/tests/$h.py > "$here/build/engine-check-$h.log" 2>&1; then
+    echo "engine_check: ok    $h ($(( $(date +%s) - t0 )) s)"
+  else
+    echo "engine_check: FAIL  $h ($(( $(date +%s) - t0 )) s): $(grep FAIL "$here/build/engine-check-$h.log" | head -1)"; status=1
+  fi
+done
+# The kernels compile for the app's floor too. engine/build.sh compiles them for its dylib's macOS (15), the app's
+# build for an older one (tools/build_engine_mac.sh, METAL_FLOOR), whose Metal lacks what the newer has: a lambda in
+# film_direct.metal passed every row above and stopped the app's build (2026-12-27). The floor is read from that
+# script, not kept here. SPK_FLOOR_KERNELS names other files to compile instead: the row red on that kernel as it was.
+t0=$(date +%s)
+floor=$(sed -n 's/^METAL_FLOOR=\([0-9.]*\).*/\1/p' "$here/tools/build_engine_mac.sh")
+floor_dir=$(mktemp -d "${TMPDIR:-/tmp}/spk-floor.XXXXXX")
+floor_bad=""
+[[ -n "$floor" ]] || floor_bad="no METAL_FLOOR in tools/build_engine_mac.sh"
+if [[ -z "$floor_bad" ]]; then
+  for m in ${SPK_FLOOR_KERNELS:-engine/src/shaders/*.metal}; do
+    xcrun -sdk macosx metal -fmetal-math-mode=safe -fmetal-math-fp32-functions=precise -mmacos-version-min="$floor" -Werror \
+      -I engine/src/shaders -c "$m" -o "$floor_dir/$(basename "$m" .metal).air" > "$floor_dir/log" 2>&1 \
+      || { floor_bad="$(basename "$m"): $(grep -m1 error: "$floor_dir/log")"; break; }
+  done
+fi
+rm -rf "$floor_dir"
+if [[ -z "$floor_bad" ]]; then
+  echo "engine_check: ok    the kernels compile for macOS $floor, the app's floor ($(( $(date +%s) - t0 )) s)"
+else
+  echo "engine_check: FAIL  the kernels for macOS ${floor:-?}, the app's floor: $floor_bad"; status=1
 fi
 # The 场景 layers' own gates (API-SPEC §23), a region's masks among them.
 t0=$(date +%s)

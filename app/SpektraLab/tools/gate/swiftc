@@ -19,6 +19,8 @@ real=/usr/bin/swiftc
 [[ -n "${SPK_GATE_CACHE:-}" ]] || exec "$real" "$@"
 
 args=("$@")
+# Share a single compiler budget across gate.py's worker pool.
+if [[ -n "${SPK_SWIFT_JOBS:-}" ]]; then args+=("-j$SPK_SWIFT_JOBS"); fi
 out=""; typecheck=0
 for ((i = 0; i < ${#args[@]}; i++)); do
   case "${args[$i]}" in

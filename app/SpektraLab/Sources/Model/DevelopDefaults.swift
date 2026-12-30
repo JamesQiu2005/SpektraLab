@@ -97,6 +97,8 @@ enum DevelopDefaultsRule {
     /// correction on, no crop.
     static func asBorn(_ edit: FrameEdit, photo: PixelSize, isRAW: Bool) -> FrameEdit {
         var born = FrameEdit.default
+        born.initialNegativeHueCorrection = edit.initialNegativeHueCorrection
+        born.params.negativeHueCorrection = edit.initialNegativeHueCorrection
         born.params.printStock = edit.params.printStock
         born.params.load(film: edit.params.filmStock, recommendingPaper: false)
         born.params = born.params.heldToItsPhoto(photo)

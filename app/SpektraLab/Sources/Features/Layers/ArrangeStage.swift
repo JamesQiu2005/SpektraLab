@@ -77,6 +77,109 @@ import SwiftUI
     }
 }
 
+private enum SeamScaleKey: EnvironmentKey { static let defaultValue: CGFloat = 1 }
+extension EnvironmentValues {
+    var seamScale: CGFloat {
+        get { self[SeamScaleKey.self] }
+        set { self[SeamScaleKey.self] = newValue }
+    }
+}
+
+/// The magnifier transforms the existing canvas and its drag targets together.
+/// Guide and focus belong to this Arrange visit, even when the picked side changes.
+struct PairArrangeCanvas<Content: View>: View {
+    let session: OpenFrameSession
+    let frame: LibraryFrame
+    let pick: LayerPick
+    let aspect: CGFloat
+    let content: Content
+    @State private var guide: CGFloat?
+    @State private var focus: CGFloat?
+
+    private var seam: PairSeam? {
+        guard let pair = session.pair, pair.left != nil, pair.right != nil,
+              let gates = session.frameRects else { return nil }
+        return PairSeam(gates: gates, turned: pair.turned)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let fit = ArrangeOverlay.fit(aspect: aspect, in: geo.size)
+            let seam = seam
+            let detail = focus.flatMap { seam?.detail(at: $0, in: fit) }
+            let picture = detail ?? fit
+            ZStack {
+                content
+                    .environment(\.seamScale, detail == nil ? 1 : PairSeam.magnification)
+                    .scaleEffect(detail == nil ? 1 : PairSeam.magnification)
+                    .offset(x: picture.midX - fit.midX, y: picture.midY - fit.midY)
+                    .allowsHitTesting(false)
+                ArrangeOverlay(session: session, frame: frame, pick: pick, aspect: aspect, shown: picture)
+                if let seam {
+                    if let guide { line(seam, at: guide, in: picture, size: geo.size) }
+                    controls
+                        .padding(10)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                }
+            }
+            .clipped()
+        }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 4) {
+            Button {
+                focus = nil
+                guide = guide == nil ? 0.5 : nil
+            } label: {
+                Label(L("Seam guide"), systemImage: "ruler")
+                    .padding(.horizontal, 8).frame(height: 30).contentShape(Rectangle())
+            }
+            .foregroundStyle(guide == nil ? Color.white : Color.yellow)
+            .accessibilityIdentifier("layers.arrange.guide")
+            if let guide {
+                Slider(value: Binding(get: { guide }, set: { next in
+                    self.guide = next
+                    if focus != nil { focus = next }
+                }), in: 0...1, step: 0.01) { Text(L("Seam guide")) }
+                    .labelsHidden().frame(width: 92).padding(.horizontal, 5)
+                    .accessibilityLabel(L("Seam guide"))
+                    .accessibilityIdentifier("layers.arrange.position")
+                Button {
+                    focus = focus == nil ? guide : nil
+                } label: {
+                    Label("2.5×", systemImage: focus == nil ? "plus.magnifyingglass" : "minus.magnifyingglass")
+                        .padding(.horizontal, 8).frame(height: 30).contentShape(Rectangle())
+                }
+                .foregroundStyle(focus == nil ? Color.white : Color.yellow)
+                .accessibilityLabel(focus == nil ? L("Magnify seam") : L("Fit"))
+                .accessibilityIdentifier("layers.arrange.detail")
+            }
+        }
+        .font(Theme.Font.ui(12, .semibold))
+        .buttonStyle(.plain)
+        .background(.black.opacity(0.78), in: Capsule())
+    }
+
+    private func line(_ seam: PairSeam, at value: CGFloat, in picture: CGRect, size: CGSize) -> some View {
+        let point = seam.point(at: value, in: picture)
+        let vertical = seam.turned
+        return ZStack {
+            Rectangle().fill(.black.opacity(0.65))
+                .frame(width: vertical ? 3 : nil, height: vertical ? nil : 3)
+            Rectangle().fill(.yellow)
+                .frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
+        }
+        // The line carries no gesture, even when magnified. Dragging
+        // through it still moves the photograph underneath.
+        .frame(width: vertical ? 3 : min(size.width, picture.width),
+               height: vertical ? min(size.height, picture.height) : 3)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .position(point)
+    }
+}
+
 /// Over the canvas while 摆放 is open: the pointer moves the picture, not the page.
 struct ArrangeOverlay: View {
     let session: OpenFrameSession
@@ -84,6 +187,7 @@ struct ArrangeOverlay: View {
     let pick: LayerPick
     /// The picture's shape as the canvas shows it.
     let aspect: CGFloat
+    var shown: CGRect? = nil
     @Environment(AppServices.self) private var model
     @State private var dragBase: HalfFramePair.Placement?
     @State private var pinchBase: HalfFramePair.Placement?
@@ -92,7 +196,7 @@ struct ArrangeOverlay: View {
 
     var body: some View {
         GeometryReader { geo in
-            let picture = Self.fit(aspect: aspect, in: geo.size)
+            let picture = shown ?? Self.fit(aspect: aspect, in: geo.size)
             let region = region(in: picture)
             ZStack(alignment: .topLeading) {
                 Color.clear.contentShape(Rectangle())
@@ -112,7 +216,7 @@ struct ArrangeOverlay: View {
 
     /// The canvas's fit (`DevelopCanvas.fitSize`), centred.
     static func fit(aspect: CGFloat, in whole: CGSize) -> CGRect {
-        let inset = (12 * 10 / 9 / InterfaceScale.padTarget).rounded()
+        let inset = DevelopCanvas.fitInset
         let area = CGSize(width: max(whole.width - inset * 2, 1), height: max(whole.height - inset * 2, 1))
         let a = max(aspect, 0.0001)
         let size = area.width / max(area.height, 1) > a

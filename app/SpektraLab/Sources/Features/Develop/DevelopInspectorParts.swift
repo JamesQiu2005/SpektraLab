@@ -159,6 +159,15 @@ final class DevelopPanelPrefs {
     private static let layersFoldKey = "develop.wide.layers.collapsed"
     private static let sideUnitKey = "develop.wide.filmSize.sideUnit"
     static let filmEdgeFilterKey = "develop.filmEdge.formatFilter"
+    private static let previewsKey = "develop.stockPreviews"
+    // The grid and performance checks exercise the automatic grid in their own process.
+    // An override must never be persisted in a user's settings.
+    var stockPreviewCheck: StockPreviewMode?
+    private var savedPreviews: StockPreviewMode { didSet { defaults.set(savedPreviews.rawValue, forKey: Self.previewsKey) } }
+    var stockPreviews: StockPreviewMode {
+        get { stockPreviewCheck ?? savedPreviews }
+        set { savedPreviews = newValue }
+    }
     static let edgePrintBrandsKey = "develop.filmGrid.edgePrintBrands"
 
     var histogramCollapsed: Bool { didSet { defaults.set(histogramCollapsed, forKey: Self.histogramFoldKey) } }
@@ -200,6 +209,7 @@ final class DevelopPanelPrefs {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        savedPreviews = .stored(defaults.string(forKey: Self.previewsKey))
         edgePrintBrands = Set(defaults.stringArray(forKey: Self.edgePrintBrandsKey) ?? [])
         histogramCollapsed = defaults.bool(forKey: Self.histogramFoldKey)
         filmRowCollapsed = defaults.bool(forKey: Self.filmFoldKey)

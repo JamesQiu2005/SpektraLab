@@ -281,9 +281,9 @@ enum MacSettingsCheck {
         snapshot("sources-with-folder", out: out)
 
         // ---- L. Library (2.5.0 DESIGN §2): the sidebar's order, and the folders every catalog keeps, shown or not. ----
-        r.check(MacSettingsSection.allCases == [.general, .appearance, .library, .develop, .export, .watermarks, .storage, .diagnostics]
+        r.check(MacSettingsSection.allCases == [.general, .appearance, .library, .develop, .luts, .export, .watermarks, .storage, .diagnostics]
                 && MacSettingsSection(.sources) == .library && MacSettingsSection.library.rawValue == "library",
-                "L: the sidebar's order is General, Appearance, Library, Develop, Export, Watermarks, Storage, Diagnostics, and Sources lands on Library")
+                "L: the sidebar's order is General, Appearance, Library, Develop, LUTs, Export, Watermarks, Storage, Diagnostics, and Sources lands on Library")
         let keptDir = out.appending(path: "work/Kept Folder")
         try? fm.removeItem(at: keptDir)
         try? fm.createDirectory(at: keptDir, withIntermediateDirectories: true)

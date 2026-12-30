@@ -51,6 +51,8 @@
 
 namespace spk {
 
+struct PrintVariants;   // print_variants.hpp
+
 /// A frame's dimensions, as a type rather than two loose `uint32_t`s.
 ///
 /// `film_prefix` takes this rather than `(frame_h, frame_w)` for the reason
@@ -400,6 +402,8 @@ struct OverscanLayout {
     double stripe_g_rgb[3] = {0, 1, 0}, stripe_r_rgb[3] = {1, 0, 0};
 };
 
+struct PrintDirect;   // print_direct.cpp
+
 class Pipeline {
 public:
     Pipeline(gpu::Gpu* gpu, const Colour* colour, const Blob* blob, SetupCache* cache)
@@ -457,6 +461,11 @@ public:
     void set_negative_plane(std::function<gpu::BufferRef(size_t)> take) { take_negative_plane_ = std::move(take); negative_in_place_ = false; }
     bool negative_in_place() const { return negative_in_place_; }
 
+    // The exposure under this name (`SetupCache::exposed`), for the next film run: what the picture and
+    // the wire up to the film's halation are, as the caller tells them apart. `keep`: worth a plane, the
+    // run before having been of the same. Empty: made and dropped.
+    void set_exposed_key(const std::string& owner, const std::string& key, bool keep) { exposed_owner_ = owner; exposed_key_ = key; keep_exposed_ = keep; }
+
     // `Tap.CMY_FILM` -> `Tap.RGB_OUT`.
     bool run_print(const Image& cmy, Image& out, Progress* progress, std::string& error);
     // **The output encode can ride in the caller's last pass.** A render that goes straight to the
@@ -472,6 +481,11 @@ public:
     // (`print_direct.cpp`), and whether this print is one that can be.
     bool print_direct_wanted() const;
     bool film_direct_wanted() const;
+    // Whether what is made up to the film's halation is another picture at another exposure compensation, not the same in
+    // proportion. In `film_direct`: a lift by the frame's own maximum, and light that is not the scene's (its gain goes in
+    // first then). And a node of the scene's own that reads it.
+    bool light_reads_exposure() const { return params_.film_render.halation.boost_ev != 0.0 || headroom_wanted() || overscan_light_wanted(); }
+    bool scene_reads_exposure() const { return scene_latitude_wanted() || scene_layers_wanted() || scene_curve_wanted() || light_reads_exposure(); }
     bool run_print_direct(const Image& cmy, const gpu::BufferRef& out, uint32_t stride, Progress* progress,
                           bool& declined, std::string& error, const Region* region = nullptr);
 
@@ -855,6 +869,31 @@ private:
     bool overscan_layout(uint32_t frame_w, uint32_t frame_h, std::string& error);
     void overscan_params_block(std::vector<float>& P) const;
     bool node_overscan(const Image& in, Image& out, std::string& error);
+    // Its parts, for the node and for the direct film passes: the light the canvas (or the bare frame) carries,
+    // the edge print and the date as masks, and the factory's print halated on its own.
+    struct Imprint { bool factory = true; int x = 0, y = 0, w = 0, h = 0; float exposure[3] = {0, 0, 0}; gpu::BufferRef mask; };
+    bool overscan_light_wanted() const;
+    bool clear_of_holes(uint32_t& from, uint32_t& to, bool& columns) const;
+    bool overscan_place(Image& frame, std::string& error);       // `frame`'s size, to the canvas's it is laid on
+    bool overscan_canvas(const Image& in, Image& canvas, bool direct, std::string& error);
+    bool overscan_imprints(bool held, std::vector<Imprint>& out, std::string& error);
+    bool keep_ink(const std::string& key, const std::vector<float>& cov, const Imprint& box, std::vector<SetupCache::HeldMask>& out, std::string& error);
+    bool lay_ink(const Imprint& m, const Image& to, uint32_t x0, uint32_t y0, std::string& error);
+    bool add_imprint(const Imprint& m, const Image& to, std::string& error);
+    bool factory_light(const std::vector<Imprint>& ink, const float share[3], const Image& exposed, std::string& error);
+    // Factory lettering is a separate exposure event: its back-return is fixed at 2 % of the film's, whatever the
+    // camera path's halation is set to. The parameters are that for as long as this lives.
+    struct FactoryHalation {
+        explicit FactoryHalation(HalationParams& h) : value(h), saved(h) {
+            h.halation_amount = h.scatter_amount = h.halation_spatial_scale = h.scatter_spatial_scale = 1.0;
+            for (double& s : h.halation_strength) s *= 0.02;
+        }
+        ~FactoryHalation() { value = saved; }
+        FactoryHalation(const FactoryHalation&) = delete;
+        FactoryHalation& operator=(const FactoryHalation&) = delete;
+        HalationParams& value;
+        const HalationParams saved;
+    };
     bool node_overscan_film_present(const Image& in, Image& out, std::string& error);
     bool node_overscan_light(const Image& in, Image& out, std::string& error);
     bool node_lens_blur(const Image& in, Image& out, std::string& error);
@@ -951,11 +990,13 @@ private:
     bool contrast_mask_wanted() const;
     bool prepare_contrast_mask(const Image& cmy, std::string& error,
                                std::vector<float>* delta_out = nullptr);
+    bool contrast_mask_plan(uint32_t W, uint32_t H, double& sigma, std::string& error);
     void release_contrast_mask();
     bool node_contrast_mask_epilogue(const Image& in, Image& out, std::string& error);
     bool node_scan_spectral(const Image& in, Image& out, std::string& error);
     // RFC-028: the Digital Intermediate, in place of the whole paper and scan.
     bool node_digital_intermediate(const Image& in, Image& out, std::string& error);
+    void di_encode_block(float p[42]) const;
     bool node_bw_correction(const Image& in, Image& out, std::string& error);
     bool node_glare(const Image& in, Image& out, std::string& error);
     bool node_xyz_gamut(const Image& in, Image& out, std::string& error);
@@ -1000,21 +1041,63 @@ private:
     bool spectral_rows(const Vec& chd, const Vec& base, const Vec& ixs, SpectralRows& out, std::string& error);
     SpectralRows print_rows_, scan_rows_, di_rows_;
     // `spk_fast.h`'s two kinds of table.
-    bool integral_table(const SpectralRows& rows, const float box[6], gpu::BufferRef& out, std::string& error);
+    bool integral_table(const SpectralRows& rows, const float box[6], gpu::BufferRef& out, std::string& error, uint32_t side = 49);
     bool even_curve(const gpu::BufferRef& x, const gpu::BufferRef& y, size_t k, float span[7], gpu::BufferRef& out,
                     bool& good, std::string& error);
     bool glare_table(double mean, double spread, gpu::BufferRef& out, std::string& error);
+    // What the direct print does beyond the plain one (`print_variants.cpp`).
+    void print_variants(PrintVariants& V, float& box_lo) const;
+    bool print_mask(const Image& cmy, const gpu::BufferRef& lut, const float box[6], uint32_t side, PrintVariants& V, gpu::BufferRef& base,
+                    std::string& error);
+    bool print_spatial(Image& linear, bool wide_unsharp, std::string& error);
+    bool curve_doubt(const gpu::BufferRef& x, const gpu::BufferRef& y, size_t k, const float span[7], const gpu::BufferRef& curve,
+                     float near, float most, gpu::BufferRef& out, std::string& error);
+    bool print_di(const Image& cmy, const gpu::BufferRef& out, uint32_t stride, std::string& error);
+    // The densities the negative's curves can make, and room for the grain; on a film-edge canvas its holes' too, the
+    // cells of a table `side` over it then as many more, and the canvas's block for the kernels that ask for it.
+    bool negative_box(const Image& cmy, float& lo, float& hi, uint32_t& side, gpu::BufferRef& film, std::string& error);
+    bool print_edr_weight(const Image& cmy, const gpu::BufferRef& film, gpu::BufferRef& weight, std::string& error);
+    bool print_doubtful(const Image& cmy, const gpu::Arg& block, const gpu::BufferRef& list, uint32_t room, bool glare,
+                        const gpu::BufferRef& veil, const gpu::BufferRef& film, const gpu::BufferRef& weight, const gpu::BufferRef& out,
+                        bool& declined, std::string& error);
+    bool patching_ = false;       // the nodes are on `print_doubtful`'s patches, which are no canvas
+    bool glare_tile(double mean, double spread, double sigma, gpu::BufferRef& out, std::string& error);
+    bool finish_tables(PrintDirect& P, float lo, float hi, std::string key, const gpu::BufferRef& cmax, const gpu::BufferRef& m2x, const gpu::BufferRef& m2r,
+                       gpu::BufferRef& F, gpu::BufferRef& W, std::string& error);
     bool ended_curve(const gpu::BufferRef& x, const gpu::BufferRef& y, size_t k, float span[7], gpu::BufferRef& out,
-                     bool& good, std::string& error);
+                     bool& good, std::string& error, double bar = 1e-4);
     // The film side as five passes (`film_direct.cpp`), and whether this film is one that can be.
-    bool film_direct(const Image& scene, Image& out, Image* before_grain, bool& declined, std::string& error);
+    bool film_direct(const Image& picture, Image& out, Image* before_grain, bool& declined, std::string& error);
     bool scene_nodes(Image& cur, std::string& error);
     bool grain_constants(float lp[36], double sigma_particle[3][3], bool& dye_clouds) const;
+    // What `film_direct`'s own passes leave out (`film_variants.cpp`).
+    struct GrainPlan {
+        // Some sub-layers of one channel (`mask`, a bit a layer), drawn together: `cloud` their dye clouds' sigma, in
+        // pixels; `layer` the one it is where that is too wide for a tile, else -1; `carry` see `grain_visit`.
+        struct Signal { uint8_t c = 0, mask = 7; double cloud = 0.0; int layer = -1; double carry = 0.0; };
+        std::vector<Signal> signal;      // empty: each channel's three together, by the tables the plain grain has
+        float lp[36] = {};
+        int one_layer = 0;
+        bool soft = false, wide = false;
+        double own = 0.0, after = 0.0, micro = 0.0, micro_blur = 0.0, whole_cloud[3] = {0, 0, 0};
+    };
+    // `signals`: a table a signal, with its density's own part of the base; without them one a channel, less the density.
+    static constexpr int kGrainLevels = 193;
     bool grain_tables(const float lp[36], int one_layer, float span[7], float level[9], gpu::BufferRef& mean, gpu::BufferRef& dev,
-                      std::string& error);
+                      std::string& error, const std::vector<GrainPlan::Signal>* signals = nullptr);
+    bool grain_plan(GrainPlan& plan) const;
+    bool grain_visit(const Image& in, Image& out, bool& declined, std::string& error);
+    bool headroom_wanted() const;
+    bool lens_blurred(const Image& in, Image& out, std::string& error);
+    bool film_lift(Image& raw, const gpu::BufferRef& most, size_t count, std::string& error);
+    // `held`: only if it was made before, which is what says the even grids did not hold this curve.
+    bool knotted_curve(const gpu::BufferRef& x, const gpu::BufferRef& y, size_t k, float span[7], gpu::BufferRef& out,
+                       bool& good, std::string& error, bool held = false);
     bool grain_draws(const Image& in, const float lp[36], int one_layer, uint32_t seed, Image& out, bool& good, std::string& error);
     std::function<gpu::BufferRef(size_t)> take_negative_plane_;
     bool negative_in_place_ = false;
+    std::string exposed_owner_, exposed_key_;
+    bool keep_exposed_ = false;
     float minilab_range_[2] = {1e9f, -1e9f};   // the table's own values, read once
     gpu::BufferRef minilab_table_;
     uint32_t minilab_side_ = 0;
@@ -1044,6 +1127,16 @@ private:
     Progress* progress_ = nullptr;
     std::optional<double> injected_ev_;
     std::optional<double> last_ae_ev_;
+    // The meter's gain, left for the direct film pass to multiply by (`meter_gain_can_wait`).
+    bool meter_gain_waits_ = false;
+    float meter_gain_ = 1.0f;
+    bool meter_gain_can_wait() const;
+    bool settle_meter_gain(Image& scene, std::string& error);
+    struct MeterGainWait {
+        explicit MeterGainWait(Pipeline& p) : p_(p) { p_.meter_gain_ = 1.0f; p_.meter_gain_waits_ = p_.meter_gain_can_wait(); }
+        ~MeterGainWait() { p_.meter_gain_ = 1.0f; p_.meter_gain_waits_ = false; }
+        Pipeline& p_;
+    };
     std::shared_ptr<const SceneLayerSet> scene_layers_;
     // The frame `node_geometry` was last handed (the tier's source, before the
     // cut): the scene layers' node maps its pixels back through the cut into it.

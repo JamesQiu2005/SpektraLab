@@ -2,7 +2,8 @@
 # export_preview_check.sh -- the Export page's preview is the picture the page then writes, with Edit's layer, for a
 # frame Develop is open on (issue #148; Sources/Mac/Export/MacExportPreviewCheck.swift).
 #
-#   tools/export_preview_check.sh [--out DIR] [--app PATH] [--keep] [--self-test]
+#   tools/export_preview_check.sh [--out DIR] [--app PATH] [--keep] [--self-test] [--proof]
+# --proof runs the isolated SDR warning, ICC and file-invariance checks only.
 #
 # The app runs under a scratch home (CFFIXED_USER_HOME) and a defaults suite of its own (deleted on every exit), on a
 # copy of a picture of the tree's (a develop writes a sidecar). Nothing of the screen is read: the page is drawn as the
@@ -18,12 +19,13 @@
 set -euo pipefail
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 out="$here/build/export-preview-check"; app="$here/build/DerivedData/Build/Products/Debug-maccatalyst/SpektraLab.app"; keep=0; selftest=0
-raw=""; refused=""
+raw=""; refused=""; proof=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) out=$2; shift 2 ;;
     --app) app=$2; shift 2 ;;
     --keep) keep=1; shift ;;
+    --proof) proof=1; shift ;;
     --raw) raw=$2; shift 2 ;;
     --self-test) selftest=1; shift ;;
     # The rest goes to the app: `-- --language zh-Hans -ui.scale 120` draws the pages in Chinese at 120 %.
@@ -40,11 +42,11 @@ source "$here/tools/check_app.sh"; check_app_isolate "$app"
 # The RAW: the smallest, which LibRaw decodes in a second or two. R8 needs a file LibRaw refuses: an iPhone's ProRAW, where the
 # folder has that one.
 source "$here/tools/gate/fixtures.sh"
-if [[ -z "$raw" ]]; then
+if [[ $proof -eq 0 && -z "$raw" ]]; then
   raw=$(spk_raw_smallest) || { echo "export-preview-check: FAIL no RAW in $(spk_raw_folder)"; exit 2; }
   refused=$(spk_raw_named IMG_9826.DNG) || spk_not_run "export_preview's step R8 (a RAW LibRaw refuses)" "no iPhone ProRAW IMG_9826.DNG in the RAW folder"
 fi
-[[ -f "$raw" ]] || { echo "export-preview-check: no RAW at $raw"; exit 2; }
+[[ $proof -eq 1 || -f "$raw" ]] || { echo "export-preview-check: no RAW at $raw"; exit 2; }
 
 home=""; suite=""; pid=""
 cleanup_run() {
@@ -109,6 +111,10 @@ restart() {
 }
 
 start=$(date +%s)
+if [[ $proof -eq 1 ]]; then
+  run "$out/proof" --export-proof-only --export-preview-check-only-jpeg "${passthru[@]+"${passthru[@]}"}"
+  exit $?
+fi
 if [[ $selftest -eq 1 ]]; then
   caught=0; total=0
   # pass and marks are the JPEG's (P, W); asked, fallback and decoder the RAW's (R), run only where a RAW is here.

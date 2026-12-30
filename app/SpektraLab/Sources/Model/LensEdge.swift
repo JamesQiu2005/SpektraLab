@@ -38,6 +38,8 @@ enum EngineFeatures {
         /// the engine that has the field is the one that makes `leak_kind = spot` off 120, so an older engine keeps the
         /// page it had (no 随机, 光斑 on 120 only).
         case leakSeed = "leak_seed"
+        case leakCameraSeed = "leak_camera_seed"
+        case leakFrameSeed = "leak_frame_seed"
         /// **边缘漏光 Edge Burn beside the kind** (API-SPEC §21.9, 2026-11-16): `leak_edge`, its own strength. An engine
         /// without it has no edge burn (2026-11-15's `leak_kind = edge` was never released, and is refused now).
         case leakEdge = "leak_edge"
@@ -134,7 +136,7 @@ enum LeakKind: String, CaseIterable, Codable, Identifiable, Sendable {
 /// (`overscan_camera_seed`, `overscan_frame_seed`), as for the film edge, so a leak stays where it is when the film
 /// edge goes on — unless 随机 gave the leak a seed of its own (`seed`, the kind's and the edge burn's both).
 struct LeakSettings: Codable, Equatable, Sendable {
-    enum CodingKeys: String, CodingKey { case kind = "kind", amount = "amount", seed = "seed", edge = "edge" }
+    enum CodingKeys: String, CodingKey { case kind = "kind", amount = "amount", seed = "seed", edge = "edge", captured }
     var kind = LeakKind.off
     /// `leak_amount`: the kind's peak light, on the fog's scale — 1 reaches orange, 4 clips to white.
     var amount = 1.0
@@ -154,10 +156,48 @@ struct LeakSettings: Codable, Equatable, Sendable {
     /// strength jitter and wobble are the seed's alone. Written to the edit only when non-zero (so every older edit
     /// re-encodes byte for byte), sent only while non-zero and only to an engine with it, copied with the leak. A
     /// plain `Int` (no self-test pins the edit's size).
+    struct Streams: Codable, Equatable, Sendable {
+        let camera: Int
+        let frame: Int
+    }
+    var captured: Streams?
+    var usesCamera: Bool { seed == 0 && captured == nil }
     var seed: Int = 0 {
-        didSet { if !Self.seedRange.contains(seed) { seed = seed.clamped(to: Self.seedRange) } }
+        didSet {
+            seed = seed.clamped(to: Self.seedRange)
+            // Shuffle and Camera’s Own both release the captured pair.
+            captured = nil
+        }
     }
     static let seedRange = 0...Int(Int32.max)
+
+    /// Sidecars predate seeds, and deliberately tolerate absent fields. A slot
+    /// always has a sound source of its own. Never recall a corrupt slot using
+    /// the destination photograph's camera by accident.
+    static func memory(from data: Data) -> Self? {
+        struct Slot: Decodable {
+            let kind: LeakKind
+            let amount: Double
+            let edge: Double?
+            let seed: Int?
+            let captured: Streams?
+        }
+        guard let slot = try? JSONDecoder().decode(Slot.self, from: data),
+              amountRange.contains(slot.amount), edgeRange.contains(slot.edge ?? 0) else { return nil }
+        var leak = Self()
+        leak.kind = slot.kind
+        leak.amount = slot.amount
+        leak.edge = slot.edge ?? 0
+        guard leak.isOn else { return nil }
+        switch (slot.seed, slot.captured) {
+        case (let seed?, nil) where seed != 0 && seedRange.contains(seed):
+            leak.seed = seed
+        case (nil, let pair?) where seedRange.contains(pair.camera) && seedRange.contains(pair.frame):
+            leak.captured = pair
+        default: return nil
+        }
+        return leak
+    }
 
     /// 随机's draw: a new non-zero seed, never the one there now.
     static func drawSeed(other current: Int) -> Int {
@@ -183,6 +223,10 @@ struct LeakSettings: Codable, Equatable, Sendable {
         kind = raw.flatMap(LeakKind.init(rawValue:)) ?? d.kind
         amount = (try? c.decodeIfPresent(Double.self, forKey: .amount)) ?? d.amount
         seed = (try? c.decodeIfPresent(Int.self, forKey: .seed)) ?? d.seed
+        if seed == 0, let pair = try? c.decode(Streams.self, forKey: .captured),
+           Self.seedRange.contains(pair.camera), Self.seedRange.contains(pair.frame) {
+            captured = pair
+        }
         edge = max(0, (try? c.decodeIfPresent(Double.self, forKey: .edge)) ?? d.edge)
         // 2026-11-15's builds (never released) made the edge burn a kind, `kind: "edge"`, at the leak's strength: it is
         // the same picture as no kind and the edge burn at that strength (API-SPEC §21.9, byte for byte), so it is read
@@ -201,6 +245,7 @@ struct LeakSettings: Codable, Equatable, Sendable {
         try c.encode(kind, forKey: .kind)
         try c.encode(amount, forKey: .amount)
         if seed != 0 { try c.encode(seed, forKey: .seed) }
+        else { try c.encodeIfPresent(captured, forKey: .captured) }
         if edge > 0 { try c.encode(edge, forKey: .edge) }
     }
 
@@ -388,6 +433,18 @@ struct Boxed<Value: Codable & Equatable & Sendable>: Codable, Equatable, Sendabl
 // MARK: - the frame's wire for them
 
 extension FrameEdit {
+    /// Save the draws read by EngineWire, including zeros. Re-saving a recalled
+    /// leak preserves its original camera, even on a different photograph.
+    func savedLeak(bodySeed: Int) -> LeakSettings {
+        var saved = leak
+        if saved.usesCamera {
+            let camera = filmEdge.cameraSeed == 0 ? bodySeed : filmEdge.cameraSeed
+            saved.captured = .init(camera: camera.clamped(to: LeakSettings.seedRange),
+                                   frame: frameSeed.clamped(to: LeakSettings.seedRange))
+        }
+        return saved
+    }
+
     /// The camera a leak is laid on: the film edge's format while it is on; otherwise a 135 body, as the date
     /// back's is (`DateBackSettings.camera`), so the two agree on `overscan_format`.
     var leakCamera: FilmEdgeFormat { filmEdge.effective ? filmEdge.format : .f135 }
@@ -429,6 +486,9 @@ extension FrameEdit {
         // wire, it goes back to 0 (`FilmParams.sometimesSent`).
         if leak.seed != 0 && EngineFeatures.knows(.leakSeed) {
             out.append(("leak_seed", .double(Double(leak.seed))))
+        } else if let pair = leak.captured, EngineFeatures.knows(.leakCameraSeed), EngineFeatures.knows(.leakFrameSeed) {
+            out.append(("leak_camera_seed", .double(Double(pair.camera))))
+            out.append(("leak_frame_seed", .double(Double(pair.frame))))
         }
         if !filmEdge.effective {
             let body = filmEdge.cameraSeed == 0 ? bodySeed : filmEdge.cameraSeed

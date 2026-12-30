@@ -44,8 +44,16 @@ enum MacFilmOffCheck {
             r.note("start", ["broken": broken ?? "-"])
             if let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"], !home.isEmpty {
                 try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-                if broken != "edge" { await run(model, r, broken: broken) }
-                if broken != "forget" { await prints(model, r, out: out, broken: broken) }
+                if arguments.contains("--film-guide-only") {
+                    await guidePrints(model, r, out: out, dualOnly: arguments.contains("--film-dual-only"),
+                                      ilfordOnly: arguments.contains("--film-ilford-only"))
+                } else if arguments.contains("--film-marks-only") {
+                    await marks(model, r, out: out)
+                } else {
+                    if broken != "edge" { await run(model, r, broken: broken) }
+                    if broken != "forget" { await prints(model, r, out: out, broken: broken) }
+                    if broken == nil { await marks(model, r, out: out) }
+                }
             } else {
                 r.check(false, "CFFIXED_USER_HOME is set: refused to run")
             }
@@ -196,6 +204,125 @@ enum MacFilmOffCheck {
         guard !d.isEmpty else { return nil }
         d.sort()
         return (d.reduce(0, +) / Double(d.count), d[Int(Double(d.count - 1) * 0.99)], d.count, up)
+    }
+
+    /// Guide and photographed-strip inventory only. Save the actual develop and export for 1:1
+    /// inspection, with a known edge and unresolved gauges in the same run.
+    static func guidePrints(_ m: AppServices, _ r: MacHistoryCheck.Report, out: URL, dualOnly: Bool, ilfordOnly: Bool) async {
+        guard let photo = await MacHistoryCheck.photographs(m, atLeast: 1).first,
+              let page = await open(m, photo.id, r, "guide") else {
+            r.check(false, "guide: a photograph opens")
+            return
+        }
+        var cases: [(String, FilmEdgeFormat)] = [("kodak_portra_400", .f135), ("fujifilm_superia_1600", .f135),
+                                                ("fujifilm_npl_160", .f135), ("fujifilm_sensia_100", .f6x7)]
+        for (id, look) in EdgeLook.table.sorted(by: { $0.key < $1.key }) where look.guide != nil {
+            if look.prints(on: "135") { cases.append((id, .f135)) }
+            if look.prints(on: "120") { cases.append((id, .f6x7)) }
+        }
+        if ilfordOnly {
+            cases = cases.filter { EdgeLook.of($0.0).photographed }
+            r.check(cases.count == 2, "ILFORD: the two documented gauges")
+            cases += [("ilford_fp4_plus_125", .f6x7), ("ilford_delta_400", .f135)]
+        } else if dualOnly {
+            cases = cases.filter { EdgeLook.of($0.0).k120 == .fujiDual && $0.1 == .f6x7 }
+            r.check(cases.count == 4, "guide: four documented double-edge layouts")
+        } else {
+            r.check(cases.count == 34, "guide: 30 stock/gauge pairs plus four controls")
+        }
+        for (id, format) in cases {
+            let name = id + "-" + format.gauge
+            let preview = await develops(page) { e in
+                e = FrameEdit()
+                e.params.load(film: id)
+                e.params.grainActive = false
+                e.params.glareActive = false
+                e.filmEdge.active = true
+                e.filmEdge.format = format
+                e.filmEdge.cameraSeed = 7
+                e.filmEdge.frameNumber = 12
+                e.filmEdge.turn = format.defaultTurn(pictureAspect: photo.originalSize.aspect)
+            }
+            guard let preview, page.edit.params.filmStock == id, page.edit.filmEdge.effective,
+                  page.edit.filmEdge.format == format, !page.status.busy,
+                  let file = await MacMaskToolsCheck.export(m, photo.id, longEdge: max(preview.width, preview.height),
+                                                            to: out.appending(path: name + "-export.png")),
+                  let diff = MacMaskToolsCheck.difference(file, preview, long: 1000) else {
+                r.check(false, "guide: " + name + " develops and exports")
+                continue
+            }
+            save(preview, out.appending(path: name + "-preview.png"))
+            let mean = diff.d.reduce(0, +) / Double(diff.d.count)
+            let words = StockCatalog.shared.stock(id)?.edgeText(gauge: format.gauge) ?? ""
+            if ilfordOnly {
+                let expected = ["ilford_fp4_plus_125-135": "ILFORD FP4 PLUS",
+                                "ilford_delta_400-120": "ILFORD DELTA 400 PRO"]
+                r.check(words == (expected[name] ?? ""), "ILFORD: \(name) gauge-specific text")
+            }
+            r.note(name, ["preview": "\(preview.width)x\(preview.height)", "export": "\(file.width)x\(file.height)",
+                          "edgeText": words, "mean": mean])
+            r.check(mean < 0.8, "guide: \(name) preview and export (mean \(mean) of 255)")
+        }
+    }
+
+    /// R-30: the film-on canvas, with a fixed leak and date. E5 below covers
+    /// only the digital plate. Here every stage must move pixels on the same
+    /// canvas and survive an actual PNG export. This is a surface comparison,
+    /// not the engine's numerical parity test.
+    static func marks(_ m: AppServices, _ r: MacHistoryCheck.Report, out: URL) async {
+        guard let photo = await MacHistoryCheck.photographs(m, atLeast: 1).first,
+              let page = await open(m, photo.id, r, "marks") else {
+            r.check(false, "marks: a photograph opens")
+            return
+        }
+        let base = await develops(page) { e in
+            e = FrameEdit()
+            e.params.grainActive = false
+            e.params.glareActive = false
+            e.filmEdge.active = true
+            e.filmEdge.format = .f135
+            e.filmEdge.cameraSeed = 7
+            e.filmEdge.turn = FilmEdgeFormat.f135.defaultTurn(pictureAspect: photo.originalSize.aspect)
+        }
+        guard let base else { r.check(false, "marks: film edge develops"); return }
+        var previous: (preview: CGImage, file: CGImage)?
+        for name in ["edge", "leak", "date"] {
+            let preview: CGImage?
+            switch name {
+            case "leak":
+                preview = await develops(page) {
+                    $0.leak.kind = .band
+                    $0.leak.amount = 1.5
+                    $0.leak.seed = 11
+                }
+            case "date":
+                preview = await develops(page) {
+                    $0.dateBack.active = true
+                    $0.dateBack.style = .lcd
+                    $0.dateBack.placement = .frame
+                    $0.dateBack.customText = "'26 12 23"
+                }
+            default: preview = base
+            }
+            guard let preview, page.edit.appliesFilm, page.edit.filmEdge.effective, !page.status.busy,
+                  let file = await MacMaskToolsCheck.export(m, photo.id, longEdge: max(preview.width, preview.height),
+                                                            to: out.appending(path: name + "-export.png")),
+                  let diff = MacMaskToolsCheck.difference(file, preview, long: 1000) else {
+                r.check(false, "marks: " + name + " develops and exports at the canvas aspect")
+                return
+            }
+            save(preview, out.appending(path: name + "-preview.png"))
+            let mean = diff.d.reduce(0, +) / Double(diff.d.count)
+            r.note(name, ["preview": "\(preview.width)x\(preview.height)", "export": "\(file.width)x\(file.height)", "mean": mean])
+            r.check(mean < 0.8, "marks: \(name) preview and export (mean \(mean) of 255)")
+            if let previous {
+                for (old, new, surface) in [(previous.preview, preview, "preview"), (previous.file, file, "export")] {
+                    let moved = MacMaskToolsCheck.difference(old, new, long: 1000)?.d.filter { $0 > 3 }.count ?? 0
+                    r.check(moved > 0, "marks: \(name) changes \(moved) pixels on \(surface)")
+                }
+            }
+            previous = (preview, file)
+        }
     }
 
     static func prints(_ m: AppServices, _ r: MacHistoryCheck.Report, out: URL, broken: String?) async {

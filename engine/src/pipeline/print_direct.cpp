@@ -1,21 +1,27 @@
 // print_direct.cpp -- the host half of `shaders/print_direct.metal`: the negative to 16-bit pixels in
-// one pass, and when that is what a print is.
+// two passes, the tables they read, and when that is what a print is.
 //
-// Not for a print with something in the middle that needs a plane of its own -- a contrast mask, a
-// film-edge canvas, EDR, `scan_hdr`, a scanner blur, the DI -- or a blur wider than a tile's apron:
-// those keep the nodes. SPK_PRINT_NODES=1 keeps them everywhere, for the comparison.
+// The first pass reads the paper's dyes to the output's light from one table (`spk_print_read_*`,
+// `finish_tables`), a hue print its gamut alone. `spk_print_xyz_*`, the pass before that, is left for an
+// output without gamut compression and for SPK_PRINT_XYZ=1. The veil is read from a square drawn once
+// (`glare_tile`).
+//
+// A film-edge canvas has kernels of its own (`..._canvas`): the film's absence in the holes is the first
+// thing a pixel does, and the scan's light through them the last before the encode.
+//
+// What a print may ask for beyond the plain one -- EDR, a slide's HDR scan, a contrast mask, a scanner's
+// blur, the Digital Intermediate -- is in `print_variants.cpp`. What keeps the nodes: a contrast mask under
+// EDR, an unsharp mask no wire asks for, a curve its even grid cannot hold, and an EDR print with more
+// pixels its curve cannot be read for than `print_doubtful` has room for. SPK_PRINT_NODES=1 keeps them
+// everywhere, for the comparison.
 #include <cmath>
 #include <cstdlib>
 
 #include "pipeline.hpp"
+#include "print_variants.hpp"
 #include "timer.hpp"
 
 namespace spk {
-
-namespace {
-
-constexpr uint32_t kLutSide = 49, kGamutSide = 97;
-constexpr uint32_t kMaxUnsharpRadius = 2;
 
 // `PrintDirect` in print_direct.metal, field for field (every one four bytes).
 struct PrintDirect {
@@ -35,7 +41,22 @@ struct PrintDirect {
     float xyz2rgb[9], outm[9], k[22];
     float cone[9], turn[9], back[9];
     float e_c, fl4;
+    uint32_t NF, NW, scanN;
+    float boxF[6], trust;
+    uint32_t loose, partX, partY;
+    PrintVariants v;
 };
+
+namespace {
+
+// A slide's HDR scan reads its table over a wider box, and EDR's curve is up to 66 times as steep as the
+// print it reads: each has finer tables (8.8 MB one at 65, 29 at 97), for 7 codes of 65,535 where 49 left 20.
+constexpr uint32_t kLutSide = 49, kEdrLutSide = 65, kHdrLutSide = 97, kGamutSide = 97, kGamutEdgeSide = 65;
+constexpr uint32_t kMaxUnsharpRadius = 2;
+constexpr uint32_t kFinishSide = 65, kFinishSideScan = 97;   // `spk_print_table`; a scanned film's densities span further
+constexpr float kTrust = 0.5f;                 // codes of 65,535 a table's read may be out before a pixel takes the long way
+constexpr uint32_t kVeilSide = 512;
+constexpr uint32_t kReadW = 32, kReadH = 16;   // `spk_print_read`'s and `spk_print_finish16`'s group
 
 void add_bytes(std::string& key, const void* p, size_t n) { key.append(static_cast<const char*>(p), n); }
 
@@ -51,28 +72,35 @@ bool Pipeline::print_direct_wanted() const {
 #ifndef __APPLE__
     return false;
 #else
-    if (std::getenv("SPK_PRINT_NODES") || di_active_ || mask_on_ || contrast_mask_wanted() || scan_hdr_.active ||
-        overscan_wanted() || params_.print_render.edr_enabled || scanner_blur_sigma() > 0.0)
-        return false;
+    if (std::getenv("SPK_PRINT_NODES") || mask_on_) return false;
+    // (A pair printed by its table takes no mask, here or by the nodes.) The mask's research switches are the host's, and
+    // the pixels EDR has the nodes print (`print_doubtful`) would come back without it.
+    if (contrast_mask_wanted() && !minilab_active_ &&
+        (params_.print_render.edr_enabled || std::getenv("SPEKTRALAB_MASK_GUIDED") || std::getenv("SPEKTRALAB_MASK_POINTWISE") ||
+         std::getenv("SPEKTRALAB_MASK_DUMP"))) return false;
     if (params_.io.scan_film && bw_active_ && params_.film.info.is_positive()) return false;   // refused by its node
-    if (params_.scanner.unsharp_mask[1] > 0.0 && unsharp_sigma() > 0.0 &&
-        (!Blur::is_fir(unsharp_sigma()) || Blur::fir_radius(unsharp_sigma()) > kMaxUnsharpRadius)) return false;
+    // An unsharp mask past the finish's own reads is a pass before it (`print_spatial`). Not one the recursion makes (13
+    // codes from its nodes at a sigma of 4), nor under EDR, whose finish then cannot see what the mask took a pixel's
+    // luminance to (all 65,535). The wire has no such mask: 0.7 px is every print's.
+    if (const double sigma = unsharp_sigma(); sigma > 0.0 && params_.scanner.unsharp_mask[1] > 0.0 &&
+        (!Blur::is_fir(sigma) || (params_.print_render.edr_enabled && !params_.io.scan_film && Blur::fir_radius(sigma) > kMaxUnsharpRadius)))
+        return false;
     return true;
 #endif
 }
 
 // The table of one log integral over a box of densities (`spk_integral_table`), kept by its content.
-bool Pipeline::integral_table(const SpectralRows& rows, const float box[6], gpu::BufferRef& out, std::string& error) {
-    std::string key = "integral";
+bool Pipeline::integral_table(const SpectralRows& rows, const float box[6], gpu::BufferRef& out, std::string& error, uint32_t side) {
+    std::string key = "integral" + std::to_string(side) + "|";
     add_bytes(key, box, 6 * sizeof(float));
     add_bytes(key, gpu_->contents(rows.chd.get()), rows.n * 3 * sizeof(float));
     add_bytes(key, gpu_->contents(rows.base.get()), rows.n * sizeof(float));
     add_bytes(key, gpu_->contents(rows.ixs.get()), rows.n * 3 * sizeof(float));
     if ((out = cache_->device_table(key))) return true;
-    const size_t cells = size_t(kLutSide) * kLutSide * kLutSide;
+    const size_t cells = size_t(side) * side * side;
     out = gpu_->alloc_persistent(cells * 32, error);
     if (!out) return false;
-    const uint32_t m[2] = {kLutSide, rows.n};
+    const uint32_t m[2] = {side, rows.n};
     if (!gpu_->dispatch("spk_integral_table",
                         {gpu::Arg::buf(rows.chd), gpu::Arg::buf(rows.base), gpu::Arg::buf(rows.ixs),
                          gpu::Arg::inline_bytes(m, 2), gpu::Arg::inline_bytes(box, 6), gpu::Arg::buf(out)},
@@ -141,7 +169,7 @@ bool Pipeline::even_curve(const gpu::BufferRef& x, const gpu::BufferRef& y, size
 // The same for `spk_curve_ends`: the whole axis on 16,384 intervals, and its first and last 64ths on
 // as many again.
 bool Pipeline::ended_curve(const gpu::BufferRef& x, const gpu::BufferRef& y, size_t k, float span[7], gpu::BufferRef& out,
-                           bool& good, std::string& error) {
+                           bool& good, std::string& error, double bar) {
     constexpr size_t n = 16384;
     constexpr double kEnd = 64.0;
     const float* xs = static_cast<const float*>(gpu_->contents(x.get()));
@@ -195,7 +223,7 @@ bool Pipeline::ended_curve(const gpu::BufferRef& x, const gpu::BufferRef& y, siz
         }
     }
     if (std::getenv("SPK_CURVE_LOG")) std::fprintf(stderr, "[curve] ends, k %zu worst %.2e\n", k, worst);
-    good = worst <= 1e-4;   // a tenth of a 1/255 step in density at the one knot that is worst
+    good = worst <= bar;    // 1e-4: a tenth of a 1/255 step in density at the one knot that is worst
     if (!good) return true;
     out = gpu_->upload_persistent(t.data(), t.size() * sizeof(float), error);
     if (!out) return false;
@@ -234,6 +262,69 @@ bool Pipeline::glare_table(double mean, double spread, gpu::BufferRef& out, std:
     return true;
 }
 
+// `spk_glare_field`'s square: the veil's draws, blurred round its edges. Kept by what it is made of; a
+// print's own seed only chooses where in it to read.
+bool Pipeline::glare_tile(double mean, double spread, double sigma, gpu::BufferRef& out, std::string& error) {
+    std::string key = "veil";
+    add_bytes(key, &mean, sizeof mean);
+    add_bytes(key, &spread, sizeof spread);
+    add_bytes(key, &sigma, sizeof sigma);
+    if ((out = cache_->device_table(key))) return true;
+    constexpr size_t n = size_t(kVeilSide) * kVeilSide;
+    gpu::BufferRef draw;
+    if (!glare_table(mean, spread, draw, error)) return false;
+    Vec k(1, 1.0);
+    const size_t r = sigma > 0.0 ? std::min<size_t>(gaussian_kernel_1d(sigma, 3.0, k), kVeilSide - 1) : 0;
+    const size_t middle = k.size() / 2;
+    std::vector<float> weights(r + 1);
+    for (size_t i = 0; i <= r; ++i) weights[i] = float(k[middle + i]);
+    gpu::BufferRef a = gpu_->alloc(n * 2, error), b = gpu_->alloc(n * 2, error), w = gpu_->upload(weights.data(), weights.size() * sizeof(float), error);
+    out = gpu_->alloc_persistent(n * 2, error);
+    if (!a || !b || !w || !out) return false;
+    const uint32_t across[2] = {uint32_t(r), 0}, down[2] = {uint32_t(r), 1};
+    if (!gpu_->dispatch("spk_veil_draw", {gpu::Arg::buf(draw), gpu::Arg::buf(a)}, n, error) ||
+        !gpu_->dispatch("spk_veil_blur", {gpu::Arg::buf(a), gpu::Arg::inline_bytes(across, 2), gpu::Arg::buf(w), gpu::Arg::buf(b)}, n, error) ||
+        !gpu_->dispatch("spk_veil_blur", {gpu::Arg::buf(b), gpu::Arg::inline_bytes(down, 2), gpu::Arg::buf(w), gpu::Arg::buf(out)}, n, error)) return false;
+    cache_->keep_device_table(key, out, n * 2);
+    return true;
+}
+
+// `spk_print_table`'s two, for this output, this scan and this paper. `key` has the output, the gamut's
+// constants, the box and the scan's rows in it already.
+bool Pipeline::finish_tables(PrintDirect& P, float lo, float hi, std::string key, const gpu::BufferRef& cmax, const gpu::BufferRef& m2x,
+                             const gpu::BufferRef& m2r, gpu::BufferRef& F, gpu::BufferRef& W, std::string& error) {
+    P.scanN = scan_rows_.n;
+    P.NF = P.mode == 2 ? kFinishSideScan : kFinishSide;
+    P.NW = P.mode != 1 ? 2 : P.side >= 49 ? P.side : 2 * P.side - 1;          // on the minilab table's own nodes: it bends at them
+    for (int c = 0; c < 3; ++c) { P.boxF[c] = lo; P.boxF[3 + c] = float(P.NF - 1) / (hi - lo); }
+    add_bytes(key, P.boxF, sizeof P.boxF);
+    add_bytes(key, &P.v.hdrScale, sizeof P.v.hdrScale);
+    add_bytes(key, &P.v.white, sizeof P.v.white);
+    add_bytes(key, &P.trust, sizeof P.trust);
+    add_bytes(key, gpu_->contents(scan_rows_.base.get()), scan_rows_.n * sizeof(float));
+    add_bytes(key, P.xyz2rgb, sizeof P.xyz2rgb);
+    add_bytes(key, P.outm, sizeof P.outm);
+    add_bytes(key, P.bwp, sizeof P.bwp);
+    add_bytes(key, P.illum, sizeof P.illum);
+    key += std::to_string(P.bw) + "|" + std::to_string(P.encode) + "|" + std::to_string(P.NF);
+    const std::string keyW = key + "|" + params_.film.info.stock + "|" + params_.print.info.stock;
+    gpu::BufferRef pb;
+    const auto make = [&](uint32_t which, uint32_t n, const std::string& at, gpu::BufferRef& out) {
+        if ((out = cache_->device_table(at))) return true;
+        const size_t cells = size_t(n) * n * n;
+        out = gpu_->alloc_persistent(cells * 32, error);
+        if (!pb) pb = gpu_->upload(&P, sizeof P, error);
+        if (!out || !pb) return false;
+        for (const char* kernel : {"spk_print_table", "spk_print_table_trust"})
+            if (!gpu_->dispatch(kernel, {gpu::Arg::buf(pb), gpu::Arg::inline_bytes(&which, 1), gpu::Arg::buf(scan_rows_.chd), gpu::Arg::buf(scan_rows_.base),
+                                         gpu::Arg::buf(scan_rows_.ixs), gpu::Arg::buf(P.mode == 1 ? minilab_table_ : scan_rows_.chd), gpu::Arg::buf(m2x),
+                                         gpu::Arg::buf(m2r), gpu::Arg::buf(cmax), gpu::Arg::buf(out)}, cells, error)) return false;
+        cache_->keep_device_table(at, out, cells * 32);
+        return true;
+    };
+    return make(0, P.NF, key + "|F", F) && (P.mode != 1 || make(1, P.NW, keyW + "|W", W));
+}
+
 bool Pipeline::run_print_direct(const Image& cmy, const gpu::BufferRef& out, uint32_t stride, Progress* progress,
                                 bool& declined, std::string& error, const Region* region) {
     if (!built_) { error = "pipeline was not built"; return false; }
@@ -263,6 +354,11 @@ bool Pipeline::run_print_direct(const Image& cmy, const gpu::BufferRef& out, uin
     if (!print_prefix(error)) return false;
     if (region && print_seed_ != 0) print_seed_ = region->seed;
     Timer t(this, "printing.direct");
+    if (di_active_) {
+        if (!print_di(cmy, out, stride, error)) return false;
+        if (progress_) progress_->done = true;
+        return true;
+    }
     const auto floats = [&](const gpu::BufferRef& b) { return static_cast<const float*>(gpu_->contents(b.get())); };
 
     PrintDirect P{};
@@ -274,21 +370,21 @@ bool Pipeline::run_print_direct(const Image& cmy, const gpu::BufferRef& out, uin
         P.ow = region->keep_w; P.oh = region->keep_h;
     }
     P.mode = params_.io.scan_film ? 2 : minilab_active_ ? 1 : 0;
-    P.N = kLutSide; P.NG = kGamutSide;
+    P.N = scan_hdr_.active ? kHdrLutSide : params_.print_render.edr_enabled && !params_.io.scan_film ? kEdrLutSide : kLutSide;
+    P.NG = kGamutSide; P.trust = params_.print_render.edr_enabled && !params_.io.scan_film ? 0.5f * kTrust : kTrust;    // EDR's curve makes more of an error
 
     // --- the print ------------------------------------------------------------------------------
     // The negative's box: its curves' own range, and room for the grain.
-    float lo = 1e9f, hi = -1e9f;
-    {
-        const float* y = floats(params_.film_render.dir_couplers.active ? baked_.coupler_curve_y : baked_.film_curve_y);
-        for (size_t i = 0; i < 3 * baked_.film_curve_k; ++i) { lo = std::fmin(lo, y[i]); hi = std::fmax(hi, y[i]); }
-        lo -= 0.2f; hi += 0.4f;
-    }
+    float lo, hi;
+    const bool canvas = overscan_wanted();
+    gpu::BufferRef film_block, weight;
+    if (!negative_box(cmy, lo, hi, P.N, film_block, error)) return false;
     const gpu::BufferRef& any = scan_rows_.chd;
     gpu::BufferRef paper = any, di = any, lutA = any, lutB, lutC = any;
     bool good = true;
-    for (int c = 0; c < 3; ++c) { P.boxA[c] = lo; P.boxA[3 + c] = float(kLutSide - 1) / (hi - lo); }
+    for (int c = 0; c < 3; ++c) { P.boxA[c] = lo; P.boxA[3 + c] = float(P.N - 1) / (hi - lo); }
     float blo = lo, bhi = hi;                    // the scanner's: the film itself, or the paper below
+    print_variants(P.v, blo);
     if (P.mode != 2) {
         if (!even_curve(baked_.print_curve_x, baked_.print_curve_y, baked_.print_curve_k, P.spanPaper, paper, good, error)) return false;
         if (!good) { declined = true; return true; }
@@ -297,7 +393,7 @@ bool Pipeline::run_print_direct(const Image& cmy, const gpu::BufferRef& out, uin
         for (size_t i = 0; i < 3 * baked_.print_curve_k; ++i) { blo = std::fmin(blo, y[i]); bhi = std::fmax(bhi, y[i]); }
         if (P.mode == 1) {
             if (!ended_curve(baked_.di_curve_x, baked_.di_curve_y, di_.curve.k, P.spanDi, di, good, error) ||
-                !integral_table(di_rows_, P.boxA, lutA, error)) return false;
+                !integral_table(di_rows_, P.boxA, lutA, error, P.N)) return false;
             if (!good) { declined = true; return true; }
             blo = std::fmin(blo, minilab_range_[0]); bhi = std::fmax(bhi, minilab_range_[1]);
             P.ep[0] = P.ep[1] = P.ep[2] = 1.0f;
@@ -310,7 +406,7 @@ bool Pipeline::run_print_direct(const Image& cmy, const gpu::BufferRef& out, uin
             if (const char* sw = std::getenv("SPK_MINILAB_TOE_GUARD"); sw && std::string(sw) == "0") P.lo[4] = 0.0f;
             P.side = minilab_side_;
         }
-        if (!integral_table(print_rows_, P.boxA, P.mode == 1 ? lutC : lutA, error)) return false;
+        if (!integral_table(print_rows_, P.boxA, P.mode == 1 ? lutC : lutA, error, P.N)) return false;
         for (int c = 0; c < 3; ++c) {
             P.e[c] = float(print_gain_[c]);
             P.e[3 + c] = float(print_offset_[c]);
@@ -323,8 +419,8 @@ bool Pipeline::run_print_direct(const Image& cmy, const gpu::BufferRef& out, uin
         }
         blo -= 0.02f; bhi += 0.02f;
     }
-    for (int c = 0; c < 3; ++c) { P.boxB[c] = blo; P.boxB[3 + c] = float(kLutSide - 1) / (bhi - blo); }
-    if (!integral_table(scan_rows_, P.boxB, lutB, error)) return false;
+    for (int c = 0; c < 3; ++c) { P.boxB[c] = blo; P.boxB[3 + c] = float(P.N - 1) / (bhi - blo); }
+    if (!integral_table(scan_rows_, P.boxB, lutB, error, P.N)) return false;
 
     // --- the hue, the correction, the glare -----------------------------------------------------
     float hp[60] = {};
@@ -340,37 +436,28 @@ bool Pipeline::run_print_direct(const Image& cmy, const gpu::BufferRef& out, uin
     const GlareParams& glare = params_.print_render.glare;
     const double percent = glare.percent * glare.amount;
     gpu::BufferRef veil = any;
-    P.kg[0] = P.ku[0] = 1.0f;
+    P.ku[0] = 1.0f;
+    if (P.mode != 2) for (int c = 0; c < 3; ++c) P.illum[c] = floats(baked_.glare_illuminant)[c] / 100.0f;
     if (!params_.io.scan_film && glare.active && percent > 0.0) {
         P.glare = 1;
         P.seed = print_seed_;
-        for (int c = 0; c < 3; ++c) P.illum[c] = floats(baked_.glare_illuminant)[c] / 100.0f;
         const double sigma = glare.blur > 0.0 ? glare.blur * tier_ratio() * std::sqrt(std::max(glare.amount, 0.0)) : 0.0;
-        if (sigma > 0.0) half_kernel(sigma, P.kg);
-        if (sigma < 0.54) {
-            const float whole = P.kg[0] + 2.0f * P.kg[1];
-            P.kg[0] /= whole; P.kg[1] /= whole;
-            if (!glare_table(percent, glare.roughness * percent, veil, error)) return false;
-        } else {
-            P.glare = 2;
-            Image field;
-            if (!lognormal_field(cmy.h, cmy.w, percent, glare.roughness * percent, print_seed_, 200, false, field, error)) return false;
-            double s3[3] = {sigma, sigma, sigma};
-            Image blurred;
-            if (!blur_.gaussian(field, s3, blurred, error)) return false;
-            veil = blurred.buf;
-        }
+        if (!glare_tile(percent, glare.roughness * percent, sigma, veil, error)) return false;
     }
 
     // --- the output -----------------------------------------------------------------------------
     for (int i = 0; i < 9; ++i) { P.xyz2rgb[i] = floats(baked_.xyz_to_rgb)[i]; P.outm[i] = floats(baked_.output_matrix)[i]; }
     P.encode = params_.io.output_cctf_encoding ? 1 + output_cctf_mode_ : 0;
+    bool wide = false;       // a mask past the finish's own 25 reads: a pass before it
     if (const double sigma = unsharp_sigma(); sigma > 0.0 && params_.scanner.unsharp_mask[1] > 0.0) {
-        P.unsharp = 1;
+        wide = Blur::fir_radius(sigma) > kMaxUnsharpRadius;
+        P.unsharp = wide ? 0 : 1;
         P.amount = float(params_.scanner.unsharp_mask[1]);
         half_kernel(sigma, P.ku);
     }
-    gpu::BufferRef cmax = any, m2x = any, m2r = any, gamut = any;
+    gpu::BufferRef cmax = any, m2x = any, m2r = any, gamut = any, wholeF = any, wholeW = any;
+    bool turned = false;      // a hue print, its gamut from a table (`spk_print_read_hue`)
+    bool finished = false;    // the paper's dyes to the output's light from one table (`spk_print_read`)
     if (params_.io.output_gamut_compress.algorithm != "off") {
         P.gamut = 1;
         P.lightness = baked_.cam16_lightness ? 1 : 0;
@@ -396,16 +483,36 @@ bool Pipeline::run_print_direct(const Image& cmy, const gpu::BufferRef& out, uin
         transposed(cone, row); for (int i = 0; i < 9; ++i) P.cone[i] = float(row[i]);   // `spk_mat_rows`' convention
         transposed(turn, row); for (int i = 0; i < 9; ++i) P.turn[i] = float(row[i]);
         row_major(turn.inverse(), row); for (int i = 0; i < 9; ++i) P.back[i] = float(row[i]);
-        std::string key = "gamut" + params_.io.output_color_space + (P.lightness ? "+" : "-");
+        // SPK_PRINT_XYZ=1: `spk_print_xyz`, which goes the long way inside every group that has one such pixel.
+        const bool tables = !std::getenv("SPK_PRINT_XYZ");
+        // The box of the scanned densities. On a canvas not down to its holes, which are one density and go the long way:
+        // the picture would be read from cells twice the size.
+        float flo = blo, fhi = bhi;
+        if (P.mode == 2 && canvas) {
+            const float* y = floats(params_.film_render.dir_couplers.active ? baked_.coupler_curve_y : baked_.film_curve_y);
+            flo = 1e9f; fhi = -1e9f;
+            for (size_t i = 0; i < 3 * baked_.film_curve_k; ++i) { flo = std::fmin(flo, y[i]); fhi = std::fmax(fhi, y[i]); }
+            flo -= 0.2f; fhi += 0.4f;
+            const float from = flo + 0.15f;
+            if (P.v.hdr) for (int c = 0; c < 3; ++c)
+                if (from < P.v.hdrT[2 * c]) flo = std::fmin(flo, P.v.hdrT[2 * c] - (P.v.hdrT[2 * c] - from) * P.v.hdrT[2 * c + 1]);
+        }
+        // Every colour print of a colour negative takes the hue's way, its hue off too (SPK_NEGATIVE_HUE=0): a grey
+        // is then the same print to the bit, which is what `negative_hue_checks.py` asks of the hue.
+        turned = tables && P.mode == 0 && params_.film.info.channel_model == "color";
+        finished = tables && !turned;
+        if (turned) P.NG = kGamutEdgeSide;
+        std::string key = (finished ? "finish" : turned ? "edges" + std::to_string(P.trust) : "gamut") + params_.io.output_color_space + (P.lightness ? "+" : "-");
         add_bytes(key, P.k, sizeof P.k);
         add_bytes(key, P.boxB, sizeof P.boxB);
         add_bytes(key, gpu_->contents(scan_rows_.chd.get()), scan_rows_.n * 3 * sizeof(float));
         add_bytes(key, gpu_->contents(scan_rows_.ixs.get()), scan_rows_.n * 3 * sizeof(float));
+        if (finished && !finish_tables(P, flo, fhi, key, cmax, m2x, m2r, wholeF, wholeW, error)) return false;
         // The box: every colour the scanned dyes can make, with room for the glare.
         const std::string box_key = key + "box";
-        gpu::BufferRef box = cache_->device_table(box_key);
-        gamut = cache_->device_table(key);
-        if (!gamut || !box) {
+        gpu::BufferRef box = finished ? gpu::BufferRef{} : cache_->device_table(box_key);
+        if (!finished) gamut = cache_->device_table(key);
+        if (!finished && (!gamut || !box)) {
             const float *chd = floats(scan_rows_.chd), *base = floats(scan_rows_.base), *ixs = floats(scan_rows_.ixs);
             double lo3[3] = {1e9, 1e9, 1e9}, hi3[3] = {-1e9, -1e9, -1e9};
             const int S = 9;
@@ -430,41 +537,118 @@ bool Pipeline::run_print_direct(const Image& cmy, const gpu::BufferRef& out, uin
             for (int c = 0; c < 3; ++c) {
                 const double room = 0.02 * (hi3[c] - lo3[c]) + 1e-4;
                 P.boxG[c] = float(lo3[c] - room);
-                P.boxG[3 + c] = float((kGamutSide - 1) / (hi3[c] - lo3[c] + 2 * room));
+                P.boxG[3 + c] = float((P.NG - 1) / (hi3[c] - lo3[c] + 2 * room));
             }
-            const size_t cells = size_t(kGamutSide) * kGamutSide * kGamutSide;
+            const size_t cells = size_t(P.NG) * P.NG * P.NG;
             gamut = gpu_->alloc_persistent(cells * 32, error);
             box = gpu_->upload_persistent(P.boxG, sizeof P.boxG, error);
             gpu::BufferRef pb = gpu_->upload(&P, sizeof P, error);
             if (!gamut || !box || !pb) return false;
-            if (!gpu_->dispatch("spk_gamut_table", {gpu::Arg::buf(pb), gpu::Arg::buf(m2x), gpu::Arg::buf(m2r), gpu::Arg::buf(cmax), gpu::Arg::buf(gamut)},
+            if (!gpu_->dispatch(turned ? "spk_gamut_edges" : "spk_gamut_table", {gpu::Arg::buf(pb), gpu::Arg::buf(m2x), gpu::Arg::buf(m2r), gpu::Arg::buf(cmax), gpu::Arg::buf(gamut)},
                                 cells, error)) return false;
-            if (!gpu_->dispatch("spk_gamut_trust", {gpu::Arg::buf(pb), gpu::Arg::buf(m2x), gpu::Arg::buf(m2r), gpu::Arg::buf(cmax), gpu::Arg::buf(gamut)},
+            if (!gpu_->dispatch(turned ? "spk_gamut_edges_trust" : "spk_gamut_trust", {gpu::Arg::buf(pb), gpu::Arg::buf(m2x), gpu::Arg::buf(m2r), gpu::Arg::buf(cmax), gpu::Arg::buf(gamut)},
                                 cells, error)) return false;
             cache_->keep_device_table(key, gamut, cells * 32);
             cache_->keep_device_table(box_key, box, sizeof P.boxG);
         }
-        std::memcpy(P.boxG, floats(box), sizeof P.boxG);
+        if (!finished) std::memcpy(P.boxG, floats(box), sizeof P.boxG);
     }
 
+    if (P.v.edr && canvas && !print_edr_weight(cmy, film_block, weight, error)) return false;
     Image linear;
+    if (finished || turned) {
+        const bool between = wide || scanner_blur_sigma() > 0.0;      // a blur of the light itself, before the finish
+        // Or light the packed root ends under (2.4): a slide's HDR scan through its open holes, which the mask takes to the film beside them.
+        const bool floats3 = between || (P.v.hdr && canvas) || P.v.edr;
+        P.loose = floats3 ? 1 : 0;
+        Image light;
+        light.w = cmy.w; light.h = cmy.h; light.c = 3;
+        light.buf = gpu_->alloc(floats3 ? light.bytes() : cmy.pixels() * 8, error);
+        if (!light.buf) return false;
+        gpu::BufferRef mask;
+        if (P.mode == 0 && contrast_mask_wanted() && !print_mask(cmy, lutA, P.boxA, P.N, P.v, mask, error)) return false;
+        if (!canvas) film_block = any;
+        const std::vector<gpu::Arg> whole = {
+            gpu::Arg::buf(cmy.buf), gpu::Arg::inline_bytes(&P, 1), gpu::Arg::buf(light.buf), gpu::Arg::buf(lutA), gpu::Arg::buf(lutB), gpu::Arg::buf(lutC),
+            gpu::Arg::buf(paper), gpu::Arg::buf(di), gpu::Arg::buf(wholeF), gpu::Arg::buf(P.mode == 1 ? minilab_table_ : any),
+            gpu::Arg::buf(P.mode == 1 ? wholeW : wholeF), gpu::Arg::buf(veil), gpu::Arg::buf(cmax), gpu::Arg::buf(m2x), gpu::Arg::buf(m2r),
+            gpu::Arg::buf(film_block), gpu::Arg::buf(mask ? mask : any)};
+        const std::vector<gpu::Arg> hue = {
+            gpu::Arg::buf(cmy.buf), gpu::Arg::inline_bytes(&P, 1), gpu::Arg::buf(light.buf), gpu::Arg::buf(lutA), gpu::Arg::buf(lutB),
+            gpu::Arg::buf(paper), gpu::Arg::buf(gamut), gpu::Arg::buf(P.hueOn ? negative_hue_layers_ : any), gpu::Arg::inline_bytes(hp, 60),
+            gpu::Arg::buf(P.hueOn ? negative_hue_gamut_ : any), gpu::Arg::buf(P.hueOn ? negative_hue_map_ : any),
+            gpu::Arg::buf(veil), gpu::Arg::buf(cmax), gpu::Arg::buf(m2x), gpu::Arg::buf(m2r), gpu::Arg::buf(film_block), gpu::Arg::buf(mask ? mask : any)};
+        const std::string read = std::string(turned ? "spk_print_read_hue" : P.mode == 2 ? "spk_print_read_scan" : P.mode == 1 ? "spk_print_read_table" : "spk_print_read_optical") +
+                                 (mask ? "_mask" : "") + (canvas ? "_canvas" : "");
+        if (!gpu_->dispatch_groups(read.c_str(), turned ? hue : whole, (cmy.w + kReadW - 1) / kReadW, (cmy.h + kReadH - 1) / kReadH, kReadW, kReadH, error)) return false;
+        if (P.v.edr) {
+            linear = light;      // its finish is below
+        } else if (floats3) {
+            if ((between && !print_spatial(light, wide, error)) ||
+                !gpu_->dispatch_groups(canvas ? "spk_print_finish_canvas" : "spk_print_finish_plain",
+                                       {gpu::Arg::buf(light.buf), gpu::Arg::inline_bytes(&P, 1), gpu::Arg::buf(out), gpu::Arg::buf(film_block)},
+                                       (P.ow + 31) / 32, (P.oh + 7) / 8, 32, 8, error)) return false;
+        } else {
+            const auto finish = [&](uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, bool holes) {
+                if (x0 >= x1 || y0 >= y1) return true;
+                PrintDirect part = P;
+                part.partX = x0; part.partY = y0; part.ow = x1; part.oh = y1;
+                return gpu_->dispatch_groups(holes ? "spk_print_finish16_canvas" : "spk_print_finish16",
+                                             {gpu::Arg::buf(light.buf), gpu::Arg::inline_bytes(&part, 1), gpu::Arg::buf(out), gpu::Arg::buf(film_block)},
+                                             (x1 - x0 + kReadW - 1) / kReadW, (y1 - y0 + kReadH - 1) / kReadH, kReadW, kReadH, error);
+            };
+            // Most of a canvas is out of its holes' reach, and is finished as a picture without a film edge.
+            uint32_t from = 0, to = 0;
+            bool columns = false;
+            if (!canvas) { if (!finish(0, 0, P.ow, P.oh, false)) return false; }
+            else if (!clear_of_holes(from, to, columns)) { if (!finish(0, 0, P.ow, P.oh, true)) return false; }
+            else if (columns ? !finish(0, 0, from, P.oh, true) || !finish(from, 0, to, P.oh, false) || !finish(to, 0, P.ow, P.oh, true)
+                             : !finish(0, 0, P.ow, from, true) || !finish(0, from, P.ow, to, false) || !finish(0, to, P.ow, P.oh, true)) return false;
+        }
+        light.buf = {};
+        if (!P.v.edr) {
+            if (!gpu_->flush(error)) return false;
+            if (progress_) progress_->done = true;
+            return true;
+        }
+    } else {
     if (!alloc_like(cmy, linear, error)) return false;
-    const char* kind = P.mode == 2 ? "spk_print_xyz_scan" : P.mode == 1 ? "spk_print_xyz_table"
+    gpu::BufferRef mask;
+    if (P.mode == 0 && contrast_mask_wanted() && !print_mask(cmy, lutA, P.boxA, P.N, P.v, mask, error)) return false;
+    const char* kind = mask ? (P.hueOn ? "spk_print_xyz_hue_mask" : "spk_print_xyz_optical_mask")
+                     : P.mode == 2 ? "spk_print_xyz_scan" : P.mode == 1 ? "spk_print_xyz_table"
                      : P.hueOn ? "spk_print_xyz_hue" : "spk_print_xyz_optical";
-    if (!gpu_->dispatch_groups(kind,
+    const std::string first = std::string(kind) + (canvas ? "_canvas" : "");
+    if (!canvas) film_block = any;
+    if (!gpu_->dispatch_groups(first.c_str(),
             {gpu::Arg::buf(cmy.buf), gpu::Arg::inline_bytes(&P, 1), gpu::Arg::buf(linear.buf),
              gpu::Arg::buf(lutA), gpu::Arg::buf(lutB), gpu::Arg::buf(lutC),
-             gpu::Arg::buf(paper), gpu::Arg::buf(di), gpu::Arg::buf(any),
+             gpu::Arg::buf(paper), gpu::Arg::buf(di), gpu::Arg::buf(mask ? mask : any),
              gpu::Arg::buf(P.mode == 1 ? minilab_table_ : any),
              gpu::Arg::buf(P.hueOn ? negative_hue_layers_ : any), gpu::Arg::inline_bytes(hp, 60),
              gpu::Arg::buf(P.hueOn ? negative_hue_gamut_ : any), gpu::Arg::buf(P.hueOn ? negative_hue_map_ : any),
              gpu::Arg::buf(gamut), gpu::Arg::buf(veil),
-             gpu::Arg::buf(cmax), gpu::Arg::buf(m2x), gpu::Arg::buf(m2r)},
+             gpu::Arg::buf(cmax), gpu::Arg::buf(m2x), gpu::Arg::buf(m2r), gpu::Arg::buf(film_block)},
             (cmy.w + 31) / 32, (cmy.h + 7) / 8, 32, 8, error)) return false;
-    if (!gpu_->dispatch_groups("spk_print_finish",
-            {gpu::Arg::buf(linear.buf), gpu::Arg::inline_bytes(&P, 1), gpu::Arg::buf(out)},
-            (P.ow + 31) / 32, (P.oh + 7) / 8, 32, 8, error)) return false;
-    if (!gpu_->flush(error)) return false;
+    }
+    if ((wide || scanner_blur_sigma() > 0.0) && !print_spatial(linear, wide, error)) return false;
+    if (P.v.edr) {     // and the pixels its curve cannot be read for (`print_doubtful`)
+        const uint32_t room = uint32_t(size_t(P.ow) * P.oh / 256 + 64), none = 0;
+        gpu::BufferRef doubt = gpu_->alloc((size_t(room) + 1) * sizeof(uint32_t), error);
+        if (!doubt) return false;
+        std::memcpy(gpu_->contents(doubt.get()), &none, sizeof none);
+        if (!gpu_->dispatch_groups(canvas ? "spk_print_finish_edr_canvas" : "spk_print_finish_edr",
+                {gpu::Arg::buf(linear.buf), gpu::Arg::inline_bytes(&P, 1), gpu::Arg::buf(out), gpu::Arg::buf(baked_.edr_lut),
+                 gpu::Arg::buf(doubt), gpu::Arg::inline_bytes(&room, 1), gpu::Arg::buf(film_block), gpu::Arg::buf(canvas ? weight : any)},
+                (P.ow + 31) / 32, (P.oh + 7) / 8, 32, 8, error) || !gpu_->flush(error)) return false;
+        linear = Image{};
+        if (!print_doubtful(cmy, gpu::Arg::inline_bytes(&P, 1), doubt, room, P.glare != 0, veil, film_block, canvas ? weight : any, out,
+                            declined, error)) return false;
+    } else {
+        if (!gpu_->dispatch_groups(canvas ? "spk_print_finish_canvas" : "spk_print_finish_plain",
+                {gpu::Arg::buf(linear.buf), gpu::Arg::inline_bytes(&P, 1), gpu::Arg::buf(out), gpu::Arg::buf(film_block)},
+                (P.ow + 31) / 32, (P.oh + 7) / 8, 32, 8, error) || !gpu_->flush(error)) return false;
+    }
     if (progress_) progress_->done = true;
     return true;
 }

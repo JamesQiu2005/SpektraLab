@@ -131,6 +131,16 @@ def edr_frame(long_mm, short_mm, w=1200):
 
 
 def edr_checks(e, base, check):
+    """`node_edr`'s weight, to the bit. So both prints are the nodes': the one without EDR has a direct pass, up to 3 codes
+    of 65,535 off them (`direct_canvas_checks.py` holds it), and the one with EDR up to 8 beside its (`direct_print_variants_checks.py`)."""
+    os.environ["SPK_PRINT_NODES"] = "1"
+    try:
+        edr_node_checks(e, base, check)
+    finally:
+        os.environ.pop("SPK_PRINT_NODES", None)
+
+
+def edr_node_checks(e, base, check):
     for name, extra, (lg, sh) in EDR_FORMATS:
         img = edr_frame(lg, sh)
         p = {"overscan_active": True, "overscan_holes": "white"}; p.update(extra)

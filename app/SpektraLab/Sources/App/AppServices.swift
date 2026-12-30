@@ -147,7 +147,7 @@ final class AppServices {
         exporter = ExportService(library: library, scheduler: scheduler, darkroom: darkroom)
         // A LUT is not removed under an export (each file resolves its LUT when it starts: DESIGN 2.5.0 §7).
         LUTLibrary.shared.removeRefusal = { [exporter] in
-            exporter.isExporting ? L("An export is running. The LUT can be removed when it has finished.") : nil
+            exporter.isExporting ? L("Wait for the export to finish before changing the LUT library.") : nil
         }
         // Cards are kept on disk where the library is; the drawings' own library makes none.
         stockPreviews = StockPreviews(scheduler: scheduler, darkroom: darkroom, library: library,
@@ -358,11 +358,6 @@ final class AppServices {
         let onPhone = false
         #else
         let onPhone = true
-        #endif
-        #if DEBUG
-        // `--lut-interface`: the LUT's pages, held back in 2.5.0 (`FeatureFlags.luts`, DESIGN 2.5.0 §18), shown for a
-        // check's run; `--lut-check` is such a run. Before any page is made.
-        if arguments.contains("--lut-interface") || arguments.contains("--lut-check") { FeatureFlags.luts = true }
         #endif
         var scenario = DemoLibrary.Scenario.home
         var real = true   // the Mac app keeps the user's own library; `--demo <scenario>` still shows a demo

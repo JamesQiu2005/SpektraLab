@@ -41,6 +41,7 @@ struct DevelopWorkspace: View {
     @Environment(WindowShape.self) var window: WindowShape?
     @Environment(DevelopController.self) var pad: DevelopController?
     @FocusState var keysFocused: Bool
+    @State var curveViewer = StockCurveViewer()
 
     var navigation: DevelopPageNavigation { session.pageNavigation }
     var hasOriginal: Bool { frame.originalPicture != nil || session.developed != nil || frame.developed != nil }
@@ -66,7 +67,7 @@ struct DevelopWorkspace: View {
                     .onDisappear { withdrawShellBar() }
                     // A field left (the browser's search, its own Return or the shell's click-outside):
                     // the page has the keys again, as it does when it opens (`joinWideWindow`).
-                    .onChange(of: MacKeyFocus.shared.pulse) { _, _ in keysFocused = true }
+                    .onChange(of: MacKeyFocus.shared.pulse) { _, _ in if curveViewer.stock == nil { keysFocused = true } }
             } else {
                 pageBody
             }
@@ -98,6 +99,10 @@ struct DevelopWorkspace: View {
                         session.acceptKeptEdit(edit)
                     }
             }
+        }
+        .modifier(StockCurvePresentation(viewer: curveViewer))
+        .onChange(of: curveViewer.stock?.id) { _, id in
+            if pad != nil { keysFocused = id == nil }
         }
         .resetAlert(resetTitle, isPresented: $asksReset) { performReset() }
         .alert(L("Unavailable materials"), isPresented: $missingPaste) {

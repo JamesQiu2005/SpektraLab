@@ -58,6 +58,7 @@ enum MacStockPerfCheck {
                   + "the build honours, or a check's copy of the app (tools/check_app.sh)")
             exit(2)
         }
+        DevelopPanelPrefs.shared.stockPreviewCheck = .automatic
         var pictures: [URL] = []
         if let p = arguments.firstIndex(of: "--stock-perf-pictures") {
             pictures = arguments[(p + 1)...].prefix { !$0.hasPrefix("--") }.map { URL(fileURLWithPath: $0) }

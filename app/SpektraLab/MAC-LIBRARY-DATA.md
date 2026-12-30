@@ -739,14 +739,12 @@ should be good."
   (`read_only`); the grid has no drag into an album.
 - **Still in a mirror: a pair's or a double's row** (`pairHome`, §2i, §2k), SpektraLab's own composite made from the
   catalog's pictures and shown beside them. It is not an import, and it is removed as below.
-- **Remove from SpektraLab in a Capture One source** (`setTrashed`, `MacLibraryActions.removeFromSpektraLab`):
-  - SpektraLab's own rows in a mirror (2.4.0's imports, a pair's, a double's) go to the catalog's Trash, and *Put
-    Back* brings them back, as in a SpektraLab catalog. *Delete…* and *Empty Trash…* (*Move to Trash* until 2026-12-24) are greyed there (`MacSource.deletesFiles`): a
-    referenced file may be one Capture One also lists.
-  - Capture One's own pictures (`MacSource.isCaptureOnes`: every picture of a Capture One session, and Capture One's
-    rows of a mirror) lose only SpektraLab's frame of them. With none, the item is greyed with the reason under it;
-    reached another way, it says why ("This picture stays in Capture One": remove it in Capture One, or *Copy to
-    SpektraLab Catalog…*). Nothing is ever written to the `.cocatalog` or the session.
+- **2.5.1 (#219)** A linked Capture One source is read-only for removal and restore. This includes
+  local legacy imports in its mirror. A copied SpektraLab catalog is independent. Its user albums can
+  be removed without removing photographs. Move to Trash and Put Back change only the image flag.
+  Delete Records and Empty Trash use the same record-only operation, `images.forget_trashed`.
+  Shared frames remain when another source references their file or cannot be checked.
+  An empty Recent Imports batch hides until Put Back. See `API-SPEC-library-helper.md` §5.
 - Proved by `tools/import_c1_check.sh` (`--import-c1-check`, `Sources/Mac/Import/MacImportC1Check.swift`): a fixture
   Capture One catalog (`tools/variant_c1_fixture.py`) and session, the census of both unchanged.
 
@@ -787,7 +785,7 @@ library to schema 2 the first time 0.2.0 opens it. A 0.1.0 helper refuses it aft
 - **A linked folder's files, and a catalog's referenced files, are never moved, renamed or deleted.**
   `folders.sync` writes rows only.
 - **A SpektraLab session does move files**, but only through `session.move` / `session.restore`, which
-  this layer does not expose yet. Its Trash empties only by the hand-off described in
+  this layer does not expose yet. Its Trash empties only by record removal described in
   `API-SPEC-library-helper.md` §5.
 
 ## 5. Measured, and proved (2026-10-23)

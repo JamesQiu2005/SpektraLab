@@ -7,7 +7,8 @@
 //  it has mapped), so the one-step drag, the layer made by the first event, the join and the overlay are the app's;
 //  the pointer's mapping is held by comparing the stage's own placement (`MaskStageProbe.placed`: the rect and the
 //  matrix the canvas handed it) against the picture the engine and the pass made. The keys are pressed for real by
-//  the shell (`tools/post_keys.swift`, to this process: "KEYS READY"). A real pointer drag is posted by the shell too
+//  the shell (`tools/post_keys.swift`, "KEYS READY") or in the window's own queue without access to post across
+//  processes. A real pointer drag is posted by the shell too
 //  (`tools/post_pointer.swift`, "POINTER READY"); whether it lands is reported as it is, not assumed.
 //
 //    - **5 canvas is export**: a hard brush stroke and a linear gradient in each stage; the canvas (the 场景 develop, or
@@ -488,7 +489,24 @@ enum MacMaskToolsCheck {
         // The shell brings this process to the front and presses B until it lands ("KEYS GO": a key posted before the
         // window is the key one is lost, and how long that takes varies), then ] [ ⇧] ⇧[ E Esc M M ⌥M ⌥M ⌫
         // (tools/masks_check.sh). B pressed again is no change: the tool stays lit.
-        print("masks-check: KEYS READY \(ProcessInfo.processInfo.processIdentifier)")
+        let local = ProcessInfo.processInfo.environment["SPK_MASKS_LOCAL_KEYS"] == "1"
+        if local {
+            print("masks-check: keyboard via the window's NSEvent queue")
+            // Exercise key routing and modifiers, never call the shortcuts directly.
+            let presses: [(UInt16, UInt)] = [(11, 0), (30, 0), (33, 0), (30, 1 << 17), (33, 1 << 17),
+                                             (14, 0), (53, 0), (46, 0), (46, 0), (46, 1 << 19), (46, 1 << 19), (51, 0)]
+            Task { @MainActor in
+                for (code, flags) in presses {
+                    guard await MacHIDPost.key(keyCode: code, flags: flags) else {
+                        r.check(false, "keys: could not post key \(code) to the window")
+                        return
+                    }
+                    await MacMasksCheck.pause(0.45)
+                }
+            }
+        } else {
+            print("masks-check: KEYS READY \(ProcessInfo.processInfo.processIdentifier)")
+        }
         fflush(stdout)
         let landed = await MacMasksCheck.until(30, every: 20) { tools.lit == .brush }
         let state = deliveryState()
@@ -497,7 +515,7 @@ enum MacMaskToolsCheck {
         // B never landed: was the app in a state to be given keys? Not active, or no key window, is this machine's state
         // (another app in front, the window not key), not the product: said so, and the twelve are not counted. Active with
         // a key window and still nothing is a real failure.
-        if !landed, !state.receives {
+        if !local, !landed, !state.receives {
             r.unreached("keys could not be delivered: \(state.why) — the keys are on the hand-check list")
             s.change { $0.layers = nil }
             return
@@ -529,7 +547,7 @@ enum MacMaskToolsCheck {
         let names = ["(start)", "B", "]", "[", "⇧]", "⇧[", "E", "Esc", "M", "M", "⌥M", "⌥M", "⌫"]
         for i in 1..<expected.count {
             let ok = seen.count > i && seen[i] == expected[i]
-            r.check(ok, "keys: \(names[i]) pressed for real", ok ? "" : "seen \(seen.count > i ? "\(seen[i])" : "nothing"), expected \(expected[i])")
+            r.check(ok, "keys: \(names[i]) via \(local ? "NSEvent" : "CGEvent")", ok ? "" : "seen \(seen.count > i ? "\(seen[i])" : "nothing"), expected \(expected[i])")
         }
         s.change { $0.layers = nil }
     }

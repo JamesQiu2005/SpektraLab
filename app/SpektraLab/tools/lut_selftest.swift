@@ -33,23 +33,111 @@ import Foundation
         if ok { passed += 1 } else { failed.append(name()); print("FAIL: \(name())") }
     }
 
+    static func choices() {
+        var assets = (0..<2000).map { n in
+            LUTAsset(id: "item-\(n)", name: "Film \(n)", size: 17, encoding: .srgb, file: "source-\(n).cube")
+        }
+        assets[1].name = assets[0].name
+        assets[2].name = assets[0].name
+        assets[2].file = assets[0].file
+        let index = LUTChoiceIndex(assets)
+        let present = Set(assets.map(\.id)).subtracting(["item-1000", "item-1999"])
+        let list = index.choices("", present: present)
+        expect(index.ambiguous == ["item-0", "item-2"], "only identical name, encoding, grid and source need a hash")
+        expect(list.rows.count == 2000 && list.ids.count == 1999 && list.ids.first == "", "missing rows displayed but skipped")
+        expect(list.step("item-999", by: 1) == "item-1001", "Down skips missing, even far outside initial rows")
+        expect(list.step("item-1001", by: -1) == "item-999", "Up skips missing")
+        expect(list.step("item-1998", by: 1) == "item-1998", "Down at last available item")
+        expect(list.step("item-0", by: -1) == "", "Up reaches None")
+        let studio = LUTChoiceIndex([LUTAsset(id: "5abcdef0123456789012345678901234", name: "Studio 80", size: 2, encoding: .srgb)])
+        expect(studio.matching("Studio 5").isEmpty, "numeric name search must not match hidden digest digits")
+        expect(studio.matching("5abcdef0").count == 1, "explicit fingerprint prefix remains searchable")
+        let narrowed = index.choices("srgb  source-1998", present: present)
+        expect(narrowed.rows.count == 1 && narrowed.step(nil, by: 1) == "item-1998", "search source and encoding together")
+        let unavailable = index.choices("source-1999", present: present)
+        expect(unavailable.rows.count == 1 && unavailable.step("item-1998", by: 1) == nil, "filtered missing is not a choice")
+        expect(index.choices("no-match-4402", present: present).step(nil, by: -1) == nil, "no results cannot apply an old selection")
+
+        // The embedded editor has a separate None action, no maintenance
+        // rows, and vertical movement follows the actual thumbnail columns.
+        let browser = LUTBrowseGrid(index.matching(""), present: present, columns: 3)
+        expect(browser.sections.first?.items.count == present.count && browser.ids.count == present.count,
+               "editor has exactly one tile per available file")
+        expect(browser.step(nil, .right) == "item-0", "first Right must not clear the edit")
+        expect(browser.step("item-3", .down) == "item-6", "Down in a three-column browser stays in column")
+        let mixed = Array(assets.prefix(721))
+        func gallery(_ scope: LUTBrowseGrid.Scope = .all, stars: Bool = false,
+                     closed: Set<LUTBrowseGrid.Group> = []) -> LUTBrowseGrid {
+            LUTBrowseGrid(mixed, present: present, columns: 3, scope: scope, onlyFavorites: stars,
+                          folded: closed, favorite: { $0.id == "item-4" }, adobe: { $0.id == "item-0" },
+                          group: { ["item-2", "item-3", "item-4", "item-5"].contains($0.id) ? "Trip" : nil })
+        }
+        let big = gallery()
+        expect(big.ids.count == 721 && Set(big.ids).count == 721, "all 721 have exactly one home")
+        expect(gallery(.adobe).ids == ["item-0"] && gallery(.imported).ids.count == 720, "source scope includes grouped assets")
+        expect(gallery(.named("Trip"), stars: true).ids == ["item-4"] && gallery(.adobe, stars: true).ids.isEmpty,
+               "star and group intersect")
+        expect(gallery(closed: [.named("Trip")]).ids.count == 717, "folding removes rows from keyboard navigation")
+        expect(big.step("item-4", .down) == "item-5" && big.step("item-0", .down) == "item-1",
+               "short rows and headers never become choices")
+        expect(big.step(nil, .last) == "item-5" && big.step(nil, .first) == "item-0", "first and last follow the grouped grid")
+        expect([160, 210, 312, 370, 440, 680].map { LUTBrowseGrid.columns(width: Double($0)) } == [1,2,3,3,4,5],
+               "wide and narrow columns keep large pictures")
+        expect(LUTBrowseGrid.height(available: 271.5, count: 720) == 271,
+               "the last row must fit the outer Edit column when its header is aligned")
+        expect(LUTBrowseGrid.height(available: 232, count: 720) == 232,
+               "opening search or wrapping a long name leaves a shorter gallery")
+        expect(LUTBrowseGrid.height(available: 508, count: 720) == 362
+            && LUTBrowseGrid.height(available: 425, count: 2) == 199,
+               "a large window keeps the usual height and a short library does not leave a large gap")
+        expect(LUTBrowseGrid.revealBottom(section: 305, viewport: 204)
+            && !LUTBrowseGrid.revealBottom(section: 305, viewport: 429),
+               "at 150% the gallery needs the bottom of the section, not the switch at its top")
+        expect(LUTBrowseGrid.height(available: 48, count: 720, viewport: 204) == 159,
+               "short viewport leaves room for the toolbar and one complete picture with caption")
+        expect(LUTBrowseGrid.height(available: 380, count: 720, content: 30) == 30,
+               "all groups folded need only their header")
+        let regular = LUTBrowseGrid.TileMetrics(width: 113, limit: 246)
+        let compact = LUTBrowseGrid.TileMetrics(width: 196, limit: 112)
+        expect(regular.photo == 82 && regular.lines == 2 &&
+               regular.measuredHeight(111, hasPictures: true) >= 144,
+               "returning from no matches cannot cache an estimate shorter than one row")
+        expect(compact.photo == 42 && compact.lines == 1 &&
+               compact.measuredHeight(105, hasPictures: true) == 112,
+               "the shortest gallery still fits its heading, image and caption")
+        expect(regular.measuredHeight(34, hasPictures: false) == 34 &&
+               regular.measuredHeight(967, hasPictures: true) == 362,
+               "empty and folded groups need no tile, many rows stay capped")
+        expect(LUTBrowseGrid.height(available: 335, count: 720, content: 148) == 148,
+               "a single matching row does not occupy a full browser")
+    }
+
     @MainActor static func main() async {
+        // Explicit opt-in only. Regular checks never enumerate the user's Camera Raw folders.
+        if let arg = CommandLine.arguments.firstIndex(of: "--look-vectors"), arg + 1 < CommandLine.arguments.count {
+            installedVectors(URL(fileURLWithPath: CommandLine.arguments[arg + 1]))
+            exit(failed.isEmpty && passed > 0 ? 0 : 1)
+        }
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("lut-selftest-\(getpid())", isDirectory: true)
         try? FileManager.default.removeItem(at: scratch)
         try! FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
 
-        // LUTs are held back in 2.5.0 (`FeatureFlags.luts`, DESIGN 2.5.0 §18): first what holding them back means,
-        // then the flag on for this run, so everything hidden stays held to its rules.
+        expect(FeatureFlags.luts, "2.5.1 offers LUTs at launch")
+        FeatureFlags.luts = false   // Still exercise the 2.5.0 compatibility path.
         heldBack()
         FeatureFlags.luts = true
 
+        choices()
         tolerated()
         refused(scratch)
         fuzz()
         identity()
+        await adobe(scratch)
         await store(scratch)
         await fileLevel(scratch)
+        await series(scratch)
+        await organizeAfterImport(scratch)
         edit()
         presets()
         print("LUTs: \(passed) passed, \(failed.count) failed")
@@ -128,6 +216,9 @@ import Foundation
         expect(refusal("LUT_3D_SIZE 5\n" + rows(swap).prefix(10).joined(separator: "\n") + "\nred green blue\n") == .notANumber,
                "a word where a row goes: not a number")
         expect(refusal("LUT_3D_SIZE 5\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 0 1\n" + body) == .emptyDomain, "a degenerate domain: refused")
+        expect(refusal("LUT_3D_SIZE 5\nDOMAIN_MAX 1e-40 1 1\n" + body) == .notANumber, "finite domain must have a finite GPU scale")
+        let narrow = CubeLUT(size: swap.size, domainMax: SIMD3(1e-40, 1, 1), values: swap.values)
+        expect(CubeLUT.read(narrow.normalisedBytes) == nil, "managed table rejects scale overflow too")
         expect(refusal("LUT_3D_SIZE 5\nDOMAIN_MAX 1 nan 1\n" + body) == .notANumber, "a domain that is not a number: refused")
         // Finite as a Double, infinite as the Float the pass reads: every pixel the first entry, or NaN (2.5.0 hardening).
         expect(refusal("LUT_3D_SIZE 5\nDOMAIN_MAX 1e39 1 1\n" + body) == .notANumber, "a domain past a float's range: refused")
@@ -220,6 +311,85 @@ import Foundation
         return url
     }
 
+    /// Externally calculated reference values, keyed by normalized table id.
+    /// Each row is P3 input, strength, expected P3 output. No sample tables are shipped.
+    static func installedVectors(_ url: URL) {
+        guard let data = try? Data(contentsOf: url),
+              let vectors = try? JSONDecoder().decode([String: [[Float]]].self, from: data) else {
+            expect(false, "unreadable vectors"); return
+        }
+        let files = AdobeLook.installed()
+        var read = 0, used = Set<String>(), worst: Float = 0
+        for file in files {
+            guard let table = try? AdobeLook.read(file), let mode = table.look else { continue }
+            read += 1
+            guard let rows = vectors[table.id], used.insert(table.id).inserted else { continue }
+            for row in rows {
+                guard row.count == 7 else { expect(false, "seven vector values"); continue }
+                let u = Layer2LUT.uniforms(size: table.size, domainMin: .zero, domainMax: .one,
+                                           encoding: mode, intensity: Double(row[3]), amount: table.amount)
+                let result = Layer2LUT.apply(SIMD3(row[0], row[1], row[2]), table: table, u)
+                let error = max(abs(result.x - row[4]), abs(result.y - row[5]), abs(result.z - row[6]))
+                worst = max(worst, error)
+                expect(error < 2e-4, "Look sample error \(error)")
+            }
+        }
+        expect(used.count == vectors.count && !vectors.isEmpty, "all reference tables found")
+        print("Looks found \(files.count), decoded \(read), matched \(used.count), assertions \(passed), worst \(worst)")
+    }
+
+    @MainActor static func adobe(_ scratch: URL) async {
+        let lib = LUTLibrary(folder: scratch.appendingPathComponent("looks"), registry: LUTRegistry())
+        await lib.load()
+        // Synthetic 3³ R/B swap. Generated locally with unsigned deltas, zlib and base 85.
+        let digest = "9AC6CA40FCB72DAD106D1517A59D699D"
+        let text = "A2000OcImwBRLy1yU3aH=oYT@P5o'mfEKML#7d`(w])0-}A(B}|nk11djH%tk1E{KcO=a1Kf${9+0"
+        func fixture(_ file: String, supports: String = "True", id: String = digest, payload: String = text) -> URL {
+            let source = """
+            <rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+              xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:PresetType="Look"
+              crs:SupportsOutputReferred="\(supports)" crs:RGBTable="\(id)" crs:Table_\(id)="\(payload)">
+              <crs:Group><rdf:Alt><rdf:li xml:lang="x-default">Studio &amp; Warm</rdf:li></rdf:Alt></crs:Group>
+            </rdf:Description>
+            """
+            let url = scratch.appendingPathComponent(file + ".xmp")
+            try! source.write(to: url, atomically: true, encoding: .utf8)
+            return url
+        }
+        let paths = [fixture("Synthetic"), fixture("scene", supports: "False"),
+                     fixture("wrong", id: String(repeating: "0", count: 32)), fixture("broken", payload: "....")]
+        // Match the observed distribution without accessing local profile folders.
+        let inventory = (0..<721).map { i in
+            LUTDiscovery(url: scratch.appendingPathComponent("Profile \(i).xmp"),
+                         idForInstall: i < 650 ? nil : String(i), refusal: i < 650 ? .unsupportedLook : nil)
+        }
+        let report = LUTDiscovery.Report(inventory, present: ["650", "651"])
+        expect(report.rows().count == 71 && report.rows().first?.idForInstall == "652" &&
+               report.rows().last?.idForInstall == "651", "only compatible Looks by default, uninstalled tables first")
+        expect(report.rows(.skipped).count == 650 && report.rows(.skipped).allSatisfy { $0.refusal != nil },
+               "every skipped profile keeps an explanation")
+        expect(report.rows(.all).map(\.id) == inventory.map(\.id) && report.available.count == 69 &&
+               report.installed.count == 2, "all scan rows remain reachable, only new valid tables are installed")
+        let after = LUTDiscovery.Report(inventory, present: Set(inventory.compactMap(\.idForInstall)))
+        expect(after.rows().count == 71 && after.available.isEmpty, "already installed tables stay in the default report")
+        let scan = LUTDiscovery.inspect(paths + [fixture("Copy")])
+        expect(scan.count == 5 && scan.compactMap(\.idForInstall).count == 1
+               && scan.last?.refusal == .duplicate(name: "Synthetic.xmp") && lib.assets.isEmpty,
+               "discovery is read only and counts only unique, compatible tables")
+        let replaced = await lib.importFiles([paths[0]], discovered: [paths[0]: "old-id"])
+        expect(replaced.first?.result == .refused(.differentTable) && lib.assets.isEmpty,
+               "a changed table between discovery and installation is not silently installed")
+        let results = await lib.importFiles(paths)
+        expect(results.map(\.refused) == [false, true, true, true], "only a verified output-referred embedded look is eligible")
+        guard let a = lib.assets.first, let table = lib.registry.table(a.id) else { expect(false, "managed Look"); return }
+        expect(a.group == "Studio & Warm", "a supported Look keeps its explicit XMP group")
+        expect(a.isAdobe && a.encoding.rawValue == "lookAdobe" && a.size == 3, "the declared encoding survives")
+        expect(table.lookup(SIMD3(1, 0, 0)) == SIMD3(0, 0, 1) && table.lookup(SIMD3(0, 0, 1)) == SIMD3(1, 0, 0),
+               "blue-fastest unsigned deltas become red-fastest rows")
+        let changed = await lib.setEncoding(a.id, .srgb)
+        expect(!changed, "Look encoding is intrinsic")
+    }
+
     @MainActor static func store(_ scratch: URL) async {
         let files = scratch.appendingPathComponent("files", isDirectory: true)
         try! FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
@@ -234,7 +404,7 @@ import Foundation
         let ident = write(CubeLUT.identity(size: 17), "Identity.cube", in: files)
         let bad = files.appendingPathComponent("broken.cube")
         try! "LUT_1D_SIZE 4\n0 0 0\n".write(to: bad, atomically: true, encoding: .utf8)
-        var out = await lib.importFiles([kodak, ident, bad, again], encoding: .srgb)
+        var out = await lib.importFiles([kodak, ident, bad, again])
         expect(out.count == 4 && lib.assets.count == 2, "four files: two LUTs, two refusals (\(out.map(\.line)))")
         expect(out[2].result == .refused(.notThreeD) && out[2].line == "Not a 3D LUT", "the 1D file refused in the design's words")
         expect(out[3].result == .refused(.duplicate(name: "Kodak 2383 D65")) && out[3].line == "Already imported as “Kodak 2383 D65”",
@@ -243,12 +413,69 @@ import Foundation
         lib.dismissOutcomes()
         guard let k = lib.assets.first(where: { $0.name == "Kodak 2383 D65" }) else { expect(false, "Kodak imported"); return }
         expect(k.id == swap.id && k.size == 5 && k.encoding == .srgb && k.detail == "5 × 5 × 5" + Fmt.dot + "sRGB", "the asset: id, size, encoding (\(k.detail))")
+        expect(!k.favorite && k.group == nil && !k.isAdobe, "an ordinary cube defaults to sRGB, ungrouped and not starred")
+        await lib.setFavorite(k.id, true)
+        await lib.setGroup(k.id, "  Studio  ")
+        await lib.setGroup(CubeLUT.identity(size: 17).id, "studio")
+        await lib.load()
+        expect(lib.groups == ["Studio"] && lib.asset(k.id)?.favorite == true && lib.asset(k.id)?.group == "Studio"
+               && lib.choiceIndex.matching("Studio").count == 2, "folders and favorites persist independently of names")
+        await lib.setGroup(k.id, nil)
+        await lib.setFavorite(k.id, false)
+        await lib.load()
+        expect(lib.asset(k.id) == k && lib.present.contains(k.id), "ungroup and unstar leave the table and its metadata intact")
         expect(registry.entry(k.id)?.encoding == .srgb && registry.table(k.id) == swap, "the passes find it, and its table, by id")
         out = await lib.importFiles([again], encoding: .displayP3)
         expect(out.first?.result == .refused(.duplicate(name: "Kodak 2383 D65")), "imported again later: a duplicate whatever its name")
 
+        lib.removeRefusal = { "export" }
+        let changed = await lib.setEncoding(k.id, .displayP3)
+        expect(!changed && registry.entry(k.id)?.encoding == .srgb, "an export holds encoding as well as removal")
+        let blocked = await lib.importFiles([again], encoding: .srgb)
+        expect(blocked.isEmpty && lib.error == "export", "an export also holds restoration")
+        lib.removeRefusal = nil
         await lib.rename(k.id, to: "  Print film  ")
+        var edited = FrameEdit.default
+        edited.adjustments.lut = LUTReference(id: k.id, name: "Print film")
+        let firstFrame = UUID(), variant = UUID()
+        var warnings = MissingLUTPictures()
+        warnings.record(firstFrame, name: "Photo.jpg")
+        warnings.record(variant, name: "Photo-2.jpg")
+        warnings.record(firstFrame, name: "Photo.tiff")
+        expect(warnings.names == ["Photo.jpg" + Fmt.dot + "Photo.tiff", "Photo-2.jpg"],
+               "count missing LUTs by frame, retaining saved filenames and distinguishing variants")
+        // Never write an explicit HDR preference into the untouched picture during a retry.
+        if #available(macOS 15.0, *) {
+            let savedDefault = FrameEdit.hdrByDefault
+            defer { FrameEdit.hdrByDefault = savedDefault }
+            for initial in [false, true] {
+                FrameEdit.hdrByDefault = initial
+                let following = ExportEditSnapshot(edited)
+                let plain = ExportEditSnapshot(.default)
+                var explicit = edited
+                explicit.hdr = initial
+                let fixed = ExportEditSnapshot(explicit)
+                var bypass = edited
+                bypass.setAppliesFilm(false)
+                let off = ExportEditSnapshot(bypass)
+                expect(following.accepts(edited, registry: registry) && following.accepts(edited, registry: registry)
+                       && plain.accepts(.default, registry: registry) && plain.accepts(.default, registry: registry)
+                       && fixed.accepts(explicit, registry: registry) && off.accepts(bypass, registry: registry),
+                       "unchanged pairs resume with default HDR \(initial), with or without a LUT")
+                FrameEdit.hdrByDefault = !initial
+                expect(!following.accepts(edited, registry: registry) && following.edit.hdrChoice == nil,
+                       "paired LUT exports reject a default HDR change from \(initial) without pinning the user preference")
+                expect(!plain.accepts(.default, registry: registry),
+                       "a first file without any LUT also pins effective HDR \(initial)")
+                expect(fixed.accepts(explicit, registry: registry) && off.accepts(bypass, registry: registry)
+                       && !bypass.holdsLUTForHDR && bypass.drawnAdjustments.lut == edited.adjustments.lut,
+                       "explicit HDR and film-off SDR ignore a changed default")
+            }
+        }
+        let delivery = ExportEditSnapshot(edited)
+        expect(delivery.accepts(edited, registry: registry), "first file pins the resolved LUT encoding")
         await lib.setEncoding(k.id, .rec709)
+        expect(!delivery.accepts(edited, registry: registry), "paired retry detects a changed LUT encoding even with an equal edit")
         expect(lib.asset(k.id)?.name == "Print film" && lib.asset(k.id)?.encoding == .rec709 && registry.entry(k.id)?.encoding == .rec709,
                "renamed and given another encoding; the passes see the encoding")
         // A relaunch before its list is read (2026-11-25): a reference is not known yet — never missing — and the passes'
@@ -272,7 +499,9 @@ import Foundation
         expect(lib.asset(k.id) == nil && !FileManager.default.fileExists(atPath: folder.appendingPathComponent(LUTFiles.tableName(k.id)).path)
                && registry.entry(k.id) == nil, "Remove takes the entry, the copy, and the passes' view of it")
         expect(lib.state(of: ref) == .missing(name: "Print film"), "a reference to it is missing, by its name")
-        out = await lib.importFiles([again], encoding: .srgb)
+        out = await lib.importFiles([ident], encoding: .srgb, restoring: k.id)
+        expect(out.first?.result == .refused(.differentTable) && lib.isMissing(ref), "repair cannot silently replace a chosen table")
+        out = await lib.importFiles([again], encoding: .srgb, restoring: k.id)
         expect(out.first.map { if case .added(let a) = $0.result { a.id == k.id } else { false } } ?? false
                && lib.state(of: ref) != .missing(name: "Print film"), "imported again (another file of the table): the reference heals")
 
@@ -302,9 +531,100 @@ import Foundation
         expect(out.first.map { if case .restored = $0.result { true } else { false } } ?? false && lib.present.contains(back.id),
                "a damaged copy imported again: restored, not refused as a duplicate (\(out.map(\.line)))")
 
+        // A sync tool removes an entry after launch. Re-import must not rely on a stale index.
+        try! FileManager.default.removeItem(at: copy)
+        out = await lib.importFiles([kodak], encoding: .srgb)
+        expect(out.first.map { if case .restored = $0.result { true } else { false } } ?? false && registry.table(k.id) == swap,
+               "re-import after a live deletion restores the table without a relaunch")
+        let original = ExportEditSnapshot(edited)
+        expect(original.accepts(edited, registry: registry), "a fresh export can start with the new encoding")
+        let bytes = try! Data(contentsOf: copy)
+        try! bytes.prefix(32).write(to: copy)
+        await lib.verifyCopy(k.id)
+        expect(lib.isMissing(ref) && registry.availability(k.id) == .missing && !original.accepts(edited, registry: registry),
+               "a live truncated file becomes missing for the editor and export, and cannot change a resumed pair")
+        let missing = ExportEditSnapshot(edited)
+        expect(missing.accepts(edited, registry: registry), "a new delivery can report an already missing table")
+        try! bytes.write(to: copy)
+        await lib.verifyCopy(k.id)
+        expect(!lib.isMissing(ref) && registry.table(k.id) == swap && !missing.accepts(edited, registry: registry)
+               && original.accepts(edited, registry: registry), "restoring a live copy updates both endpoints and respects each delivery")
         let left = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
         expect(left == (["index.json"] + lib.assets.map { LUTFiles.tableName($0.id) }).sorted(),
                "the folder holds the index and one copy an asset, nothing half-written (\(left))")
+    }
+
+    /// Match a second Settings import immediately followed by moving and starring a row.
+    /// Observe the actual publication boundary rather than sleeping for a guessed interval.
+    @MainActor static func organizeAfterImport(_ scratch: URL) async {
+        let lib = LUTLibrary(folder: scratch.appendingPathComponent("newly-arrived"), registry: LUTRegistry())
+        await lib.load()
+        await lib.importFiles([write(swap, "prior.cube", in: scratch)])
+        let identities = [3, 4].map { write(CubeLUT.identity(size: $0), "new-\($0).cube", in: scratch) }
+        let id = CubeLUT.identity(size: 3).id
+        @MainActor final class Watch {
+            var ready = false
+            var task: Task<Bool, Never>?
+        }
+        let watch = Watch()
+        let token = NotificationCenter.default.addObserver(forName: LUTLibrary.changed, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                guard lib.assets.count == 3, watch.task == nil else { return }
+                watch.ready = !lib.importing && lib.outcomes.map(\.file) == identities.map(\.lastPathComponent)
+                watch.task = Task { @MainActor in
+                    let group = await lib.setGroup(id, "Portrait")
+                    let star = await lib.setFavorite(id, true)
+                    return group && star
+                }
+            }
+        }
+        await lib.importFiles(identities)
+        NotificationCenter.default.removeObserver(token)
+        let accepted = await watch.task?.value
+        expect(watch.ready, "new settings rows publish together with their report and writable state")
+        expect(accepted == true && lib.choiceIndex.matching("").filter(\.favorite).map(\.id) == [id]
+               && lib.groups == ["Portrait"], "immediate group and favorite actions on newly published rows are retained")
+        await lib.load()
+        expect(lib.asset(id)?.group == "Portrait" && lib.asset(id)?.favorite == true, "the first star persists across reopening")
+    }
+
+    @MainActor static func series(_ scratch: URL) async {
+        let dir = scratch.appendingPathComponent("Series")
+        try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let index = dir.appendingPathComponent("index.json")
+        let lib = LUTLibrary(folder: dir, registry: LUTRegistry())
+        let names = ["Artistic 01", "Artistic 02", "Artistic 03", "Solo 1", "Warm 01", "Warm 02", "Film 01", "Film 01"]
+        let rows: [[String: Any]] = names.enumerated().map { i, name in
+            let cube = i == 4 || i == 5
+            var row = LUTAsset(id: String(format: "%032x", i), name: i == 0 ? "Renamed" : name, size: 3,
+                               encoding: cube ? .srgb : .lookAdobe, file: name + (cube ? ".cube" : ".xmp")).object
+            if i == 2 { row["group"] = "Saved" }
+            return row
+        }
+        let data = try! JSONSerialization.data(withJSONObject: ["version": 1, "luts": rows])
+        try! data.write(to: index)
+        await lib.load()
+        func item(_ i: Int) -> LUTAsset? { lib.asset(String(format: "%032x", i)) }
+        expect(item(0)?.group == "Artistic" && item(1)?.group == "Artistic" && item(0)?.name == "Renamed",
+               "old Look families use source filenames without renaming pictures or assets")
+        expect(item(2)?.group == "Saved" && lib.groups == ["Artistic", "Saved"],
+               "explicit group wins, singleton, same-number and ordinary cube filenames never create a family")
+        expect((try? Data(contentsOf: index)) == data, "old indices never rewrite themselves at launch")
+        let ids = Set([item(0)!.id, item(1)!.id])
+        let invalid = await lib.setGroup(ids.union(["gone"]), "Partial")
+        expect(!invalid && (try? Data(contentsOf: index)) == data, "a stale selection leaves the entire index intact")
+        let moved = await lib.setGroup(ids, "Portrait")
+        await lib.load()
+        expect(moved && item(0)?.group == "Portrait" && item(1)?.group == "Portrait" && item(2)?.group == "Saved",
+               "one batch moves both selected items and preserves all other assignments")
+        await lib.setGroup(ids, nil)
+        await lib.load()
+        expect(item(0)?.group == nil && item(1)?.group == nil && item(0)?.isAutomatic == false,
+               "explicit ungroup overrides inferred grouping across launch")
+        await lib.setGroup(ids, nil, automatic: true)
+        await lib.load()
+        expect(item(0)?.group == "Artistic" && item(1)?.group == "Artistic" && item(0)?.isAutomatic == true,
+               "restore automatic grouping without changing names or tables")
     }
 
     @MainActor static func fileLevel(_ scratch: URL) async {
@@ -316,17 +636,28 @@ import Foundation
         let good = LUTAsset(id: swap.id, name: "Swap", size: 5, encoding: .srgb)
         try! await LUTFiles(folder: folder).write(swap)
         var o = good.object; o["madeWith"] = "a later build"
+        o["favorite"] = true; o["group"] = "Night"
         let top: [String: Any] = ["version": 1, "luts": [o, ["id": "zz", "name": 3], ["id": String(repeating: "a", count: 32), "name": "Later",
                                                                   "size": 33, "encoding": "acesCct"]]]
         try! JSONSerialization.data(withJSONObject: top).write(to: index)
         let lib = LUTLibrary(folder: folder, registry: LUTRegistry())
         await lib.load()
         expect(lib.assets.map(\.name) == ["Swap"], "a damaged entry and one of an encoding this build lacks are not listed")
+        expect(lib.assets.first?.object["favorite"] as? Bool == true, "a favorite is read on launch")
+        expect(lib.assets.first?.object["group"] as? String == "Night" &&
+               lib.choiceIndex.matching("Night").first?.id == swap.id, "a folder is read and searchable")
         await lib.rename(swap.id, to: "Swapped")
         let after = (try? JSONSerialization.jsonObject(with: Data(contentsOf: index))) as? [String: Any]
         let list = after?["luts"] as? [[String: Any]] ?? []
         expect(list.count == 3 && list[0]["madeWith"] as? String == "a later build" && list[0]["name"] as? String == "Swapped"
                && list[2]["encoding"] as? String == "acesCct", "a write keeps the entries it cannot read, and the keys it does not know")
+
+        // An old duplicate must not reappear when the only visible entry is removed.
+        try! JSONSerialization.data(withJSONObject: ["version": 1, "luts": [o, o]]).write(to: index)
+        await lib.load()
+        expect(lib.assets.count == 1, "duplicate content id is only shown once")
+        await lib.remove(swap.id)
+        expect(lib.assets.isEmpty, "removing a duplicated entry does not leave a phantom missing row")
 
         // A damaged index: set aside beside itself, the store empty and writable.
         try! Data("{not json".utf8).write(to: index)

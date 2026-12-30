@@ -181,6 +181,7 @@ static void apply_product_defaults(Params& params, bool product_defaults) {
 struct spk_session {
     spk_engine* engine = nullptr;
     std::string session_id;
+    std::string last_light;   // what the last develop's exposure was made from (`negative_for`)
 #ifdef __APPLE__
     std::string observed_prefix_key;
     bool checkpoint_after_grain_edit = false;
@@ -780,6 +781,9 @@ spk_status spk_warm_up(spk_engine* engine, const char* film_stock, const char* p
 
     if (ok) {
         params.settings.working_precision = "float32";
+        // `open_frame`'s own output, or the tables made here are another space's.
+        params.io.output_color_space = "ProPhoto RGB";
+        params.io.output_cctf_encoding = true;
         t0 = std::chrono::steady_clock::now();
         Pipeline pipeline(engine->gpu, &engine->colour, &engine->blob, &engine->setup_cache);
         const bool built = pipeline.build(params, error);
@@ -822,9 +826,18 @@ spk_status spk_warm_up(spk_engine* engine, const char* film_stock, const char* p
             Image negative, rgb;
             if (warmed) {
                 pipeline.set_source_long_edge(kLiveLongEdge, kLiveLongEdge);
-                warmed = pipeline.run_film(seed, negative, nullptr, warm_error) &&
-                         pipeline.run_print(negative, rgb, nullptr, warm_error) &&
-                         engine->gpu->flush(warm_error);
+                warmed = pipeline.run_film(seed, negative, nullptr, warm_error);
+                // The print the frame will have: the direct pass and the tables it reads (14 ms of
+                // the first picture, 2026-12-27; until then the nodes were warmed, which print nothing).
+                bool printed = false;
+                if (warmed && pipeline.print_direct_wanted()) {
+                    bool declined = false;
+                    gpu::BufferRef pixels16 = engine->gpu->alloc(negative.pixels() * 4 * sizeof(uint16_t), warm_error);
+                    warmed = pixels16 && pipeline.run_print_direct(negative, pixels16, negative.w, nullptr, declined, warm_error);
+                    printed = !declined;
+                }
+                if (warmed && !printed) warmed = pipeline.run_print(negative, rgb, nullptr, warm_error);
+                warmed = warmed && engine->gpu->flush(warm_error);
             }
             engine->gpu->end_frame();
             step("kernels", warmed, std::chrono::duration<double, std::milli>(
@@ -1282,6 +1295,16 @@ void retire_negative(spk_session::TierState& state) {
     state.has_negative = false;
 }
 
+// The fields of the wire no pixel of the film's exposure depends on: its gain, which is given after the
+// halation (`film_direct.cpp`), the couplers, the grain, and the print's live ones.
+bool acts_after_light(const std::string& name) {
+    static const char* const names[] = {"exposure_compensation_ev", "dir_couplers_active", "dir_couplers_amount",
+                                        "print_exposure", "m_filter_shift", "y_filter_shift", "preflash_exposure", "filter_shift_scale"};
+    if (name.rfind("grain_", 0) == 0) return true;
+    for (const char* n : names) if (name == n) return true;
+    return false;
+}
+
 bool negative_for(spk_session* session, const Tier& tier, Progress* progress, Image& out,
                   std::string& error) {
     // RFC-052 §6.4, for every caller of the negative (a render, the LUT flips,
@@ -1299,8 +1322,9 @@ bool negative_for(spk_session* session, const Tier& tier, Progress* progress, Im
     if (!tier_image(session, tier, source, error)) return false;
     // Every tier's node applies the frame's one EV (RFC-015 P.1).
     // (A region session has no frame to meter, and refuses the wire that asks for it.)
-    if (!session->region && !ensure_meter(session, error)) return false;
+    // Only where a render uses it: `solve` and Scene Latitude measure it themselves when they are asked.
     const CameraParams& camera = session->params.camera;
+    if (!session->region && camera.auto_exposure && !ensure_meter(session, error)) return false;
     session->pipeline->set_auto_exposure_ev(
         camera.auto_exposure ? std::optional<double>(session->meter.evs.of(camera.auto_exposure_method))
                              : std::nullopt);
@@ -1314,6 +1338,25 @@ bool negative_for(spk_session* session, const Tier& tier, Progress* progress, Im
         std::string none;
         return session->engine->gpu->alloc_file_backed(bytes, none);
     });
+    // What the film's exposure and its halation are made from: everything on the wire but what acts after
+    // them. A scene node that reads the exposure (latitude, a layer, the Decode curve) has made its picture
+    // from it, so there it counts. The plane is kept from the second develop of the same light on.
+    {
+        const Json wire = read_params(session->params);
+        const bool scene_reads_ev = session->pipeline->scene_reads_exposure();
+        Json light = Json::object();
+        for (const auto& kv : wire.fields())
+            if (!acts_after_light(kv.first) || (scene_reads_ev && kv.first == "exposure_compensation_ev")) light.set(kv.first, kv.second);
+        light.set("tier", Json(std::string(tier.name)));
+        if (camera.auto_exposure && !session->region) light.set("meter", Json(session->meter.evs.of(camera.auto_exposure_method)));
+        std::string key = session->session_id + light.dump();
+        if (session->region) {
+            const Pipeline::Region& g = *session->region;
+            for (uint32_t v : {g.frame_w, g.frame_h, g.x, g.y, g.keep_x, g.keep_y, g.keep_w, g.keep_h}) key += "," + std::to_string(v);
+        }
+        session->pipeline->set_exposed_key(session->session_id, key, key == session->last_light);
+        session->last_light = key;
+    }
     if (session->region) {
         if (!session->pipeline->run_film_region(source, *session->region, negative, progress, error)) return false;
     } else {
@@ -1458,15 +1501,17 @@ bool hand_over(gpu::Gpu* gpu, const gpu::BufferRef& buffer, uint32_t w, uint32_t
     return true;
 }
 
-// A print that needs no plane between the negative and the screen (`print_direct.cpp`).
-bool print_directly(spk_session* session, const Image& negative, spk_result* out, bool& declined, std::string& error) {
+// A print that needs no plane between the negative and the screen (`print_direct.cpp`). `with`: a pipeline that is
+// not the session's (its Digital Intermediate, whatever paper it shows).
+bool print_directly(spk_session* session, const Image& negative, spk_result* out, bool& declined, std::string& error,
+                    Pipeline* with = nullptr) {
     gpu::Gpu* gpu = session->engine->gpu;
     const uint32_t align = gpu->texture_row_alignment_px();
     const Pipeline::Region* region = session->region ? &*session->region : nullptr;
     const uint32_t w = region ? region->keep_w : negative.w, h = region ? region->keep_h : negative.h;
     const uint32_t stride = ((w + align - 1) / align) * align;
     gpu::BufferRef buffer = gpu->alloc_result(size_t(stride) * h * 4 * sizeof(uint16_t), error);
-    if (!buffer || !session->pipeline->run_print_direct(negative, buffer, stride, &session->progress, declined, error, region)) return false;
+    if (!buffer || !(with ? with : session->pipeline.get())->run_print_direct(negative, buffer, stride, &session->progress, declined, error, region)) return false;
     return declined || hand_over(gpu, buffer, w, h, stride, out, error);
 }
 
@@ -1540,6 +1585,7 @@ spk_status render_tier(spk_session* session, const char* tier_name, bool use_rep
     // render starts belongs to it. One-shot: the flag describes *this* render,
     // not a state every later one also inherits.
     session->progress.memory_pressure_critical = gpu->take_critical_pressure();
+    if (session->progress.memory_pressure_critical) session->engine->setup_cache.release_exposed();
     std::string error;
     const bool had_negative = session->tiers[tier->name].has_negative;
     if (!use_reprint && had_negative) {
@@ -2069,6 +2115,7 @@ spk_status spk_render_digital_intermediate(spk_session* session, spk_result* out
     gpu->begin_frame();
     std::string error;
     Image tier_source, negative, rgb;
+    bool direct = false;
     Pipeline pipeline(gpu, &engine->colour, &engine->blob, &engine->setup_cache);
     bool ok = tier_image(session, kTiers[2], tier_source, error);
     if (ok) {
@@ -2082,13 +2129,19 @@ spk_status spk_render_digital_intermediate(spk_session* session, spk_result* out
             const spk_session::TierState& state = session->tiers[kTiers[2].name];
             ok = pipeline.set_overscan_frame(state.overscan_frame_w, state.overscan_frame_h, error);
         }
-        if (ok) {
+        // (A region session's negative is the region and its context; the nodes hand that back as it is.)
+        if (ok && !session->region && pipeline.print_direct_wanted()) {
+            bool declined = false;
+            ok = print_directly(session, negative, out, declined, error, &pipeline);
+            direct = !declined;
+        }
+        if (ok && !direct) {
             ok = (params.settings.striped ? pipeline.run_print_striped(negative, rgb, nullptr, error)
                                           : pipeline.run_print(negative, rgb, nullptr, error)) &&
                  gpu->flush(error);
         }
     }
-    if (ok) ok = materialise(session, rgb, out, error);
+    if (ok && !direct) ok = materialise(session, rgb, out, error);
     gpu->end_frame();
     if (!ok) { g_error = error; return SPK_ERR_GPU; }
 
@@ -2194,6 +2247,7 @@ spk_status spk_set_scene_layers(spk_session* session, const spk_scene_layer* lay
     // The old set's planes are given back here, by the session and by the
     // pipeline both: "retained until the next call".
     session->scene_layers = set;
+    engine->setup_cache.release_exposed(session->session_id);
     session->pipeline->set_scene_layers(set);
     for (auto& kv : session->tiers)
         if (kv.second.has_negative) retire_negative(kv.second);
@@ -2257,6 +2311,8 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
     const uint32_t live_edge_before = tier_long_edge(session->params, kTiers[0]);
 
     if (stock_change) {
+        engine->setup_cache.release_exposed(session->session_id);   // the same name may be a changed profile
+        session->last_light.clear();
         // A stock change rebuilds the parameter tree, because it needs a
         // profile load and a fresh digest. `settings` is carried across
         // deliberately: every field in it is a decision the *caller* made at
@@ -3222,6 +3278,7 @@ void spk_session_release(spk_session* session) {
     }
     // Every buffer the session held is a counted handle, so destroying it is
     // all the releasing there is.
+    if (engine) engine->setup_cache.release_exposed(session->session_id);
     delete session;
 }
 

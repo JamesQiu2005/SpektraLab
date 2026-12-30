@@ -282,8 +282,11 @@ final class Layer2Renderer: @unchecked Sendable {
     /// The pass into `out` (16 bits, the source's size). Returns the GPU's milliseconds. With `local` (the surface's
     /// 成片 layers, `Layer2LocalPass`) the local variant runs; without, today's kernel, as it always has.
     @discardableResult
-    func apply(_ source: Layer2Source, _ a: Adjustments, local: Layer2LocalPass? = nil, into out: MTLBuffer) throws -> Double {
-        let lut = lut(a)
+    func apply(_ source: Layer2Source, _ a: Adjustments, local: Layer2LocalPass? = nil, into out: MTLBuffer,
+               candidate: Layer2LUTPass? = nil) throws -> Double {
+        // The picker validates its own table in an isolated cache. All
+        // ordinary passes still resolve exactly once, here as before.
+        let lut = candidate ?? lut(a)
         let state = try states(local: local != nil, lut: lut != nil).pass
         guard out.length >= source.bytes, let curves = curves(a),
               let commands = queue.makeCommandBuffer(), let encoder = commands.makeComputeCommandEncoder() else {
@@ -307,13 +310,14 @@ final class Layer2Renderer: @unchecked Sendable {
     /// The picture with `a`, as a `CGImage` over the bytes the kernel wrote:
     /// Display P3, 16 bits a channel. The buffer comes from `pool` and goes
     /// back to it when the image is released.
-    func image(_ source: Layer2Source, _ a: Adjustments, local: Layer2LocalPass? = nil, pool: Layer2Pool? = nil) throws -> (CGImage, Layer2Timing) {
+    func image(_ source: Layer2Source, _ a: Adjustments, local: Layer2LocalPass? = nil, pool: Layer2Pool? = nil,
+               candidate: Layer2LUTPass? = nil) throws -> (CGImage, Layer2Timing) {
         let started = DispatchTime.now().uptimeNanoseconds
         let bytes = source.bytes
         guard let out = pool?.take(device, bytes: bytes) ?? device.makeBuffer(length: bytes, options: .storageModeShared) else {
             throw Failure.memory("no \(bytes >> 20) MB buffer for the adjusted picture")
         }
-        let gpu = try apply(source, a, local: local, into: out)
+        let gpu = try apply(source, a, local: local, into: out, candidate: candidate)
         let image = try Self.image(over: out, width: source.width, height: source.height, pool: pool)
         let wall = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6
         return (image, Layer2Timing(width: source.width, height: source.height, gpuMilliseconds: gpu, wallMilliseconds: wall))

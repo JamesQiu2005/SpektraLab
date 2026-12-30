@@ -190,6 +190,13 @@ struct MacLibraryGrid: View {
     private var countText: String {
         let total = store.total
         let all = store.tree.find(store.selectedCollectionID)?.imageCount ?? total
+        // A folder sync can already count a transfer the grid cannot show.
+        // Count images, not variant cells, just as the catalog does.
+        if !browser.incompleteCaptures.isEmpty && rows.count < store.images.count {
+            let hidden = Set(store.images.map(\.id.image)).subtracting(rows.map(\.id.image)).count
+            let visible = max(0, total - hidden)
+            return L("\(visible.formatted()) of \(all.formatted()) images")
+        }
         return store.query.isFiltered && all != total ? L("\(total.formatted()) of \(all.formatted()) images")
                                                       : L("\(total.formatted()) images")
     }
@@ -337,6 +344,7 @@ struct MacLibraryGrid: View {
             #endif
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(image.fileName)
+            .accessibilityValue(image.isRejected ? L("Rejected") : "")
             .accessibilityAddTraits(browser.selection.contains(image.id) ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction { open(image) }
             .accessibilityIdentifier("mac.library.cell")
@@ -371,6 +379,35 @@ struct MacLibraryGrid: View {
         let chosen = many ? rows.filter { browser.selection.contains($0.id) } : [image]
         let frames = chosen.compactMap { $0.develop?.frameID }
         Button { open(image) } label: { Label(L("Open in Develop"), systemImage: "slider.horizontal.3") }
+        if confirmRemoval != nil {
+            let store = model.macLibrary
+            let clear = chosen.allSatisfy(\.isRejected)
+            Button {
+                MacLibraryActions.shared.reject(chosen, store: store)
+            } label: {
+                Label(clear ? L("Clear Rejection") : L("Reject"), systemImage: clear ? "minus.circle" : "xmark.circle")
+            }
+            .disabled(!store.supportsAdjustments || store.adjustmentHistory.busy || chosen.contains { $0.isTrashed || $0.variant == nil })
+            if many {
+                Button {
+                    MacLibraryActions.shared.batchSelection = BatchEditSelection(rows: chosen, revision: store.sourceRevision)
+                } label: {
+                    Label(L("Batch Edit…"), systemImage: "slider.horizontal.3")
+                }
+                .disabled(store.adjustmentHistory.busy || MacBatchDevelop.shared.isRunning)
+                let picked = browser.picked(in: rows)
+                Button {
+                    var seen = Set<String>()
+                    let dated = picked.filter { !$0.isTrashed && ClockSelection.clock($0.capturedLocal) != nil && seen.insert($0.id.image).inserted }
+                    guard dated.count >= 2 else { return }
+                    MacLibraryActions.shared.clockSelection = ClockSelection(rows: dated, revision: store.sourceRevision)
+                } label: {
+                    Label(L("Match Camera Clocks…"), systemImage: "clock.arrow.2.circlepath")
+                }
+                .disabled(!store.supportsAdjustments || store.adjustmentHistory.busy ||
+                          Set(picked.filter { !$0.isTrashed && $0.capturedLocal != nil }.map(\.id.image)).count < 2)
+            }
+        }
         Button { lightTable(chosen) } label: { Label(L("Put on Light Table"), systemImage: "rectangle.on.rectangle") }
         // A half-frame pair of the one or two chosen photographs (the owner, 2026-10-25): two fill its holes;
         // one asks for the second, as the window library's Pair does. A pair is not a frame of another pair.
@@ -433,10 +470,14 @@ struct MacLibraryGrid: View {
             Divider()
             if image.isTrashed || store.tree.find(store.selectedCollectionID)?.kind == .trash {
                 Button { actions.putBack(chosen, store: store) } label: { Label(L("Put Back"), systemImage: "arrow.uturn.backward") }
+                    .disabled(store.selectedSource?.managesRecords != true)
                 Button(role: .destructive) { actions.askDiscard(chosen, store: store) } label: {
-                    Label(L("Delete…"), systemImage: "trash")
+                    Label(L("Delete Records…"), systemImage: "trash")
                 }
-                .disabled(store.selectedSource?.deletesFiles != true)
+                .disabled(store.selectedSource?.managesRecords != true || !store.supportsRecordRemoval)
+                if store.selectedSource?.managesRecords == true && !store.supportsRecordRemoval {
+                    Text(L("Update the library helper to delete records."))
+                }
             } else {
                 // Capture One's own pictures with nothing of SpektraLab's: greyed, the reason under it (2026-11-16).
                 let made = Set(frames.filter { library.frame($0) != nil })
@@ -923,6 +964,17 @@ struct MacBrowserCell: View {
     var body: some View {
         VStack(spacing: 0) {
             shown.frame(width: picture.width, height: picture.height)
+                .overlay(alignment: .topTrailing) {
+                    if image.isRejected {
+                        Image(systemName: "xmark.circle.fill")
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, .black.opacity(0.8))
+                            .font(.system(size: MacMetric.pt(16)))
+                            .padding(3)
+                            .accessibilityHidden(true)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .frame(width: side, height: side)
             MacBadgeLine(image: image).frame(width: side, height: line)
         }

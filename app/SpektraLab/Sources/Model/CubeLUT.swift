@@ -47,11 +47,32 @@ enum LUTEncoding: String, CaseIterable, Codable, Sendable, Identifiable {
         case .srgb: "sRGB"
         case .displayP3: "Display P3"
         case .rec709: "Rec. 709"
+        case .lookAdobe: "Adobe RGB (2.2)"
+        case .lookAdobeExtended: "Adobe RGB (2.2+)"
+        case .lookSRGB: "sRGB"
+        case .lookSRGBExtended: "sRGB+"
+        case .lookProPhoto: "ProPhoto RGB (1.8)"
         }
     }
 
     /// The import's preselection (DESIGN §7).
     static let `default` = LUTEncoding.srgb
+    // Look modes also determine interpolation, gamut handling and mixing. They cannot
+    // be assigned to a .cube or changed in the library after import.
+    case lookAdobe = "lookAdobe", lookAdobeExtended = "lookAdobeExtended", lookSRGB = "lookSRGB"
+    case lookSRGBExtended = "lookSRGBExtended", lookProPhoto = "lookProPhoto"
+    static let cubeChoices: [Self] = [.srgb, .displayP3, .rec709]
+    var isLook: Bool { !Self.cubeChoices.contains(self) }
+    var lookCode: UInt32 {
+        switch self {
+        case .lookAdobe: 1
+        case .lookAdobeExtended: 2
+        case .lookSRGB: 3
+        case .lookSRGBExtended: 4
+        case .lookProPhoto: 5
+        default: 0
+        }
+    }
 }
 
 /// Why a `.cube` file was not taken: the design's sentences, one each (DESIGN 2.5.0 §7).
@@ -65,7 +86,7 @@ enum LUTRefusal: Error, Equatable, Sendable {
     case badRow(Int)
     case emptyDomain
     case fileTooLarge(bytes: Int64)
-    case unreadable
+    case unreadable, differentTable, notSaved, noEmbeddedTable, unsupportedLook, sceneLook
     /// The same table is in the library already, under this name.
     case duplicate(name: String)
 
@@ -80,6 +101,11 @@ enum LUTRefusal: Error, Equatable, Sendable {
         case .badRow(let row): L("Row \(Fmt.thousands(row)) does not hold three numbers")
         case .emptyDomain: L("The table's domain is empty")
         case .fileTooLarge: L("The file is too large to be a LUT")
+        case .sceneLook: L("This Look requires a different input or camera.")
+        case .noEmbeddedTable: L("No embedded RGB table")
+        case .unsupportedLook: L("Unsupported RGB table format, colour space or amount")
+        case .differentTable: L("The table differs from the missing LUT.")
+        case .notSaved: L("The LUT could not be saved")
         case .unreadable: L("The file could not be read")
         case .duplicate(let name): L("Already imported as “\(name)”")
         }
@@ -94,6 +120,8 @@ struct CubeLUT: Equatable, Sendable {
     let domainMax: SIMD3<Float>
     /// N³ rows of R, G, B, red fastest: `values[3 * (r + N * (g + N * b)) + c]`.
     let values: [Float]
+    let look: LUTEncoding?
+    let amount: Float
 
     static let sizes: ClosedRange<Int> = 2...65
 
@@ -103,7 +131,8 @@ struct CubeLUT: Equatable, Sendable {
     var bytes: Int { values.count * 4 }
     var sizeText: String { "\(size) × \(size) × \(size)" }
 
-    init(size: Int, domainMin: SIMD3<Float> = .zero, domainMax: SIMD3<Float> = .one, values: [Float]) {
+    init(size: Int, domainMin: SIMD3<Float> = .zero, domainMax: SIMD3<Float> = .one, values: [Float], look: LUTEncoding? = nil, amount: Float = 1) {
+        self.look = look; self.amount = amount
         self.size = size
         self.domainMin = domainMin
         self.domainMax = domainMax
@@ -128,16 +157,18 @@ struct CubeLUT: Equatable, Sendable {
     // MARK: the managed copy
 
     static let magic = Array("SPKLUT01".utf8)
+    static let lookMagic = Array("SPKLUT02".utf8)
 
     /// The `.spklut` bytes: the header, then the rows (little-endian).
     var normalisedBytes: Data {
         var d = Data(capacity: 8 + 8 + 24 + values.count * 4)
-        d.append(contentsOf: Self.magic)
+        d.append(contentsOf: look == nil ? Self.magic : Self.lookMagic)
         func u32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
         func f32(_ v: Float) { u32(v.bitPattern) }
-        u32(UInt32(size)); u32(0)
+        u32(UInt32(size)); u32(look?.lookCode ?? 0)
         for c in 0..<3 { f32(domainMin[c]) }
         for c in 0..<3 { f32(domainMax[c]) }
+        if look != nil { f32(amount) }
         values.withUnsafeBufferPointer { p in
             #if _endian(little)
             d.append(UnsafeBufferPointer(start: UnsafeRawPointer(p.baseAddress!).assumingMemoryBound(to: UInt8.self), count: p.count * 4))
@@ -152,32 +183,58 @@ struct CubeLUT: Equatable, Sendable {
         SHA256.hash(data: data).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Bound reads before allocation, including a managed file replaced after the library opened.
+    static func copyBytes(at url: URL) -> Data? {
+        let side = sizes.upperBound
+        let limit = 44 + side * side * side * 12
+        guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              info.isRegularFile == true, info.isSymbolicLink != true, let size = info.fileSize,
+              (40...limit).contains(size), let file = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? file.close() }
+        guard let data = try? file.read(upToCount: limit + 1), data.count == size else { return nil }
+        return data
+    }
+
+    /// The Metal pass multiplies by a precomputed scale. Finite endpoints can still
+    /// yield infinity in that division, and multiplying a boundary zero by it yields NaN.
+    static func usableDomain(_ low: SIMD3<Float>, _ high: SIMD3<Float>, size: Int) -> Bool {
+        (0..<3).allSatisfy { c in
+            let span = high[c] - low[c]
+            return span > 0 && span.isFinite && (Float(size - 1) / span).isFinite
+        }
+    }
+
     /// A managed copy read back; nil if it is not one, or (with `expecting`) not the table of that id.
     static func read(_ data: Data, expecting id: String? = nil) -> CubeLUT? {
-        guard data.count >= 40, Array(data.prefix(8)) == magic else { return nil }
+        let lookFile = data.starts(with: lookMagic)
+        guard data.count >= 40, lookFile || data.starts(with: magic) else { return nil }
         func u32(_ at: Int) -> UInt32 {
             data.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: at, as: UInt32.self)) }
         }
         let n = Int(u32(8))
-        guard sizes.contains(n), data.count == 40 + n * n * n * 12 else { return nil }
+        let offset = lookFile ? 44 : 40
+        guard sizes.contains(n), data.count == offset + n * n * n * 12 else { return nil }
+        let mode = lookFile ? LUTEncoding.allCases.first { $0.isLook && $0.lookCode == u32(12) } : nil
+        let amount = lookFile ? Float(bitPattern: u32(40)) : 1
+        guard (!lookFile || mode != nil), amount.isFinite, amount > 0, amount <= 2 else { return nil }
         if let id, hash(of: data) != id { return nil }
         let dmin = SIMD3<Float>(Float(bitPattern: u32(16)), Float(bitPattern: u32(20)), Float(bitPattern: u32(24)))
         let dmax = SIMD3<Float>(Float(bitPattern: u32(28)), Float(bitPattern: u32(32)), Float(bitPattern: u32(36)))
         let count = n * n * n * 3
         var values = [Float](repeating: 0, count: count)
         values.withUnsafeMutableBytes { out in
-            data.withUnsafeBytes { src in out.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[40..<(40 + count * 4)])) }
+            data.withUnsafeBytes { src in out.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[offset..<(offset + count * 4)])) }
         }
         #if !_endian(little)
         values = values.map { Float(bitPattern: UInt32(littleEndian: $0.bitPattern)) }
         #endif
-        guard values.allSatisfy(\.isFinite), (0..<3).allSatisfy({ dmax[$0] > dmin[$0] && (dmax[$0] - dmin[$0]).isFinite }) else { return nil }
-        return CubeLUT(size: n, domainMin: dmin, domainMax: dmax, values: values)
+        guard values.allSatisfy(\.isFinite), usableDomain(dmin, dmax, size: n) else { return nil }
+        return CubeLUT(size: n, domainMin: dmin, domainMax: dmax, values: values, look: mode, amount: amount)
     }
 
     /// The table at `x` (in its own domain), trilinear, clamped to the domain: the pass's lookup on the CPU, for a
     /// check that holds the GPU's to it.
-    func lookup(_ x: SIMD3<Float>) -> SIMD3<Float> {
+    func lookup(_ x: SIMD3<Float>, tetrahedral: Bool = false) -> SIMD3<Float> {
         let n = size, top = Float(n - 1)
         var p = SIMD3<Float>(repeating: 0)
         for c in 0..<3 {
@@ -189,6 +246,17 @@ struct CubeLUT: Equatable, Sendable {
         func at(_ r: Int, _ g: Int, _ b: Int) -> SIMD3<Float> {
             let i = 3 * (r + n * (g + n * b))
             return SIMD3<Float>(values[i], values[i + 1], values[i + 2])
+        }
+        if tetrahedral {
+            let order = [0, 1, 2].sorted { f[$0] > f[$1] }
+            var index = i0
+            var output = at(index.x, index.y, index.z) * (1 - f[order[0]])
+            for i in 0..<3 {
+                index[order[i]] += 1
+                let weight = f[order[i]] - (i < 2 ? f[order[i + 1]] : 0)
+                output += at(index.x, index.y, index.z) * weight
+            }
+            return output
         }
         func mix(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ t: Float) -> SIMD3<Float> { a + (b - a) * t }
         let x00 = mix(at(i0.x, i0.y, i0.z), at(i0.x + 1, i0.y, i0.z), f.x)
@@ -209,11 +277,13 @@ enum CubeParser {
         let size: Int64
         do {
             let v = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-            guard v.isRegularFile != false else { throw LUTRefusal.unreadable }
+            guard v.isRegularFile == true else { throw LUTRefusal.unreadable }
             size = Int64(v.fileSize ?? 0)
         } catch let r as LUTRefusal { throw r } catch { throw LUTRefusal.unreadable }
         guard size <= maxFileBytes else { throw LUTRefusal.fileTooLarge(bytes: size) }
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { throw LUTRefusal.unreadable }
+        guard let file = try? FileHandle(forReadingFrom: url) else { throw LUTRefusal.unreadable }
+        defer { try? file.close() }
+        guard let data = try? file.read(upToCount: Int(maxFileBytes) + 1) else { throw LUTRefusal.unreadable }
         return try parse(data)
     }
 
@@ -345,7 +415,7 @@ enum CubeParser {
         #endif
         guard (0..<3).allSatisfy({ dmax[$0] > dmin[$0] }) else { throw LUTRefusal.emptyDomain }
         // A span a Float cannot hold (-3e38 to 3e38) is a scale of 0: every pixel the first entry.
-        guard (0..<3).allSatisfy({ (dmax[$0] - dmin[$0]).isFinite }) else { throw LUTRefusal.notANumber }
+        guard CubeLUT.usableDomain(dmin, dmax, size: size) else { throw LUTRefusal.notANumber }
         return CubeLUT(size: size, domainMin: dmin, domainMax: dmax, values: values)
     }
 

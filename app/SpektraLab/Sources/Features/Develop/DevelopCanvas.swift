@@ -99,6 +99,7 @@ struct DevelopCanvas: View {
     /// the picture and everything over it are laid by the one rect it gives.
     @State private var clock: CanvasClock
     /// The zoom the picture is decoded for: steps of two, raised when a zoom is asked for, lowered once it has landed.
+    @Environment(\.seamScale) private var seamScale
     @State private var decodeZoom: CGFloat
     /// The fit the picture is decoded for: the canvas's own once its size rests (a rail on its way asks for no decodes).
     @State private var decodeFit: CGSize?
@@ -175,7 +176,7 @@ struct DevelopCanvas: View {
             ZStack {
                 Theme.background
                 CanvasPlaced(clock: clock, room: room,
-                             content: printCropped(pointSize: max(size.width, size.height) * min(decodeZoom, decodeCap(fit: size))))
+                             content: printCropped(pointSize: max(size.width, size.height) * min(decodeZoom * seamScale, decodeCap(fit: size))))
                 if let handed {
                     HandedPicture(last: handed, pictures: pictures, seconds: CanvasMotion.fade(CanvasMotion.frame, reduce: calm)) { self.handed = nil }
                 }
@@ -272,7 +273,7 @@ struct DevelopCanvas: View {
             // the rect is made here, once: the matrix to S and the marks' canvases cost more than a frame has.
             .overlay {
                 let stage = stages(session)
-                let toS = stage.mask || stage.repair ? maskViewMatrix : nil
+                let toS = stage.mask || stage.repair || session?.colourSampler.visible == true ? maskViewMatrix : nil
                 let canvases = stage.watermark ? model.watermarkCanvases(frame, edit: edit, finished:
                     DevelopedFrameView.finishedSize(frame: frame, edit: edit, model: model, developed: developed)) : nil
                 CanvasLaid(clock: clock, room: room) { shown in
@@ -441,24 +442,22 @@ struct DevelopCanvas: View {
         }
         // The neutral-grey eyedropper (`NeutralPick`): while one is out a click on the picture is its, and the
         // line under the picture says what to do, then what it found.
-        if let session, session.neutralPick != nil, !showsSplit {
-            Color.clear.contentShape(Rectangle())
-                .gesture(SpatialTapGesture().onEnded { tap in
-                    guard shown.width > 1, shown.height > 1 else { return }
-                    session.pickNeutral(at: CGPoint(x: (tap.location.x - shown.minX) / shown.width,
-                                                    y: (tap.location.y - shown.minY) / shown.height))
-                })
-                // The pointer is the eyedropper over the picture (the owner, 2026-11-11), set again at
-                // every move since UIKit sets its own; the arrow back when it leaves or is put away.
-                .onContinuousHover { phase in
-                    if case .active(let p) = phase, shown.contains(p) { MacCursor.eyedropper() } else { MacCursor.arrow() }
-                }
-                .onDisappear { MacCursor.arrow() }
-                .accessibilityIdentifier("neutral.canvas")
+        if let session, session.neutralPick != nil, !showsSplit, !displaysOriginal {
+            NeutralPickCanvas(session: session, shown: shown)
+                .id(ObjectIdentifier(session))
+        }
+        let sampling = allowsOriginalHold && !showsSplit && !displaysOriginal && !edit.hdr && !frame.isComposite &&
+            session?.colourSampler.visible == true && session?.colourSampler.frameID == frame.id &&
+            session?.neutralPick == nil && !stage.repair && !stage.watermark && MaskTools.shared.lit == nil
+        if sampling, let session, !MaskTools.shared.aloneShown(session),
+           let toS, let finished = model.finishedToSource(frame, edit: edit) {
+            ColourPinOverlay(session: session, shown: shown, viewToSource: toS, finishedToSource: finished)
+                .id(ObjectIdentifier(session))
         }
         // The mask tools over the picture (MASKS-SPEC §6; `MaskStage`): the overlay, the mask alone, a gradient's
         // handles, the brush's cursor and the pointer, through the view's one matrix to S.
-        if stage.mask, let session, let toS {
+        if stage.mask, let session, let toS,
+           !sampling || session.colourSampler.placing == nil || MaskTools.shared.aloneShown(session) {
             MaskStage(session: session, frameID: frame.id, source: frame.originalSize, shown: shown, area: area, toS: toS)
         }
         // A picked repair layer's stage (修复, `RepairStage`): its repairs' outlines over the picture, a click to add, to
@@ -569,6 +568,7 @@ struct DevelopCanvas: View {
     /// develop with the layer on it — the page's pass, at the size drawn.
     @ViewBuilder private func developedPicture(pointSize: CGFloat) -> some View {
         let base = DevelopedFrameView(frame: frame, edit: edit, pointSize: pointSize, developed: developed, cropsPrint: false)
+        let preview = allowsOriginalHold ? model.openSession(frame.id)?.toolPreview.active : nil
         Group {
             if edit.finishedActs(isComposite: frame.isComposite), let live = model.openSession(frame.id)?.layer2, live.picture != nil {
                 Layer2Picture(live: live, pointSize: pointSize) { base }
@@ -576,12 +576,22 @@ struct DevelopCanvas: View {
                 base
             }
         }
+        .overlay {
+            // Leave the true pass mounted and ready on release. Keep it
+            // visible until the separate comparison pass has its first image.
+            if let preview {
+                if preview.pass.isActive {
+                    Layer2Picture(live: preview.pass, pointSize: pointSize) { Color.clear }
+                        .id(preview.token).allowsHitTesting(false)
+                } else { base.allowsHitTesting(false) }
+            }
+        }
         #if SPK_ENGINE
         .overlay {
             // The part on screen of the render at full size, where it is of the edit as it stands — in HDR where
             // the frame's look is, and then never shown before its HDR is made (`HDRPlacedImage`).
             // It lies on the picture and moves with it; a zoom back to the fit keeps it until it has landed.
-            if let d = fullView?.detail, d.adjustments == edit.adjustments, d.layers?.key == detailLayers?.key, d.marks == detailMarks,
+            if preview == nil, let d = fullView?.detail, d.adjustments == edit.adjustments, d.layers?.key == detailLayers?.key, d.marks == detailMarks,
                !(clock.atRest && clock.rest.zoom <= 1.01), model.openSession(frame.id)?.cleanUnderGesture != true {
                 // (Not under a gesture on a 底片 mark: the full render carries the mark at its old place.)
                 HDRPlacedImage(image: GamutProof.shared.proofed(d.image, gamutProof), rect: d.rect)
@@ -589,6 +599,18 @@ struct DevelopCanvas: View {
             }
         }
         #endif
+        .overlay {
+            if allowsOriginalHold, let page = model.openSession(frame.id) {
+                #if SPK_ENGINE
+                let detail = fullView?.detail != nil && clock.rest.zoom > 1.01
+                #else
+                let detail = false
+                #endif
+                LUTAuditionCanvas(session: page, pointSize: pointSize, zoom: clock.rest.zoom,
+                                  available: !showsSplit && !requestsOriginal && !detail && clock.atRest && scenePhase == .active)
+                    .id(ObjectIdentifier(page))
+            }
+        }
         // The frame's Enable HDR, on every picture of the develop drawn here (`HDRImage`): its
         // session's curve, as the engine said it with the develop (`OpenFrameSession.hdr`). The original is never HDR.
         .environment(\.hdrLook, HDRLook.of(frame.filmed(edit), model.openSession(frame.id)?.hdr))
@@ -675,10 +697,14 @@ struct DevelopCanvas: View {
                                                showsOriginal: !allowsOriginalHold && showsOriginal && !showsSplit, developed: developed))
     }
 
-    private func fitSize(in whole: CGSize) -> CGSize {
+    static var fitInset: CGFloat {
         // Mac (the owner, 2026-10-27): an even small inset round the picture at the fit — the library
         // viewer's 12 Mac points (its `pt(12)` on a Mac-point page), in this page's scene points.
-        let inset = (12 * 10 / 9 / InterfaceScale.padTarget).rounded()
+        (12 * 10 / 9 / InterfaceScale.padTarget).rounded()
+    }
+
+    private func fitSize(in whole: CGSize) -> CGSize {
+        let inset = Self.fitInset
         let area = CGSize(width: max(whole.width - inset * 2, 1), height: max(whole.height - inset * 2, 1))
         // The picture's own shape, not whole points of it: a side rounded to a point put what is laid by the picture's
         // rect a fraction of a point off at the fit, and as many times that as the zoom.

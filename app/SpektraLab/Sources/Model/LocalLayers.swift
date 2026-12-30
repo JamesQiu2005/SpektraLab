@@ -247,7 +247,7 @@ struct FinishedDeltas: Codable, Equatable, Hashable, Sendable {
 struct MaskPart: Codable, Equatable, Sendable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id = "id", join = "join", on = "on", kind = "kind", linear = "linear", radial = "radial", brush = "brush",
-            found = "found", asset = "asset"
+            found = "found", asset = "asset", faceBounds = "faceBounds"
     }
     /// 加 · 减去 · 相交.
     enum Join: String, Codable, CaseIterable, Sendable {
@@ -268,6 +268,9 @@ struct MaskPart: Codable, Equatable, Sendable, Identifiable {
     /// A found mask's picture: the content hash of its immutable file (`Masks/<photograph>/<hash>`, RFC-052 §8.2).
     /// Nil for every other kind.
     var asset: String? = nil
+    /// Stored beside the reference, not in the hashed SPKMASK1 header. Even
+    /// when that file is missing, a re-find can use the original position.
+    var faceBounds: MaskRect? = nil
 
     static func linear(_ g: MaskLinear, join: Join = .add) -> MaskPart { MaskPart(join: join, kind: .linear, linear: g) }
     static func radial(_ g: MaskRadial, join: Join = .add) -> MaskPart { MaskPart(join: join, kind: .radial, radial: g) }
@@ -293,6 +296,7 @@ struct MaskPart: Codable, Equatable, Sendable, Identifiable {
         brush = try c.decodeIfPresent(BrushStrokes.self, forKey: .brush)
         found = try c.decodeIfPresent(FoundMask.self, forKey: .found)
         asset = try c.decodeIfPresent(String.self, forKey: .asset)
+        faceBounds = try c.decodeIfPresent(MaskRect.self, forKey: .faceBounds)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -306,7 +310,43 @@ struct MaskPart: Codable, Equatable, Sendable, Identifiable {
         try c.encodeIfPresent(brush, forKey: .brush)
         try c.encodeIfPresent(found, forKey: .found)
         try c.encodeIfPresent(asset, forKey: .asset)
+        try c.encodeIfPresent(faceBounds, forKey: .faceBounds)
     }
+}
+
+/// Stable names in the face detector's provenance. A whole-face selection
+/// has no suffix. On loading, the mask file remains authoritative.
+enum PortraitRegion: String, CaseIterable, Hashable, Sendable {
+    // Menu-only. The saved selection is exactly the existing Vision person.
+    case wholePerson = "wholePerson"
+    case wholeFace = "wholeFace"
+    case facialSkin = "facialSkin"
+    case bodySkin = "bodySkin"
+    case eyebrows = "eyebrows"
+    case eyeWhites = "eyeWhites"
+    case irisAndPupil = "irisAndPupil"
+    case lips = "lips"
+    case teeth = "teeth"
+    case hair = "hair"
+
+    /// The whole person supersedes all details. The whole face supersedes
+    /// only its own features. Skin on the body and hair remain independent.
+    static func toggling(_ region: Self, in selection: Set<Self>) -> Set<Self> {
+        var next = selection
+        if next.remove(region) != nil { return next }
+        if region == .wholePerson { return [.wholePerson] }
+        next.remove(.wholePerson)
+        if region == .wholeFace { next.formIntersection([.bodySkin, .hair]) }
+        else if region != .bodySkin && region != .hair { next.remove(.wholeFace) }
+        next.insert(region)
+        return next
+    }
+}
+
+/// A rectangle in S, normalised (origin top-left).
+struct MaskRect: Equatable, Sendable, Codable {
+    enum CodingKeys: String, CodingKey { case x = "x", y = "y", width = "width", height = "height" }
+    var x: Double, y: Double, width: Double, height: Double
 }
 
 /// A point in S, normalised.
@@ -417,7 +457,28 @@ struct FoundMask: Codable, Equatable, Hashable, Sendable {
         case subject = "subject", person = "person", people = "people"
     }
     var what: What = .subject
-    /// Which person, for `.person`; 0 otherwise.
+    /// Faces remain readable to a previous app as a person's stored pixels.
+    /// The detector distinguishes a facial region when re-finding it.
+    static let faceDetector = "VNDetectFaceLandmarksRequest.faceContour+personMatte"
+    static let segmentedFaceDetector = "VNDetectFaceLandmarksRequest.faceContour+MediaPipe.SelfieMulticlass.v1"
+    static let segmentedPersonDetector = "GeneratePersonInstanceMaskRequest+MediaPipe.SelfieMulticlass.v1"
+    var isPersonArea: Bool { what == .person && detector.hasPrefix(Self.segmentedPersonDetector + "/") }
+    var isFace: Bool {
+        what == .person && (detector == Self.faceDetector || detector == Self.segmentedFaceDetector
+                            || detector.hasPrefix(Self.segmentedFaceDetector + "/"))
+    }
+    /// Never reinterpret unknown or corrupt subdivisions as a whole face.
+    var portraitRegions: Set<PortraitRegion>? {
+        guard isFace || isPersonArea else { return nil }
+        let prefix = (isPersonArea ? Self.segmentedPersonDetector : Self.segmentedFaceDetector) + "/"
+        guard detector.hasPrefix(prefix) else { return [.wholeFace] }
+        let fields = detector.dropFirst(prefix.count).split(separator: "+", omittingEmptySubsequences: false)
+        let selected = Set(fields.compactMap { PortraitRegion(rawValue: String($0)) })
+        guard !selected.isEmpty, selected.count == fields.count, !selected.contains(.wholePerson),
+              !isPersonArea || selected.isSubset(of: [.bodySkin, .hair]) else { return nil }
+        return selected
+    }
+    /// One-based within the detector's results. Zero for a non-instance mask.
     var instance = 0
     /// 背景: the asset inverted, before the join.
     var invert = false

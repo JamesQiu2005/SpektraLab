@@ -1,8 +1,7 @@
 //  PresetSheet.swift — the Edit Combinations sheet (编辑组合; called 预设 / Presets until 2.5.0, DESIGN 2.5.0 §6), opened
 //  from the actions menu 冲洗 and 编辑 share. Its store, ids and behaviour are 2.4.2's (`PresetStore`).
 //
-//  **Combinations | LUTs** (DESIGN 2.5.0 §7): on the Mac a `SegmentedSwitch` under the title; its LUTs side is the
-//  managed LUTs (`LUTManagerList`, `LUTTool.swift`). The LUT tool's Manage LUTs… opens the sheet on that side.
+//  The managed library lives in Settings › LUTs, separate from photo edits.
 
 import SwiftUI
 
@@ -15,30 +14,26 @@ struct PresetSheet: View {
     @State private var rename = ""
     @State private var missing: String?
 
-    /// The sheet's two sides (the Mac's; the iPad's sheet is the combinations alone).
-    enum Side: Hashable { case combinations, luts }
-    @State private var side: Side
-
+    // Kept until callers using the former side selector have migrated.
+    enum Side { case combinations, luts }
+    let side: Side
     init(session: OpenFrameSession, side: Side = .combinations) {
         self.session = session
-        _side = State(initialValue: FeatureFlags.luts ? side : .combinations)
+        self.side = side
     }
 
     var body: some View {
         NavigationStack {
             List {
+                combinations
                 if FeatureFlags.luts {
-                    SegmentedSwitch(options: [Side.combinations, .luts], selection: $side,
-                                    title: { $0 == .combinations ? L("Combinations") : L("LUTs") })
-                        .listRowBackground(Color.clear)
-                        .accessibilityIdentifier("presets.side")
-                }
-                if side == .luts {
-                    LUTManagerList(presets: model.editPresets)
-                } else {
-                    combinations
+                    Button(L("Manage LUTs…")) {
+                        dismiss()
+                        LUTSettings.open(model.router, reference: session.shownAdjustments.lut)
+                    }
                 }
             }
+            .lutManagementList()
             .navigationTitle(L("Edit Combinations")).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("Done")) { dismiss() } } }
             .sheet(isPresented: $saving) { PresetSaveSheet(session: session).appEnvironment(model) }
@@ -68,7 +63,21 @@ struct PresetSheet: View {
                     }
                     ForEach(model.presets.presets) { preset in
                         HStack {
-                            Button(preset.name) { apply(preset) }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            Button { apply(preset) } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(preset.name)
+                                    if FeatureFlags.luts, let ref = preset.lut {
+                                        let library = LUTLibrary.shared
+                                        if library.isMissing(ref) {
+                                            Text(L("Missing: \(ref.name)")).font(.caption).foregroundStyle(Theme.danger)
+                                        } else {
+                                            Text(L("LUT") + Fmt.dot + (library.asset(ref.id)?.name ?? ref.name))
+                                                .font(.caption).foregroundStyle(Theme.secondaryText)
+                                        }
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            }
                             Menu {
                                 Button(L("Rename")) { renaming = preset; rename = preset.name }
                                 Button(L("Delete"), role: .destructive) { model.presets.delete(preset.id) }
@@ -96,11 +105,14 @@ struct PresetSheet: View {
                 }
     }
     private func apply(_ preset: LookPreset) {
-        if let line = preset.clip.missingMaterialsLine { missing = line; return }
+        let resolved = preset.batchClip()
+        if resolved.loading { missing = L("Loading LUTs…"); return }
+        if let name = resolved.missingLUT { missing = L("Missing: \(name)"); return }
+        if let line = resolved.clip.missingMaterialsLine { missing = line; return }
         // An export reading this frame: its edit must not move under the file being written (trap 34).
         if session.exportHolds() { missing = L("This picture is being exported. Its edit waits until the export is done."); return }
         // One step of the frame's history, named for the combination (PRD-F §3.3): 编辑组合：name.
-        session.recording(.combination, .combination(preset.name)) { model.applyLook(preset.clip, to: session) }
+        session.recording(.combination, .combination(preset.name)) { model.applyLook(resolved.clip, to: session) }
         dismiss()
     }
 }
@@ -117,7 +129,7 @@ struct PresetSaveSheet: View {
             Form {
                 TextField(L("Name"), text: $name).submitLabel(.done)
                     .onSubmit { save() }
-                SettingsGroupPicker(picked: $picked, edit: session.transferableSettings, offersLensCorrection: false, offersLUT: false)
+                SettingsGroupPicker(picked: $picked, edit: session.transferableSettings, offersLensCorrection: false, offersLUT: FeatureFlags.luts && session.transferableSettings.adjustments.lut != nil)
                 if let error = model.presets.error { Text(error).foregroundStyle(.red) }
             }
             .navigationTitle(L("Save Combination")).navigationBarTitleDisplayMode(.inline)
@@ -129,7 +141,8 @@ struct PresetSaveSheet: View {
         .macPageActions(confirmTitle: L("Save"), confirmEnabled: canSave, confirm: save, cancel: { dismiss() })
     }
     private var canSave: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !picked.isEmpty && model.presets.canWrite
+        let available = session.transferableSettings.adjustments.lut == nil ? picked.subtracting([.lut]) : picked
+        return !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !available.isEmpty && model.presets.canWrite
     }
     private func save() {
         guard canSave else { return }
@@ -149,7 +162,7 @@ struct SettingsGroupPicker: View {
     let edit: FrameEdit
     /// Lens Correction is a paste's only: a preset never carries a photograph's lens (`SettingsClip.transferable`).
     var offersLensCorrection = true
-    /// The LUT is a paste's too: an Edit Combination never carries one (`SettingsClip.transferable`).
+    /// Combinations only offer the group if a table is chosen.
     var offersLUT = FeatureFlags.luts
     // Decode is Film & Paper's since 2026-10-24 (the exposure, the white balance and the curve); Scene Placement
     // has no control left to set it. HDR is offered only while a screen shows it (`ClipboardGroup.offered`).

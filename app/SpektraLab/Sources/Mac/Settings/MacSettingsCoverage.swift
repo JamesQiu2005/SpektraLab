@@ -59,10 +59,13 @@ enum MacSettingsCoverage {
         "Last used": .shown(.develop),
         "Film": .shown(.develop),
         "Paper": .shown(.develop),
+        "Negative Hue Correction": .shown(.develop),
+        "Film and paper previews": .shown(.develop),
         "Preview size": .shown(.develop),
         // 2.4.2: Apple's decoder or LibRaw's helper (`AppSettings.rawDecoder`).
         "RAW decoder": .shown(.develop),
         // Lens Profiles (2.4.0): the lens database 镜头校正 reads, in place of 2.3's Lens Correction checkbox.
+        "Manage LUTs…": .shownWhen(.luts, when: { _ in FeatureFlags.luts }, otherwise: "LUTs disabled"),
         "Lens Profiles": .shown(.develop),
         "Installed from Adobe": .shown(.develop),
         "Added by hand": .shown(.develop),

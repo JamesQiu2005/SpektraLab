@@ -53,7 +53,9 @@ add_library(spektralab_pipeline OBJECT
     src/pipeline/engine.cpp
     # the passes of the Metal backend; elsewhere each says it is not wanted, and the nodes run
     src/pipeline/film_direct.cpp
+    src/pipeline/film_variants.cpp
     src/pipeline/print_direct.cpp
+    src/pipeline/print_variants.cpp
     src/pipeline/pyramid.cpp
     src/pipeline/pipeline.cpp
     src/pipeline/region.cpp

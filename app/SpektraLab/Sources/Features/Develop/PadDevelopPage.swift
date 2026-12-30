@@ -54,7 +54,23 @@ extension DevelopWorkspace {
                 // Made again for each frame (2.4.0 A2b): the zoom and the pan, the pictures it has decoded (one
                 // frame's never drawn under the next, `FramePicture`, `HDRImage`), the mask stage and its pointer
                 // are a frame's, as they were when the whole page was made again.
-                OwnReads { canvas(cropping: cropping, arranging: arranging) }.id(frame.id).padPart(.canvas)
+                OwnReads {
+                    HStack(spacing: 0) {
+                        if let reference = pad?.reference, let still = reference.still, cropping == nil {
+                            MacReferenceView(reference: reference, still: still, current: frame.id)
+                            Divider()
+                        }
+                        canvas(cropping: cropping, arranging: arranging)
+                            .id(frame.id)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .alert(L("Reference unavailable"), isPresented: Binding(
+                        get: { pad?.reference.refusal != nil },
+                        set: { if !$0 { pad?.reference.refusal = nil } }
+                    )) { Button(L("OK")) {} } message: {
+                        Text(pad?.reference.refusal ?? "")
+                    }
+                }.padPart(.canvas)
                 // Mac (the owner, 2026-10-27): the line under the picture, in the filmstrip's place — the
                 // same strip the library draws under its viewer (`MacInfoStrip`), with the develop's own
                 // line in it, so the column keeps no status row.
@@ -94,7 +110,8 @@ extension DevelopWorkspace {
             }
         }
         // The keys and the menu bar.
-        .background { keys }
+        // Hidden hardware keys live beyond hit testing. Unregister them while reading a stock.
+        .background { if curveViewer.stock == nil { keys } }
         // ⌘Z and ⇧⌘Z are the menu bar's: it is told what they mean here (DevelopMenuCommands.swift). Told from a view of
         // its own (`OwnReads`), and without Undo's state, which greys inside every drag's step: read in the page's body,
         // each press re-made the whole page (2.4.0 A2: a brush's press 60–120 ms to its first frame on 45 MP, Debug).
@@ -131,7 +148,7 @@ extension DevelopWorkspace {
         let _ = TransitionMarks.mark("canvas.body")
         let _ = TransitionMarks.canvas(frame.id)
         #endif
-        DevelopCanvas(frame: frame, edit: session.edit, showsOriginal: original,
+        let base = DevelopCanvas(frame: frame, edit: session.edit, showsOriginal: original,
                       comparing: comparing, split: $split, initialZoom: opening.zoom,
                       developed: session.developed, progress: status.progress, piece: pieceMarks,
                       allowsOriginalHold: true)
@@ -140,16 +157,30 @@ extension DevelopWorkspace {
             // 摆放 puts the canvas back to its fit: a fraction of the picture on screen is then a fraction
             // of the frame (`ArrangeOverlay`).
             .id(arranging == nil ? "canvas" : "canvas.arranging")
-            .overlay {
-                let aspect = CGFloat(DevelopedFrameView.shownAspect(frame: frame, edit: session.edit, model: model,
-                                                                    developed: session.developed))
-                if let arranging {
-                    ArrangeOverlay(session: session, frame: frame, pick: arranging, aspect: aspect)
-                } else if let alone = session.alone, session.double != nil, cropping == nil {
-                    // One exposure alone (the panel's eye, R9).
-                    LayerAloneOverlay(session: session, frame: frame, position: alone, aspect: aspect)
+            .onDisappear { session.toolPreview.end() }
+            .onChange(of: frame.id) { _, _ in session.toolPreview.end() }
+            .onChange(of: session.edit) { _, _ in session.toolPreview.endIfChanged(session) }
+            // While no eye is held the live pass owns its pictures. Observing
+            // every drag frame here rebuilds the whole page at render speed.
+            .onChange(of: session.toolPreview.active == nil ? nil : session.layer2.picture) { _, _ in
+                session.toolPreview.endIfChanged(session)
+            }
+            .onChange(of: cropping != nil || original || comparing || arranging != nil) { _, _ in session.toolPreview.end() }
+        let aspect = CGFloat(DevelopedFrameView.shownAspect(frame: frame, edit: session.edit, model: model,
+                                                            developed: session.developed))
+        Group {
+            if let arranging, case .frame = arranging {
+                PairArrangeCanvas(session: session, frame: frame, pick: arranging, aspect: aspect, content: base)
+            } else {
+                base.overlay {
+                    if let arranging {
+                        ArrangeOverlay(session: session, frame: frame, pick: arranging, aspect: aspect)
+                    } else if let alone = session.alone, session.double != nil, cropping == nil {
+                        LayerAloneOverlay(session: session, frame: frame, position: alone, aspect: aspect)
+                    }
                 }
             }
+        }
             .opacity(cropping == nil ? 1 : 0)
             .allowsHitTesting(cropping == nil)
             .accessibilityHidden(cropping != nil)
@@ -323,6 +354,11 @@ extension DevelopWorkspace {
             compareOn: s.compare, compareEnabled: s.compareEnabled, originalOn: s.original,
             compare: { original = false; comparing.toggle() },
             toggleOriginal: { comparing = false; original.toggle() },
+            reference: pad?.reference,
+            pinReference: {
+                guard let pad, pad.current == session.frameID else { return }
+                pad.reference.pin(session)
+            },
             space: { spaceOriginal($0) },
             export: {
                 // An unfilled pair or double alone: Export answers with why, and the way to fill it (R10; the
@@ -599,8 +635,11 @@ extension DevelopWorkspace {
         maskKey(.larger, enabled: brush) { maskTools.step { $0.larger() } }
         maskKey(.softer, enabled: brush) { maskTools.step { $0.softer() } }
         maskKey(.harder, enabled: brush) { maskTools.step { $0.harder() } }
-        maskKey(.putDown, enabled: free && (maskTools.lit != nil || maskTools.popover)) {
-            if maskTools.popover { maskTools.popover = false } else { maskTools.putDown() }
+        let sampling = session.colourSampler.visible && session.colourSampler.placing != nil
+        maskKey(.putDown, enabled: free && (maskTools.lit != nil || maskTools.popover || sampling)) {
+            if maskTools.popover { maskTools.popover = false }
+            else if maskTools.lit != nil { maskTools.putDown() }
+            else { session.colourSampler.placing = nil }
         }
     }
 

@@ -180,6 +180,104 @@ enum MacExportPreviewCheck {
         r.check(c.codes <= codesBar, "P: \(name): the preview's cells are the file's (mean difference \(String(format: "%.2f", c.codes)) codes, bar \(codesBar))")
     }
 
+    #if SPK_ENGINE
+    static var controls: ((Bool, Bool) -> Void)?
+    static var area: (() -> ExportGamutWarning.Area?)?
+    static var pick: ((URL, PrinterProof.Intent) -> Void)?
+    static var state: (() -> (Bool, String?, PrinterProof.Intent, Bool))?
+    static var showOriginal: ((Bool) -> Void)?
+
+    private static func proofChecks(_ model: AppServices, _ r: MacHistoryCheck.Report, recipe: ExportRecipe,
+                                    out: URL, pageWidth: CGFloat, before: CGImage?) async {
+        controls?(true, false)
+        let marked = await MacHistoryCheck.until(12) { area?()?.target == .sRGB }
+        r.check(marked, "Proof: the viewer publishes a sampled sRGB warning")
+        if let info = area?() { r.note("Source", ["preview": info.preview, "fraction": info.fraction]) }
+        if let p = drawnPage() { write(p, out.appending(path: "warning.png")) }
+        controls?(true, true)
+        let opened = await MacHistoryCheck.until(4) { pick != nil }
+        r.check(opened, "Proof: printer proof opens")
+        if opened {
+            let icc = URL(fileURLWithPath: "/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc")
+            let bad = out.appending(path: "bad.icc")
+            try? Data("not an ICC profile".utf8).write(to: bad)
+            pick?(icc, .relative)
+            let ready = await MacHistoryCheck.until(10) { state?().0 == true }
+            r.check(ready, "Proof: relative printer transform")
+            if ready { MacExportCheck.snapshot("relative", out: out) }
+            showOriginal?(true)
+            await MacMasksCheck.pause(0.2)
+            r.check(state?().3 == true, "Proof: unproofed reference can be compared")
+            pick?(bad, .relative)
+            let failed = await MacHistoryCheck.until(5) { state?().1 == L("Cannot use this ICC profile. Choose another file.") }
+            r.check(failed && state?().0 == false && state?().3 == false, "Proof: invalid selection clears previous result and comparison")
+            MacExportCheck.snapshot("invalid", out: out)
+            pick?(icc, .perceptual)
+            let recovered = await MacHistoryCheck.until(10) { state?().0 == true && state?().2 == .perceptual }
+            r.check(recovered, "Proof: replacement profile with perceptual intent recovers")
+        }
+        controls?(true, false)
+        await MacMasksCheck.pause(0.8)
+        let first = out.appending(path: "file.jpg")
+        let began = MacExportCheck.pressFront(recipe: recipe)
+        let ended = await MacHistoryCheck.until(60) { MacExportRun.shared.isFinished }
+        if began, ended, case .saved(let second)? = MacExportRun.shared.lines.first?.state {
+            let diff = MacExportCheck.pixelDifference(first, second)
+            r.note("Proof export comparison", diff)
+            r.check(diff["max"] as? Int == 0 && MacExportCheck.readBack(first)["profile"] as? String ==
+                    MacExportCheck.readBack(second)["profile"] as? String, "Proof: overlay cannot reach delivered pixels or ICC name")
+        } else { r.check(false, "Proof: export while marked") }
+        controls?(false, false)
+        await MacMasksCheck.pause(0.8)
+        // Both viewers have already been inset by 2%. compare(preview:file:) would crop the
+        // second viewer twice. Compare the actual equal-sized viewer rasters directly.
+        if let before, let after = drawnPage().flatMap({ viewer(of: $0, pageWidth: pageWidth) }) {
+            let end = out.appending(path: "preview-restored.png")
+            write(after, end)
+            let restored = MacExportCheck.pixelDifference(out.appending(path: "preview-before.png"), end)
+            r.note("Restored viewer", restored)
+            r.check(area?() == nil && before.width == after.width && before.height == after.height
+                    && restored["max"] as? Int == 0, "Proof: clearing the overlay restores the viewer")
+        } else { r.check(false, "Proof: missing restored viewer") }
+        model.router.dismissAllSheets()
+        do {
+            guard let device = model.darkroom.device,
+                  let page = try await model.darkroom.proofTransform(to: .displayP3, from: .proPhoto) else {
+                r.check(false, "Proof: missing page transform")
+                return
+            }
+            let made = try await Task.detached(priority: .utility) {
+                var edit = Adjustments()
+                edit.exposure = -1
+                return try GamutEditedSamples.page([[0.3,0.4,0.5,1], [0.5,0.5,0.5,1]],
+                    positions: [[0,0], [1,0]], size: [2,1], device: device, transform: page,
+                    edit: edit, layers: nil, turns: 0)
+            }.value
+            r.check(made?.count == 2 && made?.allSatisfy { $0.x.isFinite && $0.y.isFinite && $0.z.isFinite } == true,
+                    "Proof: working samples run the Metal Edit pass")
+            let result = try await Task.detached(priority: .utility) { try largeSample(out) }.value
+            r.note("45 MP working sample", ["ms": result.0, "samples": result.1, "fileBytes": result.2])
+            r.check(result.1 == 256 * 171, "Proof: the 45 MP sample grid is bounded")
+        } catch { r.check(false, "Proof: 45 MP sample \(error)") }
+    }
+
+    private nonisolated static func largeSample(_ out: URL) throws -> (Double, Int, Int64) {
+        let frame = UUID(), stamp = "proof-fixture"
+        let url = out.appending(path: FullRender.fileName(frame: frame, stamp: stamp))
+        defer { try? FileManager.default.removeItem(at: url) }
+        let width = 8256, height = 5504
+        let bytes = try autoreleasepool {
+            let data = [UInt16](repeating: 32768, count: width * height * 4)
+            return try FullRender.write(data, rowStride: width, width: width, height: height,
+                                        stamp: stamp, turnsAfter: 0, to: url)
+        }
+        let start = DispatchTime.now().uptimeNanoseconds
+        guard let grid = try GamutSampleGrid.workingSamples(frameID: frame, ask: .init(url: url, stamp: stamp), crop: Geometry()),
+              grid.values.allSatisfy({ abs($0.x - 0.5) < 0.00001 }) else { throw CocoaError(.fileReadCorruptFile) }
+        return (Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6, grid.values.count, bytes)
+    }
+    #endif
+
     private static func run(_ model: AppServices, _ r: MacHistoryCheck.Report, out: URL) async {
         // `--export-preview-check-raw`: the launch imported a RAW beside the JPEG (R).
         let photos = await MacHistoryCheck.photographs(model, atLeast: CommandLine.arguments.contains("--export-preview-check-raw") ? 2 : 1)
@@ -195,6 +293,11 @@ enum MacExportPreviewCheck {
             let stamp = page.developed?.stamp
             page.switchHDR(false)
             _ = await MacMasksCheck.developed(page, model, from: stamp)
+        }
+        if CommandLine.arguments.contains("--export-proof-only") {
+            let stamp = page.developed?.stamp
+            MacHistoryCheck.gesture(page) { $0.params.grainActive = false; $0.params.glareActive = false }
+            if stamp == page.developed?.stamp { _ = await MacMasksCheck.developed(page, model, from: stamp) }
         }
         // Edit's layer, as a control sets it.
         page.changeEdit { $0.exposure = -1; $0.saturation = 40 }
@@ -234,6 +337,12 @@ enum MacExportPreviewCheck {
             if let src = CGImageSourceCreateWithURL(url as CFURL, nil) { file = CGImageSourceCreateImageAtIndex(src, 0, nil) }
         }
         r.check(file != nil, "P: the file is written")
+        #if SPK_ENGINE
+        if CommandLine.arguments.contains("--export-proof-only") {
+            await proofChecks(model, r, recipe: recipe, out: out, pageWidth: pageWidth, before: before)
+            return
+        }
+        #endif
         held(r, "before the press", before, file)
         await MacMasksCheck.settle(model)
         await MacMasksCheck.pause(1.0)
@@ -287,6 +396,11 @@ enum MacExportPreviewCheck {
             x.tagsResolution = tag
             return x
         }
+        var capped = recipe(.jpeg, .longEdge(1024), ppi: 240, tag: true)
+        capped.quality = 30
+        capped.jpegByteLimit = 120_000
+        var refused = capped
+        refused.jpegByteLimit = 1
         // (name, recipe, the tag the file must carry; nil none)
         let cases: [(String, ExportRecipe, Int?)] = [
             ("S1: JPEG, a 2 × 1.5 in print at 300 PPI", recipe(.jpeg, .print(inches(2, 1.5))), 300),
@@ -294,6 +408,8 @@ enum MacExportPreviewCheck {
             ("S3: TIFF, a 1,024 px long edge tagged 240 PPI", recipe(.tiff, .longEdge(1024), ppi: 240, tag: true), 240),
             ("S4: HEIF, 5.08 cm wide at 300 PPI", recipe(.heif, .print(PrintSize(widthMM: 50.8, unit: .cm))), 300),
             ("S5: JPEG, a 1,024 px long edge, Resolution off", recipe(.jpeg, .longEdge(1024)), nil),
+            ("S6: JPEG within the byte limit", capped, 240),
+            ("S7: JPEG cannot fit", refused, 240),
         ]
         for (name, x, want) in cases {
             model.settings.recipe = x
@@ -303,6 +419,7 @@ enum MacExportPreviewCheck {
                 r.check(false, "\(name): the page opens"); continue
             }
             await MacMasksCheck.pause(0.6)
+            if x == capped, let p = drawnPage() { write(p, out.appending(path: "jpeg-limit.png")) }
             let plan = model.exporter.prepared(frame, x).plan
             let words = x.size.printSize.map { ExportWords.printLine(plan, box: $0) } ?? ExportWords.prints(plan, unit: .cm)
             // The Size page as the column draws it, for a person to read (the screen is not read: no capture needs it).
@@ -314,10 +431,23 @@ enum MacExportPreviewCheck {
             r.check(MacExportCheck.pressFront(recipe: x), "\(name): the page's own Export is pressed")
             _ = await MacHistoryCheck.until(5, every: 20) { MacExportRun.shared.isRunning }
             _ = await MacHistoryCheck.until(300, every: 100) { !MacExportRun.shared.isRunning }
+            if x == refused {
+                let reason = L(shown: ExportWriter.Failure.jpegLimit.text)
+                if case .failed(let why)? = MacExportRun.shared.lines.first?.state {
+                    r.check(why.contains(reason), "\(name): the row explains why it was not saved")
+                } else { r.check(false, "\(name): the oversized file is refused") }
+                model.router.dismissAllSheets()
+                await MacMasksCheck.pause(0.6)
+                continue
+            }
             var read: (w: Int, h: Int, ppi: Int?)?
             if case .saved(let url)? = MacExportRun.shared.lines.first?.state,
                let src = CGImageSourceCreateWithURL(url as CFURL, nil),
                let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] {
+                if let limit = x.byteLimitInEffect {
+                    let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                    r.check(bytes > 0 && bytes <= limit, "\(name): delivered \(bytes) bytes within \(limit)")
+                }
                 try? FileManager.default.copyItem(at: url, to: out.appending(path: "size-\(name.prefix(2))." + x.format.fileExtension))
                 read = ((p[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0, (p[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0,
                         ExportWriter.resolution(p))

@@ -39,6 +39,22 @@
 import Foundation
 import Observation
 
+enum StockPreviewMode: String, CaseIterable, Sendable {
+    case onDemand, automatic, list
+
+    static func stored(_ value: String?) -> Self { value.flatMap(Self.init(rawValue:)) ?? .onDemand }
+
+    func requests(_ eligible: [StockPreviewCard], visible: Set<String>, target: StockPreviewCard?) -> [StockPreviewCard] {
+        switch self {
+        case .automatic: return eligible.filter { visible.contains($0.slot) }
+        case .onDemand:
+            guard let target, eligible.contains(target) else { return [] }
+            return [target]
+        case .list: return []
+        }
+    }
+}
+
 // MARK: - brand, then name
 
 extension Stock {
@@ -269,10 +285,16 @@ struct StockGridLayout: Equatable, Sendable {
     /// The cards' height: `StockGridRule.contentHeight`.
     let content: Double
 
-    init(groups: [(headed: Bool, count: Int)], width: Double) {
-        let across = StockGridRule.columns(width: width)
-        rowHeight = StockGridRule.rowHeight(width: width)
-        imageHeight = StockGridRule.imageHeight(width: width)
+    // Lists keep the full 26 pt hit row. Only pictures need space
+    // between rows. A brand break keeps the same breathing room in both.
+    static let listHeight = 26.0
+    let rowPitch: Double
+
+    init(groups: [(headed: Bool, count: Int)], width: Double, list: Bool = false) {
+        let across = list ? 1 : StockGridRule.columns(width: width)
+        rowHeight = list ? Self.listHeight : StockGridRule.rowHeight(width: width)
+        rowPitch = rowHeight + (list ? 0 : StockGridRule.gap)
+        imageHeight = list ? rowHeight : StockGridRule.imageHeight(width: width)
         var rows: [Row] = [], names: [Double] = []
         var y = StockGridRule.padTop, card = 0
         for group in groups where group.count > 0 {
@@ -283,8 +305,9 @@ struct StockGridLayout: Equatable, Sendable {
             for at in stride(from: 0, to: group.count, by: across) {
                 let n = Swift.min(across, group.count - at)
                 rows.append(Row(top: y, headed: group.headed, cards: (card + at)..<(card + at + n)))
-                y += rowHeight + StockGridRule.gap
+                y += rowPitch
             }
+            if list { y += StockGridRule.gap }
             card += group.count
         }
         self.rows = rows
@@ -379,6 +402,7 @@ struct StripSplit: Equatable, Sendable {
         var content: Double
         var dragged: Double?
         var standard: Double
+        var preferredMin = 0.0
 
         /// The least it takes: a maker's header over a row, or its cards where they are shorter (a shelf of one row).
         var least: Double { open ? Swift.min(min, content) : 0 }
@@ -414,8 +438,14 @@ struct StripSplit: Equatable, Sendable {
     static func resolve(_ r: Room) -> StripSplit {
         var film = r.held(r.film.dragged ?? r.film.standard, r.film)
         var paper = r.held(r.paper.dragged ?? r.paper.standard, r.paper)
-        let filmGives = r.film.open && r.film.dragged == nil ? film - r.film.least : 0
-        let paperGives = r.paper.open && r.paper.dragged == nil ? paper - r.paper.least : 0
+        // The automatic height may reserve several list rows. Keep the manual
+        // floor independent so the first drag can still reach one row.
+        func spare(_ height: Double, _ section: Section) -> Double {
+            guard section.open, section.dragged == nil else { return 0 }
+            return Swift.max(0, height - Swift.max(section.preferredMin, section.least))
+        }
+        let filmGives = spare(film, r.film)
+        let paperGives = spare(paper, r.paper)
         let over = r.chrome + film + paper + r.restMin - r.room
         if over > 0, filmGives + paperGives > 0 {
             let share = Swift.min(over / (filmGives + paperGives), 1)
@@ -469,5 +499,49 @@ final class StockGridHeights {
     func save() {
         if let film { defaults.set(film, forKey: Self.filmKey) }
         if let paper { defaults.set(paper, forKey: Self.paperKey) }
+    }
+}
+
+/// Read the same density samples the engine ships. The profile's abscissas
+/// can differ by stock. Never rebuild them from a screen width or a gamma.
+struct StockCurve: Sendable {
+    struct Samples: Decodable, Sendable {
+        let log_exposure: [Double]
+        let density_curves: [[Double?]]
+    }
+    private struct Profile: Decodable {
+        let derived_from: String?
+        let data: Samples?
+    }
+    let source: String
+    let x: [Double]
+    let y: [[Double?]]
+    let channels: Int
+
+    init?(stock: String, roots: [URL]) {
+        // Same one-hop alias rule as engine/src/core/profile.cpp.
+        func read(_ id: String) -> Profile? {
+            guard !id.isEmpty, id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else { return nil }
+            for root in roots {
+                let url = root.appendingPathComponent(id + ".json")
+                if let data = try? Data(contentsOf: url) { return try? JSONDecoder().decode(Profile.self, from: data) }
+            }
+            return nil
+        }
+        guard let requested = read(stock) else { return nil }
+        let profile: Profile
+        if let base = requested.derived_from {
+            guard let original = read(base), original.derived_from == nil else { return nil }
+            profile = original
+        } else { profile = requested }
+        guard let samples = profile.data else { return nil }
+        let exposure = samples.log_exposure, rows = samples.density_curves
+        guard exposure.count > 1, exposure.count == rows.count,
+              zip(exposure, exposure.dropFirst()).allSatisfy({ $0 < $1 }),
+              rows.allSatisfy({ $0.count == 3 }), rows.contains(where: { $0.contains(where: { $0 != nil }) }) else { return nil }
+        source = requested.derived_from ?? stock
+        x = exposure
+        y = rows
+        channels = rows.allSatisfy { $0[0] == $0[1] && $0[1] == $0[2] } ? 1 : 3
     }
 }
