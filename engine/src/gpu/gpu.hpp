@@ -390,6 +390,10 @@ public:
 
     virtual bool dispatch(const char* kernel, const std::vector<Arg>& args,
                           size_t n_threads, std::string& error) = 0;
+    // The compiled kernel can have a lower thread limit than the device.
+    // Backends without tiled dispatch decline it in dispatch_groups below.
+    virtual size_t max_group_threads(const char*, std::string&) { return size_t(-1); }
+
     // The same over a grid of whole threadgroups, for a kernel that works a tile in threadgroup
     // memory. A backend without it says so, and no caller off Metal asks.
     virtual bool dispatch_groups(const char* kernel, const std::vector<Arg>& args,

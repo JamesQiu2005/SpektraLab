@@ -649,6 +649,11 @@ public:
         return encode(kernel, args, n_threads, 0, 0, 0, 0, error);
     }
 
+    size_t max_group_threads(const char* kernel, std::string& error) override {
+        auto* pso = pipeline(kernel, error);
+        return pso ? pso->maxTotalThreadsPerThreadgroup() : 0;
+    }
+
     bool dispatch_groups(const char* kernel, const std::vector<Arg>& args, size_t groups_x, size_t groups_y,
                          size_t tile_w, size_t tile_h, std::string& error) override {
         return encode(kernel, args, groups_x * groups_y, groups_x, groups_y, tile_w, tile_h, error);

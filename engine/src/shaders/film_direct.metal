@@ -465,9 +465,11 @@ typedef decltype(spk_film_expose<true>) SpkExpose;
 template [[host_name("spk_film_expose_k")]] kernel SpkExpose spk_film_expose<true>;
 template [[host_name("spk_film_expose_p")]] kernel SpkExpose spk_film_expose<false>;
 typedef decltype(spk_film_scatter<24, 4, false, true>) SpkScatter;
+// The float path also has a 16x16 specialization for smaller pipeline thread limits (#224).
 #define SPK_SCATTER(NAME, T, R, THREE)                                                                              \
     template [[host_name("spk_film_scatter_" NAME "k")]] kernel SpkScatter spk_film_scatter<T, R, THREE, true>;      \
-    template [[host_name("spk_film_scatter_" NAME "p")]] kernel SpkScatter spk_film_scatter<T, R, THREE, false>;
+    template [[host_name("spk_film_scatter_" NAME "p")]] kernel SpkScatter spk_film_scatter<T, R, THREE, false>;     \
+    template [[host_name("spk_film_scatter_" NAME "p_16")]] kernel SpkScatter spk_film_scatter<16, R, THREE, false>;
 SPK_SCATTER("3", 24, 3, false)
 SPK_SCATTER("4", 24, 4, false)
 SPK_SCATTER("8", 24, 8, true)

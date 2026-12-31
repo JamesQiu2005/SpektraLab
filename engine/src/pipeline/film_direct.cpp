@@ -43,6 +43,31 @@ struct FilmDirect {
     float meter;
 };
 
+// #224: one M2/macOS 14 pipeline allowed fewer than the 576 threads of
+// the original tile. T controls both the shader's shared-memory strides and
+// the dispatch grid, so the kernel and side must always change together.
+struct ScatterTile { const char* kernel; uint32_t side; };
+struct ScatterPair { ScatterTile large, compact; };
+constexpr ScatterPair scatter_kernels[] = {
+    {{"spk_film_scatter_3p", 24}, {"spk_film_scatter_3p_16", 16}},
+    {{"spk_film_scatter_4p", 24}, {"spk_film_scatter_4p_16", 16}},
+    {{"spk_film_scatter_8p", 24}, {"spk_film_scatter_8p_16", 16}},
+    {{"spk_film_scatter_9p", 22}, {"spk_film_scatter_9p_16", 16}},
+};
+
+// Metal caches the compiled pipelines on this engine's device. Ask those
+// same objects at dispatch too: a CLI render need never have warmed up.
+ScatterTile scatter_tile(gpu::Gpu* gpu, const ScatterPair& pair, std::string& error) {
+    for (const auto& candidate : {pair.large, pair.compact}) {
+        size_t limit = gpu->max_group_threads(candidate.kernel, error);
+        if (!limit) return {};
+        // Exercise admission even on a device that accepts the larger tile.
+        if (std::getenv("SPK_FILM_SMALL_TILES")) limit = std::min<size_t>(limit, 256);
+        if (candidate.side * candidate.side <= limit) return candidate;
+    }
+    return {};  // Neither fits. Use the existing untiled blur before planning the bounces.
+}
+
 // --- `grain_draw.h`'s table -----------------------------------------------------------------------
 constexpr int kOct = 20, kSub = 32, kHalf = kOct * kSub;
 
@@ -123,6 +148,14 @@ uint16_t to_half(float v) {
 }
 
 }  // namespace
+
+void Pipeline::warm_film_scatter() const {
+    if (!film_direct_wanted()) return;
+    for (const auto& pair : scatter_kernels) {
+        std::string ignored;  // As for the seed render, retry on demand if warm-up fails.
+        (void)scatter_tile(gpu_, pair, ignored);
+    }
+}
 
 bool Pipeline::film_direct_wanted() const {
 #ifndef __APPLE__
@@ -484,8 +517,13 @@ bool Pipeline::film_direct(const Image& picture, Image& out, Image* before_grain
             }
         P.reach = uint32_t(reach);
         // The kernel by its radius and how many it takes; a wider apron leaves room for a smaller tile.
-        const char* const scatter = small.size() < 3 ? (reach < 4 ? "3" : "4") : reach < 9 ? "8" : "9";
-        const uint32_t side = small.size() < 3 || reach < 9 ? 24 : 22;
+        ScatterTile scatter{};
+        if (tile) {
+            const size_t index = small.size() < 3 ? (reach < 4 ? 0 : 1) : (reach < 9 ? 2 : 3);
+            scatter = scatter_tile(gpu_, scatter_kernels[index], error);
+            if (!scatter.kernel && !error.empty()) return false;
+            tile = scatter.kernel != nullptr;
+        }
         for (int c = 0; c < 3; ++c) { P.mixA[c] = float(1.0 - hal.scatter_amount); P.mixB[c] = float(hal.scatter_amount); }
         // **The bounces of the scattered light, without the scattered plane.** Both of halation's steps are
         // blurs, so the scattered light's quarter-size plane, all a bounce needs, is a sum of what is at
@@ -619,7 +657,8 @@ bool Pipeline::film_direct(const Image& picture, Image& out, Image* before_grain
             if (in_place) cache_->release_exposed();
             exposed.buf = in_place ? gpu_->alloc_persistent(bytes, error) : gpu_->alloc(bytes, error);
             if (!exposed.buf) return false;
-            if (!gpu_->dispatch_groups((std::string("spk_film_scatter_") + scatter + "p").c_str(),
+            const uint32_t side = scatter.side;
+            if (!gpu_->dispatch_groups(scatter.kernel,
                                        {gpu::Arg::buf(raw.buf), gpu::Arg::inline_bytes(&P, 1), gpu::Arg::buf(exposed.buf),
                                         gpu::Arg::buf(sum.plane.buf), gpu::Arg::buf(sum.quarter.buf ? sum.quarter.buf : sum.plane.buf)},
                                        (P.sw + side - 1) / side, (P.sh + side - 1) / side, side, side, error)) return false;

@@ -27,6 +27,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -87,9 +88,14 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--library")
     ap.add_argument("--trace", help=argparse.SUPPRESS)
+    ap.add_argument("--warm-scatter", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
     if args.library:
         os.environ["SPEKTRALAB_ENGINE_LIBRARY"] = args.library
+    if args.warm_scatter:
+        with spk_ctypes.Engine() as engine:
+            engine.warm_up("kodak_portra_800", "kodak_portra_endura")
+        return 0
     if args.trace:
         trace(*eval(args.trace))  # noqa: S307  its own argument, from `traced`
         return 0
@@ -99,6 +105,26 @@ def main() -> int:
         nonlocal failures
         failures += not good
         print(f"{'ok  ' if good else 'FAIL'}  {text}")
+
+    # #224: an M2 on macOS 14 refused a 24x24 scatter group while exporting
+    # Portra 800 at 3392x5088. Keep the pitch but use partial tiles on both axes.
+    warm = subprocess.run([sys.executable, __file__, "--warm-scatter"], check=True, capture_output=True, text=True,
+                          env={**os.environ, "SPK_FILM_SMALL_TILES": "1", "SPK_METAL_PIPELINE_LOG": "1"})
+    compiled = set(re.findall(r"\[metal\] pipeline (\S+)", warm.stderr))
+    say(all(f"spk_film_scatter_{r}p_16" in compiled for r in (3, 4, 8, 9)),
+        "startup checks the compact pipelines before the first limited export")
+    sample = scene(799, 1199)
+    for radius, mm in [(8, 35.0 * 1200 / 5088), (3, 5.4), (4, 5.0), (9, 6.0)]:
+        params = {"film_stock": "kodak_portra_800", "print_stock": "kodak_portra_endura",
+                  "film_format_mm": mm * 1199 / 1200}
+        with spk_ctypes.Engine() as engine:
+            normal = render(engine, sample, params)
+        with patch.dict(os.environ, {"SPK_FILM_SMALL_TILES": "1"}):
+            took = traced({**params, "film_format_mm": mm}, [])[0]
+            say(f"spk_film_scatter_{radius}p_16" in took, f"limited group uses the 16x16 radius-{radius} scatter")
+            with spk_ctypes.Engine() as engine:
+                compact = render(engine, sample, params)
+            say(np.array_equal(normal, compact), f"radius {radius}: limited scatter covers partial tiles and matches full")
 
     img = scene(2400, 1600)
     with spk_ctypes.Engine() as engine:
