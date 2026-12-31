@@ -1,113 +1,245 @@
-# AGENTS.md — working notes for AI sessions on SpektraLab
+# AGENTS.md — SpektraLab for Mac
 
-> **SpektraLab 2 is the Mac app in `app/SpektraLab`**: a Mac Catalyst app (SwiftUI and UIKit, with
-> AppKit reached through the Objective-C runtime where Catalyst has no API of its own: the scroll
-> wheel, the open and save panels) on this repository's engine, **the SpektraLab engine**
-> (`engine/`). The 1.x app (`modern_UI/Spektrafilm`, SwiftUI + AppKit) is history: its sources
-> are no longer in the tree, and `modern_UI/` keeps only the assets other platforms read
-> (`modern_UI/README.md`). Where a document describes `modern_UI/Spektrafilm`,
-> `Session`, `Tools/*.py` or `SpektrafilmTests` as the app, it describes 1.x.
+This is the working guide for the **2.5.1** source tree. Check the current branch, tags,
+generator and binaries before reusing any version, timing or test count here.
 
-The SpektraLab engine is a C++/Metal implementation derived from spektrafilm by Andrea Volpato
-(GPL-3.0-or-later); the app is built around it. This file is the rules most tasks need; the detail
-lives beside it:
+**Mac distribution requires a Developer ID Application signature, hardened runtime,
+Apple notarization, a stapled universal DMG and Gatekeeper acceptance.** A successful
+Release build can still be ad-hoc signed. Never publish it directly.
 
-- `docs/agents/TRAPS.md` — the 35 traps in full (indexed below by the numbers the code cites).
-- `docs/agents/BUILD-AND-TEST.md` — environment, fixed experimental setup, parity harnesses,
-  the 1.x app's capture/snapshot tools and open-path timing log, black and white.
-- `app/SpektraLab/` — the app's own notes beside its sources (`ENGINE-WIRING.md`, `PAGES.md`,
-  `PAIR-WIRING.md`, `MAC-LIBRARY-DATA.md`, `LOCALIZATION.md`) and its self-tests (`tools/*_selftest*`).
-- `ARCHITECTURE.md` §0 (the map), §7 (the Mac app; §7.7 surfaces that show the frame, §7.8 export),
-  §8 (the engine), Appendix A (the 1.x app, which `desktop/` cites as §7.x). Read trap 26 before trusting
-  any green run, trap 33 before any green surface.
+## Start here
 
----
+- Confirm the requested platform and baseline. Inspect `git status -sb`, `git worktree list`,
+  the local and remote heads and any existing session. Preserve local-only commits, unrelated
+  changes and other sessions' work. When the owner specifies local main, record its SHA before
+  integration. Do not silently pull a different baseline.
+- Work on a dedicated branch in a dedicated worktree. From the repository root, for example,
+  `git worktree add -b <area>/<topic>-<date> .claude/worktrees/<topic> <base>`.
+  Commit there with focused evidence. The owner reviews and approves integration into main.
+  Merging locally, pushing commits and distributing binaries have separate scope.
+  Honor explicit approval already given for the task. Never infer release approval from a build request.
+- Announce edits to `AGENTS.md`, `ARCHITECTURE.md`, `API-SPEC-*` or `CONTRACT-*` before editing.
+  Keep private records, originals, credentials, raw logs and scheduler reports out of public changes.
+  Clean up only your own merged worktree and branch with `git worktree remove` and `git branch -d`.
+  Retain unmerged work unless the owner drops it. Save required evidence outside disposable build folders.
+- For a PR, inspect its current head, changes and actual behavior on the chosen base. Preserve
+  authorship and credit. Close a superseded PR only when its scope is covered and closure is authorized.
+  Leave partial work and unapproved product decisions open.
 
-## What this repo is
+## Product and code map
+
+The Mac app is [app/SpektraLab](app/SpektraLab), SwiftUI and UIKit on Mac Catalyst.
+AppKit-only operations use Objective-C runtime bridges. The C++20/Metal engine is linked
+through a C ABI. The app ships two separate helper executables. Python is used for tooling
+and reference comparisons. There is no CPU fallback for the Metal render pipeline.
+
+Read [ARCHITECTURE.md](ARCHITECTURE.md) §§0, 5 (Mac 2.x), 7 and 8, plus
+[build and test notes](docs/agents/BUILD-AND-TEST.md) and [traps](docs/agents/TRAPS.md).
+The 1.x appendix, old SwiftUI/AppKit test targets, `modern_UI/Spektrafilm` commands and
+historical packaging instructions are archival. [modern_UI](modern_UI/README.md) still
+supplies shared assets. Respect the separate desktop and Windows build paths.
+
+Paths below are relative to `app/SpektraLab/` unless specified.
+
+| Area | Start with | Invariants to verify |
+| --- | --- | --- |
+| Navigation and gestures | `PAGES.md`, `Sources/Mac/MacWindow.swift`, `MacShortcuts.swift`, `MacScrollZoom.swift` | Respect Apple HIG, keyboard focus, accessibility, gesture ownership and native scrolling. Single-picture Library mode owns pinch zoom and hand panning. A Film/Paper trackpad sequence must survive selection and momentum. |
+| Develop, Edit and export | `ENGINE-WIRING.md`, `Sources/Services/OpenFrameSession.swift`, `Sources/Engine/`, `Sources/Services/ExportService.swift` | Compare preview, full detail, canvas and exported files. Exercise held previews, LUTs, masks, proofing and multiple outputs where affected. A transient preview must not change the saved edit. |
+| RAW and portraits | `Sources/Engine/FrameDecoder.swift`, `LibRawDecode.swift`, `FaceSelection.swift` | Original, Compare, Crop and Film Edge use decoded RAW when available. Test embedded-preview fallback, orientation, dimensions and cache reuse. Inspect face and body boundaries and brush refinement. |
+| Library and import | `MAC-LIBRARY-DATA.md`, `Sources/Mac/Library/`, `Sources/Mac/LibraryUI/` | Preserve original files, source identity, revisions and per-variant state. Test stale selection, disappeared sources, refusals and relaunch. A linked Capture One catalog stays read-only. Test independent copies separately. |
+| Pair, layers and film edges | `PAIR-WIRING.md`, `Sources/Features/Pair/`, `Sources/Mac/Layers/`, [film edges](docs/FILM-EDGE-2.5.1.md) | Check seam placement, undo, masks, layer order, the chosen source at export and lettering coverage. |
+| Localization and updates | `LOCALIZATION.md`, `Sources/Services/UpdateCheck.swift` | Check actual localized layouts. The app compares version then numeric build and opens the download link. |
+
+Follow surrounding conventions. Keep observable UI state on the main actor, isolate shared
+mutable work, and preserve cancellation and stale-result checks. Keep C ABI calls `noexcept`.
+Use an isolated defaults suite and scratch library, copy fixtures before developing, and keep
+edits in the library's variant data. Never test against a user's working catalog or persist
+settings in their standard defaults.
+
+## Engine and data contracts
 
 > 不要为了修 rendering problem 去污染 material model。
->
-> **Do not pollute the material model to fix a rendering problem.** A film or
-> paper profile describes measured capability, not a control surface. Scene
-> placement belongs before the film, output headroom belongs after the print,
-> and the final look belongs in Layer 2. Fix the stage that owns the decision;
-> never rewrite a measured response to hide a limitation in another stage.
 
-- **One binary, no Python.** A C++/Metal engine (`engine/`) is compiled into the app behind a
-  hand-written `extern "C"` surface. No CPU fallback exists: a slow render is never "falling back"
-  (trap 18). A 45 MP full render is ~0.87 s.
-- **The Python reference is not here.** The fork's `src/` is the oracle for `engine/tests/parity_*.py`
-  and the only thing that can re-bake `engine/resources/` (tracked, so builds never need it).
-  Both take an explicit `PYTHONPATH` — `docs/agents/BUILD-AND-TEST.md`.
-- **The engine's data comes from the app bundle** (trap 14); `build_engine_mac.sh` lays it into
-  `EngineResources/`, which the build copies into the app. A build that did not rerun it carries
-  the previous resources, not none.
-- **The wire contract is live.** `API-SPEC-callable-render-service.md` is cited by `params.cpp`,
-  `engine.cpp`, `parity_schema.py`, `Params.swift` and the tests: **a wire change edits its section
-  in the same commit.** `CONTRACT-frontend-backend.md` §1 (the wire) still holds; its §4 split is history.
-- **Half the product is an interface.** `screenshots/` is the app as it renders, from the running app.
-  Look at it before changing the canvas or the rails.
+Treat the film and paper profiles as measured capabilities. Scene placement precedes
+film, output headroom follows print, and the final look belongs in Layer 2. Fix the stage
+that owns the error. Preserve the 81 × 5 nm sampling, profile data and log-exposure axis.
 
-## Build and test
+- Update [the render contract](API-SPEC-callable-render-service.md) with any wire change
+  in the same commit. Follow [the frontend contract](CONTRACT-frontend-backend.md) §1.
+  Check Swift serialization, C++ decoding, all consumers and `engine/tests/parity_schema.py`.
+  A new field needs the same nesting, defaults and units across them.
+- Preserve the safe Metal flags `-fmetal-math-mode=safe` and `-fmetal-math-fp32-functions=precise`
+  and the `spk_metal_math_probe` check. Keep kernels outside the Xcode target. Retain
+  `SPK_NODE` and blur component flushes required for buffer reuse. Read trap 21 before
+  touching `kMidgrayProbeColourSpace`.
+- Keep the render parity limit at 1/2550 (about 3.9e-4, §8.6). Any change needs owner
+  agreement and measurements. Preserve stricter case-specific checks. Compare wide-region
+  reprints at 1:1 against the whole frame. Keep float precision and let over-budget
+  exposures miss the cache. A packed exposure previously changed a sample by 4848/65535.
+- Use the external spektrafilm reference for parity and rebaking. Tracked resources ship
+  in the app. Do not restore `tests/baseline/`. Keep historical instrumentation and
+  expected failures intact where still present, including the old histogram marker until
+  the underlying issue is fixed.
+- Respect GPL-3.0-or-later and the separate CC BY-SA 4.0 attribution for spektrafilm
+  profiles and derivatives. See [notices](license/NOTICE.md). Keep third-party licenses,
+  source pins and model attribution with their artifacts. Avoid incompatible dependencies.
+
+## Build and coordination
+
+Use Xcode 27 or later with the Metal toolchain and Python 3. The Mac floor is macOS 14
+(Catalyst 17.0). Keep the generator, macabi objects and Metal deployment targets aligned.
+[The build workflow](.github/workflows/build.yml) checks a clean Debug build.
+A local gate still needs the proper Mac, fixtures and oracle even when CI is unavailable.
+
+Coordinate through [one shared session](app/SpektraLab/tools/gate/SWARM.md) across
+worktrees and SDK work. Reuse `SPK_SWARM_SESSION` when assigned. For a new session set
+`DELIVERY` to the agreed local ISO date and time. Run from the worktree root in Bash.
 
 ```bash
-# the Mac app (what CI builds, .github/workflows/build.yml)
-app/SpektraLab/tools/build_engine_mac.sh       # the engine for Mac Catalyst + its resources
-cd app/SpektraLab && python3 gen_project.py    # the Xcode project, generated from the tree
-xcodebuild -project SpektraLab.xcodeproj -scheme SpektraLab -configuration Debug \
-    -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath build/DerivedData build
-
-# the engine on its own (dylib for the parity harnesses, test drivers)
-engine/build.sh all          # spektralab.metallib + static lib + libspektralab_engine.dylib + test drivers + bundle
-engine/build.sh metallib     # just the kernels (after editing a .metal)
-engine/build.sh bundle       # sync resources into modern_UI/…/Resources/engine (read by desktop/ scripts, engine/stage-host.sh)
+set -euo pipefail
+RUNNER="$PWD/app/SpektraLab/tools/gate/swarm.py"
+if [[ -z "${SPK_SWARM_SESSION:-}" ]]
+then
+  SPK_SWARM_SESSION=$(python3 "$RUNNER" start --mode interactive --slots 2 \
+    --deliver-by "${DELIVERY:?set YYYY-MM-DDTHH:MM}") || exit 1
+fi
+export SPK_SWARM_SESSION
+printf 'Session file: %s\n' "$SPK_SWARM_SESSION"
+python3 "$RUNNER" status
+cd app/SpektraLab
 ```
 
-`build_engine_mac.sh` compiles `engine/` exactly as `engine/build.sh` does (the same sources, `-O2`,
-safe-math kernels for macOS 14, the app's floor since 2.4.2) for the Mac Catalyst target, because a Catalyst app cannot link a
-plain macOS object; it leaves `build/engine-macosx/{libspektralab_engine.a, EngineResources/}`, which
-`gen_project.py` links and copies into the app. Use Debug for development. Build Release for an authorized
-release or a specifically requested Release check. Debug evidence cannot verify code behind build flags.
+### Run tests under the shared lock
 
-- **Regenerate the project after adding or removing a Swift file**, and rerun `build_engine_mac.sh`
-  after adding an engine `.cpp` (it globs `engine/src/{core,gpu,pipeline}`). A missing Swift file
-  reads as `cannot find X in scope`; a stale engine library as a link error.
+The session file coordinates a group. The lock serializes managed commands for
+the same macOS user across sessions, repositories and worktrees. The lock lives
+at `/private/tmp/spektralab-swarm-<uid>/.spektralab-tests.lock`. Another terminal
+should export the same absolute `SPK_SWARM_SESSION` path and set `RUNNER` from
+its own checkout. Never copy the session file or delete the lock to skip a wait.
+
+In a second terminal, start at the other worktree root. Use the path printed by
+the coordinator and keep that session file available until all participants finish.
+
+```bash
+RUNNER="$PWD/app/SpektraLab/tools/gate/swarm.py"
+read -r SPK_SWARM_SESSION
+export SPK_SWARM_SESSION
+python3 "$RUNNER" status
+cd app/SpektraLab
+```
+
+From `app/SpektraLab`, with the variables above, run a small check first.
+An ordinary `gate.py` invocation automatically queues when the session is set.
+A plan only prints scope. Here the first command previews and the second runs
+the scheduler's own tests without building the application.
+
+```bash
+python3 tools/gate.py selftest --only swarm_selftest --plan
+python3 tools/gate.py selftest --only swarm_selftest --jobs 1
+```
+
+Give a long job an explicit time estimate. Wrap direct shell checks, Xcode and
+external SDK commands once. Nested gate steps inherit the lock. Do not nest
+`swarm.py run`, set `SPK_SWARM_HELD` yourself or background work inside a slot.
+
+```bash
+python3 "$RUNNER" run --minutes 15 -- nice -n 14 \
+  python3 tools/gate.py selftest --only stock_previews_selftest --jobs 1
+```
+
+Use `python3 "$RUNNER" dashboard --port 0` in another terminal to see the holder
+and queue. `--minutes` is an admission estimate. A queued command can be deferred
+if time runs short or resource pressure rises. For exit 3, inspect status, cutoff,
+fixture availability and the reported reason before retrying. The lock does not
+coordinate unmanaged commands or deduplicate equivalent checks.
+
+### Build a Debug app
+
+Use an active session, before freezing. From `app/SpektraLab` run the following.
+
+```bash
+python3 "$RUNNER" run --minutes 30 -- nice -n 14 env SPK_BUILD_JOBS=1 bash tools/build_engine_mac.sh
+python3 gen_project.py
+python3 "$RUNNER" run --minutes 65 -- nice -n 14 xcodebuild -jobs 1 \
+  -project SpektraLab.xcodeproj -scheme SpektraLab -configuration Debug \
+  -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath build/DerivedData \
+  OTHER_SWIFT_FLAGS='$(inherited) -j1 -num-threads 1' build
+```
+
+- Stop on command failure. Regenerate after Swift files change membership or build inputs
+  change. Rebuild the Catalyst engine after C++, Metal or resource changes. Check
+  `build/engine-macosx/libspektralab_engine.a`, `EngineResources/` and the final bundle.
+  A stale bundle can load old data. Generating without the engine can produce an unwired app.
+  Standalone `engine/build.sh all` from the root builds the parity dylib and drivers.
+- For low impact, use one compile and one test at a time, monitor pressure, swap and heat,
+  and serialize GPU and UI work. Check effective compiler settings and child processes.
+  Only schedule jobs safe to interrupt. Exclude migrations and library writes.
+  Keep each worktree's DerivedData, fixtures and binaries separate.
+- Workers use assigned `SPK_SWARM_TASK` values. One integrator owns the combined revision,
+  shared checks and reports. Reserve enough time before cutoff, record deferred work,
+  and use `freeze`, `handoff` and `report`. Do not publish the raw session or HTML replay.
+
+## Test gates
 
 ### Choosing checks
 
-- **Test the changed behavior.** From `app/SpektraLab`, start with `python3 tools/gate.py selftest --only <id>`.
-  Show a new regression test failing before the fix and passing after it. Batch related IDs with commas.
-  Rebuild the affected target when its inputs change. Documentation alone needs a diff and reference check.
-- **Match coverage to risk.** Inspect the running app for visible changes. Check original-file safety for
-  library writes, consumers for contract changes and engine parity for rendering changes. Keep the existing
-  thresholds. Register new tests in `tools/selftests.json` or `tools/gate_components.json` and run
-  `python3 tools/gate.py self-test` when the gate or its tables change.
-- **Local commits and owner-approved local merges** can use focused evidence on the integrated revision.
-  Do not run `change` or `full` solely to commit or merge locally. For wider coverage, preview
-  `python3 tools/gate.py change --plan --changed <base>` first. Shared code and contracts reach every
-  component. An unowned path can select the entire suite. If the plan exceeds the agreed scope, run the
-  relevant checks directly and record the gap. A plan supplies no test result.
-- **Coordinate once.** Use [one shared session](app/SpektraLab/tools/gate/SWARM.md) across worktrees.
-  Set `SPK_SWARM_SESSION` for all participants and `SPK_SWARM_TASK` per worker. Wrap direct builds and SDK
-  commands in `swarm.py run`. Workers build only what they need and run the smallest relevant check.
-  One integrator owns shared checks on the combined work. At cutoff use `freeze`, `handoff` and `report`.
-  Workers leave `change`, `full`, `release` and in-app checks to that integrator.
-- **Rerun with a reason.** Check existing results against the source, build, arguments and fixtures.
-  Rerun for changed inputs, missing coverage or a diagnosed invalid run. Keep failures visible. Never
-  share binaries between worktrees. Record scope, summary, duration and outstanding checks in the commit
-  or linked handoff. Keep private logs local.
-  In the 2026-12-29 overnight JSON, 104 self-test commands took 14 min 13 s to run and accumulated
-  108 min 43 s waiting. Waits overlap across workers. The lock serializes jobs without deduplicating them.
-- **Upstream and release** require separate owner approval. Before promoting to upstream main, run one
-  integrated `gate.py full`. For a release of the same revision, `gate.py release` already includes full
-  coverage plus broken-rule checks. Use that once for both. Run `gate.py timing` separately on a quiet Mac.
-  `swarm.py final` runs the full suite and is reserved for that explicit scope.
-  [Build and test details](docs/agents/BUILD-AND-TEST.md) cover fixtures and skipped cases.
-- **Read the duration and fixture count.** A full run normally takes minutes. Check for skipped inputs
-  on a short run (trap 26). Verify the executable matches the source before diagnosing a surprising result.
-  Exit 3 means incomplete.
-- **Look at the running app.** A green parity suite is not a correct picture (trap 23), a green unit not
-  a correct surface (trap 33), and offscreen snapshots cannot see a `CAMetalLayer`.
+Run from `app/SpektraLab`. Read [gate.py](app/SpektraLab/tools/gate.py),
+[selftests.json](app/SpektraLab/tools/selftests.json) and
+[the component table](app/SpektraLab/tools/gate_components.json) for the current selection.
+
+| Scope | Evidence |
+| --- | --- |
+| Local work and owner-approved local merges | Reproduce a regression before the fix, then pass it on the integrated revision. Batch related IDs with `python3 tools/gate.py selftest --only id1,id2`. Rebuild affected targets. Documentation alone needs diff, reference and command checks. |
+| Wider coverage | Preview `python3 tools/gate.py change --plan --changed <base>`. Shared or unowned paths can select the entire suite. A plan only describes scope. If it exceeds the agreed work, run relevant checks directly and record the gap. |
+| Gate or table edits | Register new checks, run `python3 tools/gate.py self-test` and exercise the changed behavior. |
+| Promotion to upstream main | One integrated `gate.py full` with owner authorization. In a shared session `swarm.py final` runs full. Keep this out of routine local commits. |
+| Release of the same revision | One `gate.py release` covers full and the broken-rule checks. It replaces a second full run. Run timing separately on a quiet machine. |
+| Timing | `python3 tools/gate.py timing --jobs 1`. Respect the configured load threshold (3.5 in 2.5.1). Report ungraded results separately. Use interleaved comparisons and `footprint -p <pid>` for Metal memory. Record actual measurements with claims. |
+
+Reserve full integration for the designated integrator. `python3 "$RUNNER" final`
+freezes the session and runs the integrated Debug full suite. It requires an already
+built app and sufficient time before delivery. For a release, coordinate a separate
+`gate.py release` run outside the development session instead of running both.
+For authorized distribution, maintainers follow `docs/agents/MAC-RELEASE.md`
+when present. All build and test instructions here work independently.
+
+- Build Debug for in-app checks and Release for shipment. Use the same source, version
+  inputs and engine. Debug coverage does not exercise Release-only flags. Verify the
+  executable, inputs, fixtures and reports before reusing results or diagnosing failures.
+- Default RAWs live in [curated_RAW_test](curated_RAW_test/README.md).
+  `SPEKTRALAB_RAW_TESTS` replaces the folder. Preserve the named fixtures and copy any
+  extra files to scratch. Set `SPEKTRALAB_REFERENCE_ROOT` to the external spektrafilm
+  checkout with `.venv/bin/python` and `src/`. See `tools/gate/engine_check.sh` for NumPy
+  and the six parity harnesses. A chart alone cannot establish parity.
+- Exit 3 or a required input missing means incomplete. Inspect elapsed time, actual
+  fixture counts, skips, hand checks, failing assertions and the final verdict. In
+  broken-rule runs, check that every deliberately introduced fault was caught.
+  The 2.5.1 rerun took 9454 seconds with one job, 85 self-test steps, 24 normal checks
+  and 24 broken-rule groups. These are historical observations, never hardcoded targets.
+- Match additional checks to risk. Use `tools/stock_grid_check.sh RAW` for trackpad
+  sequences, `tools/perf_check.sh --parts parts` for detail crops, and
+  `tools/lens_check.sh --adobe` for an installed Adobe tree. For RAW originals compare
+  against an independent decode and check missing-file fallback. Distinguish in-window
+  keyboard delivery from cross-process pointer tests. Record undelivered drags as manual.
+- Inspect the running app for visible changes. Compare the actual drawable with export
+  and any secondary surface. Offscreen snapshots miss a `CAMetalLayer`. Confirm which
+  frame and revision each queued export reads while selection or edits change. The old
+  `SurfaceAgreementTests` and `batchExporting` names describe the 1.x implementation.
+- Consult `screenshots/` before changing the canvas or rails. Keep captures current and
+  note UI changes in the commit. Obtain permission to replace owner captures such as
+  `screenshots/Screenshot_v2.png`. Never resample 1:1 grain or force-quit an open app.
+
+### Finish a session
+
+Only the coordinator closes the session. After all participants finish or defer
+their tasks, use the following for a focused work session. For an authorized
+integrated full run, follow the final procedure above before collecting reports.
+
+```bash
+python3 "$RUNNER" freeze
+python3 "$RUNNER" handoff > "$SPK_SWARM_SESSION.md"
+python3 "$RUNNER" report > "$SPK_SWARM_SESSION.html"
+```
 
 ## Trap index
 
@@ -145,78 +277,6 @@ Full text in `docs/agents/TRAPS.md`. 1–13 are the upstream Python/MLX engine's
 30. `exposure_compensation_ev` moves the negative and not the print.
 31. Colour dies in the toe long before tone does.
 32. AppKit offers a key to the menu before the focused text field.
-33. A green unit is not a correct surface — `SurfaceAgreementTests`.
-34. The exporter writes whatever frame is open — check `batchExporting`.
-35. Sidecars are not beside the photograph.
-
----
-
-## Conventions
-
-- **Match the file you are in.** Comments here explain *why* and record what
-  was measured; keep that density. Swift is `@Observable` + `@MainActor` for
-  model state, actors for anything shared across threads (`EngineClient`,
-  `DiskCacheStore`, `PrintWriteback`). C++ is C++20, `noexcept` at the ABI.
-- **Run `python3 gen_project.py` (in `app/SpektraLab`) after adding or removing a Swift file**, and
-  `tools/build_engine_mac.sh` after adding an engine `.cpp`. A missing Swift file reads as
-  `cannot find X in scope`; a stale engine library as a link error. (In 1.x both were
-  `Tools/gen-project.py`.)
-- **Anything that shows the frame gets a `SurfaceAgreementTests` case** (trap
-  33). Anything that changes the open frame checks `batchExporting` (trap 34).
-- **A test owns its inputs**: inject a `UserDefaults` suite (trap 24), copy
-  fixtures before opening them (a develop writes a sidecar), never read the
-  shared store for a persisted setting.
-- **Measure, then claim.** A speed or memory claim comes with its measurement
-  in the same message; memory is `footprint -p <pid>`, not RSS, which cannot
-  see the Metal pool (`rfc020-measurement-traps`). This machine drifts —
-  measure interleaved, never sequentially.
-- **Releases are ad-hoc zips** by the user's decision (no Developer ID; do not
-  re-propose). A fix that is not a release does not bump `MARKETING_VERSION`.
-- **`screenshots/` must match the interface**; when it moves, say so in the
-  commit. Captures are of the running app, not the snapshot harness; never
-  resample the 1:1 grain capture. The main captures are the user's own
-  (`Screenshot_v2.png`, the 2.2.0 Develop page, shown by both READMEs) —
-  ask before replacing them.
-  `Tools/capture-live.sh` force-quits every running SpektraLab — if the user
-  has one open, launch a second copy by hand instead.
-- **Do not delete the history, but do not follow it.** RFC-001…RFC-012 and
-  traps 1–13 describe the Python/MLX engine that stayed upstream. They are why
-  the port looks the way it does; their commands do not run here.
-
-## Do not
-
-- Do not push, and do not merge into `main`, without the owner's approval. **New work goes on a branch of its own
-  in a worktree of its own** (`git worktree add -b <area>/<topic>-<date> .claude/worktrees/<topic> <base>`), cut
-  from the latest release line, and **is committed there locally** with the evidence above. It is merged back
-  into `main` only after the owner has checked it by hand and approved it.
-- Do not leave a worktree behind. Once its branch is merged (or dropped by the owner), remove it:
-  `git worktree remove .claude/worktrees/<topic>`, `git branch -d <branch>`, and its build products and scratch
-  files with it (a debug build's `build/` is gigabytes). Never remove another session's worktree, or one whose
-  branch holds commits that are not merged.
-- Do not edit `AGENTS.md`, `ARCHITECTURE.md`, `API-SPEC-*` or `CONTRACT-*`
-  without saying so first — they belong to nobody in particular, and a peer
-  session may be reading them.
-- Do not restore `tests/baseline/`. See "Fixed experimental setup" in `docs/agents/BUILD-AND-TEST.md`.
-- Do not delete `Session.LoadClock` (the open-path instrument) or the
-  `core=native-metal` line it prints.
-- Do not remove the per-node `flush` in the pipeline's `SPK_NODE` macro, or the
-  one between `Blur::mixture` components, as a batching optimisation — trap 19.
-  They are what makes a freed buffer safe to reuse.
-- Do not drop `-fmetal-math-mode=safe` / `-fmetal-math-fp32-functions=precise`
-  from `engine/build.sh`, and do not move the kernels into the Xcode target
-  (which compiles `MTL_FAST_MATH = YES`). `spk_metal_math_probe` will refuse to start
-  the engine, which is the intended outcome, not a bug to work around.
-- Do not "fix" `kMidgrayProbeColourSpace` to use the input colour space without
-  reading trap 21 first.
-- Do not tighten the render-parity bar to float32 epsilon: no GPU path over 21
-  nodes meets it. It is 1/2550 = 3.9e-4, a tenth of an 8-bit step, by the owner's
-  decision of 2026-12-23 (3e-5 until then): the direct passes that made a render
-  2.6 to 8.7 times faster measure 3.1e-4 at worst. Do not loosen it further without
-  the owner and a measurement (`ARCHITECTURE.md` §8.6).
-- Do not add GPL-incompatible dependencies. The code is GPL-3.0-or-later; the
-  profiles under `engine/resources/profiles/` are CC BY-SA 4.0 with separate attribution
-  obligations.
-- Do not change the spectral shape (81 × 5 nm), the profile data, or the
-  log-exposure axis — every parity bar assumes them.
-- Do not remove the `XCTExpectFailure(strict: true)` marker on the histogram
-  case except in the commit that fixes the histogram (trap 33).
+33. Check actual display surfaces against export. The old test name was `SurfaceAgreementTests`.
+34. Verify the queued frame and edit at export time. The old guard was `batchExporting`.
+35. Locate variant edits in the library before working with sidecars.
