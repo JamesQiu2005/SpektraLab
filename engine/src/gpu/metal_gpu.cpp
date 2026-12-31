@@ -657,7 +657,7 @@ public:
     bool encode(const char* kernel, const std::vector<Arg>& args, size_t n_threads, size_t groups_x, size_t groups_y,
                 size_t tile_w, size_t tile_h, std::string& error) {
         if (n_threads == 0) return true;
-        MTL::ComputePipelineState* pso = pipeline(kernel, error);
+        MTL::ComputePipelineState* pso = pipeline(kernel, error, tile_w * tile_h);
         if (!pso) return false;
         MTL::ComputeCommandEncoder* enc = encoder(error);
         if (!enc) return false;
@@ -1095,7 +1095,8 @@ private:
     MTL::BinaryArchive* archive_ = nullptr;
     bool archive_attempted_ = false;
 
-    MTL::ComputePipelineState* pipeline(const char* name, std::string& error) {
+    // `tile`: the threads a fixed threadgroup of this kernel has (`dispatch_groups`), 0 for a kernel with none.
+    MTL::ComputePipelineState* pipeline(const char* name, std::string& error, size_t tile = 0) {
         auto it = pipelines_.find(name);
         if (it != pipelines_.end()) return it->second;
         // Engine callers include CLI/tests without an Objective-C run loop.
@@ -1128,10 +1129,22 @@ private:
             desc->setBinaryArchives(NS::Array::array(archives, 1));
             pso = device_->newComputePipelineState(desc, MTL::PipelineOptionFailOnBinaryArchiveMiss, nullptr, &err);
         }
-        const bool hit = pso != nullptr;
+        bool hit = pso != nullptr;
         if (!pso && !required) {
             desc->setBinaryArchives(nullptr);
             pso = device_->newComputePipelineState(desc, MTL::PipelineOptionNone, nullptr, &err);
+        }
+        // Left to itself the driver's compiler trades threads for registers, and how many it leaves is its own
+        // choice, by GPU and by macOS: `spk_film_scatter_8p` has 512 on an M2 under macOS 15.1, 64 fewer than its
+        // 24 x 24 tile, and every full-size export failed there. Asked for the tile's threads, it compiles for them.
+        if (pso && tile > pso->maxTotalThreadsPerThreadgroup()) {
+            desc->setBinaryArchives(nullptr);
+            desc->setMaxTotalThreadsPerThreadgroup(NS::UInteger(tile));
+            if (auto* wider = device_->newComputePipelineState(desc, MTL::PipelineOptionNone, nullptr, &err)) {
+                pso->release();
+                pso = wider;
+                hit = false;
+            }
         }
         desc->release();
         fn->release();
