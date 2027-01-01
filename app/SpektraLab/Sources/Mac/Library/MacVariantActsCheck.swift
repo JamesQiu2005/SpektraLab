@@ -541,12 +541,16 @@ enum MacVariantActsCheck {
         tracking.observe()
         defer { NotificationCenter.default.removeObserver(tracking) }
         let interaction = Task { @MainActor in
-            await pause(1.5)
+            // A language change rebuilds the native menu. Sample it while
+            // AppKit is tracking this click, once its items have arrived.
+            _ = await until(5) { !Self.items(tracking.visible).isEmpty }
             let items = Self.items(tracking.visible)
-            r.note("context menu contents", ["items": items.map(\.title), "expected": name])
-            print("variant-acts-check: MENU OPEN \(ProcessInfo.processInfo.processIdentifier) \(name)")
-            fflush(stdout)
-            await pause(4)
+            r.note("context menu contents", ["items": items.map(\.title), "expected": name, "opened": tracking.opened])
+            if !items.isEmpty {
+                print("variant-acts-check: MENU OPEN \(ProcessInfo.processInfo.processIdentifier) \(name)")
+                fflush(stdout)
+                await pause(4)
+            }
             let cancel = NSSelectorFromString("cancelTracking")
             if let shown = tracking.visible, shown.responds(to: cancel) { _ = shown.perform(cancel) }
             return items
@@ -559,12 +563,14 @@ enum MacVariantActsCheck {
             && shown.contains { $0.title == L("Delete Variant") } == variant
         r.check(posted && correct && ended, "\(name): the intended native menu opened and closed")
         await pause(0.5)
-        r.note("context menu: \(name)", ["posted": posted, "at": "\(at)", "cells_found": found.count])
+        r.note("context menu: \(name)", ["posted": posted, "at": "\(at)", "cells_found": found.count,
+                                        "opened": tracking.opened, "closed": ended])
     }
 
     @MainActor
     private final class MenuTracking: NSObject {
         weak var visible: NSObject?
+        private(set) var opened = 0
 
         func observe() {
             let center = NotificationCenter.default
@@ -573,6 +579,7 @@ enum MacVariantActsCheck {
         }
         @objc private func begin(_ note: Notification) {
             guard let menu = note.object as? NSObject, menu.responds(to: NSSelectorFromString("itemArray")) else { return }
+            opened += 1
             visible = menu
         }
         @objc private func end(_ note: Notification) {
