@@ -549,6 +549,12 @@ enum MacVariantCheck {
         ClientProofSheet.checkReply?([code.lowercased(), code, "invalid"].joined(separator: ", "))
         let matched = await wait(5) { ClientProofSheet.checkSelect != nil }
         MacExportCheck.snapshot("client-replies", out: out)
+        let language = Language.shared.current
+        for lang in [AppLanguage.simplified, .traditional, .japanese, language] where lang != Language.shared.current {
+            Language.shared.choose(lang)
+            await MacMasksCheck.pause(0.3)
+            if lang != language { MacExportCheck.snapshot("client-replies-\(lang.rawValue)", out: out) }
+        }
         ClientProofSheet.checkSelect?()
         r.check(matched && !browser.modal && browser.selection == [cells[1].id] && browser.focus == cells[1].id,
                 "duplicate and invalid replies select just the requested variant")

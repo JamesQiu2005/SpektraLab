@@ -115,7 +115,8 @@ struct ClientProofSheet: View {
     @State private var batches: [ClientProof] = []
     @State private var selected = ""
     @State private var reply = ""
-    @State private var message = ""
+    @State private var savedName: String?
+    @State private var error: String?
     @State private var work: Task<Void, Never>?
     @State private var loading = true
     @State private var progress = ""
@@ -140,10 +141,12 @@ struct ClientProofSheet: View {
             HStack {
                 Text(L("Numbered PDF") + " · \(chosen.count)").font(.headline)
                 Spacer()
-                Button(L("Export Proofs…")) { export() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canExport)
-                    .accessibilityIdentifier("proof.export")
+                Button { export() } label: {
+                    Text(L("Export Proofs…")).foregroundStyle(Theme.onSelection)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!canExport)
+                .accessibilityIdentifier("proof.export")
             }
             Text(L("The PDF shows photos and codes only. The matching batch stays on this Mac."))
                 .font(.callout).foregroundStyle(Theme.secondaryText)
@@ -154,12 +157,15 @@ struct ClientProofSheet: View {
                     Button(L("Cancel")) { work?.cancel() }
                 }
             }
-            if !message.isEmpty { Text(message).textSelection(.enabled) }
+            if let savedName { Text(L("Saved") + Fmt.dot + savedName).textSelection(.enabled) }
+            if let error { Text(error).textSelection(.enabled) }
             Divider()
             if !batches.isEmpty {
                 Picker(L("Proof batch"), selection: $selected) {
                     ForEach(batches) { b in
-                        Text(b.id + "   ·   " + b.date.formatted(date: .abbreviated, time: .shortened) + "   ·   \(b.keys.count)").tag(b.id)
+                        let date = b.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened)
+                            .locale(Language.shared.current.locale))
+                        Text(b.id + "   ·   " + date + "   ·   \(b.keys.count)").tag(b.id)
                     }
                 }
                 .disabled(busy)
@@ -198,7 +204,7 @@ struct ClientProofSheet: View {
                 guard !Task.isCancelled, store.selectedSourceID == source else { return }
                 selected = batches.first?.id ?? ""
                 if !batches.isEmpty { await store.loadAll() }
-            } catch { message = L("Proof batches could not be read.") }
+            } catch { self.error = L("Proof batches could not be read.") }
         }
         #if DEBUG
         .onChange(of: loading, initial: true) { _, loading in
@@ -224,7 +230,9 @@ struct ClientProofSheet: View {
             HStack {
                 Text(L("Valid codes") + "  \(ids.count)    ·    " + L("Duplicates") + "  \(result.duplicates)")
                 Spacer()
-                Button(L("Select Matches"), action: select)
+                Button(action: select) {
+                    Text(L("Select Matches")).foregroundStyle(Theme.onSelection)
+                }
                 #if DEBUG
                 .onChange(of: ids, initial: true) { _, current in
                     if CommandLine.arguments.contains("--variant-check") { Self.checkSelect = current.isEmpty ? nil : select }
@@ -250,7 +258,8 @@ struct ClientProofSheet: View {
         let revision = store.sourceRevision
         let selection = browser.selectionRevision
         let rows = chosen
-        message = ""
+        savedName = nil
+        error = nil
         work = Task {
             defer { work = nil; progress = "" }
             let url: URL
@@ -268,10 +277,10 @@ struct ClientProofSheet: View {
                 batches.insert(made, at: 0)
                 selected = made.id
                 reply = ""
-                message = L("Saved") + Fmt.dot + saved.lastPathComponent
+                savedName = saved.lastPathComponent
             } catch is CancellationError {
             } catch {
-                message = L("Proof export failed. Check the originals, LUTs and destination.")
+                self.error = L("Proof export failed. Check the originals, LUTs and destination.")
             }
         }
     }
