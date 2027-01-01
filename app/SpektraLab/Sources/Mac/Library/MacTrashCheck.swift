@@ -403,7 +403,8 @@ enum MacTrashCheck {
         return unsafeBitCast(panel.method(for: send), to: Send.self)(panel, send, event)
     }
 
-    private static func pressAlert(_ choice: String, confirm: Bool, capture: String, usingEscape: Bool = false) -> Bool {
+    static func pressAlert(_ choice: String, confirm: Bool, capture: String, usingEscape: Bool = false,
+                           matching notice: String? = nil) -> Bool {
         guard let app = (NSClassFromString("NSApplication") as? NSObject.Type)?.value(forKey: "sharedApplication") as? NSObject,
               let all = app.value(forKey: "windows") as? [NSObject], let buttonClass = NSClassFromString("NSButton") else { return false }
         for window in all where window.value(forKey: "isVisible") as? Bool == true {
@@ -419,6 +420,7 @@ enum MacTrashCheck {
                    let label = view.value(forKey: "stringValue") as? String, !label.isEmpty, !label.hasPrefix("<NSImage") { labels.append(label) }
                 views += (view.value(forKey: "subviews") as? [NSObject]) ?? []
             }
+            if let notice, buttons.count != 1 || !labels.contains(notice) { continue }
             guard buttons[choice] != nil, let button = buttons[confirm ? choice : L("Cancel")] else {
                 continue
             }

@@ -136,9 +136,15 @@ enum MacVariantActsCheck {
     /// The Image menu's item titled `title`, performed as a click on it performs it. False where it is not there.
     @discardableResult
     static func press(_ title: String) async -> Bool {
-        guard let menu = await imageMenu() else { return false }
-        let titles = items(menu).map(\.title)
-        guard let i = titles.firstIndex(of: title) else { return false }
+        guard let menu = await imageMenu() else {
+            print("variant-acts-check: no Image menu for \(title)")
+            return false
+        }
+        let choices = items(menu)
+        guard let i = choices.firstIndex(where: { $0.title == title && $0.enabled }) else {
+            print("variant-acts-check: unavailable \(title) among \(choices.map { "\($0.title) \($0.enabled)" })")
+            return false
+        }
         let sel = NSSelectorFromString("performActionForItemAtIndex:")
         typealias Perform = @convention(c) (AnyObject, Selector, Int) -> Void
         unsafeBitCast(menu.method(for: sel), to: Perform.self)(menu, sel, i)
@@ -333,10 +339,22 @@ enum MacVariantActsCheck {
                 actions.refusal = nil
                 acts.perform(.delete, [held], model: model)
                 let refusedWhile = actions.refusal, askedWhile = acts.confirmingDelete
+                let why = L("This variant is being exported. Delete it when the export is done.")
+                // This is an intentional refusal. Once AppKit presents the
+                // panel, clearing its binding alone can leave the menu blocked.
+                if !MacCellFrameProbe.recording {
+                    actions.refusal = nil
+                    actions.refusalTitle = nil
+                }
                 let menuWhile = items(await imageMenu())
                 let stillRunning = model.exporter.isExporting
-                actions.refusal = nil
-                let why = L("This variant is being exported. Delete it when the export is done.")
+                if MacCellFrameProbe.recording {
+                    let clicked = await until(6) {
+                        MacTrashCheck.pressAlert(L("OK"), confirm: true, capture: "held", matching: why)
+                    }
+                    let dismissed = await until(5) { actions.refusal == nil }
+                    r.check(clicked && dismissed, "E: OK dismissed the native export refusal before the next menu")
+                }
                 r.note("E. Delete while a batch holds the variant", ["begun": begun, "refusal": refusedWhile ?? "-", "asked": askedWhile,
                                                                     "menu": menuWhile.map { "\($0.title) \($0.enabled ? "on" : "greyed")" },
                                                                     "still_exporting_at_menu": stillRunning])
@@ -390,6 +408,12 @@ enum MacVariantActsCheck {
                     }
                 }
                 Language.shared.choose(.english)
+                // The last context click selected a pair. Check that the bar
+                // follows selection again before switching pages.
+                choose([cells(store, "P1.jpg")[0]])
+                let after = items(await imageMenu())
+                r.check(after.contains { $0.title == L("New Variant") && $0.enabled },
+                        "C: after closing the pair menu the Image menu follows P1 again")
             }
 
             // D. In Develop: New from the Image menu opens it; Delete of the open variant moves to its neighbour.
@@ -404,6 +428,8 @@ enum MacVariantActsCheck {
             p = cells(store, "P1.jpg")
             let fourth = p.last?.develop?.frameID
             let onPage = await until(20) { fourth != nil && MacShellBar.shared.develop?.frameID == fourth }
+            r.note("D. New in Develop", ["pressed": pressed, "cells": p.count, "on_page": onPage,
+                                         "busy": acts.busy, "refusal": actions.refusal ?? "-"])
             r.check(pressed && p.count == 4 && onPage, "D: New Variant from the Image menu in Develop opens the new variant on the page")
             for lang in [AppLanguage.english, .simplified] {
                 Language.shared.choose(lang)
@@ -493,45 +519,65 @@ enum MacVariantActsCheck {
         }
     }
 
-    /// The context menu of `cell` (its grid cell's `UIContextMenuInteraction`, presented at the cell's middle through
-    /// UIKit's own `_presentMenuAtLocation:`, as a right click does), held while the script captures the screen's windows
-    /// of this process (`MENU OPEN`), then dismissed.
+    /// Right-click the cell through the app's own window. Hold the native
+    /// menu for the script to capture this process's windows, then dismiss it.
     static func contextMenu(on cell: MacImage, named name: String, _ r: Report) async {
         choose([cell])
         MacLibraryBrowser.shared.scrollTarget = cell.id
         await pause(1)
-        guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.windows.first }).first else { return }
-        // The cell's frame in the window, as the grid laid it out (`MacCellFrameProbe`, recorded under this check's flag).
-        let found = MacCellFrameProbe.frames[cell.id].map { [$0] } ?? []
-        let ordered = found
-        let index = 0
-        // The grid's cells' menus are the hosting view's one interaction, at the point pressed.
-        func holder(_ v: UIView) -> UIView? {
-            if v.interactions.contains(where: { $0 is UIContextMenuInteraction }), v.bounds.width >= window.bounds.width * 0.9 { return v }
-            for s in v.subviews { if let h = holder(s) { return h } }
-            return nil
+        guard let window = MacHIDPost.window else {
+            r.check(false, "\(name): cannot locate the grid window")
+            return
         }
-        let host = holder(window)
-        guard let host, let menu = host.interactions.compactMap({ $0 as? UIContextMenuInteraction }).first,
-              ordered.indices.contains(index) else {
-            r.note("context menu: no cell or no interaction", ["cells": found.count]); return
+        // Read the live view after scrolling. A lazy row can have the same
+        // geometry after a reflow while now hosting an entirely different ID.
+        let found = MacCellFrameProbe.visibleFrames(cell.id, in: window)
+        guard found.count == 1, let frame = found.first else {
+            r.check(false, "\(name): expected one visible cell and its menu, found \(found.count) cells")
+            return
         }
-        let view = host
-        let at = host.convert(CGPoint(x: ordered[index].midX, y: ordered[index].midY), from: window)
-        let sel = NSSelectorFromString("_presentMenuAtLocation:")
-        guard menu.responds(to: sel) else { r.note("context menu: UIKit has no _presentMenuAtLocation:"); return }
-        typealias Present = @convention(c) (AnyObject, Selector, CGPoint) -> Void
-        let present = unsafeBitCast(menu.method(for: sel), to: Present.self)
-        Task { @MainActor in
+        let at = CGPoint(x: frame.midX, y: frame.midY)
+        let tracking = MenuTracking()
+        tracking.observe()
+        defer { NotificationCenter.default.removeObserver(tracking) }
+        let interaction = Task { @MainActor in
             await pause(1.5)
+            let items = Self.items(tracking.visible)
+            r.note("context menu contents", ["items": items.map(\.title), "expected": name])
             print("variant-acts-check: MENU OPEN \(ProcessInfo.processInfo.processIdentifier) \(name)")
             fflush(stdout)
             await pause(4)
-            menu.dismissMenu()
+            let cancel = NSSelectorFromString("cancelTracking")
+            if let shown = tracking.visible, shown.responds(to: cancel) { _ = shown.perform(cancel) }
+            return items
         }
-        present(menu, sel, at)
-        await pause(6.5)
-        r.note("context menu: \(name)", ["presented_on": String(describing: type(of: view)), "at": "\(at)", "cells_found": found.count])
+        let posted = await MacHIDPost.rightClick(at) { _ = await interaction.value }
+        let shown = await interaction.value
+        let ended = await until(4) { tracking.visible == nil }
+        let variant = cell.kind != .pair
+        let correct = shown.contains { $0.title == L("New Variant") && $0.enabled == variant }
+            && shown.contains { $0.title == L("Delete Variant") } == variant
+        r.check(posted && correct && ended, "\(name): the intended native menu opened and closed")
+        await pause(0.5)
+        r.note("context menu: \(name)", ["posted": posted, "at": "\(at)", "cells_found": found.count])
+    }
+
+    @MainActor
+    private final class MenuTracking: NSObject {
+        weak var visible: NSObject?
+
+        func observe() {
+            let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(begin(_:)), name: .init("NSMenuDidBeginTrackingNotification"), object: nil)
+            center.addObserver(self, selector: #selector(end(_:)), name: .init("NSMenuDidEndTrackingNotification"), object: nil)
+        }
+        @objc private func begin(_ note: Notification) {
+            guard let menu = note.object as? NSObject, menu.responds(to: NSSelectorFromString("itemArray")) else { return }
+            visible = menu
+        }
+        @objc private func end(_ note: Notification) {
+            if note.object as? NSObject === visible { visible = nil }
+        }
     }
 
     static func paste(_ model: AppServices, _ exposure: Double, _ id: UUID) {
@@ -623,11 +669,39 @@ enum MacVariantActsCheck {
 struct MacCellFrameProbe: ViewModifier {
     let id: MacImage.ID
     static let recording = CommandLine.arguments.contains("--variant-acts-context-menu")
-    @MainActor static var frames: [MacImage.ID: CGRect] = [:]
+    private final class Cell: UIView {
+        var image: MacImage.ID?
+    }
+
+    private struct Marker: UIViewRepresentable {
+        let image: MacImage.ID
+        func makeUIView(context: Context) -> Cell {
+            let view = Cell()
+            view.isUserInteractionEnabled = false
+            view.accessibilityElementsHidden = true
+            return view
+        }
+        func updateUIView(_ view: Cell, context: Context) { view.image = image }
+    }
+
+    @MainActor static func visibleFrames(_ id: MacImage.ID, in window: UIWindow) -> [CGRect] {
+        var found: [CGRect] = []
+        func visit(_ view: UIView, inside clip: CGRect) {
+            guard !view.isHidden, view.alpha > 0 else { return }
+            let frame = view.convert(view.bounds, to: window)
+            let area = frame.intersection(clip)
+            if let marker = view as? Cell, marker.image == id, !area.isEmpty {
+                found.append(area)
+            }
+            for child in view.subviews { visit(child, inside: view.clipsToBounds ? area : clip) }
+        }
+        visit(window, inside: window.bounds)
+        return found
+    }
 
     func body(content: Content) -> some View {
         if Self.recording {
-            content.onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { f in Self.frames[id] = f }
+            content.background(Marker(image: id))
         } else {
             content
         }

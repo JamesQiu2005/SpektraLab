@@ -45,6 +45,17 @@ enum MacHIDPost {
         }
     }
 
+    /// A secondary click through the window's own event queue. Keep the
+    /// activation guard until the caller has inspected and closed the menu.
+    static func rightClick(_ p: CGPoint, inspect: () async -> Void) async -> Bool {
+        await act("right click \(f(p))") { w in
+            await mouse(5, p, w)
+            await mouse(3, p, w)
+            await mouse(4, p, w)
+            await inspect()
+        }
+    }
+
     /// Moved to `from`, pressed, held still `hold` seconds, `steps` drags to `to`, a rest, lifted. `from == to`: a click.
     static func drag(_ from: CGPoint, _ to: CGPoint, steps: Int = 24, hold: Double = 0) async -> Bool {
         await act("drag \(f(from)) → \(f(to)) in \(steps)\(hold > 0 ? ", held \(hold) s" : "")") { w in
@@ -239,7 +250,7 @@ enum MacHIDPost {
         guard let method = class_getClassMethod(cls, sel) else { return }
         typealias Make = @convention(c) (AnyClass, Selector, UInt, CGPoint, UInt, Double, Int, AnyObject?, Int, Int, Float) -> Unmanaged<AnyObject>?
         let make = unsafeBitCast(method_getImplementation(method), to: Make.self)
-        let down = type == 1 || type == 6
+        let down = type == 1 || type == 3 || type == 6
         guard let e = make(cls, sel, type, inWindow(p, t), 0, ProcessInfo.processInfo.systemUptime, t.number, nil, 0,
                            type == 5 ? 0 : 1, down ? 1 : 0)?.takeUnretainedValue() as? NSObject else { return }
         post(e)
