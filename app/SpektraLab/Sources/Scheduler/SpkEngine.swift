@@ -377,11 +377,13 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
     }
 
     private func trimPool() async -> UInt64 {
-        let engine = self.engine
         return await withCheckedContinuation { (done: CheckedContinuation<UInt64, Never>) in
             // Not on `work`: the pool takes its own lock and frees only what nothing holds, so it need not wait
             // for a render to end — which is when memory pressure is likeliest.
-            DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: UInt64(spk_trim_pool(engine, 0))) }
+            // Keep the owning engine alive through the asynchronous C call.
+            DispatchQueue.global(qos: .userInitiated).async {
+                done.resume(returning: UInt64(spk_trim_pool(self.engine, 0)))
+            }
         }
     }
 

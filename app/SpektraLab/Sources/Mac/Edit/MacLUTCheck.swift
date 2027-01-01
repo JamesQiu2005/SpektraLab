@@ -835,6 +835,27 @@ enum MacLUTCheck {
             let blocked = await MacMasksCheck.until(30) { pair.isFinished }
             step("strict: missing table blocks both formats", began && blocked && pair.saved == 0 &&
                  pair.problems.count == 2 && pair.retryable.isEmpty, "no ordinary retry while missing")
+            // Share stops at the temporary files the page would offer. Never open
+            // a sharing service from a check.
+            let share = MacExportRun()
+            var sharing = recipe
+            sharing.destination = .share
+            let sharingStarted = share.start([ids[0], ids[1]], recipe: sharing, folder: nil,
+                                             exporter: model.exporter, requireLUTs: true)
+            let shared = await MacMasksCheck.until(60) { share.isFinished }
+            step("strict: Share only offers the eligible file",
+                 sharingStarted && shared && share.shareFiles.count == 1 &&
+                 share.shareFiles.allSatisfy { fm.fileExists(atPath: $0.path) } &&
+                 share.problems.compactMap(\.frameID) == [ids[1]] && share.lines.last?.blockedLUT?.id == swap.id, "")
+            let sheet = MacExportRun(), paper = out.appending(path: "sheets")
+            var layout = PrintLayout(paper: .in4x6)
+            layout.ppi = 150
+            let sheetStarted = sheet.start([ids[1]], recipe: recipe, folder: paper,
+                                           exporter: model.exporter, sheet: layout, requireLUTs: true)
+            let withheld = await MacMasksCheck.until(30) { sheet.isFinished }
+            step("strict: no sheet printed without its LUT",
+                 sheetStarted && withheld && sheet.saved == 0 && sheet.lines.first?.blockedLUT?.id == swap.id &&
+                 ((try? fm.contentsOfDirectory(atPath: paper.path)) ?? []).isEmpty, "")
             _ = await luts.importFiles([cube], encoding: .srgb)
             try? await Task.sleep(for: .milliseconds(500))
             MacExportCheck.snapshot("strict-restored", out: out)
@@ -877,6 +898,20 @@ enum MacLUTCheck {
             let complete = await MacMasksCheck.until(60) { pair.isFinished }
             step("strict: restored pair uses one look", resumed && complete && pair.saved == 2 && pair.problems.isEmpty &&
                  pair.lines.allSatisfy { $0.details != nil && $0.blockedLUT == nil && $0.withoutLUT == nil }, "JPEG and TIFF")
+            step("strict: no retry for a past Share request", share.restoredSlots(in: library).isEmpty &&
+                 !share.retryRestoredLUTs(in: library, exporter: model.exporter), "")
+            let resumedSheet = sheet.retryRestoredLUTs(in: library, exporter: model.exporter)
+            let completeSheet = await MacMasksCheck.until(60) { sheet.isFinished }
+            guard resumedSheet && completeSheet, sheet.saved == 1, sheet.problems.isEmpty,
+                  let row = sheet.lines.first, row.blockedLUT == nil, row.withoutLUT == nil, case .saved(let url) = row.state,
+                  let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let image = CGImageSourceCreateImageAtIndex(src, 0, nil),
+                  let tags = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] else {
+                return step("strict: restored sheet", false, "missing or unreadable sheet")
+            }
+            step("strict: restored sheet keeps its layout and resolution",
+                 [image.width, image.height].sorted() == [600, 900] && ExportWriter.resolution(tags) == layout.ppi,
+                 "\(image.width)×\(image.height) at \(ExportWriter.resolution(tags) ?? 0) PPI")
         } catch { step("strict: read back files", false, error.localizedDescription) }
     }
 
