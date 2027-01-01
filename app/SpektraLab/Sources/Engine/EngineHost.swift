@@ -173,6 +173,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
         /// where it is there and of this request's stamp, the export is made from
         /// it and the engine is not run (`cached`).
         var fullRender: FullRender.Ask? = nil
+        var exportSnapshot: ExportReuse.Snapshot? = nil
         /// Apply Film Emulation off: the cut Apple's decode is given (`DigitalDecode`) — the whole of the
         /// frame's geometry, the engine taking none of it. Nil: the film, through the engine.
         var digital: Geometry? = nil
@@ -301,6 +302,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
     private let lock = NSLock()
     private var requests: [UUID: Request] = [:]
     private var exports: [UUID: ExportOutcome] = [:]
+    private let reuse = ExportReuse()
     private var cards: [UUID: CGImage] = [:]
     private var regions: [UUID: RenderedPixels] = [:]
     private var feeds: [UUID: Feed] = [:]
@@ -532,6 +534,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
 
     func decode(_ job: RenderJob, device: MTLDevice) throws -> DecodedFrame {
         guard var r = request(job.id) else { throw EngineError.failed("no frame was handed over for this job") }
+        if job.kind == .export, let kept = reuse.takeDecode(job) { return kept }
         let generation = r.sourceGeneration ?? feed(for: r.frameID)?.source.generation
         if let piece = r.piece {
             if let strip = r.strip {
@@ -883,6 +886,16 @@ final class EngineHost: FrameSource, @unchecked Sendable {
     }
     #endif
 
+    func deliverEncoded(_ job: RenderJob) -> PixelSize? {
+        guard let r = request(job.id), let written = reuse.begin(job, r) else { return nil }
+        exported(job.id, .written(written))
+        return written.size
+    }
+
+    func openedExport(_ job: RenderJob, _ frame: DecodedFrame) { reuse.opened(job, frame: frame) }
+    func endExport() { reuse.end() }
+    func trimExports() { reuse.trim() }
+
     /// An export whose render the page's zoom kept (`FullRender`): read back,
     /// the engine not asked. Only where the file is whole and of this request's stamp.
     func cached(_ job: RenderJob, device: MTLDevice) throws -> RenderedPixels? {
@@ -890,9 +903,11 @@ final class EngineHost: FrameSource, @unchecked Sendable {
         // any export with a map: its curve is its session's (`Request.hdrCurve`), and a kept render has none.
         guard let r = request(job.id), case .export(let order) = r.purpose, r.slideHDR == nil, !order.gainMap,
               let ask = r.fullRender,
-              let reader = FullRender.Reader(ask.url, stamp: ask.stamp) else { return nil }
+              let reader = FullRender.Reader(ask.url, stamp: ask.stamp),
+              let original = ExportRevision(r.source), original.stamp == ask.sourceStamp else { return nil }
         let started = DispatchTime.now().uptimeNanoseconds
         let pixels = try reader.pixels(device: device)
+        guard original.current else { return nil }
         let ms = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6
         log.info("an export from the kept full render: \(pixels.size.width) x \(pixels.size.height) read in \(ms, format: .fixed(precision: 0)) ms")
         onDelivery?(.proxy(frame: r.frameID, event: RawProxy.Event(url: ask.url, bytes: Int64(reader.header.fileBytes), made: false)))
@@ -1252,6 +1267,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
                 let edited = (order.adjustments.map { $0.isActive ? ", edited after the print (" + $0.changedTools.map(\.rawValue).joined(separator: ", ") + ")" : "" } ?? "") + layered
                 let hdr = written.hdr.map { ", HDR " + $0 } ?? ""
                 log.info("exported \(order.url.lastPathComponent, privacy: .public): \(written.size.width) x \(written.size.height), \(order.format.rawValue, privacy: .public) \(order.format.bitDepth)-bit in \(order.colour.engineName, privacy: .public)\(edited, privacy: .public)\(hdr, privacy: .public), \(Double(written.bytes) / 1_048_576, format: .fixed(precision: 1)) MB, written in \(written.seconds, format: .fixed(precision: 2)) s")
+                if !engine.isCancelled(job.id) { reuse.keep(job, written: written) }
                 exported(job.id, .written(written))
             case .card:
                 // Kept for the service to take when the job has ended (`takeCard`), as an export's file is.

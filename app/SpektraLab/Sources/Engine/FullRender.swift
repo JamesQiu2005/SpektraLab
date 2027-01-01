@@ -33,6 +33,7 @@
 
 import Accelerate
 import Foundation
+import os
 
 enum FullRender {
     /// Where a frame's full render is or would be, and what it is of.
@@ -42,6 +43,8 @@ enum FullRender {
         var stamp: String
         /// 镜头校正 as `stamp` names it: the render that is kept under it is decoded with this answer.
         var lens: LensResolution? = nil
+        /// File identity at plan time, also a part of the tile file’s stamp.
+        var sourceStamp: String? = nil
     }
 
     struct Header: Codable, Equatable, Sendable {
@@ -213,6 +216,30 @@ enum FullRender {
                 }
             }
         }
+
+        /// Independent pread offsets, one tile of scratch per reader. Each
+        /// worker writes disjoint complete rows. The caller owns the buffer
+        /// until all reads join and never hands a short read to Metal.
+        func readWhole(into base: UnsafeMutablePointer<UInt16>, stride: Int, workers: Int) throws {
+            let w = header.width, h = header.height, tiles = header.down(level: 0)
+            let count = min(max(1, workers), tiles)
+            guard count > 1, w * h >= 4_000_000 else {
+                return try region(level: 0, x: 0, y: 0, width: w, height: h, into: base, rowStride: stride)
+            }
+            let failed = OSAllocatedUnfairLock(initialState: false)
+            DispatchQueue.concurrentPerform(iterations: count) { index in
+                let first = tiles * index / count * header.tile
+                let end = min(h, tiles * (index + 1) / count * header.tile)
+                let rows = base.advanced(by: first * stride * 4)
+                do {
+                    try region(level: 0, x: 0, y: first, width: w, height: end - first, into: rows, rowStride: stride)
+                } catch {
+                    failed.withLock { $0 = true }
+                }
+            }
+            if failed.withLock({ $0 }) { throw EngineError.failed("the full render could not be read") }
+        }
+
     }
 }
 
@@ -232,7 +259,7 @@ extension FullRender.Reader {
             throw EngineError.resource("no \((rowBytes * h) >> 20) MB for the full render")
         }
         let base = buffer.contents().assumingMemoryBound(to: UInt16.self)
-        try region(level: 0, x: 0, y: 0, width: w, height: h, into: base, rowStride: rowBytes / 8)
+        try readWhole(into: base, stride: rowBytes / 8, workers: ExportHardware.tileReaders)
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Unorm, width: w, height: h, mipmapped: false)
         d.usage = [.shaderRead]
         #if targetEnvironment(simulator)

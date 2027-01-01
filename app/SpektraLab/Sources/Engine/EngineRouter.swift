@@ -1181,7 +1181,8 @@ final class EngineRouter {
     /// the wire is the develop page's own (`FrameEdit.engineWire`): its cut is
     /// already none, and the gate's millimetres decide.
     @discardableResult
-    func prepareExport(_ job: RenderJob, frame: LibraryFrame, source: URL, isRAW: Bool, plan: ExportPlan, order: ExportOrder) -> Bool {
+    func prepareExport(_ job: RenderJob, frame: LibraryFrame, source: URL, isRAW: Bool, plan: ExportPlan,
+                       order: ExportOrder, reusable: ExportRecipe? = nil) -> Bool {
         #if SPK_ENGINE
         guard let host else { return true }       // the simulation asks for nothing
         let edit = frame.filmedEdit
@@ -1222,7 +1223,7 @@ final class EngineRouter {
         // export's own keys are its decode's and its lens's (its stamp is empty), so the twin is the whole of it.
         if RawDecoderChoice.override == nil, isRAW {
             return withTwin(job, frame, source) {
-                prepareExport(job, frame: frame, source: source, isRAW: isRAW, plan: plan, order: order)
+                prepareExport(job, frame: frame, source: source, isRAW: isRAW, plan: plan, order: order, reusable: reusable)
             }
         }
         let wire = exportWire(frame, plan: plan, full: job.tier == .full)
@@ -1231,6 +1232,7 @@ final class EngineRouter {
                                          turnsAfter: plan.turnsAfter, stamp: "", purpose: .export(order))
         request.lens = isRAW ? LensResolver.current(source, fileName: frame.fileName, decode: edit.decode) : nil
         request.sceneLayers = sceneAsk(frame, edit: edit, longEdge: plan.decodeLongEdge, cut: plan.cut)
+        if let reusable { request.exportSnapshot = ExportReuse.Snapshot(frame, plan, reusable) }
         // Enable HDR (the export round, D8): the file's map is of the curve this render's own session gives
         // (`HDRSessionCurve`, asked after the render as the canvas asks), and a slide's of its second rendition.
         if order.gainMap, edit.appliesFilm {
@@ -1301,12 +1303,17 @@ final class EngineRouter {
         let wire = exportWire(frame, plan: plan, full: true)
         // The answer the kept render is decoded with (`prepareFullView` hands it on): the stamp names it.
         let lens = given ?? (isRAW ? LensResolver.current(source, fileName: frame.fileName, decode: frame.edit.decode) : nil)
+        // A new file can occupy the same name, even in a queued export.
+        // Keep the tile format unchanged. A previous name simply misses.
+        let revision = ExportRevision.fileStamp(source)
         let stamp = DevelopStamp.of(wire: wire, cut: plan.cut, turns: plan.turnsAfter, decode: frame.edit.decode, isRAW: isRAW,
                                     longEdge: plan.decodeLongEdge ?? 0, engine: identity, origin: frame.stampOrigin,
                                     lens: lens?.word ?? "", base: WatermarkComposite.Base.word(frame.edit, isComposite: frame.isComposite),
                                     repair: RepairRules.word(frame.edit, isComposite: frame.isComposite))
             + "|\(plan.engineCanvas.width)x\(plan.engineCanvas.height)|\(source.lastPathComponent)"
-        return FullRender.Ask(url: folder.appendingPathComponent(FullRender.fileName(frame: frame.id, stamp: stamp)), stamp: stamp, lens: lens)
+            + (revision.map { "|revision=" + $0 } ?? "")
+        return FullRender.Ask(url: folder.appendingPathComponent(FullRender.fileName(frame: frame.id, stamp: stamp)),
+                              stamp: stamp, lens: lens, sourceStamp: revision)
     }
 
     /// Hand the engine's host a full-size render of `frame` for the page's

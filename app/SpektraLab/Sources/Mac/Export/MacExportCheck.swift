@@ -313,6 +313,74 @@ enum MacExportCheck {
         } else {
             r.check(false, "missing TIFF receipt after name collision")
         }
+
+        // Identity, source lifetime and receipts of an ordinary full export.
+        // The card and every file touched below are private fixture copies.
+        let id = frames[0].id
+        guard let source = model.library.frame(id)?.developSource,
+              source.deletingLastPathComponent().resolvingSymlinksInPath().path == card.resolvingSymlinksInPath().path else {
+            return ["failures": ["missing scratch original"]]
+        }
+        model.library.update(id) {
+            $0.edit.params.grainActive = false
+            $0.edit.params.glareActive = false
+            $0.edit.hdrChoice = false
+        }
+        let full = ExportRecipe(format: .jpeg, size: .full, colour: .sRGB)
+        func send(_ label: String, _ recipe: ExportRecipe, expectCopy: Bool,
+                  expectZoom: Bool = false) async throws -> URL {
+            let t0 = ContinuousClock.now
+            guard scratch.start([id], recipe: recipe, folder: alternate, exporter: model.exporter),
+                  case .saved(let file)? = await scratch.consumeAgentReceipt().first?.state else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            let how = model.scheduler.records.last { $0.kind == JobKind.export.rawValue }?.measurement?.decodedBy ?? ""
+            r.step(label, ms(since: t0), ["delivery": how])
+            r.check((how == "the completed export cloned on disk") == expectCopy &&
+                    (how == "the full render kept on disk") == expectZoom, label)
+            return file
+        }
+        let originalJPEG = try await send("first full export renders", full, expectCopy: false)
+        let bytes = try Data(contentsOf: originalJPEG)
+        let canClone = ExportRevision(source) != nil && ExportClone(originalJPEG, bytes: Int64(bytes.count)) != nil
+        try Data("user revision".utf8).write(to: originalJPEG)
+        let secondJPEG = try await send("second full export uses a private copy when available", full, expectCopy: canClone)
+        let firstContents = try Data(contentsOf: originalJPEG), nextContents = try Data(contentsOf: secondJPEG)
+        r.check(firstContents == Data("user revision".utf8) && (!canClone || nextContents == bytes),
+                "the delivered file and the private copy are independent")
+        var other = full
+        other.quality = 74
+        _ = try await send("changed quality renders", other, expectCopy: false)
+        model.library.update(id) { $0.edit.adjustments.brightness += 10 }
+        _ = try await send("changed edit renders", full, expectCopy: false)
+        model.library.update(id) { $0.edit.params.grainActive = true }
+        _ = try await send("grain renders", full, expectCopy: false)
+        _ = try await send("grain renders again", full, expectCopy: false)
+        model.library.update(id) { $0.edit.params.grainActive = false; $0.edit.params.glareActive = true }
+        _ = try await send("glare renders", full, expectCopy: false)
+        _ = try await send("glare renders again", full, expectCopy: false)
+        model.library.update(id) { $0.edit.params.glareActive = false }
+        // Even a small fixture can ask for the exact full-view job used
+        // by the zoom. A later replacement must miss both kinds of cache.
+        guard let frame = model.library.frame(id), let plan = model.darkroom.fullPlan?(frame),
+              let ask = model.darkroom.fullAsk(frame, plan: plan.plan, source: plan.source, isRAW: plan.isRAW)
+        else { return ["failures": ["missing full render plan"]] }
+        let view = FullRenderJobs.Made(plan: plan.plan, source: plan.source, isRAW: plan.isRAW, ask: ask)
+        guard let job = FullRenderJobs.submit(frame, view, kind: .fullView, asker: .page,
+                                              scheduler: model.scheduler, darkroom: model.darkroom),
+              case .finished = await model.scheduler.outcome(of: job), FullRenderJobs.reader(view) != nil
+        else { return ["failures": ["missing full render"]] }
+        _ = try await send("unchanged original can export from zoom", full, expectCopy: false,
+                           expectZoom: ExportRevision(source) != nil)
+        let moved = root.appending(path: "moved.jpg")
+        try fm.moveItem(at: source, to: moved)
+        guard scratch.start([id], recipe: full, folder: alternate, exporter: model.exporter) else {
+            return ["failures": ["missing file check could not start"]]
+        }
+        let unavailable = await scratch.consumeAgentReceipt()
+        r.check(unavailable.count == 1 && unavailable.first?.problem != nil, "a moved original cannot use a cached export")
+        try fm.copyItem(at: moved, to: source)
+        _ = try await send("same-name replacement renders", full, expectCopy: false)
         return ["passed": r.failures.isEmpty, "steps": r.steps, "failures": r.failures]
     }
 

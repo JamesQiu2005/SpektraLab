@@ -115,12 +115,6 @@ enum ExportHardware {
     nonisolated static var tiffWorkers: Int { workers }
     nonisolated static var tileReaders: Int { min(workers, 4) }
 
-    nonisolated static var decodeWorkers: Int {
-        guard let profile else { return 1 }
-        return profile.hasRoom(active: ProcessInfo.processInfo.activeProcessorCount,
-                               headroom: MemoryProbe.read().phoneHeadroom, healthy: healthy) ? 2 : 1
-    }
-
     static func canKeep(_ buffer: MTLBuffer) -> Bool {
         let device = buffer.device
         guard let profile, profile.identity.registryID == device.registryID,

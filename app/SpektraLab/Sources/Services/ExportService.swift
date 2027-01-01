@@ -531,7 +531,14 @@ final class ExportService {
                                         printCrop: made.plan.printCrop, gainMap: hdr.map, slideHeadroom: slideHeadroom,
                                         hdrLayout: recipe.hdrLayoutInEffect, ppi: sheet?.plan.ppi ?? made.plan.resolution?.ppi,
                                         sheet: sheet?.plan, jpegByteLimit: recipe.byteLimitInEffect)
-                darkroom.prepareExport(job, frame: frame, source: source, isRAW: made.isRAW, plan: made.plan, order: order)
+                // Only complete, standalone SDR Files exports with no mutable
+                // external resources may offer their encoding for exact reuse.
+                let reuse = !picturesOnly && !made.fromPreview && !made.plan.isCapped && !frame.isComposite &&
+                    recipe.destination == .files && recipe.size == .full && sheet == nil && !plannedHDR &&
+                    required == nil && !requireLUTs && expectedEdits.isEmpty && frame.edit.layers == nil &&
+                    frame.edit.watermarks.isEmpty && frame.developSource == source
+                darkroom.prepareExport(job, frame: frame, source: source, isRAW: made.isRAW, plan: made.plan, order: order,
+                                       reusable: reuse ? recipe : nil)
             }
             jobs[job.id] = item.id
             scheduler.submit(job) { [weak self] snapshot in

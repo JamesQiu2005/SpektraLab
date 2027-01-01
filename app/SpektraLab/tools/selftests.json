@@ -334,6 +334,7 @@
     "$src/Engine/SceneLayerWire.swift",
     "$src/Engine/Layer2Kernel.swift",
     "$src/Engine/Layer2Local.swift",
+    "$src/Engine/ExportClone.swift",
     "$here/tools/export_selftest.swift"
    ],
    "run": "\"$out/export_selftest\"",

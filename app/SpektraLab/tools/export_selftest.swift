@@ -1020,6 +1020,7 @@ struct ExportSelfTest {
         }
         var c = Checker()
         hardwareChecks(&c, scratch: scratch)
+        cloneChecks(&c, scratch: scratch)
         recipeChecks(&c, scratch: scratch)
         jpegLimitChecks(&c, scratch: scratch)
         planChecks(&c, PlanRules())
@@ -1137,4 +1138,51 @@ func hardwareChecks(_ c: inout Checker, scratch: URL) {
     c.expect(profile.workers(active: 2, headroom: 8 << 30, healthy: true) == 1, "leave an active processor free")
     c.expect(profile.workers(active: 12, headroom: 1 << 30, healthy: true) == 1, "no extra load on low memory")
     c.expect(profile.workers(active: 12, headroom: 8 << 30, healthy: false) == 1, "pressure overrides a saved plan")
+}
+
+func cloneChecks(_ c: inout Checker, scratch: URL) {
+    let fm = FileManager.default
+    let dir = scratch.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    defer { try? fm.removeItem(at: dir) }
+    let input = dir.appending(path: "original"), output = dir.appending(path: "output")
+    let next = dir.appending(path: "next"), changed = dir.appending(path: "changed")
+    let bytes = Data("encoded".utf8)
+    do {
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("original".utf8).write(to: input)
+        try bytes.write(to: output)
+        guard let revision = ExportRevision(input),
+              let copy = ExportClone(output, bytes: Int64(bytes.count)) else {
+            print("export checks: scratch volume cannot reuse APFS clones")
+            return
+        }
+        c.expect(revision.stamp == ExportRevision.fileStamp(input), "the zoom's stamp describes the same original")
+        try Data("edited!".utf8).write(to: output)
+        c.expect(copy.copy(to: next, from: revision) && (try? Data(contentsOf: next)) == bytes,
+                 "the private file cannot be edited through the delivered file")
+        c.expect(!copy.copy(to: next, from: revision), "a clone never replaces an existing file")
+        let attributes = try fm.attributesOfItem(atPath: input.path)
+        let file = try FileHandle(forWritingTo: input)
+        try file.write(contentsOf: Data("revision".utf8))
+        try file.close()
+        try fm.setAttributes([.modificationDate: attributes[.modificationDate]!], ofItemAtPath: input.path)
+        c.expect(!revision.current && !copy.copy(to: changed, from: revision),
+                 "same inode, size and restored modification date are insufficient")
+        let updated = ExportRevision(input)
+        try fm.moveItem(at: input, to: changed)
+        c.expect(updated?.current == false, "a moved original is unavailable")
+        try fm.copyItem(at: changed, to: input)
+        c.expect(updated?.current == false && updated?.stamp != ExportRevision.fileStamp(input),
+                 "a same-name replacement is a different original for both the zoom and the export")
+        if getuid() != 0 {
+            try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: input.path)
+            c.expect(ExportRevision(input) == nil, "a file the process can stat but can no longer read cannot be reused")
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: input.path)
+        }
+        let link = dir.appending(path: "link")
+        try fm.createSymbolicLink(at: link, withDestinationURL: input)
+        c.expect(ExportRevision(link) == nil, "a symbolic link is never trusted as a regular original")
+    } catch {
+        c.expect(false, "APFS scratch check failed: \(error)")
+    }
 }

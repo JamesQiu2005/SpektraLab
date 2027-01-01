@@ -10,9 +10,9 @@
 //    decodes into a shared buffer of that device, and `spk_open_device`
 //    borrows it for the call. `spk_open` with a host pointer copies the whole
 //    frame (744 MiB at 48 MP) and leaves the copy in the pool.
-//  - **The decode's buffer is gone before the render starts.** It is released
-//    with the autorelease pool the open runs in, so the job's two peaks — the
-//    decode beside the source plane, then the render — do not add up.
+//  - **The decode's buffer is released or made purgeable before rendering.**
+//    The engine borrows its pixels for the open only. A large Mac can keep
+//    one clean export decode, reclaimable by the system at any time.
 //  - **One autorelease pool per job.** The bench leaked 72 → 646 MB over four
 //    photos without one (RFC-035 §11).
 //  - **A parameter change is sent as its difference.** `spk_set_params` drops
@@ -146,6 +146,11 @@ protocol FrameSource: AnyObject {
     /// The result: draw it, encode it, save it. Counted in the job's peak,
     /// not in its time.
     func deliver(_ job: RenderJob, _ pixels: RenderedPixels)
+    /// Optional full-export reuse. Only the ordinary export host participates.
+    func deliverEncoded(_ job: RenderJob) -> PixelSize?
+    func openedExport(_ job: RenderJob, _ frame: DecodedFrame)
+    func endExport()
+    func trimExports()
     /// What `decode` would hand over for this job, as a word: the file, how
     /// it is decoded, how the host cuts it. The engine keeps the source a
     /// session was opened with and nothing on the wire changes it, so a
@@ -200,6 +205,10 @@ protocol FrameSource: AnyObject {
 }
 
 extension FrameSource {
+    func deliverEncoded(_ job: RenderJob) -> PixelSize? { nil }
+    func openedExport(_ job: RenderJob, _ frame: DecodedFrame) {}
+    func endExport() {}
+    func trimExports() {}
     /// One source a frame, for a host whose decode never changes.
     func sourceKey(_ job: RenderJob) -> String { "" }
     /// One print a job, for a host with no pair to print.
@@ -358,6 +367,7 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
     /// memory, a pressure event, a reclaim — was given back nothing of the pool (DIAG-2026-11-13 item 4).
     /// The bytes freed.
     @discardableResult func trim() async -> UInt64 {
+        source.trimExports()
         let engine = self.engine
         return await withCheckedContinuation { (done: CheckedContinuation<UInt64, Never>) in
             // Not on `work`: the pool takes its own lock and frees only what nothing holds, so it need not wait
@@ -754,7 +764,10 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
             // scheduler planned, and nothing in the picture depends on it.
             bandCount = BandGeometry(canvas: job.canvas).bandCount(rows: rows)
         }
-        defer { forget(job.id) }
+        defer {
+            if job.kind == .export { source.endExport() }
+            forget(job.id)
+        }
         try throwIfCancelled(job.id)
         if let kept = try deliverKept(job, progress) { return kept }
         if let made = try deliverDigital(job, bandCount: bandCount, progress) { return made }
@@ -937,22 +950,32 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
     private func deliverKept(_ job: RenderJob, _ progress: @escaping @Sendable (RenderProgress) -> Void) throws -> RenderResult? {
         let started = Self.now()
         let footprintBefore = MemoryProbe.footprint()
-        guard let pixels = try source.cached(job, device: device) else { return nil }
-        let readSeconds = Self.since(started)
-        try throwIfCancelled(job.id)
-        progress(RenderProgress(stage: .save, fraction: 0.97, band: 0, bandCount: 1))
-        let deliverStarted = Self.now()
-        source.deliver(job, pixels)
-        let deliverSeconds = Self.since(deliverStarted)
+        let size: PixelSize, how: String, readSeconds: Double, deliverSeconds: Double
+        if job.kind == .export, let saved = source.deliverEncoded(job) {
+            size = saved
+            how = "the completed export cloned on disk"
+            readSeconds = 0
+            deliverSeconds = Self.since(started)
+            try throwIfCancelled(job.id)
+        } else {
+            guard let pixels = try source.cached(job, device: device) else { return nil }
+            size = pixels.size
+            how = "the full render kept on disk"
+            readSeconds = Self.since(started)
+            try throwIfCancelled(job.id)
+            progress(RenderProgress(stage: .save, fraction: 0.97, band: 0, bandCount: 1))
+            let deliverStarted = Self.now()
+            source.deliver(job, pixels)
+            deliverSeconds = Self.since(deliverStarted)
+        }
         let peak = MemoryProbe.footprint()
         let measured = RunMeasurement(
             footprintBefore: footprintBefore, peakFootprint: max(peak, footprintBefore), openPeakFootprint: footprintBefore,
             idlePoolBefore: 0, poolHighWater: 0, fromRest: false, engineHeldAfter: memory().held,
             decodeSeconds: readSeconds, openSeconds: 0, renderSeconds: 0, deliverSeconds: deliverSeconds,
             phoneHeadroomBefore: 0, lowestPhoneHeadroom: 0, lowestPhoneFree: 0, highestWired: 0, lowestAppAvailable: 0,
-            nodeMilliseconds: nil, autoExposureEV: nil, opened: pixels.size, layerSeconds: nil,
-            decodedBy: "the full render kept on disk")
-        return RenderResult(seconds: 0, peakBytes: 0, reprint: false, size: pixels.size, bands: nil, measured: measured)
+            nodeMilliseconds: nil, autoExposureEV: nil, opened: size, layerSeconds: nil, decodedBy: how)
+        return RenderResult(seconds: 0, peakBytes: 0, reprint: false, size: size, bands: nil, measured: measured)
     }
 
     /// **A part of the frame, at full size** (API-SPEC §26): what the zoom looks at, equal to the same part of the whole
@@ -1159,8 +1182,8 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
         var size = PixelSize(width: 0, height: 0)
         var how: String?
         var failure = ""
-        // The decode's buffer lives exactly as long as this pool: the engine
-        // borrows it for the call and keeps its own 3-channel source.
+        // The engine borrows the buffer for the call, then owns its
+        // three-channel copy. Only a clean export may retain a purgeable input.
         try autoreleasepool {
             let t = Self.now()
             let frame = try source.decode(job, device: device)
@@ -1185,7 +1208,10 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
                                          channels: UInt32(frame.channels))
             let opening = Self.now()
             var reply: UnsafeMutablePointer<CChar>?
-            session = spk_open_device(engine, &image, json, &reply)
+            session = withExtendedLifetime(frame.buffer) {
+                spk_open_device(engine, &image, json, &reply)
+            }
+            if session != nil, job.kind == .export, !isCancelled(job.id) { source.openedExport(job, frame) }
             openSeconds = Self.since(opening)
             if let reply { spk_string_free(reply) }
             if session == nil { failure = String(cString: spk_last_error(engine)) }
