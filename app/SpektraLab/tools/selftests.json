@@ -258,6 +258,7 @@
     "$src/Services/ExportRecipeStore.swift",
     "$src/Services/KeptFileAside.swift",
     "$src/Engine/ExportWriter.swift",
+    "$src/Engine/ExportTIFF.swift",
     "$src/Engine/ExportHardware.swift",
     "$src/Scheduler/MemoryProbe.swift",
     "$src/Model/PrintLayout.swift",
@@ -289,6 +290,19 @@
    "component": "library"
   },
   {
+   "id": "export_tiff_selftest",
+   "build": [
+    "-O",
+    "-parse-as-library",
+    "-o",
+    "$out/export_tiff_selftest",
+    "$src/Engine/ExportTIFF.swift",
+    "$here/tools/export_tiff_selftest.swift"
+   ],
+   "run": "\"$out/export_tiff_selftest\"",
+   "component": "export"
+  },
+  {
    "id": "export_selftest",
    "build": [
     "-O",
@@ -304,6 +318,7 @@
     "$src/Engine/HostCut.swift",
     "$src/Engine/ExportPlan.swift",
     "$src/Engine/ExportWriter.swift",
+    "$src/Engine/ExportTIFF.swift",
     "$src/Engine/ExportHardware.swift",
     "$src/Scheduler/MemoryProbe.swift",
     "$src/Model/PrintLayout.swift",
@@ -344,6 +359,7 @@
     "$src/Engine/PrintSheetComposer.swift",
     "$src/Engine/HostCut.swift",
     "$src/Engine/ExportWriter.swift",
+    "$src/Engine/ExportTIFF.swift",
     "$src/Engine/ExportHardware.swift",
     "$src/Scheduler/MemoryProbe.swift",
     "$src/Engine/HDRGainMap.swift",

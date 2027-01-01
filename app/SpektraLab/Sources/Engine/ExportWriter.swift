@@ -209,9 +209,6 @@ enum ExportWriter {
         defer { try? FileManager.default.removeItem(at: adobe) }
         let unmapped = folder.appendingPathComponent(partial.lastPathComponent + "-base")
         defer { try? FileManager.default.removeItem(at: unmapped) }
-        guard let destination = CGImageDestinationCreateWithURL(partial as CFURL, type(format).identifier as CFString, 1, nil) else {
-            throw Failure.noEncoder(format.rawValue)
-        }
         var properties = source.map(metadata(from:)) ?? [:]
         properties[kCGImagePropertyOrientation] = 1
         var tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
@@ -242,13 +239,26 @@ enum ExportWriter {
         if let stored {
             for declaration in profile.declarations { properties.merge(declaration.imageProperties(for: stored)) { _, new in new } }
         }
-        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
-        if let stored {
-            for declaration in profile.declarations {
-                do { try declaration.attach(stored, to: destination) } catch { throw Failure.write("\(error)") }
+        func writeSingleImage() throws {
+            guard let destination = CGImageDestinationCreateWithURL(partial as CFURL, type(format).identifier as CFString, 1, nil) else {
+                throw Failure.noEncoder(format.rawValue)
             }
+            CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+            if let stored {
+                for declaration in profile.declarations {
+                    do { try declaration.attach(stored, to: destination) } catch { throw Failure.write("\(error)") }
+                }
+            }
+            guard CGImageDestinationFinalize(destination) else { throw Failure.write("the encoder did not finish") }
         }
-        guard CGImageDestinationFinalize(destination) else { throw Failure.write("the encoder did not finish") }
+        var usedStrips = false
+        if format == .tiff, stored == nil {
+            do {
+                usedStrips = try ExportTIFF.write(image, properties: properties, to: partial, workers: ExportHardware.tiffWorkers)
+            } catch is CancellationError { throw CancellationError() }
+            catch { throw Failure.write(error.localizedDescription) }
+        }
+        if !usedStrips { try writeSingleImage() }
         var phases: [String: Double] = [:]
         var mark = DispatchTime.now().uptimeNanoseconds
         func phase(_ name: String) {
@@ -318,7 +328,17 @@ enum ExportWriter {
             }
         }
         if made == nil {
-            made = try readBack(partial)
+            do {
+                made = try readBack(partial)
+            } catch where usedStrips {
+                // A future ImageIO reader can be stricter than its encoder. Keep
+                // the original fallback and require the very same read-back.
+                try FileManager.default.removeItem(at: partial)
+                phase("strip read back")
+                try writeSingleImage()
+                phase("encode")
+                made = try readBack(partial)
+            }
             phase("read back")
         }
         guard let made else { throw Failure.notAsWritten("it cannot be read back") }
