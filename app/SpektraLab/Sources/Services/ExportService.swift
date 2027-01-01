@@ -420,12 +420,12 @@ final class ExportService {
             // before 2026-10-12 took for its embedded preview's size was written at that size —
             // 1,616 x 1,080 of a 33 MP file — while the whole RAW was decoded with a plan for the
             // small one, 4 GB where half a gigabyte was planned (`Originals.holdToItsFile`).
-            if let darkroom, await darkroom.holdToItsFile(frame) {
+            if let darkroom, await darkroom.prepareExportSource(frame, idle: scheduler.isIdle) {
                 guard !Task.isCancelled else { return }
                 if let now = library.frame(item.id) { frame = now }
+                // The corrected frame can carry different decode settings.
+                _ = await darkroom.resolveLens(frame)
             }
-            // Its lens correction resolved, as its page resolves it (`LensResolver`), so the file is the canvas's picture.
-            if let darkroom { _ = await darkroom.resolveLens(frame) }
             guard !Task.isCancelled else { return }
             if let expected = expectedEdits[item.id], frame.edit != expected.edit {
                 set(i, .notSaved(L("The edit changed. Start a new export to use it.")))

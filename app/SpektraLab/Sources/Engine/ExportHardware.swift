@@ -115,6 +115,12 @@ enum ExportHardware {
     nonisolated static var tiffWorkers: Int { workers }
     nonisolated static var tileReaders: Int { min(workers, 4) }
 
+    static var canOverlapProbes: Bool {
+        guard let profile else { return false }
+        return profile.hasRoom(active: ProcessInfo.processInfo.activeProcessorCount,
+                               headroom: MemoryProbe.read().phoneHeadroom, healthy: healthy)
+    }
+
     static func canKeep(_ buffer: MTLBuffer) -> Bool {
         let device = buffer.device
         guard let profile, profile.identity.registryID == device.registryID,

@@ -384,6 +384,30 @@ final class EngineRouter {
         return moved
     }
 
+    /// Before the first full export the same local RAW can need three
+    /// independent probes. Each owns its own filters. Join every probe before
+    /// planning the render, so the lens and black repair keys see both answers.
+    /// A size correction still requires the caller to read the frame again.
+    func prepareExportSource(_ frame: LibraryFrame, idle: Bool) async -> Bool {
+        #if SPK_ENGINE
+        if idle, !frame.isComposite, frame.developsFromRAW, !frame.readsFromPhotos,
+           frame.originalSize.megapixels <= 60, let url = frame.developSource,
+           frame.edit.decode.lensCorrection, frame.edit.decode.lensProfile == nil,
+           RawDecoderChoice.of(url) == .system, !RawBlack.resolved(url),
+           ExportRevision(url) != nil, ExportHardware.canOverlapProbes {
+            let decode = frame.edit.decode
+            async let size = holdToItsFile(frame)
+            async let black = RawBlack.resolve(url, decode: decode)
+            async let lens = LensResolver.resolve(url, decode: decode)
+            let (changed, _, _) = await (size, black, lens)
+            return changed
+        }
+        #endif
+        let changed = await holdToItsFile(frame)
+        if !changed, !Task.isCancelled { _ = await resolveLens(frame) }
+        return changed
+    }
+
     /// Whether the file a job would be handed is there to hand: a frame read
     /// in place from Photos has one only while its working copy is here.
     func isHere(_ frame: LibraryFrame) -> Bool {
