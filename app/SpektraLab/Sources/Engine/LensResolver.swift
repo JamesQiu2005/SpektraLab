@@ -471,7 +471,11 @@ enum CoreImageVerdicts {
             record(v, for: f)
             return v
         }
-        guard let off = draft(url, on: false), let on = draft(url, on: true) else { return nil }
+        // A single filter owns this measurement. Each draft finishes rendering
+        // to its own bitmap before the correction setting changes. No filter
+        // is shared with another probe or with the full decode.
+        defer { context.clearCaches() }
+        guard let off = draft(filter, on: false), let on = draft(filter, on: true) else { return nil }
         let d = difference(off, on)
         let v = Verdict(supported: true, corrects: d > bar, difference: d)
         record(v, for: f)
@@ -480,8 +484,7 @@ enum CoreImageVerdicts {
 
     private static let context = CIContext(options: [.workingColorSpace: NSNull(), .cacheIntermediates: false])
 
-    private static func draft(_ url: URL, on: Bool) -> (px: [Float], w: Int, h: Int)? {
-        guard let f = CIRAWFilter(imageURL: url) else { return nil }
+    private static func draft(_ f: CIRAWFilter, on: Bool) -> (px: [Float], w: Int, h: Int)? {
         f.isDraftModeEnabled = true
         f.scaleFactor = 0.125
         f.isLensCorrectionEnabled = on
