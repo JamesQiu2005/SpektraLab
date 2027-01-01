@@ -360,7 +360,7 @@ final class MacExportRun {
         // keeping a sleeping Mac awake. Each recipe owns its own activity.
         let process = ProcessInfo.processInfo
         let activity = process.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
-                                             reason: "Exporting photographs")
+                                             reason: L("Exporting"))
         defer { process.endActivity(activity) }
         #endif
         for await _ in changes {
