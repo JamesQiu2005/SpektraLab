@@ -1027,6 +1027,7 @@
     "$src/Model/Watermark.swift",
     "$src/Model/LocalLayers.swift",
     "$src/Engine/GamutWarning.swift",
+    "$src/Engine/ProofDifference.swift",
     "$src/Engine/PrinterProof.swift",
     "$src/Model/Geometry.swift",
     "$src/Model/FilmEdge.swift",

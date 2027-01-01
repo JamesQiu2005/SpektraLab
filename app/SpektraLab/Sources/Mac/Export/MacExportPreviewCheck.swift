@@ -183,6 +183,8 @@ enum MacExportPreviewCheck {
     #if SPK_ENGINE
     static var controls: ((Bool, Bool) -> Void)?
     static var area: (() -> ExportGamutWarning.Area?)?
+    static var showDifference: (() -> Void)?
+    static var differenceVisible = false
     static var pick: ((URL, PrinterProof.Intent) -> Void)?
     static var state: (() -> (Bool, String?, PrinterProof.Intent, Bool))?
     static var showOriginal: ((Bool) -> Void)?
@@ -218,6 +220,10 @@ enum MacExportPreviewCheck {
         }
         controls?(true, false)
         await MacMasksCheck.pause(0.8)
+        showDifference?()
+        let measured = await MacHistoryCheck.until(12) { differenceVisible && area?() == nil }
+        r.check(measured, "Proof: ΔE00 replaces the gamut warning and publishes the legend")
+        if let p = drawnPage() { write(p, out.appending(path: "difference.png")) }
         let first = out.appending(path: "file.jpg")
         let began = MacExportCheck.pressFront(recipe: recipe)
         let ended = await MacHistoryCheck.until(60) { MacExportRun.shared.isFinished }
@@ -236,7 +242,7 @@ enum MacExportPreviewCheck {
             write(after, end)
             let restored = MacExportCheck.pixelDifference(out.appending(path: "preview-before.png"), end)
             r.note("Restored viewer", restored)
-            r.check(area?() == nil && before.width == after.width && before.height == after.height
+            r.check(!differenceVisible && area?() == nil && before.width == after.width && before.height == after.height
                     && restored["max"] as? Int == 0, "Proof: clearing the overlay restores the viewer")
         } else { r.check(false, "Proof: missing restored viewer") }
         model.router.dismissAllSheets()

@@ -151,7 +151,11 @@ private struct MacExportScreen: View {
     @State private var companion: ExportRecipe?
     @State private var showingReceipts = false
     @State private var printerProof = false
-    @State private var showsWarning = false
+    private enum ProofOverlay { case gamut, difference }
+    @State private var overlay: ProofOverlay?
+    private func showing(_ kind: ProofOverlay) -> Binding<Bool> {
+        Binding(get: { overlay == kind }, set: { overlay = $0 ? kind : nil })
+    }
     #if SPK_ENGINE
     @State private var warningArea: ExportGamutWarning.Area?
     #endif
@@ -230,10 +234,11 @@ private struct MacExportScreen: View {
             #if SPK_ENGINE
             if CommandLine.arguments.contains("--export-proof-only") {
                 MacExportPreviewCheck.controls = { warning, proof in
-                    showsWarning = warning
+                    overlay = warning ? .gamut : nil
                     printerProof = proof
                 }
                 MacExportPreviewCheck.area = { warningArea }
+                MacExportPreviewCheck.showDifference = { overlay = .difference }
             }
             #endif
             if CommandLine.arguments.contains("--export-check-delivery") {
@@ -392,8 +397,8 @@ private struct MacExportScreen: View {
         return library.frame(id)
     }
 
-    private var warningTarget: CanvasGamut? {
-        guard showsWarning, let kept = proofFrame else { return nil }
+    private var overlayTarget: CanvasGamut? {
+        guard overlay != nil, let kept = proofFrame else { return nil }
         let frame = MacShownFrame.of(kept, model: model, pending: true)
         let target = CanvasGamut((recipe ?? opening).colour)
         guard !frame.filmedEdit.holdsLUTForHDR, !frame.isComposite, !frame.edit.printCrop.hasPerspective,
@@ -407,16 +412,20 @@ private struct MacExportScreen: View {
         return VStack(alignment: .leading, spacing: 8) {
             #if SPK_ENGINE
             if target != .proPhoto {
-                Toggle(L("Show out-of-gamut colours"), isOn: $showsWarning)
+                Toggle(L("Show out-of-gamut colours"), isOn: showing(.gamut))
                     .font(Theme.Font.ui(13, .medium)).toggleStyle(.switch).controlSize(.small)
                     .disabled(!ready || frame.edit.printCrop.hasPerspective)
                     .accessibilityIdentifier("mac.export.gamutWarning")
-                if showsWarning, let area = warningArea, area.frameID == frame.id, area.target == warningTarget {
+                if overlay == .gamut, let area = warningArea, area.frameID == frame.id, area.target == overlayTarget {
                     let label = area.preview ? L("Preview samples") : L("Full-size samples")
                     Text(label + Fmt.dot + GamutWarningMap.areaLabel(area.fraction, locale: .current))
                         .font(Theme.Font.ui(12, .medium)).foregroundStyle(Theme.secondaryText)
                         .accessibilityIdentifier("mac.export.gamutArea")
                 }
+                Toggle(L("Preview colour differences") + " (ΔE00)", isOn: showing(.difference))
+                    .font(Theme.Font.ui(13, .medium)).toggleStyle(.switch).controlSize(.small)
+                    .disabled(!ready || frame.edit.printCrop.hasPerspective)
+                    .accessibilityIdentifier("mac.export.proofDifference")
             }
             #endif
             Button { printerProof = true } label: {
@@ -937,7 +946,8 @@ private struct MacExportScreen: View {
                                  live: shown.flatMap { MacShownFrame.live($0, model: model) }, guides: $guides)
         } else {
             BrowserViewerSplit(image: focus.flatMap { pictures.indices.contains($0) ? pictures[$0].image : nil }, open: { _ in },
-                               retry: { retry($0) }, warningTarget: warningTarget)
+                               retry: { retry($0) }, warningTarget: overlay == .gamut ? overlayTarget : nil,
+                               differenceTarget: overlay == .difference ? overlayTarget : nil)
         }
     }
 

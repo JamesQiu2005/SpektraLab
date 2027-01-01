@@ -439,6 +439,7 @@
 		46A53981DEA987207EE41850 /* Sources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63E2FF0BD16B7810F9A5D37C /* Sources.swift */; };
 		475AE2475D5A4B3B5A0C5D5F /* RawExposure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RawExposure.swift; sourceTree = "<group>"; };
 		479F75C4354662A512CF783C /* MacPairPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPairPicker.swift; sourceTree = "<group>"; };
+		479F772E311521C53611EE78 /* ProofDifference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProofDifference.swift; sourceTree = "<group>"; };
 		47B9721DBB526355D53601B5 /* MacLibraryMovePage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLibraryMovePage.swift; sourceTree = "<group>"; };
 		47DB8F19E2CF45F9767DCBE0 /* DemoLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoLibrary.swift; sourceTree = "<group>"; };
 		47EC52328A77F0D5E207E84D /* MacImportFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacImportFlow.swift; sourceTree = "<group>"; };
@@ -763,6 +764,7 @@
 				B16E3AF64522EBC47F7FF2AC /* PrintLayers.swift */,
 				B9DBCE2D65F90D2BBE7F03EF /* PrintSheetComposer.swift */,
 				6E04D8C54AF23B6FA331ED52 /* PrinterProof.swift */,
+				DF9EDB8FE5BF656400DB83BD /* ProofDifference.swift */,
 				F9E11AE867B58EF93E162646 /* RawBlack.swift */,
 				68464DABB341A44D7730D274 /* RawExposure.swift */,
 				6A7DE718C2AF7A05C67F7EFB /* RawProxy.swift */,
@@ -2255,6 +2257,7 @@
 				007501B00C0A1896975FD05B /* PrinterProof.swift */,
 				3B94B5E80C71B114C5D3C6F3 /* PrintLayers.swift */,
 				4BEA70FBD668CC2A4F1AE96D /* PrintSheetComposer.swift */,
+				479F772E311521C53611EE78 /* ProofDifference.swift */,
 				3B896AB6571DA424CC845447 /* RawBlack.swift */,
 				475AE2475D5A4B3B5A0C5D5F /* RawExposure.swift */,
 				E23AAFD9BE0F7A57D346DB49 /* RawProxy.swift */,
@@ -2337,6 +2340,7 @@
 		DEA7849B919FE45587184147 /* LightTableExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LightTableExport.swift; sourceTree = "<group>"; };
 		DF37759FD9B231AF820C3F8B /* Tour.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAF809954D5E17C5D775BE6F /* Tour.swift */; };
 		DF42DC6D01CBF34E856B01D2 /* PieceComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5070E5241BDE4621F862A19C /* PieceComposer.swift */; };
+		DF9EDB8FE5BF656400DB83BD /* ProofDifference.swift in Sources */ = {isa = PBXBuildFile; fileRef = 479F772E311521C53611EE78 /* ProofDifference.swift */; };
 		DFCA06923A9114B91B3F76D7 /* MacDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDisplay.swift; sourceTree = "<group>"; };
 		DFD5DC2E22462390BE2E041F /* HistogramPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistogramPanel.swift; sourceTree = "<group>"; };
 		E030342633683D71D0C5430A /* MacLUTCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5EECCAB244A73F9BD288CA7 /* MacLUTCheck.swift */; };

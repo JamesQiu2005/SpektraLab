@@ -34,7 +34,7 @@ final class GamutProof {
     @ObservationIgnored weak var darkroom: EngineRouter?
     @ObservationIgnored private var transformer: OutputTransformer?
     @ObservationIgnored private var setups: [CanvasGamut: OutputTransformer.Setup] = [:]
-    @ObservationIgnored private var asked: Set<CanvasGamut> = []
+    @ObservationIgnored private var pending: [CanvasGamut: Task<Void, Never>] = [:]
     @ObservationIgnored private var kept: [(source: CGImage, gamut: CanvasGamut, made: CGImage)] = []
     private static let keepCount = 12
     @ObservationIgnored private var warning: NSObjectProtocol?
@@ -109,11 +109,17 @@ final class GamutProof {
         }
     }
 
+    /// Wait only for the request already made by proofed(). Drawing another frame
+    /// may retry a missing setup, but waiting must never start a retry loop.
+    func waitForSetup(_ gamut: CanvasGamut) async {
+        await pending[gamut]?.value
+    }
+
     private func ask(_ gamut: CanvasGamut) {
-        guard !asked.contains(gamut), let darkroom else { return }
-        asked.insert(gamut)
+        guard pending[gamut] == nil, let darkroom else { return }
         let target = target(gamut)
-        Task { @MainActor in
+        pending[gamut] = Task { @MainActor in
+            defer { pending[gamut] = nil }
             do {
                 guard let device = darkroom.device, let data = try await darkroom.proofTransform(to: target) else { return }
                 if transformer == nil { transformer = try OutputTransformer(device: device) }
@@ -121,7 +127,7 @@ final class GamutProof {
                 setups[gamut] = try transformer.setup(data)
                 ready.insert(gamut)
             } catch {
-                asked.remove(gamut)   // asked again by the next picture
+                return   // keep the unproofed picture until the next request
             }
         }
     }

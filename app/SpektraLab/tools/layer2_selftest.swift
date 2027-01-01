@@ -230,6 +230,7 @@ func run(_ m: Mutation) -> Checks {
     colourSamples(c)
     printerProof(c)
     gamutWarningChecks(c)
+    proofDifferenceChecks(c)
     return c
 }
 
@@ -275,6 +276,79 @@ func gamutWarningChecks(_ c: Checks) {
     c.expect(map?.flags == [0, 0, 255, 255] && map?.fraction == 0.5, "out-of-range channels, not neutral endpoints")
     c.expect(map?.hatching()?.width == 8, "the hatch covers the sample grid")
     c.expect(GamutWarningMap(width: 1, height: 1, linear: [[0, .nan, 0, 1]], white: .one) == nil, "invalid signal cannot mean zero")
+}
+
+func proofDifferenceChecks(_ c: Checks) {
+    let a = SIMD3(50.0, 2.6772, -79.7751), b = SIMD3(50.0, 0, -82.7485)
+    c.expect(abs(ProofDifference.delta(a, b) - 2.0425) < 0.00005, "CIEDE2000 blue rotation")
+    c.expect(ProofDifference.delta(a, b) == ProofDifference.delta(b, a), "the proof distance is symmetric")
+    c.expect(ProofDifference.delta(.zero, .zero) == 0, "neutral black compared to itself")
+    func solid(_ space: CFString) -> CGImage {
+        let ctx = CGContext(data: nil, width: 4, height: 2, bitsPerComponent: 8, bytesPerRow: 16,
+                            space: CGColorSpace(name: space)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(colorSpace: CGColorSpace(name: space)!, components: [1, 0, 0, 1])!)
+        ctx.fill(CGRect(x: 0, y: 0, width: 4, height: 2))
+        return ctx.makeImage()!
+    }
+    let p3 = solid(CGColorSpace.displayP3)
+    c.expect(ProofDifference.measure(p3, proof: nil) == nil, "an unavailable transform has no statistics")
+    guard let same = ProofDifference.measure(p3, proof: solid(CGColorSpace.displayP3)),
+          let red = ProofDifference.measure(p3, proof: solid(CGColorSpace.sRGB)) else {
+        c.expect(false, "tagged SDR proof samples can be measured"); return
+    }
+    c.expect(same.width == 4 && same.height == 2 && same.values == Array(repeating: 0, count: 8),
+             "independent identical frames compare at zero")
+    c.expect(red.values.allSatisfy { $0 > 6 && $0 < 8 } && red.fraction(above: 2) == 1 && same.fraction(above: 0) == 0,
+             "P3 red and sRGB red differ despite equal codes, and the threshold is strict")
+    let ctx = CGContext(data: nil, width: 4, height: 2, bitsPerComponent: 8, bytesPerRow: 16,
+                        space: CGColorSpace(name: CGColorSpace.displayP3)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.draw(p3, in: CGRect(x: 0, y: 0, width: 4, height: 2))
+    ctx.setFillColor(gray: 0, alpha: 1)
+    ctx.fill(CGRect(x: 0, y: 1, width: 4, height: 1))
+    let changed = ctx.makeImage()!
+    var crop = Geometry()
+    crop.crop = CropRect(x: 0, y: 0, width: 1, height: 0.5)
+    let top = ProofDifference.measure(p3, proof: changed, crop: crop)
+    crop.crop.y = 0.5
+    let bottom = ProofDifference.measure(p3, proof: changed, crop: crop)
+    c.expect(top?.fraction(above: 2) == 1 && bottom?.fraction(above: 2) == 0,
+             "only the visible crop counts, with its origin at the top")
+    crop.quarterTurns = 1
+    let turned = ProofDifference.measure(p3, proof: changed, crop: crop)
+    c.expect(turned?.width == 1 && turned?.height == 4 && turned?.fraction(above: 2) == 0,
+             "a quarter turn rotates the sampled crop")
+    // A crop and a clockwise turn put the changed top row on the right of the canvas.
+    crop.crop = CropRect(x: 0.25, y: 0, width: 0.75, height: 1)
+    if let image = ProofDifference.measure(p3, proof: changed, crop: crop)?.overlay(),
+       let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) {
+        var alpha: [Bool] = []
+        for row in 0..<image.height {
+            for col in 0..<image.width {
+                alpha.append(bytes[row * image.bytesPerRow + 4 * col + 3] != 0)
+            }
+        }
+        c.expect(image.width == 2 && image.height == 3 && alpha == [false, true, false, true, false, true],
+                 "the heatmap paints the canvas's right column after the crop and clockwise turn")
+    } else {
+        c.expect(false, "the cropped proof overlay is readable")
+    }
+    let reference = CGSize(width: 8, height: 4)
+    let enlarged = ProofDifference.measure(p3, proof: changed, crop: crop, referenceSize: reference)
+    let grid = GamutSampleGrid(width: 8, height: 4, turnsAfter: 0, crop: crop)
+    c.expect(enlarged != nil && enlarged?.width == grid?.width && enlarged?.height == grid?.height,
+             "a smaller preview keeps the warning grid after crop and turn")
+    c.expect(ProofDifference.measure(p3, proof: changed, referenceSize: .zero) == nil,
+             "invalid reference dimensions cannot produce a measurement")
+    let full = ProofDifference.measure(p3, proof: changed)
+    c.expect(full?.fraction(above: 2) == 0.5 && full?.overlay()?.width == 4,
+             "half the frame exceeds the threshold")
+    let areaCases = [(0,"0.0%"), (1,"<0.1%"), (21,"<0.1%"), (22,"0.1%"),
+                     (43754,"99.9%"), (43755,">99.9%"), (43775,">99.9%"), (43776,"100.0%")]
+    for (above, label) in areaCases {
+        let samples = Array(repeating: 3.0, count: above) + Array(repeating: 2.0, count: 43776 - above)
+        let map = ProofDifference(width: 256, height: 171, values: samples)
+        c.expect(map.areaLabel(above: 2) == label, "proof area for \(above) of 43776 samples")
+    }
 }
 
 /// A real output profile from macOS. The red and cyan patches must change without
