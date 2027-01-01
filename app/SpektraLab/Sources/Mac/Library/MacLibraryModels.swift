@@ -83,7 +83,7 @@ struct MacSource: Identifiable, Codable, Hashable, Sendable {
     var isReadOnly: Bool { kind == .captureOneCatalog || kind == .captureOneSession }
     /// A referenced folder can be added and kept in step (Capture One's own library is Capture One's).
     var acceptsFolders: Bool { kind == .catalog || kind == .session }
-    /// Only independent sources own their records. File ownership never follows.
+    /// The SDK separately verifies each file before a confirmed move to macOS Trash.
     var managesRecords: Bool { kind == .catalog || kind == .session || kind == .folder }
     /// Files can be imported into it, by reference or by copy: SpektraLab's own catalogs and sessions only.
     /// **Never a Capture One catalog or session** (the owner, 2026-11-16: "limit the app-side behaviour of 'import
@@ -455,7 +455,7 @@ enum MacLibraryError: Error, LocalizedError, Equatable {
     case notSupported(String)
     /// More pictures than one carry into Develop takes (`CatalogSourcesStore.carryLimit`).
     case tooMany
-    /// Delete Variant on an image's last variant (spklib 0.4.0 `last_variant`): Remove from SpektraLab deals with the image.
+    /// Delete Variant on an image's last variant (spklib 0.4.0 `last_variant`): Move to SpektraLab Trash acts on the image.
     case lastVariant
     /// A variant of a half-frame pair or a double exposure (PRD-G §3: not in this round).
     case notForVariants
@@ -472,12 +472,73 @@ enum MacLibraryError: Error, LocalizedError, Equatable {
         case .unreadable(let name): "\(name) could not be read."
         case .notSupported(let why): why
         case .tooMany: "Choose 500 pictures or fewer to open in Develop."
-        case .lastVariant: "This is the picture's only variant. Use Remove from SpektraLab to remove the picture."
+        case .lastVariant: "This is the picture's only variant. Use Move to SpektraLab Trash to remove the picture."
         case .notForVariants: "Pairs and double exposures do not have variants yet."
         case .tooManyForTable: "Choose 99 pictures or fewer for the Light Table."
         case .notForTable: "Only pictures developed in SpektraLab go on the Light Table."
         }
     }
+}
+
+// MARK: - SpektraLab Trash
+
+/// The set being reviewed belongs to one source visit. Empty covers the whole
+/// collection. Delete only covers explicitly targeted, still-visible cells.
+struct TrashScope {
+    let source: MacSource.ID
+    let revision: Int
+    let mutation: Int
+    let collection: MacCollection.ID?
+    let query: MacImageQuery
+    let selectionRevision: UInt64
+    let selected: [MacImage.ID: String]?
+    let count: Int
+    let upgrade: Bool
+
+    @MainActor init?(_ store: any MacLibraryData, selected rows: [MacImage]?, count: Int) {
+        guard let source = store.selectedSourceID, count > 0 else { return nil }
+        self.source = source
+        revision = store.sourceRevision
+        mutation = store.trashRevision
+        collection = store.selectedCollectionID
+        query = store.query
+        selectionRevision = MacLibraryBrowser.shared.selectionRevision
+        selected = rows.map { Dictionary($0.map { ($0.id, $0.url.path) }, uniquingKeysWith: { a, _ in a }) }
+        self.count = count
+        upgrade = store.needsLibraryUpgrade
+        guard matches(store) else { return nil }
+    }
+
+    @MainActor func matches(_ store: any MacLibraryData) -> Bool {
+        guard source == store.selectedSourceID, revision == store.sourceRevision, mutation == store.trashRevision,
+              collection == store.selectedCollectionID, query == store.query else { return false }
+        guard let selected else { return true }
+        let browser = MacLibraryBrowser.shared
+        guard selectionRevision == browser.selectionRevision, store.tree.find(collection)?.kind == .trash else { return false }
+        let found = browser.visibleCaptures(store.images).filter { row in
+            row.isTrashed && row.id.source == source && selected[row.id] == row.url.path
+        }
+        return !selected.isEmpty && Set(found.map(\.id)) == Set(selected.keys)
+    }
+
+    static var changed: MacLibraryError {
+        .notSupported(L("The selection or Trash changed. Review the pictures and try again."))
+    }
+}
+
+/// Keep exact helper paths, including their Unicode spelling. A URL is for the UI only.
+struct TrashReview: Identifiable {
+    struct Item: Equatable {
+        let image: String
+        let path: String
+        let variants: [LibraryVariant]
+        let frames: [LibraryFrame.ID: FrameEdit]
+    }
+
+    let id = UUID()
+    let scope: TrashScope
+    let items: [Item]
+    let sourceName: String
 }
 
 // MARK: - the import flow (2026-10-24)
@@ -568,14 +629,16 @@ protocol MacLibraryData: AnyObject, Observable {
     /// (the SDK's `meta.set`); Capture One's own file is never written. The app library has none.
     func setRating(_ rating: Int?, for images: [MacImage.ID]) async throws
     func setColorLabel(_ label: MacColorLabel?, for images: [MacImage.ID]) async throws
-    /// 从 SpektraLab 中移除 into the source's 回收站, or 放回 out of it; nothing on disk moves.
+    /// Move to SpektraLab Trash and Put Back change only the image flag.
     func setTrashed(_ trashed: Bool, for images: [MacImage.ID]) async throws
-    var supportsRecordRemoval: Bool { get }
+    var supportsSystemTrash: Bool { get }
+    var trashRevision: Int { get }
     var supportsAdjustments: Bool { get }
     var needsLibraryUpgrade: Bool { get }
     var sourceRevision: Int { get }
-    func forgetTrashed(_ images: [MacImage.ID], revision: Int, upgrade: Bool) async throws
-    func emptyTrash(revision: Int, upgrade: Bool) async throws
+    func reviewTrash(_ scope: TrashScope) async throws -> TrashReview
+    func moveToSystemTrash(_ review: TrashReview) async throws
+    func copyIndependent(_ source: MacSource, revision: Int, to url: URL) async throws
     func deleteAlbum(_ album: MacCollection.ID, revision: Int) async throws
     /// The picture in the existing Develop page: its frame in the app's library, made the first time.
     func openInDevelop(_ image: MacImage.ID) async throws

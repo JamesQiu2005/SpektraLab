@@ -6,7 +6,7 @@
 //  `LibraryScreen`'s dialogs (Remove, the import's Change) stay its own.
 //
 //  Keys (§5): ← → ↑ ↓ (⇧ extends), Return opens in Develop, ⌘A, Escape, ⌘+ ⌘−, ⌃⌘S the sidebar,
-//  ⌥⌘V the viewer, ⌘1 ⌘2 ⌘3 the navigator's tabs, Delete removes the chosen frames (asked first),
+//  ⌥⌘V the viewer, ⌘1 ⌘2 ⌘3 the navigator's tabs, Delete moves the selection to SpektraLab Trash or asks before moving originals,
 //  0–5 rate the chosen pictures (Capture One's keys), ⇧⌘L (the menu's) the Light Table. The header's
 //  loupe and a picture's menu put the chosen pictures on the Light Table (2026-10-24).
 //
@@ -227,7 +227,7 @@ struct MacLibraryPage: View {
     /// Buttons drawn nowhere, so a hardware keyboard reaches them (as the window pages do, `HiddenKeyEquivalent`).
     /// The arrows, Return and Delete stand down while a text field has the keyboard.
     private func keys(_ rows: [MacImage]) -> some View {
-        let typing = browser.typing || MacShortcutRegistry.shared.typing || browser.modal || router.cover != nil || !router.sheets.isEmpty || actions.confirmingRemoval || actions.refusal != nil   // a field has the keys, or the import or export page is up
+        let typing = browser.typing || MacShortcutRegistry.shared.typing || browser.modal || router.cover != nil || !router.sheets.isEmpty || actions.trashModal || actions.refusal != nil   // a field has the keys, or the import or export page is up
         let step = max(browser.columns, 1)
         let store = model.macLibrary
         let choosing = !typing
@@ -252,14 +252,10 @@ struct MacLibraryPage: View {
             HiddenKeyEquivalent(title: L("Open in Develop"), key: .return, enabled: !typing) {
                 if let image = browser.primary(rows) { open(image) }
             }
-            HiddenKeyEquivalent(title: L("Remove"), key: .delete, enabled: choosing) {
+            HiddenKeyEquivalent(title: store.tree.find(store.selectedCollectionID)?.kind == .trash
+                                ? L("Delete…") : L("Move to SpektraLab Trash"), key: .delete, enabled: choosing) {
                 guard !MacShortcutRegistry.shared.typing, !MacAppKitEdit.isKeyRepeat else { return }
-                let chosen = browser.picked(in: rows)
-                if store.tree.find(store.selectedCollectionID)?.kind == .trash {
-                    actions.askDiscard(chosen, store: store)
-                } else {
-                    actions.removeFromSpektraLab(chosen, frames: Set(chosen.compactMap { $0.develop?.frameID }), store: store)
-                }
+                actions.deleteKey(browser.picked(in: rows), store: store)
             }
             // Esc: while a field is being edited it ends that (the owner, 2026-10-26); otherwise it lets
             // the selection go, as it always has.

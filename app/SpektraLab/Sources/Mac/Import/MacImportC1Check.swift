@@ -17,7 +17,7 @@
 //  3. **A Capture One session** shown: the same.
 //  4. **A drop on the window** with the Capture One catalog shown (`MacImportDrop.perform`, the window's own way in):
 //     the page that opens imports to the SpektraLab catalog, with the note.
-//  5. **Remove from SpektraLab** is unavailable for every row of a linked source, including legacy imports.
+//  5. **Move to SpektraLab Trash** offers an independent copy for every linked row, including legacy imports.
 //  6. **Capture One's files**: the catalog package, its pictures and the session folder, name, size, mtime and
 //     SHA-256 of every entry, the same at the end as at the start.
 //
@@ -222,7 +222,7 @@ enum MacImportC1Check {
             r.check(await waitFor(5) { !browser.importAsked && MacImportDrop.open == nil }, "Cancel takes the page down")
         }
 
-        // 5. Remove from SpektraLab, in the Capture One catalog.
+        // 5. Move to SpektraLab Trash, in the Capture One catalog.
         do {
             await store.select(source: c1.id)
             // What 2.4.0 did: an import into the mirror, through the helper (the store refuses one now).
@@ -238,7 +238,9 @@ enum MacImportC1Check {
             r.check(ours?.fromCaptureOne == false, "2.4.0's import is a row of SpektraLab's in the mirror")
             let actions = MacLibraryActions.shared
             if let ours {
-                r.check(MacLibraryActions.removeRefusal([ours], frames: [], store: store) != nil, "the linked mirror is read-only even for legacy imports")
+                actions.deleteKey([ours], store: store)
+                r.check(actions.linkedWarning?.source.id == c1.id, "the linked mirror is read-only even for legacy imports")
+                actions.cancelTrash()
                 do {
                     try await store.setTrashed(true, for: [ours.id])
                     r.check(false, "a legacy import cannot be trashed in a linked mirror")
@@ -247,12 +249,10 @@ enum MacImportC1Check {
                 }
             }
             if let theirs {
-                let why = MacLibraryActions.removeRefusal([theirs], frames: [], store: store)
-                r.record("5 one of Capture One's", ["picture": theirs.fileName, "refusal": why ?? "-"])
-                r.check(why != nil, "on one of Capture One's own pictures with nothing of SpektraLab's, Remove is greyed with the reason")
-                actions.refusal = nil
-                actions.removeFromSpektraLab([theirs], frames: [], store: store)
-                r.check(await waitFor(3) { actions.refusal != nil }, "reached anyway (an agent, a key), it says why")
+                actions.deleteKey([theirs], store: store)
+                r.check(actions.linkedWarning?.source.id == c1.id && actions.trashReview == nil,
+                        "a linked picture offers an independent copy and no destructive choice")
+                actions.cancelTrash()
                 try? await Task.sleep(for: .milliseconds(500))
                 await store.reload()
                 r.check(store.images.contains { $0.id == theirs.id && !$0.isTrashed }, "and the picture stays")

@@ -48,13 +48,16 @@ extension CatalogSourcesStore {
     }
 
     /// Double exposures gone from the app library (`AppServices.remove`): their files deleted, their rows forgotten.
-    func doublesRemoved(_ frames: [LibraryFrame]) {
+    func doublesRemoved(_ frames: [LibraryFrame], movedToTrash: Bool = false) {
         let doubles = frames.filter(\.isDouble)
         guard !doubles.isEmpty else { return }
         var record = Self.readDoubleRecord()
         var drop: [PairRecord.Placed] = []
         for f in doubles {
             let placed = record.placed.removeValue(forKey: f.id.uuidString)
+            // The SDK already moved the recipe and removed its row. Retire only
+            // the placement. Never unlink a file that arrived at the old path.
+            if movedToTrash { continue }
             let url = placed.map { URL(fileURLWithPath: $0.path) } ?? Self.doubleFile(f)
             LibraryRecipe.double.remove(url, folder: Self.doublesFolder, id: f.id.uuidString)
             if let placed { drop.append(placed) }

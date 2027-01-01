@@ -103,7 +103,7 @@ struct MacSettingsSources: View {
     private var sources: some View {
         let all = store.sources
         return MacSettingsGroup(title: L("Catalogs and folders"),
-                                footer: L("SpektraLab never changes or deletes anything in your folders or in a Capture One catalog, and Remove from List deletes nothing on disk. Edits live in the app.")) {
+                                footer: L("Remove from List leaves files in place. Confirming deletion in SpektraLab Trash moves originals to macOS Trash. Linked Capture One sources stay read-only.")) {
             if all.isEmpty {
                 MacSettingsRow(label: L("Reading the library…"), last: true)
             }

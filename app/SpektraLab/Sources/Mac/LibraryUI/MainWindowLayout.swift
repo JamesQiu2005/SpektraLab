@@ -313,7 +313,7 @@ struct MainWindowLayout: View {
         let browser = MacLibraryBrowser.shared, actions = MacLibraryActions.shared
         return !browser.typing && !browser.modal && router.cover == nil && router.sheets.isEmpty
             && MacShellPath.split(router.path).stacked.isEmpty && MacShellBar.shared.develop?.inCrop != true
-            && !actions.confirmingRemoval && actions.refusal == nil && !MacVariantActions.shared.confirmingDelete
+            && !actions.trashModal && actions.refusal == nil && !MacVariantActions.shared.confirmingDelete
     }
 
     @ViewBuilder private func shellKeys(_ store: any MacLibraryData, _ rows: [MacImage]) -> some View {
@@ -501,7 +501,7 @@ struct MainWindowLayout: View {
                            lightTable: { MacLibraryGo.putOnLightTable($0, model: model) },
                            makePair: { images in actions.makePair(images, store: store, model: model) },
                            makeDouble: { images in actions.makeDouble(images, store: store, model: model) },
-                           confirmRemoval: { ids in actions.ask(ids) },
+                           allowsLibraryActions: true,
                            // The thumbnails' size in 冲洗/编辑 too (the owner, 2026-10-26: the cells are
                            // squares sized by this slider, so the canvas's browser needs it as the
                            // library's does). The header drops it whole when its width cannot hold it.

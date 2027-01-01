@@ -325,14 +325,12 @@ enum MacVariantCheck {
             }
             r.check(made.frames.count == 3, "three frames of the file to find again after a relaunch (\(made.frames.count))")
 
-            // A confirmation may outlive its source. The refusal must not cost the frame or its history.
+            // A menu can outlive its source. The refusal must not cost the frame or its history.
             if let saved = made.frames.first(where: { $0.steps > 0 }), let frame = library.frame(saved.id) {
                 let stale = CatalogSourcesStore.row(frame, source: UUID())
                 let actions = MacLibraryActions()
-                actions.removeFromSpektraLab([stale], frames: [saved.id], store: store)
-                r.check(actions.confirmingRemoval, "removing an edited picture asks first")
-                actions.remove(model, library)
-                r.check(await wait(5) { actions.refusal != nil }, "an unavailable source refuses the removal")
+                actions.deleteKey([stale], store: store)
+                r.check(!actions.trashModal, "a vanished source cannot start a Trash request")
                 let kept = await steps(model, saved.id)
                 r.check(library.frame(saved.id)?.edit == frame.edit && saved.steps > 0 && kept == saved.steps,
                         "a failed move to the catalog's Trash keeps the edit and history")

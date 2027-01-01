@@ -1154,7 +1154,7 @@ final class AppServices {
     ///
     /// **A double exposure's photograph removed leaves its layer empty** (RFC-047 §5, `emptyDoubles`), and
     /// one left with no exposure goes with its last photograph; a double exposure removed leaves both.
-    func remove(_ asked: Set<LibraryFrame.ID>) {
+    func remove(_ asked: Set<LibraryFrame.ID>, movedToTrash: Bool = false) {
         let ids = asked.union(doublesLeftEmpty(by: asked))
         let frames = ids.compactMap { library.frame($0) }
         // The proxies they name, asked while they are still frames: those no frame left names go with them.
@@ -1176,9 +1176,9 @@ final class AppServices {
         Task.detached(priority: .utility) { ImportService.discard(frames) }
         LibraryPreviews.forget(ids)
         // A pair's file in the app's storage, and its row in the Mac library (`MacPairRows.swift`).
-        macLibrary.pairsRemoved(frames)
+        macLibrary.pairsRemoved(frames, movedToTrash: movedToTrash)
         // A double exposure's recipe and its row, the same way (`MacDoubleRows.swift`).
-        macLibrary.doublesRemoved(frames)
+        macLibrary.doublesRemoved(frames, movedToTrash: movedToTrash)
     }
 
     /// Whether a develop that reads an original in Photos is waiting its turn

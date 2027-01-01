@@ -387,7 +387,7 @@ final class MacLibraryBrowser {
         let a = MacLibraryActions.shared
         return importAsked || importFinding || exportAsked || moveShown || sourcePickerShown || proofSource != nil ||
             a.clockSelection != nil || a.batchSelection != nil || a.upgradeChange != nil ||
-            a.confirmingDiscard || a.confirmingEmpty || a.confirmingAlbum || MacVariantActions.shared.confirmingDelete
+            a.trashModal || a.confirmingAlbum || MacVariantActions.shared.confirmingDelete
     }
     /// The navigator's own Filter field (Xcode's): narrows the rows of the tab shown.
     var rowFilter = ""

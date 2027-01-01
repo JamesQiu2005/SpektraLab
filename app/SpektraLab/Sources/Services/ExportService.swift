@@ -156,6 +156,8 @@ final class ExportService {
 
     /// An export, or an agent's preview, is under way: nothing else may start, and no frame it reads may change.
     var isExporting: Bool { preview != nil || hasBatchUnderWay }
+    /// The library holds this only while the helper moves confirmed originals and retires their frames.
+    var movingOriginals = false
     /// The person's own batch is under way: what the Exporting sheet shows. An agent's preview is not one.
     var hasBatchUnderWay: Bool { batch?.finished == false }
 
@@ -284,7 +286,7 @@ final class ExportService {
     /// (`AgentExecutor`). `batch`, the person's last export, is not touched. Nil when an export is under way.
     func withPreview<Result>(_ frameID: LibraryFrame.ID, recipe: ExportRecipe,
                              read: (Item) throws -> Result) async rethrows -> Result? {
-        guard !isExporting else { return nil }
+        guard !movingOriginals, !isExporting else { return nil }
         let service = ExportService(library: library, scheduler: scheduler, darkroom: darkroom)
         service.film = film
         service.finishedLayers = finishedLayers
@@ -308,7 +310,7 @@ final class ExportService {
                expectedEdits: [LibraryFrame.ID: ExportEditSnapshot] = [:]) {
         // A print size with neither measure makes nothing (the Size page says why): refused here too. A sheet's picture
         // is sized by the sheet, so the recipe's own size is not asked.
-        guard preview == nil, !frameIDs.isEmpty, layout != nil || !recipe.isRefused else { return }
+        guard !movingOriginals, preview == nil, !frameIDs.isEmpty, layout != nil || !recipe.isRefused else { return }
         stop()
         discardFiles()
         let items = plannedItems(frameIDs, recipe: recipe, sheet: layout, on: Date())

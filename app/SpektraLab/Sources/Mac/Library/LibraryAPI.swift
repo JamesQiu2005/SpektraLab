@@ -132,10 +132,10 @@ enum LibraryCoding {
 /// A reply whose content is not used (`library.close`, `collection.update`).
 struct LibraryAck: Decodable, Sendable {}
 
-/// `images.remove`'s reply (0.3.1).
+/// A removal result. A system Trash request also returns an explicit filesystem receipt.
 struct LibraryRemoved: Decodable, Sendable {
     /// The keys as they are written: renaming a property must not move its key.
-    enum CodingKeys: String, CodingKey { case removed = "removed", refused = "refused" }
+    enum CodingKeys: String, CodingKey { case removed = "removed", refused = "refused", filesMoved = "files_moved" }
     struct Refused: Decodable, Sendable {
         let image: String; let code: String
         /// The keys as they are written: renaming a property must not move its key.
@@ -143,6 +143,7 @@ struct LibraryRemoved: Decodable, Sendable {
     }
     let removed: Int
     let refused: [Refused]
+    let filesMoved: Bool?
 }
 
 struct SDKVersion: Decodable, Sendable, Equatable {
@@ -977,14 +978,15 @@ struct LibraryClient: Sendable {
 
     func version() async throws -> SDKVersion { try await call("sdk.version", SDKVersion.self) }
 
-    func libraryCapabilities() async throws -> (removal: Bool, adjustment: Bool) {
+    func libraryCapabilities() async throws -> (systemTrash: Bool, adjustment: Bool, independentCopy: Bool) {
         struct Methods: Decodable {
             struct Entry: Decodable { let method: String }
             let methods: [Entry]
         }
         let names = try await call("sdk.methods", Methods.self).methods.map(\.method)
         let upgrade = names.contains("library.upgrade")
-        return (names.contains("images.forget_trashed") && upgrade, names.contains("library.adjust") && upgrade)
+        return (names.contains("images.move_to_system_trash") && upgrade, names.contains("library.adjust") && upgrade,
+                names.contains("capture_one.copy_independent"))
     }
 
     func adjust(_ library: String, kind: String, changes: [(String, Int, Int)]) async throws {
@@ -999,8 +1001,13 @@ struct LibraryClient: Sendable {
         _ = try await call("library.upgrade", LibraryAck.self, [("library", .string(library))])
     }
 
-    func forgetTrashed(_ library: String, images: [String]) async throws -> LibraryRemoved {
-        try await call("images.forget_trashed", LibraryRemoved.self, [("library", .string(library)), ("images", .strings(images))])
+    func moveToSystemTrash(_ library: String, items: [(image: String, path: String)]) async throws -> LibraryRemoved {
+        let confirmed: [LibraryValue] = items.map { item in
+            .object([("image", .string(item.image)), ("path", .string(item.path))])
+        }
+        return try await call("images.move_to_system_trash", LibraryRemoved.self, [
+            ("library", .string(library)), ("items", .array(confirmed)),
+        ])
     }
 
     func deleteAlbum(_ library: String, album: String) async throws {
@@ -1024,6 +1031,13 @@ struct LibraryClient: Sendable {
         try await call("capture_one.copy", LibraryCopy.self, [
             ("source", .string(source.path)), ("path", .string(path.path)), ("name", name.map { .string($0) }),
             ("mirror", mirror.map { .string($0) }),
+        ])
+    }
+
+    func copyIndependent(_ source: URL, to path: URL, kind: LibraryKind, name: String, mirror: String) async throws -> LibraryCopy {
+        try await call("capture_one.copy_independent", LibraryCopy.self, [
+            ("source", .string(source.path)), ("path", .string(path.path)), ("kind", .string(kind.rawValue)),
+            ("name", .string(name)), ("mirror", .string(mirror)),
         ])
     }
 

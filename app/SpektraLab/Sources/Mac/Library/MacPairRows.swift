@@ -62,13 +62,16 @@ extension CatalogSourcesStore {
     }
 
     /// Pairs gone from the app library (`AppServices.remove`): their files deleted, then their rows forgotten.
-    func pairsRemoved(_ frames: [LibraryFrame]) {
+    func pairsRemoved(_ frames: [LibraryFrame], movedToTrash: Bool = false) {
         let pairs = frames.filter(\.isPair)
         guard !pairs.isEmpty else { return }
         var record = Self.readPairRecord()
         var drop: [PairRecord.Placed] = []
         for f in pairs {
             let placed = record.placed.removeValue(forKey: f.id.uuidString)
+            // The SDK already moved the recipe and removed its row. Retire only
+            // the placement. Never unlink a file that arrived at the old path.
+            if movedToTrash { continue }
             let url = placed.map { URL(fileURLWithPath: $0.path) } ?? Self.pairFile(f)
             LibraryRecipe.pair.remove(url, folder: Self.pairsFolder, id: f.id.uuidString)
             if let placed { drop.append(placed) }

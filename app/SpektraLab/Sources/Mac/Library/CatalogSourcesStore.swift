@@ -30,9 +30,9 @@ final class CatalogSourcesStore: MacLibraryData {
         didSet { sourceRevision &+= 1 }
     }
     private(set) var sourceRevision = 0
-    // A concurrent Put Back invalidates cleanup, even if the UI is still in the same source.
-    @ObservationIgnored private(set) var trashGeneration = 0
-    private(set) var supportsRecordRemoval = false
+    // Restoring and trashing the same item again still invalidates an old confirmation.
+    private(set) var trashRevision = 0
+    private(set) var supportsSystemTrash = false
     private(set) var supportsAdjustments = false
     private(set) var needsLibraryUpgrade = false
     let adjustmentHistory = MacLibraryHistory()
@@ -297,7 +297,7 @@ final class CatalogSourcesStore: MacLibraryData {
     func select(source id: MacSource.ID) async {
         guard let s = sources.first(where: { $0.id == id }), s.kind != .appLibrary else { return }
         selectedSourceID = id
-        supportsRecordRemoval = false
+        supportsSystemTrash = false
         supportsAdjustments = false
         query.rejectedOnly = false
         adjustmentHistory.reset()
@@ -320,7 +320,7 @@ final class CatalogSourcesStore: MacLibraryData {
                     let capable = try? await self.client.libraryCapabilities()
                     let schema = try await self.client.info(handle).schemaVersion
                     guard self.selectedSourceID == s.id else { return }
-                    self.supportsRecordRemoval = capable?.removal == true && schema != nil
+                    self.supportsSystemTrash = capable?.systemTrash == true && (schema == 3 || schema == 4)
                     self.supportsAdjustments = capable?.adjustment == true && schema != nil
                     self.needsLibraryUpgrade = schema == 3
                 }
@@ -339,11 +339,13 @@ final class CatalogSourcesStore: MacLibraryData {
     }
 
     func select(collection id: MacCollection.ID?) async {
+        trashRevision &+= 1
         selectedCollectionID = id
         await reload()
     }
 
     func apply(_ q: MacImageQuery) async {
+        if query != q { trashRevision &+= 1 }
         query = q
         q.remember()
         await reload()
@@ -799,6 +801,7 @@ final class CatalogSourcesStore: MacLibraryData {
     /// The index is keyed by path and rebuilt by frame count, which a relink does not change; the developed lookup is
     /// kept by frame count too.
     func framesRepointed() {
+        trashRevision &+= 1
         frameIndexCount = -1
         developedCache = [:]
         keys = [:]
@@ -1252,11 +1255,12 @@ final class CatalogSourcesStore: MacLibraryData {
     }
 
     func setTrashed(_ trashed: Bool, for ids: [MacImage.ID]) async throws {
+        guard model?.exporter.movingOriginals != true else { throw TrashScope.changed }
         guard let first = ids.first else { return }
         let s = try source(first.source)
         guard s.managesRecords, ids.allSatisfy({ $0.source == s.id }) else { throw MacLibraryError.readOnly }
         let revision = sourceRevision
-        trashGeneration &+= 1
+        trashRevision &+= 1
         let h = try await handle(s)
         guard revision == sourceRevision else { throw MacLibraryError.noSource }
         try await client.trash(h, images: Array(Set(ids.map(\.image))), trashed: trashed)
@@ -1279,62 +1283,192 @@ final class CatalogSourcesStore: MacLibraryData {
         if selected && revision == sourceRevision { await select(collection: tree.defaultSelection) }
     }
 
-    func forgetTrashed(_ ids: [MacImage.ID], revision: Int, upgrade: Bool) async throws {
-        guard let first = ids.first, first.source == selectedSourceID, ids.allSatisfy({ $0.source == first.source }) else { return }
-        try await discard(ids.map(\.image), revision: revision, upgrade: upgrade)
-    }
-
-    func emptyTrash(revision: Int, upgrade: Bool) async throws {
-        try await discard(nil, revision: revision, upgrade: upgrade)
-    }
-
-    /// Read every page before deleting. Deleting as offsets advance would skip records.
-    /// The helper rechecks ownership and Trash membership inside each write transaction.
-    private func discard(_ selection: [String]?, revision: Int, upgrade: Bool) async throws {
-        guard revision == sourceRevision else { return }
-        let s = try source(selectedSourceID)
-        guard s.managesRecords, supportsRecordRemoval else { throw MacLibraryError.readOnly }
+    /// Snapshot the unfiltered collection *before* showing Empty. Re-read on
+    /// confirmation, even if the count is unchanged. For Delete, scope each
+    /// lookup to the selected image IDs. The UI may only show some variants.
+    func reviewTrash(_ scope: TrashScope) async throws -> TrashReview {
+        guard scope.matches(self), let s = selectedSource, s.managesRecords, supportsSystemTrash,
+              let trash = tree.fixed.first(where: { $0.kind == .trash }) else { throw TrashScope.changed }
         let h = try await handle(s)
-        guard revision == sourceRevision else { return }
-        var ids = selection ?? []
-        if selection == nil {
-            guard let trash = tree.fixed.first(where: { $0.kind == .trash }) else { return }
-            var q = LibraryQuery()
-            q.collection = trash.id
-            q.sort = .added
-            q.checkFiles = false
-            while revision == sourceRevision {
-                let page = try await client.images(h, q, offset: ids.count, limit: 5000)
-                ids += page.images.map(\.uuid)
-                if ids.count >= page.total { break }
-                guard !page.images.isEmpty else { throw MacLibraryError.noSource }
+        var query = LibraryQuery()
+        query.collection = trash.id
+        query.sort = .added
+        query.checkFiles = false
+        let selected = scope.selected.map { Set($0.keys.map(\.image)).sorted() }
+        var items: [TrashReview.Item] = []
+        var seen = Set<String>()
+        for start in stride(from: 0, to: selected?.count ?? 1, by: 500) {
+            query.images = selected.map { Array($0[start..<min(start + 500, $0.count)]) }
+            var offset = 0
+            let expected = query.images?.count ?? scope.count
+            while offset < expected {
+                guard scope.matches(self) else { throw TrashScope.changed }
+                let page = try await client.images(h, query, offset: offset, limit: min(pageSize, 1000))
+                guard scope.matches(self), page.total == expected, !page.images.isEmpty else { throw TrashScope.changed }
+                refreshFrameIndex()
+                for row in page.images {
+                    guard row.trashed, seen.insert(row.uuid).inserted else { throw TrashScope.changed }
+                    var frames: [LibraryFrame.ID: FrameEdit] = [:]
+                    for (index, variant) in row.variants.enumerated() {
+                        if let id = frameID(path: row.path, variant: variant.uuid, primary: index == 0),
+                           let frame = model?.library.frame(id) { frames[id] = frame.edit }
+                    }
+                    items.append(.init(image: row.uuid, path: row.path, variants: row.variants, frames: frames))
+                }
+                offset += page.images.count
             }
         }
-        guard !ids.isEmpty, revision == sourceRevision else { return }
-        if upgrade {
+        guard items.count == scope.count else { throw TrashScope.changed }
+        if let selected = scope.selected {
+            let paths = Dictionary(uniqueKeysWithValues: items.map { ($0.image, $0.path) })
+            guard selected.allSatisfy({ paths[$0.key.image] == $0.value }) else { throw TrashScope.changed }
+        }
+        return TrashReview(scope: scope, items: items, sourceName: s.name)
+    }
+
+    /// A Finder folder may reference the same original as a linked catalog,
+    /// outside its .cocatalog package. Look in local mirrors in batches. No
+    /// Capture One database is opened, even when its volume is absent.
+    private func linkedOriginals(_ items: [TrashReview.Item]) async throws -> Set<String> {
+        func registered() -> Set<String> {
+            Set(sources.filter { $0.kind == .captureOneCatalog }.compactMap(\.libraryPath))
+        }
+        let mirrors = registered()
+        guard !mirrors.isEmpty else { return [] }
+        var handles: [String] = []
+        for path in mirrors {
+            let mirror = try await client.open(URL(fileURLWithPath: path))
+            guard mirror.info.origin.kind == "capture_one.catalog" else { throw TrashScope.changed }
+            handles.append(mirror.library)
+        }
+        var protected = Set<String>()
+        for start in stride(from: 0, to: items.count, by: 500) {
+            let batch = items[start..<min(start + 500, items.count)].map { ($0.image, $0.path) }
+            // Resolve aliases off the main actor. Only the lookup gets these
+            // extra paths. The actual move always takes the exact reviewed one.
+            let paths = await Task.detached(priority: .utility) {
+                batch.flatMap { image, path -> [(String, URL)] in
+                    var names: Set<String> = [path]
+                    if let buffer = realpath(path, nil) {
+                        defer { free(buffer) }
+                        let absolute = String(cString: buffer)
+                        names.insert(absolute)
+                        if absolute.hasPrefix("/private/var/") || absolute.hasPrefix("/private/tmp/") {
+                            names.insert(String(absolute.dropFirst("/private".count)))
+                        }
+                    }
+                    return names.map { (image, URL(fileURLWithPath: $0, isDirectory: false)) }
+                }
+            }.value
+            for mirror in handles {
+                guard !Task.isCancelled else { throw TrashScope.changed }
+                let results = try await client.lookup(mirror, paths: paths.map(\.1)).results
+                guard results.count == paths.count else { throw TrashScope.changed }
+                for (item, row) in zip(paths, results) where row.found { protected.insert(item.0) }
+            }
+        }
+        guard registered() == mirrors else { throw TrashScope.changed }
+        return protected
+    }
+
+    func moveToSystemTrash(_ review: TrashReview) async throws {
+        let scope = review.scope
+        guard let model, scope.matches(self), let s = selectedSource, s.managesRecords, supportsSystemTrash else {
+            throw TrashScope.changed
+        }
+        func checkVisit() throws {
+            guard scope.matches(self), !Task.isCancelled else { throw TrashScope.changed }
+            guard !MacExportRun.shared.isRunning, !model.exporter.isExporting else {
+                throw MacLibraryError.notSupported(L("Wait for export to finish."))
+            }
+            guard !MacBatchDevelop.shared.isRunning, !adjustmentHistory.busy, !MacVariantActions.shared.busy else {
+                throw TrashScope.changed
+            }
+        }
+        try checkVisit()
+        guard !model.exporter.movingOriginals else { throw TrashScope.changed }
+        let h = try await handle(s)
+        let protected = try await linkedOriginals(review.items)
+        try checkVisit()
+        if needsLibraryUpgrade {
+            guard scope.upgrade else { throw TrashScope.changed }
             try await client.upgrade(h)
-            guard revision == sourceRevision else { return }
+            try checkVisit()
             needsLibraryUpgrade = false
         }
-        let unique = Array(Set(ids))
-        var failure: Error?
+        let current = try await reviewTrash(scope)
+        try checkVisit()
+        guard current.items == review.items, !model.exporter.movingOriginals else { throw TrashScope.changed }
+        model.exporter.movingOriginals = true
+        defer { model.exporter.movingOriginals = false }
+
+        var removed = 0, failures = Set<String>()
+        var retire = Set<LibraryFrame.ID>()
+        var failed: Error?
         do {
-            for at in stride(from: 0, to: unique.count, by: 500) {
-                guard revision == sourceRevision else { return }
-                let batch = Array(unique[at..<min(at + 500, unique.count)])
-                let result = try await client.forgetTrashed(h, images: batch)
-                if result.refused.contains(where: { $0.code == "identity_unavailable" }) {
-                    failure = MacLibraryError.notSupported(L("Reconnect the disk, put the pictures back, then move them to Trash again."))
-                } else if !result.refused.isEmpty || result.removed != batch.count {
-                    failure = MacLibraryError.notSupported(L("Some records changed or are read-only. Review Trash and try again."))
+            // No request can expand the confirmed set. The SDK verifies each
+            // path, identity, origin and live Trash flag under its writer lock.
+            for start in stride(from: 0, to: review.items.count, by: 500) {
+                try checkVisit()
+                let batch = review.items[start..<min(start + 500, review.items.count)].filter { item in
+                    if protected.contains(item.image) { failures.insert("read_only"); return false }
+                    for (id, edit) in item.frames {
+                        guard let frame = model.library.frame(id), frame.edit == edit, model.openSession(id) == nil,
+                              !frame.develop.isBusy else { failures.insert("editing"); return false }
+                    }
+                    return true
                 }
+                guard !batch.isEmpty else { continue }
+                let result = try await client.moveToSystemTrash(h, items: batch.map { ($0.image, $0.path) })
+                let refused = Set(result.refused.map(\.image))
+                failures.formUnion(result.refused.map(\.code))
+                guard refused.count == result.refused.count, refused.isSubset(of: batch.map(\.image)),
+                      result.removed == batch.count - refused.count,
+                      result.filesMoved == (result.removed > 0 || result.refused.contains { $0.code == "check_trash" }) else {
+                    throw MacLibraryError.notSupported(L("Check macOS Trash and the original locations before trying again."))
+                }
+                removed += result.removed
+                for item in batch where !refused.contains(item.image) { retire.formUnion(item.frames.keys) }
             }
-        } catch { failure = error }
-        if revision == sourceRevision {
-            await refreshTree()
-            await reload()
+        } catch { failed = error }
+        if !retire.isEmpty {
+            // Generated recipes have one placement, and their frame's picture
+            // is an app preview rather than the descriptor moved by the helper.
+            let recipes = retire.filter { model.library.frame($0)?.isComposite == true }
+            let safe = await unsharedFrames(retire.subtracting(recipes), except: scope.source).union(recipes)
+            let unchanged = Set(review.items.flatMap { item in
+                item.frames.compactMap { id, edit in
+                    model.library.frame(id)?.edit == edit && model.openSession(id) == nil ? id : nil
+                }
+            })
+            let done = safe.intersection(unchanged)
+            if !done.isEmpty {
+                model.remove(done, movedToTrash: true)
+                frameIndexCount = -1
+            }
         }
-        if let failure { throw failure }
+        developedCache[scope.source] = nil
+        if selectedSourceID == scope.source {
+            await refreshTree()
+            if selectedSourceID == scope.source { await reload() }
+        }
+        if !failures.isEmpty || failed != nil {
+            let uncertain = failures.contains("check_trash") || failed != nil
+            var notes = uncertain ? [L("Check macOS Trash and the original locations before trying again.")]
+                                  : [L("Moved \(removed) of \(scope.count) originals to macOS Trash.")]
+            if failures.contains("read_only") { notes.append(L("Protected originals, including those linked to Capture One, stay in place.")) }
+            if failures.contains("editing") { notes.append(L("Finish editing or developing these pictures first.")) }
+            if failures.contains("identity_unavailable") {
+                notes.append(L("Reconnect the disk, put the pictures back, then move them to Trash again."))
+            }
+            if !failures.isDisjoint(with: ["unavailable", "changed", "not_found", "not_trashed"]) {
+                notes.append(L("Some originals changed or are unavailable. Check their locations and reconnect any missing disks."))
+            }
+            if !failures.isDisjoint(with: ["trash_failed", "record_failed"]) {
+                notes.append(L("The move failed. Check disk space and permissions. The affected records are still in SpektraLab Trash."))
+            }
+            throw MacLibraryError.notSupported(notes.joined(separator: " "))
+        }
     }
 
     /// The name of the disk `url` is on, where that disk is not connected.
@@ -1725,7 +1859,10 @@ final class CatalogSourcesStore: MacLibraryData {
         let paths = Array(files.keys)
         for other in sources where other.id != source && other.isHelperBacked && !paths.isEmpty {
             do {
-                let h = try await handle(other)
+                let h: String
+                if other.kind == .captureOneCatalog, let path = other.libraryPath {
+                    h = try await client.open(URL(fileURLWithPath: path)).library
+                } else { h = try await handle(other) }
                 for start in stride(from: 0, to: paths.count, by: 500) {
                     let urls = paths[start..<min(start + 500, paths.count)].map { URL(fileURLWithPath: $0) }
                     let rows = try await client.lookup(h, paths: urls).results
@@ -1950,6 +2087,36 @@ extension CatalogSourcesStore {
         return MacCopyReport(source: sources.first { $0.id == copy.id } ?? copy, images: r.images ?? 0, variants: r.variants ?? 0,
                              collections: r.collections ?? 0, folders: r.folders ?? 0, keywords: r.keywords ?? 0,
                              albumMembers: r.albumMembers ?? 0, warnings: r.warnings ?? [], ms: r.ms ?? 0)
+    }
+
+    /// Keep the metadata-only copy (and its Update link) separate. Here
+    /// the helper snapshots the selected mirror and copies all the files.
+    func copyIndependent(_ source: MacSource, revision: Int, to url: URL) async throws {
+        let visit = LibraryVisit(source: source.id, revision: revision)
+        guard visit.matches(selectedSourceID, sourceRevision), let from = source.url,
+              selectedSource?.url == from, source.isReadOnly else { throw MacLibraryError.noSource }
+        guard try await client.libraryCapabilities().independentCopy else {
+            throw MacLibraryError.notSupported(L("Update SpektraLab to make independent copies."))
+        }
+        let mirror = try await handle(source)
+        let session = source.kind == .captureOneSession
+        let target = session ? url : Self.catalogURL(url)
+        let name = (session ? target : target.deletingPathExtension()).lastPathComponent
+        let kind: LibraryKind = session ? .session : .catalog
+        guard visit.matches(selectedSourceID, sourceRevision), selectedSource?.url == from else { throw MacLibraryError.noSource }
+        let made = try await working(L("Copying \(source.name) and its originals…")) {
+            try await self.client.copyIndependent(from, to: target, kind: kind, name: name, mirror: mirror)
+        }
+        guard made.info.kind == kind, made.info.origin.kind == "none", made.info.copiedFrom == nil else {
+            throw MacLibraryError.readOnly
+        }
+        let copy = MacSource(id: UUID(), kind: session ? .session : .catalog, name: made.info.name,
+                             path: made.info.path, libraryPath: made.info.path, addedAt: Date(),
+                             catalogUUID: session ? nil : made.info.uuid, imageCount: made.info.counts.images)
+        sources.append(copy)
+        handles[copy.id] = (made.library, await host.launches)
+        save()
+        if visit.matches(selectedSourceID, sourceRevision) { await select(source: copy.id) }
     }
 
     func updateFromCaptureOne(_ id: MacSource.ID?) async throws -> MacUpdateReport {

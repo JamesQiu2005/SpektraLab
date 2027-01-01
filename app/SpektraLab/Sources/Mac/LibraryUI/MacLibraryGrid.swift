@@ -32,8 +32,8 @@ struct MacLibraryGrid: View {
     var makePair: (([MacImage]) -> Void)? = nil
     /// 合成 › 多重曝光, beside the pair (`MacCombineMenu`); nil where the page does not own its flow.
     var makeDouble: (([MacImage]) -> Void)? = nil
-    /// Remove's confirmation, which the library page's own alert asks. Nil: the item is not offered.
-    var confirmRemoval: ((Set<LibraryFrame.ID>) -> Void)? = nil
+    /// Only the shell's browser can present the shared library dialogs.
+    var allowsLibraryActions = false
     /// The bar this grid draws itself (`MacBrowserHeader`).
     var bar: MacBrowserHeader = .full
     /// The thumbnails' size in a slim header — the library's floating panel has it, the develop page's
@@ -379,7 +379,7 @@ struct MacLibraryGrid: View {
         let chosen = many ? rows.filter { browser.selection.contains($0.id) } : [image]
         let frames = chosen.compactMap { $0.develop?.frameID }
         Button { open(image) } label: { Label(L("Open in Develop"), systemImage: "slider.horizontal.3") }
-        if confirmRemoval != nil {
+        if allowsLibraryActions {
             let store = model.macLibrary
             let clear = chosen.allSatisfy(\.isRejected)
             Button {
@@ -462,32 +462,9 @@ struct MacLibraryGrid: View {
         // one new variant per chosen image. A pair's or a double's are greyed with the reason (§7.5), not left out.
         Divider()
         MacVariantItems(chosen: chosen)
-        // 从 SpektraLab 中移除 for every picture, edited or not: it goes into its source's 回收站 (an edited
-        // one's frame asked about first, `MacLibraryActions.removeFromSpektraLab`). In 回收站, and only
-        // there, 放回原处 and 删除… instead (the owner, 2026-12-24: it is in the 废纸篓 already, so not 移到废纸篓). Offered where the page has the library's dialogs.
-        if confirmRemoval != nil {
-            let actions = MacLibraryActions.shared
+        if allowsLibraryActions {
             Divider()
-            if image.isTrashed || store.tree.find(store.selectedCollectionID)?.kind == .trash {
-                Button { actions.putBack(chosen, store: store) } label: { Label(L("Put Back"), systemImage: "arrow.uturn.backward") }
-                    .disabled(store.selectedSource?.managesRecords != true)
-                Button(role: .destructive) { actions.askDiscard(chosen, store: store) } label: {
-                    Label(L("Delete Records…"), systemImage: "trash")
-                }
-                .disabled(store.selectedSource?.managesRecords != true || !store.supportsRecordRemoval)
-                if store.selectedSource?.managesRecords == true && !store.supportsRecordRemoval {
-                    Text(L("Update the library helper to delete records."))
-                }
-            } else {
-                // Capture One's own pictures with nothing of SpektraLab's: greyed, the reason under it (2026-11-16).
-                let made = Set(frames.filter { library.frame($0) != nil })
-                let refused = MacLibraryActions.removeRefusal(chosen, frames: made, store: store)
-                Button(role: .destructive) {
-                    actions.removeFromSpektraLab(chosen, frames: made, store: store)
-                } label: { Label(L("Remove from SpektraLab"), systemImage: "trash") }
-                .disabled(refused != nil)
-                if let refused { Text(refused) }
-            }
+            TrashMenuItems(chosen: chosen, store: store)
         }
     }
 

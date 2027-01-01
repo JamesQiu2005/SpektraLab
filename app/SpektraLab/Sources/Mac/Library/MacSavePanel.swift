@@ -21,7 +21,7 @@ enum MacSavePanel {
     }
 
     /// The save panel, its name field `name`, in `folder`, for a catalog package.
-    static func chooseCatalog(name: String, in folder: URL, message: String) async -> Answer {
+    static func chooseCatalog(name: String, in folder: URL, message: String, session: Bool = false) async -> Answer {
         guard let cls = NSClassFromString("NSSavePanel") as? NSObject.Type,
               let made = cls.perform(NSSelectorFromString("savePanel"))?.takeUnretainedValue() as? NSObject else {
             Log.warn(.library, "mac save panel: no NSSavePanel")
@@ -32,8 +32,10 @@ enum MacSavePanel {
         panel.setValue(folder, forKey: "directoryURL")
         panel.setValue(true, forKey: "canCreateDirectories")
         panel.setValue(false, forKey: "treatsFilePackagesAsDirectories")
-        panel.setValue(["spkcatalog"], forKey: "allowedFileTypes")
-        panel.setValue(true, forKey: "extensionHidden")
+        if !session {
+            panel.setValue(["spkcatalog"], forKey: "allowedFileTypes")
+            panel.setValue(true, forKey: "extensionHidden")
+        }
         panel.setValue(message, forKey: "message")
         panel.setValue(L("Create"), forKey: "prompt")
         let begin = NSSelectorFromString("beginWithCompletionHandler:")
@@ -49,7 +51,7 @@ enum MacSavePanel {
             call(panel, begin) { response in
                 // NSModalResponseOK is 1.
                 if response == 1, let url = panel.value(forKey: "URL") as? URL {
-                    done.resume(returning: .chosen(CatalogSourcesStore.catalogURL(url)))
+                    done.resume(returning: .chosen(session ? url : CatalogSourcesStore.catalogURL(url)))
                 } else {
                     done.resume(returning: .cancelled)
                 }

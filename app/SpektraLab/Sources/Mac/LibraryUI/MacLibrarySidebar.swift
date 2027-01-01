@@ -322,12 +322,16 @@ struct MacLibrarySidebar: View {
                 }
                 if n.kind == .trash {
                     Divider()
-                    Button(role: .destructive) { MacLibraryActions.shared.askEmpty(n.imageCount ?? 0, store: store) } label: {
-                        Label(L("Empty Trash…"), systemImage: "trash.slash")
-                    }
-                    .disabled((n.imageCount ?? 0) == 0 || store.selectedSource?.managesRecords != true || !store.supportsRecordRemoval)
-                    if store.selectedSource?.managesRecords == true && !store.supportsRecordRemoval {
-                        Text(L("Update the library helper to delete records."))
+                    let linked = store.selectedSource?.isReadOnly == true
+                    let visit = LibraryVisit(source: store.selectedSourceID, revision: store.sourceRevision)
+                    Button(role: .destructive) {
+                        if visit.matches(store.selectedSourceID, store.sourceRevision) {
+                            MacLibraryActions.shared.askEmpty(n, store: store)
+                        }
+                    } label: { Label(L("Empty Trash…"), systemImage: "trash.slash") }
+                    .disabled(MacLibraryActions.shared.trashModal || (!linked && ((n.imageCount ?? 0) == 0 || !store.supportsSystemTrash)))
+                    if !linked && !store.supportsSystemTrash {
+                        Text(L("Update SpektraLab to move originals to macOS Trash."))
                     }
                 }
             }

@@ -1,12 +1,5 @@
-//  MacLibraryActions.swift — the two library actions both Mac pages offer, in one place (the owner,
-//  2026-10-26: the develop page's browser must offer Remove and 组成半格组 as the library's grid does).
-//
-//  The develop page draws the library's own browser, so its context menu is the library's. Two of its
-//  items are acts on the app's library rather than on the page, and they ask questions: Remove's
-//  confirmation and a pair's second frame. Their wording and their flows live here once; each page shows the
-//  same two presentations (`macLibraryDialogs`), and both pages reach the same object.
-//
-//  Mac only: the window's library keeps its own (`LibraryScreen`).
+// The grid, browser, Image menu and keyboard share the same library actions
+// and presentations. Only a confirmed action *inside* Trash can move originals.
 
 import SwiftUI
 
@@ -31,9 +24,6 @@ final class MacLibraryActions {
     var refusal: String?
     /// The refusal's title, where it is not "This picture cannot be opened" (a paste's); cleared with it.
     var refusalTitle: String?
-    /// The frames Remove is about to take, and whether it is asking yet.
-    private(set) var removing: Set<LibraryFrame.ID> = []
-    var confirmingRemoval = false
     /// A pair just made: its frame, until its row lands in the library and is chosen there.
     var landing: LibraryFrame.ID?
     /// A double exposure's second exposure is being asked for, over the library (`SecondExposurePicker`).
@@ -127,178 +117,154 @@ final class MacLibraryActions {
         }
     }
 
-    /// Remove, asked first.
-    func ask(_ ids: Set<LibraryFrame.ID>) {
-        guard !ids.isEmpty else { return }
-        cancelRemoval()
-        removing = ids
-        confirmingRemoval = true
+    // MARK: SpektraLab Trash
+
+    struct LinkedWarning: Identifiable {
+        let id = UUID()
+        let source: MacSource
+        let revision: Int
+        var session: Bool { source.kind == .captureOneSession }
+        var copyLabel: String {
+            session ? L("Copy as Independent Session…") : L("Copy as Independent Catalog…")
+        }
+        var explanation: String {
+            session
+                ? L("SpektraLab can’t delete pictures from a linked Capture One session. Make an independent SpektraLab session with copies of all originals. The linked session stays unchanged.")
+                : L("SpektraLab can’t delete pictures from a linked Capture One catalog. Make an independent SpektraLab catalog with copies of all originals. The linked catalog stays unchanged.")
+        }
     }
 
-    func remove(_ model: AppServices, _ library: FrameCatalog) {
-        guard !MacExportRun.shared.isRunning, !model.exporter.isExporting else {
-            cancelRemoval()
-            refusal = L("Wait for export to finish.")
-            return
-        }
-        let frames = removing
-        removing = []
-        // Removing a frame also discards its history and preview. For a catalog
-        // selection wait for the move to succeed, even if the dialog is gone.
-        let removeFrames = {
-            model.remove(frames)
-            if library.isEmpty { library.endSelecting() }
-        }
-        if leaving.isEmpty { removeFrames() }
-        else if let store = leavingStore {
-            let ids = leaving
-            let visit = LibraryVisit(source: ids[0].source, revision: leavingRevision)
-            Task {
-                do {
-                    // A vanished source still owes a refusal. A switch to another
-                    // live source simply retires the old confirmation.
-                    guard store.sources.contains(where: { $0.id == ids[0].source }) else {
-                        throw MacLibraryError.noSource
-                    }
-                    guard visit.matches(store.selectedSourceID, store.sourceRevision) else { return }
-                    let generation = model.macLibrary.trashGeneration &+ 1
-                    try await store.setTrashed(true, for: ids)
-                    guard visit.matches(store.selectedSourceID, store.sourceRevision),
-                          model.macLibrary.trashGeneration == generation else { return }
-                    let safe = await model.macLibrary.unsharedFrames(frames, except: ids[0].source)
-                    guard visit.matches(store.selectedSourceID, store.sourceRevision),
-                          model.macLibrary.trashGeneration == generation,
-                          !MacExportRun.shared.isRunning, !model.exporter.isExporting, !safe.isEmpty else { return }
-                    model.remove(safe)
-                    if library.isEmpty { library.endSelecting() }
-                } catch { refusal = error.localizedDescription }
+    private(set) var linkedWarning: LinkedWarning?
+    private(set) var trashReview: TrashReview?
+    private(set) var trashBusy = false
+    private(set) var presentedTrash: UUID?
+    var trashModal: Bool { trashBusy || trashReview != nil || linkedWarning != nil }
+
+    /// Every destructive entry point, including Empty on a linked session's
+    /// empty Trash row, offers a copy. A linked source never gets a write.
+    private func protectLinked(_ store: any MacLibraryData) -> Bool {
+        guard let source = store.selectedSource, source.isReadOnly else { return false }
+        linkedWarning = LinkedWarning(source: source, revision: store.sourceRevision)
+        presentedTrash = linkedWarning?.id
+        return true
+    }
+
+    /// Catalyst writes false before delivering a button's action. Hide
+    /// only that alert. The action still needs its request and visit token.
+    func hideTrash(_ id: UUID?) {
+        if presentedTrash == id { presentedTrash = nil }
+    }
+
+    func cancelTrash(_ id: UUID? = nil) {
+        guard id == nil || trashReview?.id == id || linkedWarning?.id == id else { return }
+        presentedTrash = nil
+        trashReview = nil
+        linkedWarning = nil
+    }
+
+    func copyIndependent(_ warning: LinkedWarning, store: any MacLibraryData) {
+        guard warning.id == linkedWarning?.id, !trashBusy else { return }
+        cancelTrash()
+        trashBusy = true
+        Task {
+            defer { trashBusy = false }
+            if let why = await MacCatalogActions.copyIndependent(store, warning.source, revision: warning.revision) {
+                refusalTitle = L("The independent copy could not be made")
+                refusal = why
             }
         }
-        leaving = []
-        leavingStore = nil
-        sayKept()
     }
 
-    /// 从 SpektraLab 中移除 (the owner, 2026-10-27): every chosen picture goes into its source's 回收站. One
-    /// SpektraLab has edited also loses its frame, its edit and preview, so that is asked first (Remove's
-    /// confirmation); one it has not has nothing of SpektraLab's to lose and goes at once.
-    private(set) var leaving: [MacImage.ID] = []
-    private var leavingRevision = 0
-    private var leavingStore: (any MacLibraryData)?
-    func removeFromSpektraLab(_ images: [MacImage], frames: Set<LibraryFrame.ID>, store: any MacLibraryData) {
-        guard !images.isEmpty else { return }
-        // A linked source is read-only even for the mirror's legacy imports.
-        let held = Self.captureOnes(images, store: store)
-        kept = held.isEmpty ? nil : (held.count, Self.keptWords(held, store: store))
-        guard held.isEmpty else { sayKept(); return }
-        if frames.isEmpty { trash(images.map(\.id), store: store); return }
-        ask(frames)
-        leaving = images.map(\.id)
-        leavingStore = store
-        leavingRevision = store.sourceRevision
+    /// One routing decision for the context menu, Image menu and Delete key.
+    /// No destructive operation outside the current Trash collection.
+    func deleteKey(_ rows: [MacImage], store: any MacLibraryData) {
+        let inside = store.tree.find(store.selectedCollectionID)?.kind == .trash
+        guard !trashModal, rows.allSatisfy({ $0.id.source == store.selectedSourceID }) else { return }
+        if rows.isEmpty {
+            if inside && store.images.isEmpty { _ = protectLinked(store) }
+            return
+        }
+        guard !protectLinked(store) else { return }
+        if inside {
+            let count = Set(rows.map(\.id.image)).count
+            review(rows, count: count, store: store)
+        } else {
+            move(rows, trashed: true, store: store)
+        }
     }
 
-    /// The same reason appears under the disabled menu item and on a direct invocation.
-    static func removeRefusal(_ images: [MacImage], frames: Set<LibraryFrame.ID>, store: any MacLibraryData) -> String? {
-        guard !images.isEmpty else { return nil }
-        let held = captureOnes(images, store: store)
-        return held.count == images.count ? keptWords(held, store: store) : nil
+    func putBack(_ rows: [MacImage], store: any MacLibraryData) {
+        guard !trashModal, !rows.isEmpty, !protectLinked(store) else { return }
+        move(rows, trashed: false, store: store)
     }
 
-    /// The chosen pictures Capture One holds: SpektraLab cannot take them out of its catalog or session.
-    static func captureOnes(_ images: [MacImage], store: any MacLibraryData) -> [MacImage] {
-        images.filter { i in store.sources.first { $0.id == i.id.source }?.isCaptureOnes(i) == true }
-    }
-
-    /// Why they stay, and the way that works: in Capture One; for a catalog, its copy into SpektraLab.
-    private static func keptWords(_ held: [MacImage], store: any MacLibraryData) -> String {
-        let session = held.contains { i in store.sources.first { $0.id == i.id.source }?.kind == .captureOneSession }
-        return session
-            ? L("SpektraLab never changes a Capture One session, so its pictures stay. Remove them in Capture One.")
-            : L("SpektraLab never changes a Capture One catalog, so its pictures stay. Remove them in Capture One, or use Copy to SpektraLab Catalog… to manage them in SpektraLab.")
-    }
-
-    /// Capture One's pictures among the last removal, and why they stay: said once the removal is done.
-    @ObservationIgnored private var kept: (count: Int, words: String)?
-    private func sayKept() {
-        guard let kept else { return }
-        self.kept = nil
-        refusalTitle = kept.count == 1 ? L("This picture stays in Capture One") : L("\(kept.count) pictures stay in Capture One")
-        refusal = kept.words
-    }
-
-    func cancelRemoval() { leaving = []; leavingStore = nil; removing = []; kept = nil }
-
-    private func trash(_ ids: [MacImage.ID], store: any MacLibraryData, trashed: Bool = true) {
-        let visit = LibraryVisit(source: ids.first?.source, revision: store.sourceRevision)
+    /// The first move is only a flag. Keep every variant, edit, history,
+    /// album membership and file until the user confirms a system move.
+    private func move(_ rows: [MacImage], trashed: Bool, store: any MacLibraryData) {
+        let visit = LibraryVisit(source: rows.first?.id.source, revision: store.sourceRevision)
+        let mutation = store.trashRevision
+        let ids = Set(rows.map(\.id))
+        guard visit.matches(store.selectedSourceID, store.sourceRevision),
+              rows.allSatisfy({ $0.id.source == visit.source && $0.isTrashed != trashed }),
+              ids.isSubset(of: MacLibraryBrowser.shared.visibleCaptures(store.images).map(\.id)) else {
+            refusal = TrashScope.changed.localizedDescription
+            return
+        }
+        trashBusy = true
         Task {
-            guard visit.matches(store.selectedSourceID, store.sourceRevision) else { return }
-            do { try await store.setTrashed(trashed, for: ids) }
+            defer { trashBusy = false }
+            guard visit.matches(store.selectedSourceID, store.sourceRevision), mutation == store.trashRevision else { return }
+            do { try await store.setTrashed(trashed, for: Array(ids)) }
             catch {
                 if visit.matches(store.selectedSourceID, store.sourceRevision) { refusal = error.localizedDescription }
             }
         }
     }
 
-    /// 放回: out of 回收站, as it was.
-    func putBack(_ images: [MacImage], store: any MacLibraryData) {
-        trash(images.map(\.id), store: store, trashed: false)
+    func askEmpty(_ row: MacCollection, store: any MacLibraryData) {
+        guard !trashModal, row.kind == .trash, row.id == store.tree.fixed.first(where: { $0.kind == .trash })?.id,
+              !protectLinked(store), let count = row.imageCount, count > 0 else { return }
+        review(nil, count: count, store: store)
     }
 
-    // Bind both confirmations to this visit to the source. Switching away and back invalidates them.
-    private(set) var emptying = 0
-    private(set) var discarding: [MacImage.ID] = []
-    private var trashStore: (any MacLibraryData)?
-    private var trashRevision = 0
-    private(set) var upgrading = false
-    var confirmingEmpty = false
-    var confirmingDiscard = false
-    private func rememberTrash(_ store: any MacLibraryData) -> Bool {
-        guard store.selectedSource?.managesRecords == true, store.supportsRecordRemoval else {
-            refusal = L("This library cannot remove records. You can still put back pictures in an independent library.")
-            return false
+    private func review(_ rows: [MacImage]?, count: Int, store: any MacLibraryData) {
+        guard store.supportsSystemTrash else {
+            refusalTitle = L("Some pictures could not be deleted")
+            refusal = L("Update SpektraLab to move originals to macOS Trash.")
+            return
         }
-        trashStore = store
-        trashRevision = store.sourceRevision
-        upgrading = store.needsLibraryUpgrade
-        return true
-    }
-
-    func askEmpty(_ count: Int, store: any MacLibraryData) {
-        guard count > 0, rememberTrash(store) else { return }
-        emptying = count
-        confirmingEmpty = true
-    }
-
-    func askDiscard(_ images: [MacImage], store: any MacLibraryData) {
-        guard !images.isEmpty, images.allSatisfy({ $0.id.source == store.selectedSourceID }), rememberTrash(store) else { return }
-        var seen = Set<String>()
-        discarding = images.map(\.id).filter { seen.insert($0.image).inserted }
-        confirmingDiscard = true
-    }
-
-    func empty() { commitTrash(nil) }
-    func discard() { commitTrash(discarding) }
-
-    private func commitTrash(_ ids: [MacImage.ID]?) {
-        let revision = trashRevision, upgrade = upgrading
-        discarding = []
-        guard let store = trashStore, store.sourceRevision == revision else { return }
-        trashStore = nil
+        guard let scope = TrashScope(store, selected: rows, count: count) else { return }
+        trashBusy = true
         Task {
+            defer { trashBusy = false }
             do {
-                if let ids { try await store.forgetTrashed(ids, revision: revision, upgrade: upgrade) }
-                else { try await store.emptyTrash(revision: revision, upgrade: upgrade) }
+                let review = try await store.reviewTrash(scope)
+                if scope.matches(store) {
+                    trashReview = review
+                    presentedTrash = review.id
+                }
             } catch {
-                refusalTitle = L("Some pictures could not be deleted")
-                refusal = error.localizedDescription
+                if scope.matches(store) {
+                    refusalTitle = L("Some pictures could not be deleted")
+                    refusal = error.localizedDescription
+                }
             }
         }
     }
 
-    var discardMessage: String {
-        let loss = L("This permanently removes records, variants and their edits from this library. All originals, including managed copies, stay in place. No original file space is freed.")
-        return upgrading ? loss + " " + L("This also upgrades the library. Older versions cannot open it. Back it up first.") : loss
+    func confirmTrash(_ review: TrashReview, store: any MacLibraryData) {
+        guard review.id == trashReview?.id, !trashBusy else { return }
+        cancelTrash()
+        guard review.scope.matches(store) else { return }
+        trashBusy = true
+        Task {
+            defer { trashBusy = false }
+            do { try await store.moveToSystemTrash(review) }
+            catch {
+                refusalTitle = L("Some pictures could not be deleted")
+                refusal = error.localizedDescription
+            }
+        }
     }
 
     private var albumStore: (any MacLibraryData)?
@@ -718,15 +684,97 @@ final class MacLibraryActions {
     #endif
 }
 
-/// Both presentations, once: the refusal alert and Remove's confirmation, for whichever Mac page draws
-/// the library's browser (`MacLibraryPage`, the develop page). What they are about is `RemovalWords`'.
+/// Shared by the cell menu and the Image menu. The action on a linked
+/// source stays available so it can explain protection and offer a copy.
+struct TrashMenuItems: View {
+    let chosen: [MacImage]
+    let store: any MacLibraryData
+
+    var body: some View {
+        let actions = MacLibraryActions.shared
+        let visit = LibraryVisit(source: store.selectedSourceID, revision: store.sourceRevision)
+        let inTrash = store.tree.find(store.selectedCollectionID)?.kind == .trash
+        let linked = store.selectedSource?.isReadOnly == true
+        let mutation = store.trashRevision
+        let selection = MacLibraryBrowser.shared.selectionRevision
+        let current = {
+            visit.matches(store.selectedSourceID, store.sourceRevision) &&
+            mutation == store.trashRevision && selection == MacLibraryBrowser.shared.selectionRevision
+        }
+        let explainEmpty = linked && inTrash && store.images.isEmpty
+        let disabled = (chosen.isEmpty && !explainEmpty) || actions.trashModal || !current()
+        if inTrash {
+            Button {
+                if current() { actions.putBack(chosen, store: store) }
+            } label: { Label(L("Put Back"), systemImage: "arrow.uturn.backward") }
+            .disabled(disabled || linked)
+            Button(role: .destructive) {
+                guard current(), store.tree.find(store.selectedCollectionID)?.kind == .trash else { return }
+                actions.deleteKey(chosen, store: store)
+            } label: { Label(L("Delete…"), systemImage: "trash") }
+            .disabled(disabled || (!linked && !store.supportsSystemTrash))
+            if !linked && !store.supportsSystemTrash { Text(L("Update SpektraLab to move originals to macOS Trash.")) }
+        } else {
+            Button {
+                guard current(), store.tree.find(store.selectedCollectionID)?.kind != .trash else { return }
+                actions.deleteKey(chosen, store: store)
+            } label: { Label(L("Move to SpektraLab Trash"), systemImage: "trash") }
+            .disabled(disabled)
+        }
+    }
+}
+
+private extension TrashReview {
+    var title: String {
+        if scope.selected == nil {
+            return scope.count == 1 ? L("Empty SpektraLab Trash for \(sourceName)?")
+                                     : L("Delete all \(scope.count) pictures in \(sourceName)’s Trash?")
+        }
+        return scope.count == 1 ? L("Delete \((items[0].path as NSString).lastPathComponent)?")
+                                 : L("Delete \(scope.count) pictures?")
+    }
+
+    var message: String {
+        var lines = [L("Original files will move to macOS Trash. All their variants and edits will be removed from this library. Restoring files in Finder won’t restore these edits.")]
+        if scope.selected == nil { lines.append(L("This includes pictures hidden by filters.")) }
+        if scope.upgrade { lines.append(L("This also upgrades the library. Older versions cannot open it. Back it up first.")) }
+        return lines.joined(separator: " ")
+    }
+}
+
+/// Native alerts keep Cancel available to the keyboard and never make the
+/// destructive choice the default. Each button retires only its own request.
+private struct TrashDialogs: ViewModifier {
+    @Environment(AppServices.self) private var model
+    private var actions: MacLibraryActions { .shared }
+
+    func body(content: Content) -> some View {
+        let reviewed = actions.trashReview?.id, linked = actions.linkedWarning?.id
+        content
+            .alert(actions.trashReview?.title ?? "", isPresented: Binding(
+                get: { reviewed != nil && actions.presentedTrash == reviewed }, set: { if !$0 { actions.hideTrash(reviewed) } }
+            ), presenting: actions.trashReview) { review in
+                Button(review.scope.selected == nil ? L("Empty Trash") : L("Move to macOS Trash"), role: .destructive) {
+                    actions.confirmTrash(review, store: model.macLibrary)
+                }
+                Button(L("Cancel"), role: .cancel) { actions.cancelTrash(review.id) }
+            } message: { review in Text(review.message) }
+            .alert(L("Capture One originals are protected"), isPresented: Binding(
+                get: { linked != nil && actions.presentedTrash == linked }, set: { if !$0 { actions.hideTrash(linked) } }
+            ), presenting: actions.linkedWarning) { warning in
+                Button(warning.copyLabel) { actions.copyIndependent(warning, store: model.macLibrary) }
+                Button(L("Cancel"), role: .cancel) { actions.cancelTrash(warning.id) }
+            } message: { warning in Text(warning.explanation) }
+    }
+}
+
 struct MacLibraryDialogs: ViewModifier {
     @Environment(AppServices.self) private var model
-    @Environment(FrameCatalog.self) private var library
     private var actions: MacLibraryActions { MacLibraryActions.shared }
 
     func body(content: Content) -> some View {
         content
+            .disabled(model.exporter.movingOriginals)
             .alert(actions.refusalTitle ?? L("This picture cannot be opened"),
                    isPresented: Binding(get: { actions.refusal != nil },
                                         set: { if !$0 { actions.refusal = nil; actions.refusalTitle = nil } })) {
@@ -734,35 +782,7 @@ struct MacLibraryDialogs: ViewModifier {
             } message: {
                 Text(actions.refusal.map { L(shown: $0) } ?? "")
             }
-            .confirmationDialog(RemovalWords.title(actions.removing, library: library),
-                                isPresented: Binding(get: { actions.confirmingRemoval },
-                                                     set: { actions.confirmingRemoval = $0 }),
-                                titleVisibility: .visible) {
-                Button(L("Remove from SpektraLab"), role: .destructive) { actions.remove(model, library) }
-                Button(L("Cancel"), role: .cancel) { actions.cancelRemoval() }
-            } message: {
-                Text(RemovalWords.message(actions.removing, library: library))
-            }
-            .confirmationDialog(actions.discarding.count == 1 ? L("Delete this picture?")
-                                                              : L("Delete \(actions.discarding.count) pictures?"),
-                                isPresented: Binding(get: { actions.confirmingDiscard },
-                                                     set: { actions.confirmingDiscard = $0 }),
-                                titleVisibility: .visible) {
-                Button(L("Delete Records"), role: .destructive) { actions.discard() }
-                Button(L("Cancel"), role: .cancel) {}
-            } message: {
-                Text(actions.discardMessage)
-            }
-            .confirmationDialog(actions.emptying == 1 ? L("Delete the picture in the Trash?")
-                                                      : L("Delete all \(actions.emptying) pictures in the Trash?"),
-                                isPresented: Binding(get: { actions.confirmingEmpty },
-                                                     set: { actions.confirmingEmpty = $0 }),
-                                titleVisibility: .visible) {
-                Button(L("Empty Trash"), role: .destructive) { actions.empty() }
-                Button(L("Cancel"), role: .cancel) {}
-            } message: {
-                Text(actions.discardMessage)
-            }
+            .modifier(TrashDialogs())
             .confirmationDialog(L("Delete this album?"),
                                 isPresented: Binding(get: { actions.confirmingAlbum }, set: { actions.confirmingAlbum = $0 }),
                                 titleVisibility: .visible) {

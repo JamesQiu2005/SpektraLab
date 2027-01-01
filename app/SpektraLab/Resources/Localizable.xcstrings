@@ -1805,28 +1805,6 @@
         }
       }
     },
-    "%@ pictures stay in Capture One" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 枚の写真は Capture One に残ります"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 张照片保留在 Capture One 中"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 張照片保留在 Capture One 中"
-          }
-        }
-      }
-    },
     "%@ pictures were added." : {
       "localizations" : {
         "ja" : {
@@ -8361,6 +8339,28 @@
         }
       }
     },
+    "Capture One originals are protected" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capture One のオリジナルは保護されています"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capture One 原片受保护"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capture One 原始檔受保護"
+          }
+        }
+      }
+    },
     "Capture One's catalog is never written: this one's previews are kept in SpektraLab's own library for it." : {
       "localizations" : {
         "ja" : {
@@ -9021,6 +9021,50 @@
         }
       }
     },
+    "Check macOS Trash and the original locations before trying again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS のゴミ箱と元の保存場所を確認してからやり直してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先检查 macOS 废纸篓和原片所在的位置，再重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先檢查 macOS 垃圾桶和原始檔所在的位置，再試一次。"
+          }
+        }
+      }
+    },
+    "Check that the originals are available and the destination has enough space." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "元のファイルを利用できることと、コピー先に十分な空き容量があることを確認してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请确认原片可用，且目标位置有足够空间。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請確認原始檔可用，且目的地有足夠空間。"
+          }
+        }
+      }
+    },
     "Checked for Import" : {
       "localizations" : {
         "ja" : {
@@ -9259,6 +9303,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選擇要匯入的檔案夾或影像。"
+          }
+        }
+      }
+    },
+    "Choose a location outside Capture One and Trash." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capture One とゴミ箱の外に保存場所を選択してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择 Capture One 和废纸篓以外的位置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選擇 Capture One 和垃圾桶以外的位置。"
+          }
+        }
+      }
+    },
+    "Choose a new location for the independent copy and all its originals." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "独立したコピーとすべての元のファイルの新しい保存場所を選択してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为独立副本和所有原片选择新位置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "為獨立拷貝和所有原始檔選擇新位置。"
           }
         }
       }
@@ -11177,6 +11265,50 @@
         }
       }
     },
+    "Copy as Independent Catalog…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "独立したカタログとしてコピー…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拷贝为独立目录…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拷貝為獨立目錄…"
+          }
+        }
+      }
+    },
+    "Copy as Independent Session…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "独立したセッションとしてコピー…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拷贝为独立会话…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拷貝為獨立工作階段…"
+          }
+        }
+      }
+    },
     "Copy files in" : {
       "localizations" : {
         "ja" : {
@@ -11327,6 +11459,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拷貝中"
+          }
+        }
+      }
+    },
+    "Copying %@ and its originals…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」と元のファイルをコピー中…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在拷贝“%@”和所有原片…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在拷貝「%@」和所有原始檔…"
           }
         }
       }
@@ -12827,50 +12981,6 @@
         }
       }
     },
-    "Delete Records" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "記録を削除"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "删除记录"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "刪除記錄"
-          }
-        }
-      }
-    },
-    "Delete Records…" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "記録を削除…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "删除记录…"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "刪除記錄…"
-          }
-        }
-      }
-    },
     "Delete Repair" : {
       "localizations" : {
         "ja" : {
@@ -12937,46 +13047,24 @@
         }
       }
     },
-    "Delete all %@ pictures in the Trash?" : {
+    "Delete all %@ pictures in %@’s Trash?" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ゴミ箱の写真 %@ 枚をすべて削除しますか？"
+            "value" : "「%2$@」のゴミ箱にある %1$@ 枚の写真をすべて削除しますか？"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "倾倒废纸篓里的全部 %@ 张照片？"
+            "value" : "删除“%2$@”废纸篓里的全部 %1$@ 张照片？"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "傾倒垃圾桶裡的全部 %@ 張照片？"
-          }
-        }
-      }
-    },
-    "Delete the picture in the Trash?" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ゴミ箱の写真を削除しますか？"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "倾倒废纸篓里的这张照片？"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "傾倒垃圾桶裡的這張照片？"
+            "value" : "刪除「%2$@」垃圾桶裡的全部 %1$@ 張照片？"
           }
         }
       }
@@ -13021,28 +13109,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "刪除這個圖庫的預覽？"
-          }
-        }
-      }
-    },
-    "Delete this picture?" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この写真を削除しますか？"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "删除这张照片？"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "刪除這張照片？"
           }
         }
       }
@@ -15313,6 +15379,28 @@
         }
       }
     },
+    "Empty SpektraLab Trash for %@?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」の SpektraLab のゴミ箱を空にしますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清空“%@”的 SpektraLab 废纸篓？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清空「%@」的 SpektraLab 垃圾桶？"
+          }
+        }
+      }
+    },
     "Empty Trash" : {
       "localizations" : {
         "ja" : {
@@ -15771,28 +15859,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "每種尺寸都從原始檔重新沖洗。"
-          }
-        }
-      }
-    },
-    "Every variant of a picture is chosen. One must stay: Remove from SpektraLab removes the picture." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ある写真のバリアントがすべて選ばれています。一つは残す必要があります。写真ごと削除するには「SpektraLab から削除」を使います。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "一张照片的所有变体都被选中了。至少要留下一个：“从 SpektraLab 中移除”会移除整张照片。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "一張照片的所有變體都被選中了。至少要留下一個：「從 SpektraLab 中移除」會移除整張照片。"
           }
         }
       }
@@ -17685,6 +17751,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這台 Mac 無法查找主體與人物。"
+          }
+        }
+      }
+    },
+    "Finish editing or developing these pictures first." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "これらの写真の編集または現像を先に完了してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先完成这些照片的编辑或冲洗。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先完成這些照片的編輯或沖洗。"
           }
         }
       }
@@ -21847,6 +21935,28 @@
         }
       }
     },
+    "Keep at least one variant, or move the whole picture to SpektraLab Trash." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "少なくとも 1 つのバリアントを残すか、写真全体を SpektraLab のゴミ箱に入れてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请至少保留一个变体，或将整张照片移到 SpektraLab 废纸篓。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請至少保留一個變體，或將整張照片移到 SpektraLab 垃圾桶。"
+          }
+        }
+      }
+    },
     "Keep the four margins equal" : {
       "localizations" : {
         "ja" : {
@@ -25587,6 +25697,50 @@
         }
       }
     },
+    "Move to SpektraLab Trash" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SpektraLab のゴミ箱に入れる"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到 SpektraLab 废纸篓"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到 SpektraLab 垃圾桶"
+          }
+        }
+      }
+    },
+    "Move to macOS Trash" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS のゴミ箱に入れる"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到 macOS 废纸篓"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到 macOS 垃圾桶"
+          }
+        }
+      }
+    },
     "Move up" : {
       "localizations" : {
         "ja" : {
@@ -25605,6 +25759,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "上移"
+          }
+        }
+      }
+    },
+    "Moved %@ of %@ originals to macOS Trash." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$@ 枚のうち %1$@ 枚の元のファイルを macOS のゴミ箱に移動しました。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共 %2$@ 张原片，已将 %1$@ 张移到 macOS 废纸篓。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共 %2$@ 張原始檔，已將 %1$@ 張移到 macOS 垃圾桶。"
           }
         }
       }
@@ -29239,6 +29415,28 @@
         }
       }
     },
+    "Original files will move to macOS Trash. All their variants and edits will be removed from this library. Restoring files in Finder won’t restore these edits." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "元のファイルは macOS のゴミ箱に移動し、すべてのバリアントと編集内容がこのライブラリから削除されます。Finder でファイルを戻しても編集内容は復元されません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原片将移到 macOS 废纸篓。此图库会移除这些照片的所有变体和编辑。在访达中放回文件无法恢复这些编辑。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原始檔將移到 macOS 垃圾桶。此圖庫會移除這些照片的所有變體和編輯。在 Finder 中放回檔案也無法還原這些編輯。"
+          }
+        }
+      }
+    },
     "Original missing" : {
       "localizations" : {
         "ja" : {
@@ -31747,6 +31945,28 @@
         }
       }
     },
+    "Protected originals, including those linked to Capture One, stay in place." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capture One にリンクされたファイルなど、保護されたオリジナルは元の場所に残ります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "受保护的原片仍在原处，包括关联到 Capture One 的原片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "受保護的原始檔仍在原處，包括連結到 Capture One 的原始檔。"
+          }
+        }
+      }
+    },
     "Pulls the scene's brightest part into what %@ holds." : {
       "localizations" : {
         "ja" : {
@@ -32605,6 +32825,28 @@
         }
       }
     },
+    "Reconnect all original files before copying." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピーする前にすべての元のファイルを再接続してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先重新连接所有原片，再拷贝。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先重新連接所有原始檔，再拷貝。"
+          }
+        }
+      }
+    },
     "Reconnect the disk, put the pictures back, then move them to Trash again." : {
       "localizations" : {
         "ja" : {
@@ -33419,24 +33661,24 @@
         }
       }
     },
-    "Remove from SpektraLab" : {
+    "Remove from List leaves files in place. Confirming deletion in SpektraLab Trash moves originals to macOS Trash. Linked Capture One sources stay read-only." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "SpektraLab から削除"
+            "value" : "「リストから削除」してもファイルは残ります。SpektraLab のゴミ箱で削除を確定すると、オリジナルが macOS のゴミ箱に移動します。リンクした Capture One のカタログとセッションは読み取り専用です。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "从 SpektraLab 中移除"
+            "value" : "“从列表中移除”会让文件留在原处。在 SpektraLab 废纸篓中确认删除后，原片会移到 macOS 废纸篓。关联的 Capture One 目录和会话始终只读。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "從 SpektraLab 中移除"
+            "value" : "「從列表中移除」會將檔案保留在原處。在 SpektraLab 垃圾桶確認刪除後，原始檔會移到 macOS 垃圾桶。連結的 Capture One 目錄和工作階段一律唯讀。"
           }
         }
       }
@@ -37225,6 +37467,28 @@
         }
       }
     },
+    "Some originals changed or are unavailable. Check their locations and reconnect any missing disks." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一部の元のファイルが変更されたか、利用できません。保存場所を確認し、取り外したディスクを再接続してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分原片已更改或无法访问。请检查原片位置，重新连接已断开的磁盘。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分原始檔已更改或無法取用。請檢查原始檔位置，重新連接已中斷連線的磁碟。"
+          }
+        }
+      }
+    },
     "Some pictures could not be deleted" : {
       "localizations" : {
         "ja" : {
@@ -37243,28 +37507,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "有些照片無法刪除"
-          }
-        }
-      }
-    },
-    "Some records changed or are read-only. Review Trash and try again." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "一部の記録が変更されたか、読み取り専用です。ゴミ箱を確認して再試行してください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "部分记录已更改或只读。请检查废纸篓后重试。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "部分記錄已更改或唯讀。請檢查垃圾桶後重試。"
           }
         }
       }
@@ -37643,6 +37885,50 @@
         }
       }
     },
+    "SpektraLab can’t delete pictures from a linked Capture One catalog. Make an independent SpektraLab catalog with copies of all originals. The linked catalog stays unchanged." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リンクされた Capture One カタログから写真を削除することはできません。すべての元のファイルをコピーして独立した SpektraLab カタログを作成できます。元のカタログは変更されません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SpektraLab 无法从关联的 Capture One 目录中删除照片。你可以将所有原片拷贝到独立的 SpektraLab 目录中，原目录保持不变。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SpektraLab 無法從連結的 Capture One 目錄中刪除照片。你可以將所有原始檔拷貝到獨立的 SpektraLab 目錄，原目錄維持不變。"
+          }
+        }
+      }
+    },
+    "SpektraLab can’t delete pictures from a linked Capture One session. Make an independent SpektraLab session with copies of all originals. The linked session stays unchanged." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リンクされた Capture One セッションから写真を削除することはできません。すべての元のファイルをコピーして独立した SpektraLab セッションを作成できます。元のセッションは変更されません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SpektraLab 无法从关联的 Capture One 会话中删除照片。你可以将所有原片拷贝到独立的 SpektraLab 会话中，原会话保持不变。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SpektraLab 無法從連結的 Capture One 工作階段中刪除照片。你可以將所有原始檔拷貝到獨立的 SpektraLab 工作階段，原工作階段維持不變。"
+          }
+        }
+      }
+    },
     "SpektraLab changes at once. What macOS shows of its own, such as a Finder panel, follows the next time the app is opened." : {
       "localizations" : {
         "ja" : {
@@ -37749,72 +38035,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無取用權限，請「重新連接」。"
-          }
-        }
-      }
-    },
-    "SpektraLab never changes a Capture One catalog, so its pictures stay. Remove them in Capture One, or use Copy to SpektraLab Catalog… to manage them in SpektraLab." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SpektraLab は Capture One のカタログを一切変更しないため、その写真は残ります。Capture One で削除するか、「SpektraLabカタログにコピー…」で SpektraLab に取り込んで管理してください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SpektraLab 从不改动 Capture One 的目录，所以其中的照片会保留。请在 Capture One 中移除它们，或用“拷贝到 SpektraLab 目录…”在 SpektraLab 中管理它们。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SpektraLab 從不改動 Capture One 的目錄，所以其中的照片會保留。請在 Capture One 中移除它們，或用「拷貝到 SpektraLab 目錄…」在 SpektraLab 中管理它們。"
-          }
-        }
-      }
-    },
-    "SpektraLab never changes a Capture One session, so its pictures stay. Remove them in Capture One." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SpektraLab は Capture One のセッションを一切変更しないため、その写真は残ります。Capture One で削除してください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SpektraLab 从不改动 Capture One 的会话，所以其中的照片会保留。请在 Capture One 中移除它们。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SpektraLab 從不改動 Capture One 的工作階段，所以其中的照片會保留。請在 Capture One 中移除它們。"
-          }
-        }
-      }
-    },
-    "SpektraLab never changes or deletes anything in your folders or in a Capture One catalog, and Remove from List deletes nothing on disk. Edits live in the app." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SpektraLabは、フォルダやCapture Oneのカタログの中身を変更したり削除したりしません。「リストから削除」してもディスク上のものは何も削除されません。編集内容はApp内に保存されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SpektraLab 绝不会改动或删除你的文件夹或 Capture One 目录里的任何东西，“从列表中移除”也不会删除磁盘上的任何东西。编辑内容保存在 SpektraLab 中。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SpektraLab 絕不會改動或刪除你的檔案夾或 Capture One 目錄裡的任何東西，「從列表中移除」也不會刪除磁碟上的任何東西。編輯內容保存在 SpektraLab 中。"
           }
         }
       }
@@ -38981,6 +39201,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "色溫 %@，色調 %@"
+          }
+        }
+      }
+    },
+    "That location already exists. Choose a new name or folder." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "その場所はすでに存在します。別の名前またはフォルダを選択してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该位置已存在。请选择其他名称或文件夹。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "該位置已存在。請選擇其他名稱或檔案夾。"
           }
         }
       }
@@ -40239,6 +40481,28 @@
         }
       }
     },
+    "The independent copy could not be made" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "独立したコピーを作成できませんでした"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法创建独立副本"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法建立獨立拷貝"
+          }
+        }
+      }
+    },
     "The interface scale applies to the library, the develop page and every page over them, at once. 100% is a little larger than SpektraLab was; 80% is about its old develop page." : {
       "localizations" : {
         "ja" : {
@@ -40521,6 +40785,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "遮罩是空的：選一個工具把它畫出來。"
+          }
+        }
+      }
+    },
+    "The move failed. Check disk space and permissions. The affected records are still in SpektraLab Trash." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移動できませんでした。ディスクの空き容量とアクセス権を確認してください。該当する項目は SpektraLab のゴミ箱に残っています。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移动失败。请检查磁盘空间和访问权限。相关记录仍在 SpektraLab 废纸篓中。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移動失敗。請檢查磁碟空間和存取權限。相關記錄仍在 SpektraLab 垃圾桶中。"
           }
         }
       }
@@ -41273,6 +41559,28 @@
         }
       }
     },
+    "The save panel is unavailable. No copy was made." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存パネルを開けないため、コピーは作成されませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法打开存储窗口，未创建副本。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法開啟儲存視窗，未建立拷貝。"
+          }
+        }
+      }
+    },
     "The saved recipes could not be read, so the app's own are shown. The file has not been changed." : {
       "localizations" : {
         "ja" : {
@@ -41313,6 +41621,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "第二格，在同一段底片上"
+          }
+        }
+      }
+    },
+    "The selection or Trash changed. Review the pictures and try again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択した写真またはゴミ箱の内容が変わりました。写真を確認してからやり直してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所选照片或废纸篓的内容已更改。请核对照片后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所選照片或垃圾桶的內容已更改。請核對照片後再試一次。"
           }
         }
       }
@@ -41379,6 +41709,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "僅影響日後匯入照片的預覽；放大與輸出仍使用完整尺寸。尺寸越大，佔用的記憶體與磁碟越多：3,840 px 的像素是 2,560 px 的 2.25 倍，沖洗一張照片時約多佔 0.6 GB 記憶體。"
+          }
+        }
+      }
+    },
+    "The source changed during the copy. Try again when it is idle." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピー中にソースが変更されました。使用が終わってからやり直してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拷贝时来源发生变化。请等来源空闲后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拷貝時來源發生變化。請等來源閒置後再試一次。"
           }
         }
       }
@@ -42967,6 +43319,28 @@
         }
       }
     },
+    "This includes pictures hidden by filters." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フィルタで非表示の写真も含まれます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "包括被筛选条件隐藏的照片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "包括被篩選條件隱藏的照片。"
+          }
+        }
+      }
+    },
     "This installation's number: %@" : {
       "localizations" : {
         "ja" : {
@@ -43011,6 +43385,28 @@
         }
       }
     },
+    "This is the picture's only variant. Use Move to SpektraLab Trash to remove the picture." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この写真のバリアントは 1 つだけです。写真を取り除くには「SpektraLab のゴミ箱に入れる」を選択してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这是照片仅有的变体。要移除这张照片，请选择“移到 SpektraLab 废纸篓”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這是照片唯一的變體。若要移除這張照片，請選擇「移到 SpektraLab 垃圾桶」。"
+          }
+        }
+      }
+    },
     "This is where the folder was. Choose where it is now." : {
       "localizations" : {
         "ja" : {
@@ -43051,28 +43447,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法顯示此圖庫"
-          }
-        }
-      }
-    },
-    "This library cannot remove records. You can still put back pictures in an independent library." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このライブラリでは記録を削除できません。独立したライブラリでは写真を元に戻せます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此图库无法删除记录。在独立图库中仍可放回照片。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此圖庫無法刪除記錄。在獨立圖庫中仍可放回照片。"
           }
         }
       }
@@ -43205,28 +43579,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這個半格組正在輸出"
-          }
-        }
-      }
-    },
-    "This permanently removes records, variants and their edits from this library. All originals, including managed copies, stay in place. No original file space is freed." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このライブラリの記録、バリアント、編集内容を完全に削除します。管理対象のコピーを含むすべての原本は元の場所に残り、原本の保存容量は解放されません。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此操作将永久删除本图库中的记录、变体及其编辑。所有原片（包括图库托管的副本）均保留在原位，不会释放原片占用的空间。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此操作將永久刪除此圖庫中的記錄、變體及其編輯。所有原片（包括圖庫管理的副本）均保留在原位，不會釋放原片佔用的空間。"
           }
         }
       }
@@ -43403,28 +43755,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這張照片未連接"
-          }
-        }
-      }
-    },
-    "This picture stays in Capture One" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この写真は Capture One に残ります"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这张照片保留在 Capture One 中"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這張照片保留在 Capture One 中"
           }
         }
       }
@@ -45145,6 +45475,50 @@
         }
       }
     },
+    "Update SpektraLab to make independent copies." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "独立したコピーを作成するには SpektraLab をアップデートしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请更新 SpektraLab 后再创建独立副本。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請更新 SpektraLab 後再建立獨立拷貝。"
+          }
+        }
+      }
+    },
+    "Update SpektraLab to move originals to macOS Trash." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "元のファイルを macOS のゴミ箱に移動するには、SpektraLab をアップデートしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请更新 SpektraLab 后再将原片移到 macOS 废纸篓。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請更新 SpektraLab 後再將原始檔移到 macOS 垃圾桶。"
+          }
+        }
+      }
+    },
     "Update from Capture One" : {
       "localizations" : {
         "ja" : {
@@ -45163,28 +45537,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "從 Capture One 更新"
-          }
-        }
-      }
-    },
-    "Update the library helper to delete records." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "記録の削除にはライブラリヘルパーの更新が必要です。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请更新图库助手后再删除记录。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "請更新圖庫助手後再刪除記錄。"
           }
         }
       }
