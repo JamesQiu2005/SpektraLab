@@ -1,10 +1,10 @@
-# SpektraLab 2.4.0 user guide
+# SpektraLab for Mac user guide
 
 **English** · [简体中文](USER-GUIDE.zh-CN.md)
 
 ![SpektraLab 2's Develop page: an elk on Kodak Portra 400, printed on Kodak Portra Endura](../screenshots/Screenshot_v2.png)
 
-This guide is for the Mac app, version 2.4.0. It says what each part does and where to find it. Names in **bold** are the app's own labels, spelled as the app spells them.
+This guide began with version 2.4.0. Sections 4 and 13 include the 2.5.2 changes to Trash, Capture One copies, client proofs and export. Names in **bold** are the app’s labels.
 
 ## Contents
 
@@ -113,7 +113,7 @@ The first time you start with no catalog, the Library says **No catalog yet** an
 - A file that went missing is hidden, and comes back if the file does.
 - A folder on a disk that is not connected is marked as not connected, and nothing in it changes.
 
-SpektraLab never moves, renames or deletes the files in your folders. Choose **Read Again** in the **+** menu to read a source again by hand. **Remove from List** takes a source off the list and deletes nothing on disk.
+Choose **Read Again** in the **+** menu to refresh a source. **Remove from List** takes the source off the list and leaves files on disk. Confirming deletion from SpektraLab Trash can move original files from a linked folder to macOS Trash (section 4.6).
 
 **When a folder of originals has moved** (2.5.0), or a disk comes back under another name, its pictures read **Not connected**. Choose them in the grid or the Develop browser and choose **Locate Missing Originals…** from a picture's menu (it is there only when a chosen picture is missing), or choose **Locate…** beside the folder in **Settings › Library**. The sheet lists each missing folder once (a folder inside it goes with it). Choose **Choose Folder…** and pick where the folder is now: before anything is changed, SpektraLab looks there for each of the folder's pictures under its own name and says what it found, **18 of 18 found** or **16 of 18 found. 2 will stay missing.** A folder holding none of them, the folder's old place, a folder inside it, or a folder the catalog already has are refused with the reason. **Relink N Folders** relinks each folder on its own: every picture in it, not only the chosen ones, keeps its edits, history, rating, label, albums, variants and place in a pair or double exposure, and is read from the new place from then on. A folder that cannot be relinked stays exactly where it was and says why. Relinking is by whole folder; a single picture moved out of a connected folder on its own is not relinked this way (put it back, or import it from where it is). Pictures of a Capture One catalog or session are located in Capture One (then choose **Read Again**); it is not offered while an export, an import or Develop with Defaults is running.
 
@@ -144,8 +144,9 @@ SpektraLab can show a Capture One catalog or session in the Library. This is str
 - **Ratings and colour labels** you set in SpektraLab are SpektraLab's own. They are kept in a mirror that SpektraLab holds for the catalog, and Capture One's original rating stays beside them. Edits you make in Develop and Edit stay in SpektraLab too.
 - **While Capture One is writing** to its catalog, SpektraLab cannot read it. The source then shows **Capture One is writing to it: read again in a moment**. Wait, then use **Read Again**.
 - **A smart album** is listed but greyed: SpektraLab does not evaluate Capture One's smart albums. Capture One's own albums cannot be renamed or added to from SpektraLab.
-- **You can import into a Capture One source.** The files become SpektraLab's rows in the mirror, under their own **Recent Imports** entry, and they stay there when the catalog is read again.
-- **To work on a copy**, use **Copy to SpektraLab Catalog…** (in the **+** menu, the source picker, or **Settings › Library**). It makes a new `.spkcatalog` and opens it. The Capture One source stays on the list. Later, **Update from Capture One** brings in changes. If you changed something on both sides, SpektraLab's side wins.
+- For new imports, use a SpektraLab catalog or session. A linked Capture One source is read-only.
+- **Copy to SpektraLab Catalog…** creates an updatable catalog that references the original photographs. **Update from Capture One** brings in later changes. Those originals stay protected.
+- To cull an independent set of files, choose **Delete…** or **Empty Trash…** in a linked source’s Trash. In the protection alert, choose **Copy as Independent Catalog…** or **Copy as Independent Session…** and select a new location. Connect the disks with your originals and allow space for the entire shoot. The new library contains its own copies of the photographs and has no Capture One update link. Check the source name before continuing.
 - A Capture One picture becomes a SpektraLab frame the first time you open it in Develop. Browsing a catalog of ten thousand pictures develops nothing.
 
 There is no Lightroom support.
@@ -166,7 +167,7 @@ Each cell can show badges under the picture: the rating, the colour label and th
 | ⌘+ / ⌘− | Larger / smaller thumbnails |
 | Delete | Remove SpektraLab's edit and preview of the chosen pictures it has opened (it asks first, and says what goes with them) |
 
-**The cell's menu** (secondary click) has: **Open in Develop**, **Put on Light Table**, **Combine** (**Double Exposure** and **Half-Frame Pair**), **Info**, **Export**, **Copy Settings**, **Edit History…** (with one picture chosen), **Paste Settings**, **Develop Preview** (or **Develop Previews**), **Favourite** or **Unfavourite**, **New Variant**, **Clone Variant**, **Delete Variant** (where the picture has more than one), and **Remove from SpektraLab**. On several chosen pictures, Export, Paste, Favourite, the variant items and Remove apply to all of them.
+**The cell's menu** (secondary click) has: **Open in Develop**, **Put on Light Table**, **Combine** (**Double Exposure** and **Half-Frame Pair**), **Info**, **Export**, **Copy Settings**, **Edit History…** (with one picture chosen), **Paste Settings**, **Develop Preview** (or **Develop Previews**), **Favourite** or **Unfavourite**, **New Variant**, **Clone Variant**, **Delete Variant** (where the picture has more than one), and **Move to SpektraLab Trash**. On several chosen pictures, Export, Paste, Favourite, the variant items and Move to SpektraLab Trash apply to all of them.
 
 A picture that has never been developed shows the preview inside the file until you open it in Develop or export it. A picture whose edit has changed since its preview was made is marked **Preview out of date**. Use **Develop Preview** to make it again.
 
@@ -179,20 +180,21 @@ A picture that has never been developed shows the preview inside the file until 
 
 Ratings and labels work on SpektraLab catalogs and sessions, linked folders, and Capture One sources (where they are SpektraLab's own, see 4.3).
 
+Use **X** to flag the selected variants as **Rejected**. Press it again on an entirely rejected selection to clear the flags. Filtering for rejects leaves files in place.
+
+For client review, select pictures and choose **Client Proofs** in the Library sidebar. Save the numbered PDF, with up to twelve pictures per A4 page. Back on the same Mac and source, paste the client’s codes and review the matches before applying the selection. A code identifies a particular variant in that batch. Duplicate codes count once. The local mapping does not save a snapshot of past edits.
+
 ### 4.6 Trash
 
-**Remove from SpektraLab** does not delete a file. It moves the picture into its source's **Trash** collection (in the sidebar's **Catalog Collections**). If SpektraLab has edited the picture, it asks first, because the picture's edit and preview go with it.
+**Move to SpektraLab Trash** puts a photograph and all its variants in that source’s **Trash** collection. The original stays where it is. **Put Back** returns the photograph with its edits. To remove just one of several edits, use **Delete Variant** instead.
 
-Inside the **Trash** collection, the cell's menu changes:
+Inside **Trash**, choose **Delete…** for the selected photographs. To include everything, even pictures hidden by a filter, open the sidebar **Trash** row’s menu and choose **Empty Trash…**. Check the source and count in the confirmation. **Cancel** leaves the files and records alone.
 
-- **Put Back** returns the picture to the catalog grid. It cannot recover edits, edit history or previews discarded when you confirmed **Remove from SpektraLab**.
-- **Delete…** sends the file to the **system Trash**, after asking. Finder can still put it back.
+After confirmation SpektraLab moves each eligible original to **macOS Trash** before removing its record, variants and edits. This includes referenced files in Finder folders. Finder can recover a file while it remains in macOS Trash. **Restoring the file in Finder cannot recover deleted edits or variants.**
 
-Right-click the **Trash** row in the sidebar and choose **Empty Trash…** to do the same with every picture in it, including any that a search or a filter hides. A picture on a disk that is not connected stays in the list.
+If a disk is offline, a file has been replaced or a move fails, the affected record stays in SpektraLab Trash. Check the reported results before retrying. Reconnect missing disks first. If the app asks to upgrade an older library, make a backup before approving the upgrade.
 
-These two are the only ways SpektraLab removes one of your photographs from disk, and they are only offered for the Trash collection.
-
-Capture One sources have no SpektraLab Trash, and nothing is ever removed from a Capture One catalog.
+Linked Capture One sources are protected. Use the protection alert to make a separate copy of the shoot (section 4.3).
 
 ### 4.7 Variants
 
@@ -623,15 +625,20 @@ The chips at the top of the page choose a recipe. **＋ New** saves the current 
 
 The **preview** on the Export page follows the recipe's colour space. Switch a recipe from Display P3 to sRGB and the preview is proofed into sRGB, so you see what the sRGB file will look like before it is written.
 
+For SDR proofs, choose **Preview colour differences (ΔE00)** to see a sampled comparison against the edited preview, or **Show out-of-gamut colours** to find colours outside the selected output space. You can show one overlay at a time. **Choose printer ICC…** lets you preview an appropriate printer and paper profile. These controls leave the saved edit and exported pixels alone.
+
 ### 13.4 Running a batch
 
-Press **Export**. SpektraLab develops each picture again from its original, one at a time, and writes each file when it finishes. Each file is first written under a hidden temporary name and moved into place when it is whole, so a crash never leaves a half-written file.
+Press **Export**. Each complete file moves into place after a temporary copy has been written and checked. On supported Macs SpektraLab remembers the Mac’s capabilities and checks available memory and temperature as it works.
+
+- **Also export** adds a second format for JPEG and TIFF delivery. With a JPEG file size limit, Quality is the lowest acceptable quality. If no complete JPEG fits, the app reports that file as unsuccessful.
+- **Exclude photos with missing LUTs** holds back files that need an unavailable active table. Restore the same LUT, leave the edit unchanged and choose **Retry with restored LUTs in original folder**. Existing successful files stay in place. For Share, start a fresh export.
 
 - **Stop** leaves the finished files whole.
 - A picture that cannot be exported (the file is missing, the disk is away, or it cannot be read, or a double exposure has an empty layer) is named on its line, and the others go on.
 - The export keeps running if you close the page. Keep SpektraLab open until it is done.
 - **Show in Finder** opens the folder at the end.
-- An export that reuses a full-size render SpektraLab already has kept does not develop again.
+- SpektraLab can reuse a matching full-size render or a recently completed, identical JPEG or TIFF. Edits and output settings are checked again. Exports that use random grain or glare get a fresh render.
 
 ### 13.5 Print Layout (2.5.0)
 
@@ -693,7 +700,7 @@ Open Settings with **⌘,**, the "···" menu, or **+ › Settings**. It is a f
 
 ### Library
 
-Your catalogs, sessions and folders (this section was **Sources** before 2.5.0; the **+** menu below the Library sidebar has **Library Settings**, which opens it). Each shows its kind, its path, its status (**Connected**, **Not connected**, **Capture One is writing to it: read again in a moment**, or **Open in another SpektraLab**) and image count, and **In the Library** on the one the Library shows. **Open** selects it and goes to the Library; a source that is not connected cannot be opened, and its status line says why. The **···** menu (also on a secondary click) has **Open**, **Show in Finder**, **Read Again**, for a Capture One catalog **Copy to SpektraLab Catalog…**, for a copy **Update from Capture One**, and **Remove from List**, which deletes nothing on disk. A catalog copied from Capture One shows "Copied from … · updated …" with **Update Now**. Every SpektraLab catalog and session that keeps folders in step lists them under **Folders kept in step**, with each folder's image count; a folder that is not connected is shown in red, with **Locate…**, which opens Locate Missing Originals for that folder (see 4.1). The footer repeats the rule: SpektraLab never changes or deletes anything in your folders or in a Capture One catalog, and Remove from List deletes nothing on disk. Edits live in the app.
+Your catalogs, sessions and folders (this section was **Sources** before 2.5.0; the **+** menu below the Library sidebar has **Library Settings**, which opens it). Each shows its kind, its path, its status (**Connected**, **Not connected**, **Capture One is writing to it: read again in a moment**, or **Open in another SpektraLab**) and image count, and **In the Library** on the one the Library shows. **Open** selects it and goes to the Library; a source that is not connected cannot be opened, and its status line says why. The **···** menu (also on a secondary click) has **Open**, **Show in Finder**, **Read Again**, for a Capture One catalog **Copy to SpektraLab Catalog…**, for a copy **Update from Capture One**, and **Remove from List**, which deletes nothing on disk. A catalog copied from Capture One shows "Copied from … · updated …" with **Update Now**. Every SpektraLab catalog and session that keeps folders in step lists them under **Folders kept in step**, with each folder's image count; a folder that is not connected is shown in red, with **Locate…**, which opens Locate Missing Originals for that folder (see 4.1). **Remove from List** leaves files where they are. Section 4.6 explains how confirmed deletion can move originals to macOS Trash.
 
 If you used an earlier version of SpektraLab, your old library is offered as a catalog: **The SpektraLab Library Becomes a Catalog** (**Move into the Catalog**). No picture is moved, copied or deleted: the catalog reads each one where it is. **Not Now** puts it off until next launch, and **Move into a Catalog…** in Settings › Library offers it again.
 
@@ -940,7 +947,7 @@ Your edits are kept in a stable format. A library from an earlier 2.x version op
 
 - **Your catalogs and sessions** are where you put them: `<Name>.spkcatalog`, or a session folder with its `<Name>.spksession`. A catalog holds its database (`Library.spkdb`), its previews (`Cache/Previews`) and, if you chose to copy files in, an `Originals` folder. You can move or back up a catalog like any file; the previews go with it.
 - **The app's own folder** is in `~/Library/Application Support/`, in a folder named for the app. **Settings › Storage › Where** has a **Show in Finder** button. It holds the list of your sources, the mirror of each Capture One catalog it has read, the catalogs SpektraLab made for linked folders and Capture One sessions, half-frame pair and double exposure recipes, the masks macOS found for your mask layers, the edit history (in `EditHistory`), the lens library (in `LensProfiles`), the full-size render cache, the log (in `Logs`) and your settings.
-- **Your photographs** are never written to. Edits are never put beside the photograph; they live in the library. SpektraLab writes into your folders only where Export is told to.
+- **Your photographs** keep their original pixels. Edits live in the library. To recover a picture before deletion, use **Put Back** in SpektraLab Trash (section 4.6).
 
 ### What is safe to delete
 
@@ -1006,7 +1013,7 @@ Finding them is done by macOS, and this Mac cannot do it. Brushes and gradients 
 Yes, from 2.3.2. Before that the engine refused to start on Intel Macs. It has been tested on a Mac mini 2018 with an AMD Radeon RX 590 eGPU; other Intel Macs have not been tried yet.
 
 **Will it change my originals, or my Capture One catalog?**
-No. Edits are kept in the library. SpektraLab does not write beside your photographs, and Capture One is read-only. The only time SpektraLab writes a file in a folder of yours is when Export is told to write there.
+Edits are kept in the library. A linked Capture One source stays read-only. In a SpektraLab catalog, session or linked Finder folder, confirming **Delete…** or **Empty Trash…** moves eligible original files to macOS Trash (section 4.6).
 
 **An agent call was refused.**
 Check that **Allow agents to use SpektraLab** is on. A refusal also happens when an argument is wrong, a source is read-only, or an export batch is running. The reply says which.
