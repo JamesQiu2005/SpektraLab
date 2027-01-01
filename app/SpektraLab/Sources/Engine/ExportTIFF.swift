@@ -94,7 +94,12 @@ enum ExportTIFF {
     private static func encode(_ source: CGImage, range: Range<Int>, properties: [CFString: Any]) throws -> Band {
         try autoreleasepool {
             let rect = CGRect(x: 0, y: range.lowerBound, width: source.width, height: range.count)
-            let buffer = NSMutableData()
+            // ImageIO appends compressed bytes in small pieces. Reserve room
+            // for a noisy RGB16 band so the allocator needn't retain each
+            // intermediate capacity. Metadata can still grow the first band.
+            guard let buffer = NSMutableData(capacity: source.width * range.count * 10 + 4096) else {
+                throw Layout.unsupported
+            }
             guard let image = source.cropping(to: rect),
                   let destination = CGImageDestinationCreateWithData(buffer, "public.tiff" as CFString, 1, nil) else {
                 throw Layout.unsupported
@@ -122,9 +127,10 @@ enum ExportTIFF {
               !image.bitmapInfo.contains(.floatComponents),
               let settings = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any],
               (settings[kCGImagePropertyTIFFCompression] as? NSNumber)?.intValue == 5 else { return false }
-        // 2–8 MiB of RGB per band. Require complete strips at every boundary.
+        // Aim for about 1 MiB of uncompressed RGB per worker at typical
+        // camera widths. Always keep complete strips at interior boundaries.
         let strip = max(1, 131072 / (w * 6))
-        let bandRows = strip * max(4, min(64, h / (workers * 2 * strip)))
+        let bandRows = strip * max(4, min(8, h / (workers * 2 * strip)))
         guard h > 2 * bandRows else { return false }
         var created = false
         do {

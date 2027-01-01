@@ -34,8 +34,8 @@ enum ExportHardware {
             UInt64(maxBufferLength) <= host.memory
         }
 
-        /// Leave CPU time for the app and keep the 10–16 MiB strips a
-        /// small fraction of *current* reclaimable pages.
+        /// Leave CPU time for the app and keep concurrent encoding buffers
+        /// a small fraction of the currently reclaimable pages.
         func workers(active: Int, headroom: UInt64, healthy: Bool) -> Int {
             guard active > 1, healthy, unified, identity.memory >= 16 << 30, headroom >= 2 << 30 else { return 1 }
             return max(1, min(8, active - 1, performanceCores, Int(headroom >> 29)))
