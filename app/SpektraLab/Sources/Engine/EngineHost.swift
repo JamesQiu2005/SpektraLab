@@ -894,7 +894,7 @@ final class EngineHost: FrameSource, @unchecked Sendable {
 
     func openedExport(_ job: RenderJob, _ frame: DecodedFrame) { reuse.opened(job, frame: frame) }
     func endExport() { reuse.end() }
-    func trimExports() { reuse.trim() }
+    func trimExports(keepingFiles: Bool) { reuse.trim(keepingFiles: keepingFiles) }
 
     /// An export whose render the page's zoom kept (`FullRender`): read back,
     /// the engine not asked. Only where the file is whole and of this request's stamp.

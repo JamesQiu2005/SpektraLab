@@ -363,6 +363,29 @@ decode, cut, wire and engine — is delivered from that render in any colour spa
 run (`FrameSource.cached`). A frame with Edit's Light, Curve or Colour goes through the same output transform with
 Layer 2's pass inside it (`Layer2Export`), in one kernel. `ExportWriter` writes the file.
 
+The Mac keeps the next export within the same scheduling and memory rules. Completion and
+progress flow through the submitted job and the current batch token. A late completion from a
+stopped batch cannot fulfill a newer request.
+
+- `ExportHardware` loads or probes the stable CPU and GPU limits once per process. The cache
+  lives at `Caches/<bundle-id>/export-hardware.json`. A different Mac, GPU, OS or build requires
+  a new profile. Missing or damaged data can only lead to a fresh probe or conservative settings.
+  Current pressure, active processors, available memory and power state still gate extra work.
+  Every Metal pipeline keeps its own dispatch limit with the compiled state.
+- `ExportReuse` rechecks a readable APFS original with its volume, file ID, change and modification
+  timestamps, size and generation. A full-view tile file also requires a matching original stamp.
+  On a qualifying Mac a clean RAW buffer of up to 1 GiB can become purgeable once the engine has
+  copied it. Reuse after an edit requires the same input and decode. A purged buffer is discarded.
+- An ordinary Files export with unchanged input, variant, edit, wire and recipe may use an
+  anonymous copy of its finished JPEG or TIFF. Grain, glare, external LUTs, watermarks, layers,
+  byte limits, HDR and print layouts bypass this shortcut. Up to eight copies share 512 MiB
+  for at most a minute. The idle trim releases GPU storage, and an explicit trim or memory
+  pressure releases copies too. A clone failure returns the job to the normal render path.
+  Delivery always uses the destination’s file placement and conflict rules.
+- `ExportTIFF` lets ImageIO encode independent LZW strips of large RGB16 TIFFs. It verifies
+  the generated strip tables and keeps ImageIO’s camera metadata and colour profile.
+  Unknown layouts fall back to the single-image writer. Both paths require readback.
+
 ### 6.4 Edit (Layer 2)
 
 Not a job and not the engine: a pointwise pass on the GPU over a picture that is already developed

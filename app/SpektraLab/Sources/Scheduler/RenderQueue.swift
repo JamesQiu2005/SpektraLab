@@ -816,7 +816,7 @@ final class RenderQueue {
         idleTrim = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(max(after, 0) * 1_000_000_000))
             guard !Task.isCancelled, let self, self.isIdle else { return }
-            let freed = await engine.trim()
+            let freed = await engine.trimWhenIdle()
             if freed > 0 { self.log.info("idle \(after, format: .fixed(precision: 0)) s: \(freed.megabytes, format: .fixed(precision: 0)) MB of the engine's pool given back") }
         }
     }

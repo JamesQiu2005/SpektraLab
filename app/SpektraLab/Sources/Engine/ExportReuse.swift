@@ -48,6 +48,7 @@ final class ExportReuse: @unchecked Sendable {
         let key: FileKey
         let copy: ExportClone
         let size: PixelSize
+        let expires: DispatchTime
     }
 
     /// Only the serial engine queue touches the current job. The expiry
@@ -60,11 +61,11 @@ final class ExportReuse: @unchecked Sendable {
 
     func end() { pending = nil }
 
-    func trim() {
+    func trim(keepingFiles: Bool) {
         lock.withLock {
             generation &+= 1
             decode = nil
-            files.removeAll()
+            if !keepingFiles { files.removeAll() }
         }
     }
 
@@ -92,7 +93,12 @@ final class ExportReuse: @unchecked Sendable {
         order.url = r.source  // only the new destination is immaterial
         let key = FileKey(input: input, snapshot: snapshot, wire: r.wire, order: order)
         pending?.key = key
-        guard let entry = lock.withLock({ files.first { $0.key == key } }) else { return nil }
+        let entry = lock.withLock { () -> Entry? in
+            let now = DispatchTime.now()
+            files.removeAll { $0.expires <= now }
+            return files.first { $0.key == key }
+        }
+        guard let entry else { return nil }
         let start = DispatchTime.now().uptimeNanoseconds
         guard entry.copy.copy(to: url, from: source) else { return nil }
         let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
@@ -102,20 +108,22 @@ final class ExportReuse: @unchecked Sendable {
 
     /// File data is APFS copy-on-write, never a hard link to the user's
     /// destination. At most eight private descriptors and 512 MiB for one
-    /// minute, with earlier eviction on idle, pressure or an explicit trim.
+    /// minute, with earlier eviction on pressure or an explicit trim. The
+    /// queue's five-second idle trim still releases every GPU buffer.
     func keep(_ job: RenderJob, written: ExportWriter.Written) {
         guard let pending, pending.job == job.id, let key = pending.key, written.hdr == nil,
               written.bytes <= 512 << 20, written.size == key.snapshot.plan.output, key.input.source.current,
               let copy = ExportClone(written.url, bytes: written.bytes) else { return }
+        let expires = DispatchTime.now() + 60
         lock.withLock {
             guard generation == pending.generation else { return }
             files.removeAll { $0.key == key }
-            files.append(Entry(key: key, copy: copy, size: written.size))
+            files.append(Entry(key: key, copy: copy, size: written.size, expires: expires))
             while files.count > 8 || files.reduce(Int64(0), { $0 + $1.copy.bytes }) > 512 << 20 {
                 files.removeFirst()
             }
         }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 60) { [weak self, weak copy] in
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: expires) { [weak self, weak copy] in
             guard let self, let copy else { return }
             self.lock.withLock { self.files.removeAll { $0.copy === copy } }
         }

@@ -504,9 +504,14 @@ surface that shows the frame is checked by the drive harnesses and by looking at
   frame keeps the grain and halation scale the develop page showed (`ENGINE-WIRING.md` §4.3).
 - **One job a picture** (`ExportService`, batched by `MacExportRun` on the Export page): priced,
   queued and run like any other job; one full render's peak, not N.
-- **A kept full render is reused.** An export whose engine side is a kept full render's (same file,
-  decode, cut, wire and engine) is delivered from it in any space and container, and the engine is not
-  run (`FrameSource.cached`).
+- **Machine capabilities.** `ExportHardware` checks the Mac model, GPU identity, OS and build
+  before accepting a small profile in the app’s caches directory. Each process resolves it once.
+  Current headroom, pressure, power and temperature can still narrow the work on any job.
+- **Full exports.** A matching full render supplies the tiles for another colour space or format.
+  The stamp includes the original’s identity. A matching clean RAW decode may survive briefly
+  in purgeable memory. A repeat of the same deterministic full-size JPEG or TIFF can use a
+  private APFS copy. The queued job rechecks its source, settings and destination rules.
+  See `app/SpektraLab/ENGINE-WIRING.md` §6.3 for limits and fallbacks.
 - **Files land whole.** `ExportWriter` writes to a hidden `.<name>.partial-*` beside the destination,
   reads it back, and moves it into place, so a crash never leaves a truncated file.
 - **Metal thread limits** belong to each compiled pipeline on its device. The engine caches the

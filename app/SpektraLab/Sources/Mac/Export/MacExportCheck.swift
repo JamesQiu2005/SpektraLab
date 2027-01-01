@@ -348,6 +348,12 @@ enum MacExportCheck {
         let firstContents = try Data(contentsOf: originalJPEG), nextContents = try Data(contentsOf: secondJPEG)
         r.check(firstContents == Data("user revision".utf8) && (!canClone || nextContents == bytes),
                 "the delivered file and the private copy are independent")
+        await model.scheduler.engine.trimWhenIdle()
+        let afterIdle = try await send("idle GPU trim preserves the disk copy", full, expectCopy: canClone)
+        let afterIdleBytes = try Data(contentsOf: afterIdle)
+        r.check(afterIdleBytes == bytes, "idle export has all the original bytes")
+        await model.scheduler.engine.trim()
+        _ = try await send("a pressure trim releases the disk copy too", full, expectCopy: false)
         var other = full
         other.quality = 74
         _ = try await send("changed quality renders", other, expectCopy: false)

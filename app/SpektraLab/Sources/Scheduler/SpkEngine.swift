@@ -150,7 +150,7 @@ protocol FrameSource: AnyObject {
     func deliverEncoded(_ job: RenderJob) -> PixelSize?
     func openedExport(_ job: RenderJob, _ frame: DecodedFrame)
     func endExport()
-    func trimExports()
+    func trimExports(keepingFiles: Bool)
     /// What `decode` would hand over for this job, as a word: the file, how
     /// it is decoded, how the host cuts it. The engine keeps the source a
     /// session was opened with and nothing on the wire changes it, so a
@@ -208,7 +208,7 @@ extension FrameSource {
     func deliverEncoded(_ job: RenderJob) -> PixelSize? { nil }
     func openedExport(_ job: RenderJob, _ frame: DecodedFrame) {}
     func endExport() {}
-    func trimExports() {}
+    func trimExports(keepingFiles: Bool) {}
     /// One source a frame, for a host whose decode never changes.
     func sourceKey(_ job: RenderJob) -> String { "" }
     /// One print a job, for a host with no pair to print.
@@ -367,7 +367,16 @@ final class SpkEngine: DevelopEngine, @unchecked Sendable {
     /// memory, a pressure event, a reclaim — was given back nothing of the pool (DIAG-2026-11-13 item 4).
     /// The bytes freed.
     @discardableResult func trim() async -> UInt64 {
-        source.trimExports()
+        source.trimExports(keepingFiles: false)
+        return await trimPool()
+    }
+
+    @discardableResult func trimWhenIdle() async -> UInt64 {
+        source.trimExports(keepingFiles: true)
+        return await trimPool()
+    }
+
+    private func trimPool() async -> UInt64 {
         let engine = self.engine
         return await withCheckedContinuation { (done: CheckedContinuation<UInt64, Never>) in
             // Not on `work`: the pool takes its own lock and frees only what nothing holds, so it need not wait

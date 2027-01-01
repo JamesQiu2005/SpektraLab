@@ -160,6 +160,10 @@ protocol DevelopEngine: AnyObject, Sendable {
     /// Give back every pooled buffer that is free and idle. Returns the bytes freed.
     @discardableResult func trim() async -> UInt64
 
+    /// The queue has been idle. All pooled GPU memory can go. A host may
+    /// retain short-lived, disk-only results until their own expiry.
+    @discardableResult func trimWhenIdle() async -> UInt64
+
     /// What the engine holds now: pool plus persistent.
     func heldBytes() async -> UInt64
 
@@ -171,5 +175,6 @@ protocol DevelopEngine: AnyObject, Sendable {
 
 extension DevelopEngine {
     var makesPictures: Bool { true }
+    @discardableResult func trimWhenIdle() async -> UInt64 { await trim() }
     @discardableResult func reclaim(keeping frameID: UUID?) async -> UInt64 { await trim() }
 }
