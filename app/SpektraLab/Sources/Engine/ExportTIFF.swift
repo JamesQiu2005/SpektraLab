@@ -15,6 +15,7 @@ enum ExportTIFF {
         let rows: Int
         let directory: [Int: Int]
         let exif: [Int: Int]
+        let xmp: Data?
 
         // Accept only the classic big-endian layout ImageIO generates for our own
         // RGB16 images. Never parse a source file or an existing TIFF from disk.
@@ -51,7 +52,7 @@ enum ExportTIFF {
                   try value(259, primary) == 5, try value(262, primary) == 2, try value(277, primary) == 3,
                   try value(274, primary, or: 1) == 1, try value(284, primary, or: 1) == 1,
                   try value(317, primary, or: 1) == 1, primary[322] == nil, primary[330] == nil,
-                  primary[338] == nil, primary[700] == nil, let bits = primary[258],
+                  primary[338] == nil, let bits = primary[258],
                   try read(bits + 2, 2) == 3, try read(bits + 4, 4) == 3 else { throw Layout.unsupported }
             let bitsAt = try read(bits + 8, 4)
             for ch in 0..<3 where try read(bitsAt + ch * 2, 2) != 16 { throw Layout.unsupported }
@@ -71,6 +72,16 @@ enum ExportTIFF {
             let exif = primary[34665] == nil ? [:] : try tags(value(34665, primary))
             if exif[40963] != nil {
                 guard try value(40963, exif) == height else { throw Layout.unsupported }
+            }
+            // ImageIO may put lens and caption information into an XMP packet.
+            // Read just this bounded BYTE field, without interpreting its XML.
+            if let field = primary[700] {
+                let n = try read(field + 4, 4), start = try read(field + 8, 4)
+                guard try read(field + 2, 2) == 1, (5...1_048_576).contains(n),
+                      start >= 8, start + n <= encoded.count else { throw Layout.unsupported }
+                self.xmp = encoded.subdata(in: start..<(start + n))
+            } else {
+                self.xmp = nil
             }
             self.data = encoded
             self.strips = ranges
@@ -119,6 +130,13 @@ enum ExportTIFF {
         do {
             let first = try encode(image, range: 0..<bandRows, properties: properties)
             guard bandRows % first.rows == 0, first.strips.count > 1 else { return false }
+            // Preserve the packet verbatim only if a different band height
+            // and origin produce exactly the same bytes. A dimension-dependent
+            // packet must be written by ImageIO for the whole frame.
+            if let packet = first.xmp {
+                let sample = try encode(image, range: bandRows..<(bandRows + first.rows), properties: properties)
+                guard sample.xmp == packet else { return false }
+            }
             // The writer publishes its private file only after reading it back. Use
             // one exclusive descriptor for the data and the final table updates.
             let fd = url.withUnsafeFileSystemRepresentation { path -> Int32 in
@@ -131,7 +149,7 @@ enum ExportTIFF {
             try handle.write(contentsOf: first.data)
             var length = first.data.count
             var strips = first.strips
-            // Bound live memory to one wave. Only the first encoder receives metadata.
+            // Bound live memory to one wave. Only the first band's metadata is kept.
             for y in stride(from: bandRows, to: h, by: bandRows * workers) {
                 try Task.checkCancellation()
                 let starts = Array(stride(from: y, to: min(y + bandRows * workers, h), by: bandRows))

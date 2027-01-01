@@ -74,13 +74,17 @@ enum TIFFCheck {
                                         kCGImagePropertyTIFFMake: "Test Camera", kCGImagePropertyTIFFOrientation: 1,
                                         kCGImagePropertyTIFFXResolution: 311, kCGImagePropertyTIFFYResolution: 311,
                                         kCGImagePropertyTIFFResolutionUnit: 2]
-        let tags: [CFString: Any] = [kCGImagePropertyTIFFDictionary: options, kCGImagePropertyOrientation: 1,
+        var tags: [CFString: Any] = [kCGImagePropertyTIFFDictionary: options, kCGImagePropertyOrientation: 1,
                                      kCGImagePropertyDPIWidth: 311, kCGImagePropertyDPIHeight: 311,
                                      kCGImagePropertyExifDictionary: [kCGImagePropertyExifExposureTime: 0.125,
                                                                     kCGImagePropertyExifFNumber: 2.8],
                                      kCGImagePropertyIPTCDictionary: [kCGImagePropertyIPTCCaptionAbstract: "Proof"],
                                      kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 45.0, kCGImagePropertyGPSLatitudeRef: "N",
                                                                     kCGImagePropertyGPSLongitude: 90.0, kCGImagePropertyGPSLongitudeRef: "W"]]
+        if workers == 4 {
+            // This prompts ImageIO to carry lens information in XMP on macOS.
+            tags[kCGImagePropertyExifAuxDictionary] = [kCGImagePropertyExifAuxLensModel: "SL 35mm ƒ/2"]
+        }
         let url = dir.appendingPathComponent("strips-\(workers).tif")
         let serial = dir.appendingPathComponent("serial-\(workers).tif")
         let writer = CGImageDestinationCreateWithURL(serial as CFURL, "public.tiff" as CFString, 1, nil)!
