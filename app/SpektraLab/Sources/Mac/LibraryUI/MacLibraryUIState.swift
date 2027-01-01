@@ -334,7 +334,7 @@ final class MacLibraryBrowser {
     /// `MacImportCheck` step 8), and now costs the panel alone. Library documents alone (a catalog, a session) are opened
     /// here, with no page. One ask at a time: Import while the panel or a page is up does nothing.
     func askImport(_ store: any MacLibraryData) {
-        guard importRequest == nil, !importFinding else { return }
+        guard importRequest == nil, !importFinding, proofSource == nil else { return }
         importFinding = true
         MacImportClock.start("import")
         Task {
@@ -382,9 +382,10 @@ final class MacLibraryBrowser {
     /// The move of the app library into a catalog is on screen (`MacLibraryMovePage`).
     var moveShown = false
     var sourcePickerShown = false
+    var proofSource: MacSource?
     var modal: Bool {
         let a = MacLibraryActions.shared
-        return importAsked || importFinding || exportAsked || moveShown || sourcePickerShown ||
+        return importAsked || importFinding || exportAsked || moveShown || sourcePickerShown || proofSource != nil ||
             a.clockSelection != nil || a.batchSelection != nil || a.upgradeChange != nil ||
             a.confirmingDiscard || a.confirmingEmpty || a.confirmingAlbum || MacVariantActions.shared.confirmingDelete
     }

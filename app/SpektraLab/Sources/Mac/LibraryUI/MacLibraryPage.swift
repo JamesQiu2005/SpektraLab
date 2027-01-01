@@ -120,6 +120,20 @@ struct MacLibraryPage: View {
     /// type checker keeps its head.
     @ViewBuilder private func presentations<V: View>(_ content: V, _ store: any MacLibraryData) -> some View {
         content
+            .sheet(item: Binding(get: { browser.proofSource }, set: { browser.proofSource = $0 })) { source in
+                ClientProofSheet(store: store, browser: browser, exporter: model.exporter, source: source.id) { ids in
+                    guard browser.proofSource?.id == source.id else { return }
+                    browser.proofSource = nil
+                    guard store.selectedSourceID == source.id, let first = ids.first else { return }
+                    browser.selection = Set(ids)
+                    browser.focus = first
+                    browser.anchor = first
+                    browser.scrollTarget = first
+                }
+                .appColorScheme()
+            }
+            .onChange(of: store.sourceRevision) { _, _ in browser.proofSource = nil }
+            .onChange(of: inFront) { _, shown in if !shown { browser.proofSource = nil } }
             // One page per request (`MacLibraryBrowser.importRequest`), presented once the last page is off
             // the screen (`importPresented`): a new one is a new flow, never the page a Cancel is still
             // taking down, and a page closes only its own request.

@@ -88,7 +88,7 @@ final class CatalogSourcesStore: MacLibraryData {
     /// `path#variant uuid` (`variantKey`). Rebuilt when the frames change. **One frame per (file, variant)**:
     /// `frames(for:)`'s one-at-a-time making and `ImportService.adoptLibraryFiles`' lookup keep it so.
     @ObservationIgnored private var frameIndex: [String: LibraryFrame.ID] = [:]
-    /// The paths (keyed) that have a frame of any variant: what "Developed" looks up (`developedImages`).
+    /// The catalog paths and their local aliases for frames of any variant: what "Developed" looks up (`developedImages`).
     @ObservationIgnored private var framedPaths: Set<String> = []
     /// `key(path)` once per path (2026-11-05): the develop column is read again on every develop's state
     /// change (`refreshDevelopInfo`), and standardising and normalising every path of the library each
@@ -665,6 +665,7 @@ final class CatalogSourcesStore: MacLibraryData {
             let r = try await client.lookup(h, paths: Array(paths[chunk..<min(chunk + 500, paths.count)]))
             out += r.results.compactMap { $0.found ? $0.match?.image : nil }
         }
+        out = Array(Set(out))
         developedCache[sid] = (frameIndexCount, out)
         return out
     }
@@ -738,6 +739,9 @@ final class CatalogSourcesStore: MacLibraryData {
             guard let url = f.picture.fileURL else { continue }
             let k = keyed(url.path)
             index[f.variant.map { Self.variantKey(k, $0) } ?? k] = f.id
+            // images.lookup compares catalog paths literally. A local /private/tmp path
+            // can be shortened to /tmp by Foundation, so keep its original spelling too.
+            paths.insert(url.path)
             paths.insert(k)
         }
         frameIndex = index

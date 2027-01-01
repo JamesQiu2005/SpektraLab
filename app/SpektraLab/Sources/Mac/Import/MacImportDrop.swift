@@ -57,7 +57,7 @@ enum MacImportDrop {
     static func accepts(_ router: AppRouter) -> Bool {
         let browser = MacLibraryBrowser.shared
         guard router.cover == nil, router.sheets.isEmpty, !browser.exportAsked, !browser.moveShown,
-              !browser.sourcePickerShown, !running, !browser.importFinding, open?.finderUp != true else { return false }
+              !browser.sourcePickerShown, browser.proofSource == nil, !running, !browser.importFinding, open?.finderUp != true else { return false }
         return true
     }
 

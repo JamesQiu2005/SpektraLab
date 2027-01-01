@@ -593,6 +593,13 @@ struct MacLibrarySidebar: View {
             }
             .menuIndicator(.hidden)
             .accessibilityLabel(L("Add"))
+            Button { browser.proofSource = store.selectedSource } label: {
+                Image(systemName: "rectangle.grid.3x3").font(MacMetric.font(12))
+                    .frame(width: MacMetric.pt(24), height: MacMetric.pt(24))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help(L("Client Proofs")).accessibilityLabel(L("Client Proofs"))
+            .accessibilityIdentifier("library.proofs").disabled(store.selectedSourceID == nil || browser.modal)
             HStack(spacing: MacMetric.pt(4)) {
                 Image(systemName: "line.3.horizontal.decrease").font(MacMetric.font(9)).foregroundStyle(Theme.dim)
                 TextField(L("Filter"), text: $browser.rowFilter)

@@ -34,6 +34,7 @@
 
 #if DEBUG
 import Foundation
+import CoreGraphics
 
 @MainActor
 enum MacVariantCheck {
@@ -187,6 +188,8 @@ enum MacVariantCheck {
             r.check(exposures == [0.3, -0.4], "6.1 each variant has its own edit (\(exposures))")
             let perVariant = cells.map { c in library.frames.filter { readsFile($0, fileURL) && $0.variant == (c.isPrimaryVariant ? nil : c.variant) }.count }
             r.check(perVariant == [1, 1], "6.1 one frame per (file, variant) (\(perVariant))")
+            // The proof sheet must preserve two separate codes for two looks at the same path.
+            await clientProofs(model, r, cells: cells, source: catSource, out: out)
             // Develop opens each on its own.
             for (cell, want, ev) in [(cells[1], f2, -0.4), (cells[0], f1, 0.3)] {
                 try await store.openInDevelop([cell.id], focus: cell.id)
@@ -226,6 +229,26 @@ enum MacVariantCheck {
             r.check(ratings == [0, 4], "6.5 the second variant has the rating and the first is untouched (\(ratings))")
             r.check(cellsOf(store, name).map(\.rating) == [0, 4] && d.image.rating == 4 && d.image.variantNumber == 2,
                     "6.5 each cell shows its own variant's rating")
+            var developed = store.query.cleared
+            developed.developedOnly = true
+            await store.apply(developed)
+            r.check(cellsOf(store, name).map(\.id) == cells.map(\.id) && store.facets.developed == 1,
+                    "Developed finds both variants by the catalog path and counts one photograph")
+            if store.supportsAdjustments && !store.needsLibraryUpgrade {
+                let history = store.adjustmentHistory
+                actions.reject([cells[1]], store: store)
+                _ = await wait(10) { !history.busy }
+                var filtered = developed
+                filtered.rejectedOnly = true
+                filtered.minimumRating = 4
+                await store.apply(filtered)
+                r.check(store.images.map(\.id) == [cells[1].id] && store.facets.rejected == 1,
+                        "rejected, developed and rated filters identify only the flagged variant")
+                history.move(back: true, store: store)
+                _ = await wait(10) { !history.busy }
+                r.check(store.images.isEmpty, "undoing rejection removes it from the rejected filter")
+                await store.apply(developed)
+            }
             var q = store.query.cleared
             q.minimumRating = 4
             await store.apply(q)
@@ -494,6 +517,50 @@ enum MacVariantCheck {
         r.check(soloGone, "F. where no other catalog lists the file, the primary's frame goes as before")
     }
 
+    private static func clientProofs(_ model: AppServices, _ r: Report, cells: [MacImage], source: MacSource,
+                                     out: URL) async {
+        let browser = MacLibraryBrowser.shared
+        let selection = browser.selection
+        let receipts = model.exporter.batch
+        browser.selection = Set(cells.map(\.id))
+        browser.proofSource = source
+        defer { browser.proofSource = nil; browser.selection = selection }
+        guard await wait(10, { ClientProofSheet.checkExport != nil }) else {
+            r.check(false, "Client Proofs opens in the Library"); return
+        }
+        r.check(browser.modal && !MacImportDrop.accepts(model.router), "proof sheet owns shortcuts and refuses drops")
+        MacExportCheck.snapshot("client-proofs", out: out)
+        let destination = out.appending(path: "proofs", directoryHint: .isDirectory)
+        ClientProofSheet.checkExport?(destination)
+        let fm = FileManager.default
+        let placed = await wait(60) {
+            (try? fm.contentsOfDirectory(atPath: destination.path).contains { $0.hasSuffix(".pdf") }) == true
+        }
+        guard placed, let saved = try? ClientProof.saved(in: MacProofs.folder, source: source.id),
+              let proof = saved.first, let chosen = proof.keys.firstIndex(of: cells[1].proofKey) else {
+            MacExportCheck.snapshot("client-proofs-failed", out: out)
+            r.check(false, "Client Proofs saves the mapping and the PDF"); return
+        }
+        let pdf = destination.appending(path: "Proofs-" + proof.id + ".pdf")
+        r.check(CGPDFDocument(pdf as CFURL)?.numberOfPages == 1 && Set(proof.keys) == Set(cells.map(\.proofKey)),
+                "one readable page identifies two variants of one photograph")
+        r.check(receipts == model.exporter.batch && !model.exporter.isExporting, "proof export leaves previous receipts alone")
+        let code = proof.code(chosen)
+        ClientProofSheet.checkReply?([code.lowercased(), code, "invalid"].joined(separator: ", "))
+        let matched = await wait(5) { ClientProofSheet.checkSelect != nil }
+        MacExportCheck.snapshot("client-replies", out: out)
+        ClientProofSheet.checkSelect?()
+        r.check(matched && !browser.modal && browser.selection == [cells[1].id] && browser.focus == cells[1].id,
+                "duplicate and invalid replies select just the requested variant")
+        _ = await wait(3) { ClientProofSheet.checkExport == nil }
+        do {
+            let pages = try ClientProof(source: source.id, keys: (0..<13).map { .init(image: "fixture-\($0)", variant: nil) })
+            let second = out.appending(path: "proof-pagination.pdf")
+            try MacProofs.draw(pages, files: Array(repeating: cells[0].url, count: 13), to: second)
+            r.check(CGPDFDocument(second as CFURL)?.numberOfPages == 2, "thirteen photos occupy two A4 proof pages")
+        } catch { r.check(false, "proof pagination: \(error)") }
+    }
+
     // MARK: - run 2, a relaunch (§6.7)
 
     private static func relaunch(_ model: AppServices, _ r: Report, previous: URL) async {
@@ -522,6 +589,12 @@ enum MacVariantCheck {
         _ = await wait(30) { !cellsOf(store, made.fileName).isEmpty }
         let cells = cellsOf(store, made.fileName)
         let joined = (try? await store.frames(for: cells.map(\.id), focus: nil).frames) ?? [:]
+        if let saved = try? ClientProof.saved(in: MacProofs.folder, source: made.catalog), let proof = saved.first {
+            let reordered = cells.reversed().map(\.proofKey)
+            let reply = proof.resolve(proof.keys.indices.map(proof.code).joined(separator: " "), in: reordered)
+            r.check(reply.indices.map { reordered[$0] } == proof.keys && proof.keys.count == 2,
+                    "Client Proofs matches the same versions after relaunch, reorder and adding a variant")
+        } else { r.check(false, "relaunch reads its saved client proof batch") }
         let mine = Set(made.frames.filter { $0.file == made.fileName }.map(\.id))
         r.note("relaunch: the catalog's cells", ["cells": cells.map { "\($0.variantNumber)/\($0.variantCount)" },
                                                  "frames": cells.map { joined[$0.id]?.uuidString ?? "-" }])
