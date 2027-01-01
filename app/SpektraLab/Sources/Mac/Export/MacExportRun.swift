@@ -354,6 +354,15 @@ final class MacExportRun {
     /// Follows the service's batch until it has ended and every finished file is in the folder.
     private func watch(_ exporter: ExportService, token: UUID, slots: [Int], changes: AsyncStream<Void>) async {
         guard let recipe else { return }
+        #if targetEnvironment(macCatalyst)
+        // A batch can be requested after the window has been covered for a while.
+        // Tell macOS about the user's work through the last file placement, without
+        // keeping a sleeping Mac awake. Each recipe owns its own activity.
+        let process = ProcessInfo.processInfo
+        let activity = process.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                             reason: "Exporting photographs")
+        defer { process.endActivity(activity) }
+        #endif
         for await _ in changes {
             // Another batch in the service's hands (not this page's: a harness's): this one is over.
             guard let batch = exporter.batch, batch.token == token else { break }
