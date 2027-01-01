@@ -581,7 +581,8 @@ func run(_ mutation: Mutation) async -> Checks {
     do {
         var free: UInt64 = 300
         let s = scheduler(memory: { reading(app: 6000, phone: free) })
-        let id = s.submit(job(.export, frame48, decodes: true))
+        var updates: [JobSnapshot] = []
+        let id = s.submit(job(.export, frame48, decodes: true)) { updates.append($0) }
         try? await Task.sleep(nanoseconds: 60_000_000)
         let waiting = s.snapshots.first { $0.id == id }?.state == .waiting(.memory)
         c.expect(waiting, "queue: with 300 MB free a 48 MP export waits for memory, and says so")
@@ -589,6 +590,10 @@ func run(_ mutation: Mutation) async -> Checks {
         let done = await s.outcome(of: id)
         if case .finished = done { c.expect(true, "") } else { c.expect(false, "queue: a waiting job runs once memory returns") }
         c.expect(s.records.last?.waits.contains("memory") ?? false, "log: a job's waits are in its record")
+        c.expect(updates.allSatisfy { $0.id == id } && updates.first?.state == .queued &&
+                 updates.contains { $0.state == .waiting(.memory) } && updates.last?.state == .done &&
+                 updates.contains { if case .running = $0.state { return true }; return false },
+                 "queue: a job's observer sees its own queue, wait and progress updates")
     }
     // A job waits for memory the engine's own idle pool is holding: the pool is given back, and
     // the job runs. Measured on the reference device before this: 8 s of waiting beside 1,568 MB of pool.

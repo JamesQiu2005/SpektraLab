@@ -463,12 +463,12 @@ struct AgentExecutor {
                         recipe: recipe, folder: folder, exporter: model.exporter) else {
             throw AgentError.failed("The export could not begin.")
         }
-        while run.isRunning { try? await Task.sleep(for: .milliseconds(250)) }
+        let receipt = await run.consumeAgentReceipt()
         var rows: [JSONValue] = []
         var saved = 0
         // The batch's lines first, then one for each picture left out, in the order given (`MacExportRun.start`).
-        let batchLines = run.lines.filter { $0.frameID != nil }.count
-        for line in run.lines {
+        let batchLines = receipt.filter { $0.frameID != nil }.count
+        for line in receipt {
             let image = line.frameID.map { imageOf[$0] } ?? leftOut[safe: line.id - batchLines]
             var row: [String: JSONValue] = ["image": image.map { .string(Self.idText($0.id)) } ?? .null, "name": .string(line.name)]
             switch line.state {
@@ -480,8 +480,6 @@ struct AgentExecutor {
             }
             rows.append(.object(row))
         }
-        // The batch is over and read: the Export page opens on none of it.
-        run.reset()
         return ["recipe": .string(recipe.name), "folder": .string(folder.path), "saved": .number(Double(saved)),
                 "pictures": .array(rows)]
     }

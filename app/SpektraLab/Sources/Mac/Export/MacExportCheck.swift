@@ -290,6 +290,11 @@ enum MacExportCheck {
         let stopped = await until(10) { scratch.isFinished }
         r.check(began && stopped && scratch.saved == 0 && scratch.retryable == [0, 1]
                 && !fm.fileExists(atPath: alternate.path), "Stop before the first job leaves both recipes unstarted")
+        let restarted = scratch.retryDelivery(exporter: model.exporter)
+        model.exporter.stop()
+        let interrupted = await until(10) { scratch.isFinished }
+        r.check(restarted && interrupted && scratch.saved == 0 && scratch.retryable == [0, 1]
+                && !fm.fileExists(atPath: alternate.path), "a service cancellation also leaves both recipes unstarted")
         let resumed = scratch.retryDelivery(exporter: model.exporter)
         let delivered = await until(60) { scratch.isFinished }
         r.check(resumed && delivered && scratch.saved == 2 && scratch.lines.compactMap { $0.details?.depth } == [16, 8],

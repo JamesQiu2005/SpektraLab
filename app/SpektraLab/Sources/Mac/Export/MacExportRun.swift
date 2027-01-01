@@ -91,7 +91,32 @@ final class MacExportRun {
     private(set) var layout: PrintLayout?
     /// Where Files puts each picture; nil for Share.
     private(set) var folder: URL?
-    private(set) var isRunning = false
+    private(set) var isRunning = false {
+        didSet {
+            if isRunning {
+                runID = UUID()
+            } else {
+                for waiter in receiptWaiters { waiter.resume(returning: lines) }
+                receiptWaiters.removeAll()
+            }
+        }
+    }
+    @ObservationIgnored private var runID = UUID()
+    @ObservationIgnored private var receiptWaiters: [CheckedContinuation<[Line], Never>] = []
+
+    /// Return exactly the lines of the batch the agent began, even if a
+    /// person starts another before the agent resumes. Clear only our own.
+    func consumeAgentReceipt() async -> [Line] {
+        let token = runID
+        let receipt: [Line]
+        if isRunning {
+            receipt = await withCheckedContinuation { receiptWaiters.append($0) }
+        } else {
+            receipt = lines
+        }
+        if token == runID { reset() }
+        return receipt
+    }
     /// Stop was asked: what is under way is cancelled and nothing more is begun.
     private(set) var stopping = false
     /// The batch's files once it has ended, for Share's sheet.
@@ -233,9 +258,9 @@ final class MacExportRun {
                 lines[i].ended = Date()
                 return false
             }
-            if !live.isEmpty {
-                let token = exporter.batch?.folder
-                watcher = Task { [weak self] in await self?.watch(exporter, token: token, slots: live) }
+            if !live.isEmpty, let token = exporter.batch?.token {
+                let changes = exporter.batchChanges()
+                watcher = Task { [weak self] in await self?.watch(exporter, token: token, slots: live, changes: changes) }
                 return
             }
         }
@@ -294,9 +319,10 @@ final class MacExportRun {
         }
         lines = made
         isRunning = true
-        let token = batch.folder
+        let token = batch.token
         watcher?.cancel()
-        watcher = Task { [weak self] in await self?.watch(exporter, token: token, slots: Array(batch.items.indices)) }
+        let changes = exporter.batchChanges(), slots = Array(batch.items.indices)
+        watcher = Task { [weak self] in await self?.watch(exporter, token: token, slots: slots, changes: changes) }
         Log.note(.export, "mac batch", ["pictures": batch.items.count, "left_out": leftOut.count,
                                         "format": recipe.format.rawValue, "colour": recipe.colour.rawValue,
                                         "size": layout.map { "sheet \($0.paper.rawValue) at \($0.ppi) PPI" } ?? recipe.size.title,
@@ -326,14 +352,11 @@ final class MacExportRun {
     }
 
     /// Follows the service's batch until it has ended and every finished file is in the folder.
-    private func watch(_ exporter: ExportService, token: URL?, slots: [Int]) async {
+    private func watch(_ exporter: ExportService, token: UUID, slots: [Int], changes: AsyncStream<Void>) async {
         guard let recipe else { return }
-        while !Task.isCancelled {
+        for await _ in changes {
             // Another batch in the service's hands (not this page's: a harness's): this one is over.
-            guard let batch = exporter.batch, batch.folder == token else {
-                for i in lines.indices where !lines[i].isEnded { lines[i].state = .stopped; lines[i].ended = Date() }
-                break
-            }
+            guard let batch = exporter.batch, batch.token == token else { break }
             let atOnce = exporter.batch?.items.filter { if case .running = $0.state { true } else { false } }.count ?? 0
             mostAtOnce = max(mostAtOnce, atOnce)
             for (i, item) in zip(slots, batch.items) {
@@ -397,10 +420,17 @@ final class MacExportRun {
                 if recipe.destination == .share { shareFiles = batch.files }
                 break
             }
-            try? await Task.sleep(for: .milliseconds(25))
+        }
+        // A replacement can finish the stream while the previous file is landing.
+        for i in slots where !lines[i].isEnded {
+            lines[i].state = .stopped
+            lines[i].ended = Date()
         }
         if !pending.isEmpty {
-            if !stopping, !Task.isCancelled, exporter.batch?.folder == token {
+            // The scheduler or the service can stop the batch independently
+            // of the page. In that case its second recipe must not start.
+            if !stopping, !Task.isCancelled, exporter.batch?.token == token,
+               !slots.contains(where: { lines[$0].state == .stopped }) {
                 exporter.clear()
                 advance(exporter)
                 return
@@ -415,7 +445,7 @@ final class MacExportRun {
         isRunning = false
         stopping = false
         // Files: every finished picture is in the folder, so the batch's own copies go.
-        if recipe.destination == .files, exporter.batch?.folder == token { exporter.clear() }
+        if recipe.destination == .files, exporter.batch?.token == token { exporter.clear() }
         Log.note(.export, "mac batch ended", ["saved": saved, "problems": problems.count, "stopped": wasStopped])
     }
 

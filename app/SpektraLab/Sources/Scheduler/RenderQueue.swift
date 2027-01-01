@@ -256,6 +256,8 @@ final class RenderQueue {
     @ObservationIgnored private var running: Running?
     @ObservationIgnored private var waits: [UUID: [WaitReason]] = [:]
     @ObservationIgnored private var derate: [UUID: (factor: Double, at: Date)] = [:]
+    /// Changes for one submitter. Independent of the app's frame bookkeeping (onUpdate).
+    @ObservationIgnored private var observers: [UUID: @MainActor (JobSnapshot) -> Void] = [:]
     @ObservationIgnored private var waiters: [UUID: [CheckedContinuation<JobOutcome, Never>]] = [:]
     @ObservationIgnored private var outcomes: [UUID: JobOutcome] = [:]
     @ObservationIgnored private var outcomeOrder: [UUID] = []
@@ -295,7 +297,7 @@ final class RenderQueue {
     // MARK: - asking for a render
 
     @discardableResult
-    func submit(_ asked: RenderJob) -> UUID {
+    func submit(_ asked: RenderJob, observe: (@MainActor (JobSnapshot) -> Void)? = nil) -> UUID {
         // The scheduler must know what an open holds before the job runs: a composed open is priced as one
         // (`CostModel.seed`, a double exposure's).
         var job = asked.composition == nil ? (composition?(asked)).map { asked.composed($0) } ?? asked : asked
@@ -337,7 +339,9 @@ final class RenderQueue {
         queue.append(job)
         let snapshot = JobSnapshot(id: job.id, job: job, state: .queued, mode: nil)
         snapshots.append(snapshot)
+        if let observe { observers[job.id] = observe }
         onUpdate?(snapshot)
+        observe?(snapshot)
         // Anything more urgent than what is running: the running job gives way — a strip's card at once.
         // (A card does not stop the library's develop under way: it is next, and that develop is a moment.)
         if let r = running, r.job.kind.priority > job.kind.priority, !(job.kind == .stockPreview && r.job.kind == .importDevelop) {
@@ -826,9 +830,11 @@ final class RenderQueue {
         guard s != snapshots[i] else { return }
         snapshots[i] = s
         onUpdate?(s)
+        observers[id]?(s)
     }
 
     private func finish(_ job: RenderJob, _ outcome: JobOutcome) {
+        let observer = observers.removeValue(forKey: job.id)
         if let i = snapshots.firstIndex(where: { $0.id == job.id }) {
             var s = snapshots.remove(at: i)
             switch outcome {
@@ -837,6 +843,7 @@ final class RenderQueue {
             case .failed(let m): s.state = .failed(m)
             }
             onUpdate?(s)
+            observer?(s)
         }
         waits[job.id] = nil
         derate[job.id] = nil

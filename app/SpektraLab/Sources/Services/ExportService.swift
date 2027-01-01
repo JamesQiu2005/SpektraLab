@@ -75,6 +75,8 @@ final class ExportService {
     }
 
     struct Batch: Equatable, Sendable {
+        /// A watcher follows exactly this batch, including when a simulation writes no files.
+        let token = UUID()
         var recipe: ExportRecipe
         var items: [Item]
         /// Print Layout's sheet (DESIGN 2.5.0 §8.2): each picture laid on one, as `sheet(_:_:layout:)` plans it. Nil: a
@@ -124,7 +126,18 @@ final class ExportService {
     @ObservationIgnored var cropIsFrame: () -> Bool = { false }
     @ObservationIgnored private let log = Logger(subsystem: "com.spektralab.mac", category: "export")
 
-    private(set) var batch: Batch?
+    private(set) var batch: Batch? { didSet { changes?.yield(()) } }
+    @ObservationIgnored private var changes: AsyncStream<Void>.Continuation?
+
+    /// One Mac delivery follows this batch. Buffer just a wakeup, never a copy
+    /// of each progress snapshot. A new batch also wakes the previous reader.
+    func batchChanges() -> AsyncStream<Void> {
+        let (stream, next) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        changes?.finish()
+        changes = next
+        next.yield(())
+        return stream
+    }
     /// An agent's preview under way (`withPreview`): a service of its own, so the last export's result stays.
     private var preview: ExportService?
     /// This service makes an agent's preview: the picture alone. None of the original's camera metadata, which holds
@@ -521,23 +534,16 @@ final class ExportService {
                 darkroom.prepareExport(job, frame: frame, source: source, isRAW: made.isRAW, plan: made.plan, order: order)
             }
             jobs[job.id] = item.id
-            let watcher = Task { [weak self] in
-                // The scheduler's view of the job, mirrored into the sheet.
-                while !Task.isCancelled, self?.jobs[job.id] != nil {
-                    if let s = self?.scheduler.snapshots.first(where: { $0.id == job.id }) {
-                        switch s.state {
-                        case .running(let p): self?.set(i, .running(p))
-                        case .waiting(let why): self?.set(i, .waiting(why))
-                        case .queued: self?.set(i, .waiting(.queued))
-                        default: break
-                        }
-                    }
-                    try? await Task.sleep(nanoseconds: 60_000_000)
+            scheduler.submit(job) { [weak self] snapshot in
+                guard let self, self.jobs[snapshot.id] != nil else { return }
+                switch snapshot.state {
+                case .running(let p): self.set(i, .running(p))
+                case .waiting(let why): self.set(i, .waiting(why))
+                case .queued: self.set(i, .waiting(.queued))
+                default: break
                 }
             }
-            scheduler.submit(job)
             let outcome = await scheduler.outcome(of: job.id)
-            watcher.cancel()
             jobs[job.id] = nil
             let file = darkroom?.takeExport(job.id)
             darkroom?.forget(job.id)
@@ -568,7 +574,9 @@ final class ExportService {
                 }
             case .cancelled:
                 if let written = file, case .written(let w) = written { try? FileManager.default.removeItem(at: w.url) }
-                set(i, .stopped)
+                // Cancellation from outside the service also ends all the
+                // waiting slots. No later job will run to settle them.
+                stop()
                 noted("stopped")
                 return
             case .failed(let message):
