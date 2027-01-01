@@ -107,7 +107,7 @@ public:
         inflight_.clear();
         for (Buffer* b : pool_) { if (b->mtl) b->mtl->release(); delete b; }
         for (MTL::Buffer* mtl : results_) mtl->release();
-        for (auto& kv : pipelines_) kv.second->release();
+        pipelines_.clear();
         if (archive_) archive_->release();
         if (command_buffer_) command_buffer_->release();
         if (queue_) queue_->release();
@@ -650,8 +650,8 @@ public:
     }
 
     size_t max_group_threads(const char* kernel, std::string& error) override {
-        auto* pso = pipeline(kernel, error);
-        return pso ? pso->maxTotalThreadsPerThreadgroup() : 0;
+        const auto* entry = pipeline(kernel, error);
+        return entry ? entry->max_threads : 0;
     }
 
     bool dispatch_groups(const char* kernel, const std::vector<Arg>& args, size_t groups_x, size_t groups_y,
@@ -662,11 +662,15 @@ public:
     bool encode(const char* kernel, const std::vector<Arg>& args, size_t n_threads, size_t groups_x, size_t groups_y,
                 size_t tile_w, size_t tile_h, std::string& error) {
         if (n_threads == 0) return true;
-        MTL::ComputePipelineState* pso = pipeline(kernel, error);
-        if (!pso) return false;
+        const auto* entry = pipeline(kernel, error);
+        if (!entry) return false;
+        if (tile_w && entry->max_threads < tile_w * tile_h) {
+            error = std::string(kernel) + ": the device's threadgroup is smaller than the tile";
+            return false;
+        }
         MTL::ComputeCommandEncoder* enc = encoder(error);
         if (!enc) return false;
-        enc->setComputePipelineState(pso);
+        enc->setComputePipelineState(entry->state.get());
         for (size_t i = 0; i < args.size(); ++i) {
             const Arg& a = args[i];
             if (a.buffer) enc->setBuffer(a.buffer->mtl, 0, NS::UInteger(i));
@@ -682,15 +686,11 @@ public:
             } else { error = std::string(kernel) + ": argument " + std::to_string(i) + " is empty"; return false; }
         }
         if (tile_w) {
-            if (pso->maxTotalThreadsPerThreadgroup() < tile_w * tile_h) {
-                error = std::string(kernel) + ": the device's threadgroup is smaller than the tile";
-                return false;
-            }
             enc->dispatchThreadgroups(MTL::Size(groups_x, groups_y, 1), MTL::Size(tile_w, tile_h, 1));
             trace(kernel, n_threads * tile_w * tile_h);
             return true;
         }
-        const size_t width = std::min<size_t>(pso->maxTotalThreadsPerThreadgroup(), kThreadgroup);
+        const size_t width = std::min<size_t>(entry->max_threads, kThreadgroup);
         enc->dispatchThreads(MTL::Size(n_threads, 1, 1), MTL::Size(width, 1, 1));
         trace(kernel, n_threads);
         return true;
@@ -1100,9 +1100,15 @@ private:
     MTL::BinaryArchive* archive_ = nullptr;
     bool archive_attempted_ = false;
 
-    MTL::ComputePipelineState* pipeline(const char* name, std::string& error) {
+    // A limit belongs to this compiled state on this device, including an archive hit.
+    // Warm-up, cold renders and the final dispatch guard all read the same value.
+    struct PipelineEntry {
+        NS::SharedPtr<MTL::ComputePipelineState> state;
+        size_t max_threads;
+    };
+    const PipelineEntry* pipeline(const char* name, std::string& error) {
         auto it = pipelines_.find(name);
-        if (it != pipelines_.end()) return it->second;
+        if (it != pipelines_.end()) return &it->second;
         // Engine callers include CLI/tests without an Objective-C run loop.
         // Drain temporary URLs, arrays and driver objects on each cache miss.
         auto autorelease_pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
@@ -1145,12 +1151,18 @@ private:
                     (err && err->localizedDescription() ? err->localizedDescription()->utf8String() : "archive unavailable");
             return nullptr;
         }
-        pipelines_[name] = pso;
+        auto state = NS::TransferPtr(pso);
+        const size_t max_threads = pso->maxTotalThreadsPerThreadgroup();
+        if (!max_threads) {
+            error = std::string(name) + ": Metal reported a zero threadgroup limit";
+            return nullptr;
+        }
+        auto inserted = pipelines_.emplace(name, PipelineEntry{std::move(state), max_threads});
         if (std::getenv("SPK_METAL_PIPELINE_LOG")) {
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-            std::fprintf(stderr, "[metal] pipeline %s %.6f archive_hit=%d\n", name, ms, int(hit));
+            std::fprintf(stderr, "[metal] pipeline %s %.6f archive_hit=%d max_threads=%zu\n", name, ms, int(hit), max_threads);
         }
-        return pso;
+        return &inserted.first->second;
     }
 
     // A big plane is not handed out for less than a third of itself: a few bytes of constants on a
@@ -1280,7 +1292,7 @@ private:
     MTL::CommandQueue* queue_ = nullptr;
     MTL::CommandBuffer* command_buffer_ = nullptr;
     MTL::ComputeCommandEncoder* encoder_ = nullptr;
-    std::unordered_map<std::string, MTL::ComputePipelineState*> pipelines_;
+    std::unordered_map<std::string, PipelineEntry> pipelines_;
     mutable std::mutex pool_lock_;
     std::vector<Buffer*> pool_;
     std::vector<Buffer*> pending_;

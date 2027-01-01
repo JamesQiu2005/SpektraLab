@@ -65,17 +65,17 @@ EDITS = [{"exposure_compensation_ev": 0.3}, {"exposure_compensation_ev": 0.6}, {
 LIGHT = ("halation_amount", "film_format_mm", "film_stock", "geometry_flip_h")
 
 
-def traced(params: dict, edits: list) -> list[set]:
+def traced(params: dict, edits: list, size=(1200, 800)) -> list[set]:
     """The kernels of each render: of the session as opened, then of each edit."""
-    out = subprocess.run([sys.executable, __file__, "--trace", repr((params, edits))], capture_output=True, text=True,
+    out = subprocess.run([sys.executable, __file__, "--trace", repr((params, edits, size))], capture_output=True, text=True,
                          env={**os.environ, "SPK_GPU_TRACE": "1"})
     if out.returncode:
         raise RuntimeError(out.stderr[-2000:])
     return [set(re.findall(r"\[gpu\] (\S+)", part)) for part in out.stderr.split("[render]")[1:]]
 
 
-def trace(params: dict, edits: list) -> None:
-    img = scene(1200, 800)
+def trace(params: dict, edits: list, size=(1200, 800)) -> None:
+    img = scene(*size)
     with spk_ctypes.Engine() as engine, engine.open(img, {**OFF, "grain_active": True, "grain_amount": 0.8, **params}) as s:
         for edit in [{}, *edits]:
             if edit:
@@ -88,13 +88,16 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--library")
     ap.add_argument("--trace", help=argparse.SUPPRESS)
-    ap.add_argument("--warm-scatter", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--warm-tiles", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
     if args.library:
         os.environ["SPEKTRALAB_ENGINE_LIBRARY"] = args.library
-    if args.warm_scatter:
+    if args.warm_tiles:
         with spk_ctypes.Engine() as engine:
             engine.warm_up("kodak_portra_800", "kodak_portra_endura")
+            print("[warmed]", file=sys.stderr, flush=True)
+            render(engine, scene(1199, 799), {**PORTRA, "film_format_mm": 6.0, "grain_active": True,
+                                             "grain_softness_um": 6.0, "grain_seed": 11})
         return 0
     if args.trace:
         trace(*eval(args.trace))  # noqa: S307  its own argument, from `traced`
@@ -108,23 +111,51 @@ def main() -> int:
 
     # #224: an M2 on macOS 14 refused a 24x24 scatter group while exporting
     # Portra 800 at 3392x5088. Keep the pitch but use partial tiles on both axes.
-    warm = subprocess.run([sys.executable, __file__, "--warm-scatter"], check=True, capture_output=True, text=True,
+    warm = subprocess.run([sys.executable, __file__, "--warm-tiles"], check=True, capture_output=True, text=True,
                           env={**os.environ, "SPK_FILM_SMALL_TILES": "1", "SPK_METAL_PIPELINE_LOG": "1"})
-    compiled = set(re.findall(r"\[metal\] pipeline (\S+)", warm.stderr))
-    say(all(f"spk_film_scatter_{r}p_16" in compiled for r in (3, 4, 8, 9)),
-        "startup checks the compact pipelines before the first limited export")
+    startup, first_frame = warm.stderr.split("[warmed]")
+    compiled = re.findall(r"\[metal\] pipeline (\S+).* max_threads=(\d+)", startup)
+    expected_tiles = {f"spk_film_scatter_{r}p_16" for r in (3, 4, 8, 9)}
+    expected_tiles.update(f"spk_film_grain_visit_{r}_16" for r in ("2", "3", "5", "2s", "3s", "5s"))
+    say(expected_tiles <= {name for name, limit in compiled if int(limit) > 0},
+        "startup checks every compact scatter and grain pipeline before the first limited export")
+    say(len(compiled) == len({name for name, _ in compiled}) and
+        not re.search(r"\[metal\] pipeline spk_film_(scatter|grain_visit)_", first_frame),
+        "the first frame reuses the warmed film pipelines")
     sample = scene(799, 1199)
     for radius, mm in [(8, 35.0 * 1200 / 5088), (3, 5.4), (4, 5.0), (9, 6.0)]:
         params = {"film_stock": "kodak_portra_800", "print_stock": "kodak_portra_endura",
                   "film_format_mm": mm * 1199 / 1200}
         with spk_ctypes.Engine() as engine:
             normal = render(engine, sample, params)
-        with patch.dict(os.environ, {"SPK_FILM_SMALL_TILES": "1"}):
-            took = traced({**params, "film_format_mm": mm}, [])[0]
-            say(f"spk_film_scatter_{radius}p_16" in took, f"limited group uses the 16x16 radius-{radius} scatter")
-            with spk_ctypes.Engine() as engine:
-                compact = render(engine, sample, params)
-            say(np.array_equal(normal, compact), f"radius {radius}: limited scatter covers partial tiles and matches full")
+        for cap, side in [("1", 16), ("128", 8)]:
+            with patch.dict(os.environ, {"SPK_FILM_SMALL_TILES": cap}):
+                took = traced({**params, "film_format_mm": mm}, [])[0]
+                kernel = f"spk_film_scatter_{radius}p_{side}"
+                say(kernel in took, f"limited group uses the {side}x{side} radius-{radius} scatter")
+                with spk_ctypes.Engine() as engine:
+                    compact = render(engine, sample, params)
+                say(np.array_equal(normal, compact), f"{kernel}: partial tiles match full")
+
+    # Isolate grain so that a change of scatter path cannot hide a missing pixel
+    # or an altered random draw. Couplers off keeps even a plain grain in its own pass.
+    for suffix, mm, soft in [("2", 6.0, 0.0), ("3", 6.0, 5.0), ("5", 6.0, 6.0),
+                             ("3s", 4.0, 1.0), ("5s", 3.02, 2.0), ("2s", 3.0, 6.0)]:
+        # The micro-structure under a wide blur needs a finer pitch than 3 mm on 1200 px.
+        grain_sample = scene(6001, 229) if suffix == "2s" else sample
+        params = {**PORTRA, "grain_active": True, "grain_seed": 11, "grain_amount": 0.7,
+                  "grain_softness_um": soft, "film_format_mm": mm,
+                  "halation_active": False, "dir_couplers_active": False}
+        with spk_ctypes.Engine() as engine:
+            normal = render(engine, grain_sample, params)
+        for cap, side in [("1", 16), ("128", 8)]:
+            with patch.dict(os.environ, {"SPK_FILM_SMALL_TILES": cap}):
+                took = traced(params, [], grain_sample.shape[1::-1])[0]
+                with spk_ctypes.Engine() as engine:
+                    limited = render(engine, grain_sample, params)
+                kernel = f"spk_film_grain_visit_{suffix}_{side}"
+                say(kernel in took and np.array_equal(normal, limited),
+                    f"{kernel}: seeded grain, including both partial edges, every byte")
 
     img = scene(2400, 1600)
     with spk_ctypes.Engine() as engine:

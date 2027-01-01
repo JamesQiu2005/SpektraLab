@@ -481,7 +481,7 @@ public:
     // (`print_direct.cpp`), and whether this print is one that can be.
     bool print_direct_wanted() const;
     bool film_direct_wanted() const;
-    void warm_film_scatter() const;
+    void warm_film_tiles() const;
     // Whether what is made up to the film's halation is another picture at another exposure compensation, not the same in
     // proportion. In `film_direct`: a lift by the frame's own maximum, and light that is not the scene's (its gain goes in
     // first then). And a node of the scene's own that reads it.

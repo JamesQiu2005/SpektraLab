@@ -807,8 +807,8 @@ spk_status spk_warm_up(spk_engine* engine, const char* film_stock, const char* p
             t0 = std::chrono::steady_clock::now();
             engine->gpu->begin_frame();
             std::string warm_error;
-            // The preview seed does not exercise every full-resolution scatter radius.
-            pipeline.warm_film_scatter();
+            // The preview seed does not exercise every full-resolution scatter or grain kernel.
+            pipeline.warm_film_tiles();
             // A small frame, but told it came from a *live-tier* one. The two
             // are decoupled on purpose: every blur's sigma is in micrometres
             // divided by the pixel pitch, so a 32 px frame that really was

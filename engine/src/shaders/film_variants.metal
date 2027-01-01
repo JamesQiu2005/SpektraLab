@@ -130,12 +130,17 @@ kernel void spk_film_grain_visit(device const packed_float3* clean [[buffer(0)]]
     out[y * w + x] = packed_float3((1.0f - P.amount) * d + P.amount * sum);
 }
 typedef decltype(spk_film_grain_visit<24, 2, half4>) SpkVisit;
-template [[host_name("spk_film_grain_visit_2")]] kernel SpkVisit spk_film_grain_visit<24, 2, packed_float3>;
-template [[host_name("spk_film_grain_visit_3")]] kernel SpkVisit spk_film_grain_visit<24, 3, packed_float3>;
-template [[host_name("spk_film_grain_visit_5")]] kernel SpkVisit spk_film_grain_visit<24, 5, packed_float3>;
-template [[host_name("spk_film_grain_visit_2s")]] kernel SpkVisit spk_film_grain_visit<24, 2, half4>;
-template [[host_name("spk_film_grain_visit_3s")]] kernel SpkVisit spk_film_grain_visit<24, 3, half4>;
-template [[host_name("spk_film_grain_visit_5s")]] kernel SpkVisit spk_film_grain_visit<24, 5, half4>;
+#define SPK_VISIT(NAME, R, V)                                                                                   \
+    template [[host_name("spk_film_grain_visit_" NAME)]] kernel SpkVisit spk_film_grain_visit<24, R, V>;        \
+    template [[host_name("spk_film_grain_visit_" NAME "_16")]] kernel SpkVisit spk_film_grain_visit<16, R, V>;  \
+    template [[host_name("spk_film_grain_visit_" NAME "_8")]] kernel SpkVisit spk_film_grain_visit<8, R, V>;
+SPK_VISIT("2", 2, packed_float3)
+SPK_VISIT("3", 3, packed_float3)
+SPK_VISIT("5", 5, packed_float3)
+SPK_VISIT("2s", 2, half4)
+SPK_VISIT("3s", 3, half4)
+SPK_VISIT("5s", 5, half4)
+#undef SPK_VISIT
 
 // One pack's draws halved, for a blur no tile holds (`spk_pyr_down` of a plane of them, without the plane). Past the
 // plane's edges the draws are what the node's blur has there: mirrored (`which[2]`, its FIR), or the edge's own (its

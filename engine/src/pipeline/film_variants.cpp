@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdlib>
 
+#include "film_tiles.hpp"
 #include "halation_psf.hpp"
 #include "latitude_fit.hpp"
 #include "pipeline.hpp"
@@ -262,7 +263,6 @@ bool Pipeline::grain_visit(const Image& in, Image& out, bool& declined, std::str
     const GrainParams& g = params_.film_render.grain;
     GrainPlan G;
     if (in.c != 3 || !grain_plan(G) || (G.wide && std::min(in.w, in.h) < 64)) return true;
-    declined = false;
     FilmGrain P{};
     P.w = in.w; P.h = in.h; P.fw = in.w;
     if (region_) { const auto at = region_index(in.w); P.fw = at[1]; P.x0 = at[2]; P.y0 = at[3]; }
@@ -345,6 +345,10 @@ bool Pipeline::grain_visit(const Image& in, Image& out, bool& declined, std::str
     }
     P.packs = pack;
 
+    const size_t index = (R <= 2 ? 0 : R <= 3 ? 1 : 2) + (split || G.micro > 0.0 ? 3 : 0);
+    const auto tile = film_tiles::choose(gpu_, film_tiles::grain[index], error);
+    if (!tile.kernel) return error.empty();  // Decline before making any of the wide planes.
+    declined = false;
     Blur::HalfSum sum;
     P.cw = (in.w + 1) / 2; P.ch = (in.h + 1) / 2; P.cp = Blur::half_pad();
     P.wide = wide.empty() ? 0 : 1;
@@ -376,9 +380,8 @@ bool Pipeline::grain_visit(const Image& in, Image& out, bool& declined, std::str
     }
 
     if (!out.buf && !alloc_like(in, out, error)) return false;
-    constexpr uint32_t T = 24;
-    const std::string kernel = std::string("spk_film_grain_visit_") + (R <= 2 ? "2" : R <= 3 ? "3" : "5") + (split || G.micro > 0.0 ? "s" : "");
-    return gpu_->dispatch_groups(kernel.c_str(),
+    const uint32_t T = tile.side;
+    return gpu_->dispatch_groups(tile.kernel,
                                  {gpu::Arg::buf(in.buf), gpu::Arg::inline_bytes(&P, 1), gpu::Arg::buf(out.buf), gpu::Arg::buf(mean),
                                   gpu::Arg::buf(dev), gpu::Arg::buf(P.wide ? sum.plane.buf : in.buf)},
                                  (in.w + T - 1) / T, (in.h + T - 1) / T, T, T, error);
