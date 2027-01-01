@@ -436,8 +436,9 @@ bool Pipeline::film_direct(const Image& picture, Image& out, Image* before_grain
     }
     size_t half_gx = (P.cw + 2 * P.cp + 15) / 16, half_gy = (P.ch + 2 * P.cp + 15) / 16;
     // What a step let go of can be used again once the GPU is through with it, and at 45 MP that is the
-    // peak. Under 8 MP the planes are small and the wait is not: the steps go in one submission.
-    const auto settle = [&]() { return scene.pixels() < size_t(2000000) || gpu_->flush(error); };
+    // peak. Under 2 MP the planes are small and the wait is not: the steps go in one submission.
+    const bool settle_steps = scene.pixels() >= size_t(2000000);
+    const auto settle = [&]() { return !settle_steps || gpu_->flush(error); };
     const auto half_plane = [&](Blur::HalfSum& s) {
         s.w = P.cw; s.h = P.ch; s.pad = P.cp;
         s.plane.w = P.cw + 2 * P.cp; s.plane.h = P.ch + 2 * P.cp; s.plane.c = 3;
@@ -469,6 +470,7 @@ bool Pipeline::film_direct(const Image& picture, Image& out, Image* before_grain
     // A region's is the picture on the screen; a whole frame's only a preview's, not a photograph's own size.
     const size_t most_kept = region_ ? SetupCache::kMaxExposedBytes : SetupCache::kMaxExposedBytes / 2;
     bool held = false, in_place = false;
+    gpu::BufferRef for_negative;
     {
         std::vector<Blur::Component> small;
         std::vector<Blur::Wide> wide;
@@ -582,7 +584,15 @@ bool Pipeline::film_direct(const Image& picture, Image& out, Image* before_grain
         if (!held) {
             P.loose = 1;
             raw.w = picture_w; raw.h = picture_h; raw.c = 3;
-            raw.buf = gpu_->alloc(raw.pixels() * 12, error);
+            // Tiled scatter writes a separate exposure and settles before development.
+            // For a whole frame the final negative's three-float plane can hold
+            // that input, including its film edge. Untiled scatter may retain raw
+            // as exposed, so it still needs a separate plane.
+            if (tile && settle_steps && !region_ && lens_blur_sigma() <= 0.0 &&
+                (!any_grain || drawn_here) && take_negative_plane_)
+                for_negative = take_negative_plane_(scene.bytes());
+            const bool separate_canvas = overscan_wanted();
+            raw.buf = for_negative && !separate_canvas ? for_negative : gpu_->alloc(raw.bytes(), error);
             if (!raw.buf) return false;
             FilmDirect own = P;                              // over the picture, whatever it is laid on
             own.w = picture_w; own.h = picture_h;
@@ -598,6 +608,7 @@ bool Pipeline::film_direct(const Image& picture, Image& out, Image* before_grain
                                        raw.pixels(), error)) return false;
             if (light_on) {
                 Image canvas;
+                if (separate_canvas) canvas.buf = for_negative;
                 if (!overscan_canvas(raw, canvas, true, error) || !overscan_imprints(true, ink, error)) return false;
                 for (const Imprint& m : ink) if (!m.factory && !lay_ink(m, canvas, region_ ? region_x_ : 0, region_ ? region_y_ : 0, error)) return false;
                 for (const Imprint& m : ink) lettered |= m.factory;
@@ -750,7 +761,8 @@ bool Pipeline::film_direct(const Image& picture, Image& out, Image* before_grain
     const auto negative_plane = [&](Image& p, bool last) {
         p.h = P.oh; p.w = P.ow; p.c = 3;
         // (A region that `grain_visit` is still to blur has that much round it, which is cut off after.)
-        if (last && take_negative_plane_ && !(region_ && visited)) p.buf = take_negative_plane_(p.bytes());
+        if (last && for_negative) p.buf = std::move(for_negative);
+        else if (last && take_negative_plane_ && !(region_ && visited)) p.buf = take_negative_plane_(p.bytes());
         negative_in_place_ = last && static_cast<bool>(p.buf);
         if (!p.buf) p.buf = gpu_->alloc(p.bytes(), error);
         return static_cast<bool>(p.buf);

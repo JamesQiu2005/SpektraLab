@@ -3292,7 +3292,9 @@ bool Pipeline::overscan_canvas(const Image& in, Image& canvas, bool direct, std:
         gpu::BufferRef pb = gpu_->upload(P.data(), P.size() * sizeof(float), error);
         if (!pb) return false;
         canvas.h = overscan_.canvas_h; canvas.w = overscan_.canvas_w; canvas.c = 3;
-        canvas.buf = gpu_->alloc(canvas.bytes(), error);
+        // The direct path may have provided the final negative's storage.
+        if (!canvas.buf || gpu_->size_bytes(canvas.buf.get()) != canvas.bytes())
+            canvas.buf = gpu_->alloc(canvas.bytes(), error);
         if (!canvas.buf) return false;
         const uint32_t n[1] = {uint32_t(canvas.pixels())};
         if (direct) {
