@@ -71,6 +71,7 @@ final class ExportService {
         /// 2.5.0 §7: the export's summary says so). Recorded as the file is ordered, never worked out later from the
         /// library as it is then (2026-11-25: a LUT removed after a batch made the summary say the batch lacked it).
         var withoutLUT: String?
+        var blockedLUT: LUTReference?
     }
 
     struct Batch: Equatable, Sendable {
@@ -290,6 +291,7 @@ final class ExportService {
 
     /// `layout` lays each picture on a sheet of its own (Print Layout); nil writes the picture alone, as before 2.5.0.
     func start(_ frameIDs: [LibraryFrame.ID], recipe: ExportRecipe, sheet layout: PrintLayout? = nil,
+               requireLUTs: Bool = false, restored: [LibraryFrame.ID: LUTReference] = [:],
                expectedEdits: [LibraryFrame.ID: ExportEditSnapshot] = [:]) {
         // A print size with neither measure makes nothing (the Size page says why): refused here too. A sheet's picture
         // is sized by the sheet, so the recipe's own size is not asked.
@@ -300,7 +302,7 @@ final class ExportService {
         guard !items.isEmpty else { return }
         let folder = wroteFiles ? Self.scratchRoot.appendingPathComponent("\(getpid())-\(UUID().uuidString)", isDirectory: true) : nil
         batch = Batch(recipe: recipe, items: items, layout: layout?.held, folder: folder)
-        worker = Task { [weak self] in await self?.run(expectedEdits: expectedEdits) }
+        worker = Task { [weak self] in await self?.run(requireLUTs: requireLUTs, restored: restored, expectedEdits: expectedEdits) }
     }
 
     /// The second file must describe the same edit as the first, even after a retry.
@@ -372,7 +374,8 @@ final class ExportService {
         Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: folder) }
     }
 
-    private func run(expectedEdits: [LibraryFrame.ID: ExportEditSnapshot]) async {
+    private func run(requireLUTs: Bool, restored: [LibraryFrame.ID: LUTReference],
+                     expectedEdits: [LibraryFrame.ID: ExportEditSnapshot]) async {
         guard let count = batch?.items.count, let recipe = batch?.recipe else { return }
         let folder = batch?.folder
         var verifiedTables = Set<String>()
@@ -472,9 +475,26 @@ final class ExportService {
                 // its row may be a replacement batch's by now (`MacExportCheck` F).
                 guard !Task.isCancelled else { return }
                 let drawn = frame.edit.drawnAdjustments
-                if drawn.enabled, let ref = drawn.lut, ref.acts, verifiedTables.insert(ref.id).inserted {
+                let required = frame.edit.requiredExportLUT
+                if let ref = required, verifiedTables.insert(ref.id).inserted {
                     await LUTLibrary.shared.verifyCopy(ref.id)
                     guard !Task.isCancelled else { return }
+                }
+                // A skipped file has no look to freeze. Only pin the pair's LUT and HDR
+                // once it is actually eligible to render, including after a restore.
+                if let expected = restored[item.id], required?.id != expected.id {
+                    let why = L("LUT changed since export")
+                    set(i, .notSaved(why))
+                    noted("not saved", why)
+                    continue
+                }
+                let missing = required.flatMap { LUTRegistry.shared.availability($0.id) == .present ? nil : $0 }
+                if requireLUTs, let ref = missing {
+                    let why = LUTRegistry.shared.isLoading ? L("Loading LUTs") : L("Missing: \(ref.name)")
+                    batch?.items[i].blockedLUT = ref
+                    set(i, .notSaved(why))
+                    noted("not saved", why)
+                    continue
                 }
                 // The default can change while a table loads. Keep the gain-map plan, drawn
                 // adjustments and both files of a pair on the same effective HDR setting.
@@ -486,7 +506,7 @@ final class ExportService {
                     continue
                 }
                 var adjustments = frame.edit.editPassActs ? drawn : nil
-                if drawn.enabled, let ref = drawn.lut, ref.acts, LUTRegistry.shared.availability(ref.id) != .present {
+                if let ref = missing {
                     adjustments?.lut = nil
                     setWithoutLUT(i, ref.name)
                 }
@@ -573,5 +593,14 @@ final class ExportService {
         guard var b = batch, b.items.indices.contains(i) else { return }
         b.items[i].withoutLUT = name
         batch = b
+    }
+}
+
+extension FrameEdit {
+    /// A missing table does not draw, but its enabled reference still matters to delivery.
+    var requiredExportLUT: LUTReference? {
+        let a = drawnAdjustments
+        guard a.enabled, let ref = a.lut, ref.acts else { return nil }
+        return ref
     }
 }

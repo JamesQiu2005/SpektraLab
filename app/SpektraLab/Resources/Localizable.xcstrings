@@ -15753,6 +15753,28 @@
         }
       }
     },
+    "Exclude photos with missing LUTs" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LUT が見つからない写真をスキップ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过缺少 LUT 的照片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "略過缺少 LUT 的照片"
+          }
+        }
+      }
+    },
     "Expanded" : {
       "localizations" : {
         "ja" : {
@@ -22067,6 +22089,28 @@
         }
       }
     },
+    "LUT changed since export" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書き出し後に LUT が変更されました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导出后 LUT 已更改"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯出後 LUT 已變更"
+          }
+        }
+      }
+    },
     "LUTs" : {
       "localizations" : {
         "ja" : {
@@ -23559,6 +23603,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "純列表"
+          }
+        }
+      }
+    },
+    "Loading LUTs" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LUT の読み込み待ち"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待 LUT 加载"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等候 LUT 載入"
           }
         }
       }
@@ -33943,6 +34009,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重試未完成的檔案"
+          }
+        }
+      }
+    },
+    "Retry with restored LUTs in original folder" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "復元した LUT で元のフォルダに再書き出し"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用已恢复的 LUT 补导到原文件夹"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用已還原的 LUT 補匯出至原始檔案夾"
           }
         }
       }

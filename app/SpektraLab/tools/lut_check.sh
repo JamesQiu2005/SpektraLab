@@ -35,14 +35,23 @@ run() {   # run DIR [extra arguments...]
   local home; home=$(mktemp -d "${TMPDIR:-/tmp}/lut-check-home.XXXXXX")
   local suite="com.spektralab.check.lut.$$.$RANDOM"
   mkdir -p "$dir/captures" "$home/Desktop" "$home/in"
-  # Made 4800 px long, larger than the page's preview, so zooming past it reads a full render's detail (the zoom's
-  # step; at 1200 px the preview is the whole picture and there is no detail to hold to the export). A second copy:
-  # L7 moves the page to it while an import is on its way.
-  sips -Z 4800 "$here/SampleSources/overscan/plain_bund.jpg" --out "$home/in/plain_bund.jpg" > /dev/null
-  cp "$home/in/plain_bund.jpg" "$home/in/plain_bund_b.jpg"
+  if [[ ${1:-} == --strict-lut-check ]]; then
+    for n in {01..10}; do cp "$here/SampleSources/overscan/plain_bund.jpg" "$home/in/photo-$n.jpg"; done
+    shasum -a 256 "$home"/in/*.jpg > "$dir/inputs"
+  else
+    # Made 4800 px long, larger than the page's preview, so zooming past it reads a full render's detail (the zoom's
+    # step; at 1200 px the preview is the whole picture and there is no detail to hold to the export). A second copy:
+    # L7 moves the page to it while an import is on its way.
+    sips -Z 4800 "$here/SampleSources/overscan/plain_bund.jpg" --out "$home/in/plain_bund.jpg" > /dev/null
+    cp "$home/in/plain_bund.jpg" "$home/in/plain_bund_b.jpg"
+  fi
   local status=0
   CFFIXED_USER_HOME="$home" "$bin" --library real --defaults-suite "$suite" --import "$home/in" --lut-check --out "$dir" \
       --capture-window "$dir/captures" "$@" ${app_args[@]+"${app_args[@]}"} > "$dir/run.log" 2>&1 || status=$?
+  if [[ ${1:-} == --strict-lut-check ]]; then
+    shasum -a 256 -c "$dir/inputs" > "$dir/checksums" || status=1
+    [[ -s "$dir/lut-check.json" ]] || status=1
+  fi
   defaults delete "$suite" > /dev/null 2>&1 || true
   rm -rf "$home"
   return $status
@@ -71,4 +80,9 @@ fi
 status=0; run "$out" || status=$?
 echo "ran $(( $(date +%s) - start )) s, exit $status"
 grep "^lut-check:" "$out/run.log" || true
+if [[ $status -eq 0 ]]; then
+  strict=$(mktemp -d "$out/strict.XXXXXX")
+  run "$strict" --strict-lut-check || status=$?
+  grep "^lut-check:" "$strict/run.log" || true
+fi
 exit "$status"
