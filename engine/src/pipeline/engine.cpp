@@ -29,6 +29,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -1014,7 +1015,9 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
     // Building tables depends only on the parameters. Prepare them on this
     // thread while the device copies the input, without extending the borrow.
     bool built = false;
-    const auto prepare = [&]() noexcept {
+    // Construct the callback before borrowing a device buffer. Converting
+    // the closure to std::function may itself allocate and throw.
+    const std::function<void()> prepare = [&]() noexcept {
         try {
             session->pipeline = std::make_unique<Pipeline>(engine->gpu, &engine->colour, &engine->blob,
                                                            &engine->setup_cache);
