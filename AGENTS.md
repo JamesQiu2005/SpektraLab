@@ -1,6 +1,6 @@
 # AGENTS.md — SpektraLab for Mac
 
-This is the working guide for the **2.5.1** source tree. Check the current branch, tags,
+This is the working guide for the **2.5.2** source tree. Check the current branch, tags,
 generator and binaries before reusing any version, timing or test count here.
 
 **Mac distribution requires a Developer ID Application signature, hardened runtime,
@@ -225,6 +225,10 @@ when present. All build and test instructions here work independently.
   and any secondary surface. Offscreen snapshots miss a `CAMetalLayer`. Confirm which
   frame and revision each queued export reads while selection or edits change. The old
   `SurfaceAgreementTests` and `batchExporting` names describe the 1.x implementation.
+- Exercise Delete and Empty Trash only with test photos on a disposable mounted volume.
+  Verify the bytes in macOS Trash, the retained records on refusal, and the state after
+  reopening. Check that copying a linked Capture One catalog or session leaves both
+  its database and its original photos untouched.
 - Consult `screenshots/` before changing the canvas or rails. Keep captures current and
   note UI changes in the commit. Obtain permission to replace owner captures such as
   `screenshots/Screenshot_v2.png`. Never resample 1:1 grain or force-quit an open app.

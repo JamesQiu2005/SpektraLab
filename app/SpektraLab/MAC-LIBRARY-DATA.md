@@ -739,12 +739,15 @@ should be good."
   (`read_only`); the grid has no drag into an album.
 - **Still in a mirror: a pair's or a double's row** (`pairHome`, §2i, §2k), SpektraLab's own composite made from the
   catalog's pictures and shown beside them. It is not an import, and it is removed as below.
-- **2.5.1 (#219)** A linked Capture One source is read-only for removal and restore. This includes
-  local legacy imports in its mirror. A copied SpektraLab catalog is independent. Its user albums can
-  be removed without removing photographs. Move to Trash and Put Back change only the image flag.
-  Delete Records and Empty Trash use the same record-only operation, `images.forget_trashed`.
-  Shared frames remain when another source references their file or cannot be checked.
-  An empty Recent Imports batch hides until Put Back. See `API-SPEC-library-helper.md` §5.
+- **2.5.2 (#219, #225)** A linked Capture One source remains read-only for removal and restore,
+  including legacy local imports. From Trash, offer to copy the catalog or session with its photos
+  into a new SpektraLab library. Keep the existing updatable catalog copy separate. Its references
+  still point at Capture One's files.
+- Move to Trash and Put Back change only the image flag. For an independent library, confirmed Delete
+  and Empty Trash send each eligible original to macOS Trash before removing its record. A failure
+  leaves the record available for inspection. Finder can recover the photo, but a completed deletion
+  also removes the library's variants and edits. Removing a user album affects only the album.
+  See `API-SPEC-library-helper.md` §5.
 - Proved by `tools/import_c1_check.sh` (`--import-c1-check`, `Sources/Mac/Import/MacImportC1Check.swift`): a fixture
   Capture One catalog (`tools/variant_c1_fixture.py`) and session, the census of both unchanged.
 
@@ -782,11 +785,10 @@ library to schema 2 the first time 0.2.0 opens it. A 0.1.0 helper refuses it aft
   - The proof is in §5.
 - **A Capture One session is never read as a database.** Only its picture files are listed, and
   `CaptureOne/` folders are never walked.
-- **A linked folder's files, and a catalog's referenced files, are never moved, renamed or deleted.**
-  `folders.sync` writes rows only.
-- **A SpektraLab session does move files**, but only through `session.move` / `session.restore`, which
-  this layer does not expose yet. Its Trash empties only by record removal described in
-  `API-SPEC-library-helper.md` §5.
+- **Folder sync writes rows only.** In a SpektraLab catalog, session or Finder folder, the user
+  can confirm moving referenced and managed photos to macOS Trash. The helper checks the stored
+  identity and path before each move. A replacement at the same path stays put.
+  The Mac app does not call `session.move` or `session.restore`.
 
 ## 5. Measured, and proved (2026-10-23)
 

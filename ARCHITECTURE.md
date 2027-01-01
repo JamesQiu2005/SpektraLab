@@ -2,8 +2,8 @@
 
 How SpektraLab 2 is put together: a Mac Catalyst app with the SpektraLab engine, a C++/Metal render
 engine, linked into it, and a library helper, `spklib-host`, running beside it. Written for someone
-about to change the pipeline, the app or the release. Current as of **2.5.1, 2026-12-30**; the engine's
-direct passes (§8.4–§8.7, §8.11) as of 2026-12-27, after that release.
+about to change the pipeline, the app or the release. Updated for **2.5.2, 2027-01-01**.
+Historical measurements in §8 identify their own workloads and builds.
 
 The SpektraLab engine is a C++/Metal implementation derived from spektrafilm by Andrea Volpato
 (GPL-3.0-or-later). The engine's sections (§1–§4, §6, §8) carry over from 1.x except where they
@@ -241,14 +241,14 @@ xcodebuild … archive                       a release: Release, ARCHS='arm64 x8
 - **The engine is built for Catalyst by `build_engine_mac.sh`**, from the same sources and with
   the same safe-math kernels as `engine/build.sh` (§8.4), because a Catalyst app cannot link a
   plain macOS object. It writes `build/engine-macosx/`, which the project links and copies.
-- **Versions** live in `gen_project.py`: the default is the current release (2.5.1); a release
+- **Versions** live in `gen_project.py`. The default is 2.5.2. A release build
   passes `--version`, `--build <yyyyMMddHHmm>` and `--bundle-id com.spektralab.mac`, and the
   generated project is committed with it. A build without `--version` shows the default in
   Settings › General › About.
 - **The library helper** is `vendor/spklib/macos/spklib-host`, a prebuilt MIT binary built by
-  `./build.sh release` from a public tag of
-  [SpektraLab_library](https://github.com/JamesQiu2005/SpektraLab_library) (2.2.x ships v0.3.1),
-  its sha256 beside it; `API-SPEC-library-helper.md` §7 is how to update it. The app copies it to
+  `./build.sh release` from the pinned revision of
+  [SpektraLab_library](https://github.com/JamesQiu2005/SpektraLab_library).
+  Its SHA-256 is stored beside it. See `API-SPEC-library-helper.md` §7. The app copies it to
   `Contents/Helpers` and runs it as a separate process.
 - **The RAW decoder helper** (2.4.2) is `vendor/libraw/macos/spkraw-host`: LibRaw (LGPL-2.1, unmodified,
   pinned in `engine/third_party/libraw-pin/`) in SpektraLab's own helper, built by
@@ -419,8 +419,9 @@ so a name the engine does not know is reported rather than sent (`ENGINE-WIRING.
 - **No live render** (§7.1), and no picture that claims to be more than it is (§6.2).
 - **No grade after the print beyond Layer 2.** The product edits the physical process; retouching
   belongs to other software.
-- **No writes beside the photograph.** The person's folders are written only where Export is told to
-  write (§7.6).
+- **Edits stay in the library.** Export writes to the chosen destination. Move to Trash and Put Back
+  change library flags. Confirming Delete or Empty Trash on an independent source asks the helper to
+  move each original to macOS Trash before removing its row. See `API-SPEC-library-helper.md` §5.
 - **No write to Capture One.** A Capture One catalog is read through a snapshot and never written; no
   rating, label, album, trash flag or file goes back (§7.13).
 - **No masks.** The 1.x masks (§A.4) are not in the Mac app. Its CLI and MCP front doors (§A.9) came
@@ -508,6 +509,10 @@ surface that shows the frame is checked by the drive harnesses and by looking at
   run (`FrameSource.cached`).
 - **Files land whole.** `ExportWriter` writes to a hidden `.<name>.partial-*` beside the destination,
   reads it back, and moves it into place, so a crash never leaves a truncated file.
+- **Metal thread limits** belong to each compiled pipeline on its device. The engine caches the
+  limit with the state. Warm-up and dispatch use the same tile chooser for scatter and grain.
+  A smaller limit can select a 16×16 or 8×8 kernel or the existing untiled path. The encoder checks
+  the selected state's limit again before submission.
 
 ### 7.9 Sizes: the largest frame, and the size a picture says
 
