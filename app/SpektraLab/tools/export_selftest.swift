@@ -1019,6 +1019,7 @@ struct ExportSelfTest {
             exit(caught == total ? 0 : 1)
         }
         var c = Checker()
+        hardwareChecks(&c, scratch: scratch)
         recipeChecks(&c, scratch: scratch)
         jpegLimitChecks(&c, scratch: scratch)
         planChecks(&c, PlanRules())
@@ -1096,4 +1097,44 @@ func jpegLimitChecks(_ c: inout Checker, scratch: URL) {
         }
         print("JPEG bytes at 50, 100, limit, delivered:", low.bytes, high.bytes, limit, fitted.bytes)
     } catch { c.expect(false, "JPEG limit \(error)") }
+}
+
+func hardwareChecks(_ c: inout Checker, scratch: URL) {
+    typealias Device = ExportHardware
+    let file = scratch.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    func host(_ registryID: UInt64 = 20, schema: Int = 1, os: String = "A", build: String = "1") -> Device.Identity {
+        Device.Identity(schema: schema, model: "Mac", registryID: registryID, gpu: "Metal", os: os,
+                        build: build, processors: 12, memory: 32 << 30)
+    }
+    func sample(_ identity: Device.Identity, cores: Int = 10, bytes: Int = 4 << 30) -> Device.Profile {
+        Device.Profile(identity: identity, performanceCores: cores, unified: true, maxBufferLength: bytes)
+    }
+    let identity = host(), profile = sample(identity)
+    var probes = 0
+    for _ in 1...3 {
+        let made = Device.resolve(identity, at: file) { probes += 1; return profile }
+        c.expect(made == profile, "resolve the hardware from the probe or the private cache")
+    }
+    c.expect(probes == 1, "the next process can read the profile without probing again")
+    for changed in [host(25), host(schema: 0), host(os: "B"), host(build: "2")] {
+        c.expect(Device.resolve(changed, at: file) { nil } == nil, "a stale profile cannot be reused")
+    }
+    for invalid in [sample(identity, cores: -1), sample(identity, cores: 13), sample(identity, bytes: Int.max)] {
+        try? JSONEncoder().encode(invalid).write(to: file)
+        c.expect(Device.resolve(identity, at: file) { nil } == nil, "impossible limits are rejected")
+    }
+    for bytes in [Data("{".utf8), Data(repeating: 0, count: 4097)] {
+        try? bytes.write(to: file)
+        c.expect(Device.resolve(identity, at: file) { nil } == nil, "corrupt or oversized cache is not a limit")
+    }
+    c.expect(Device.resolve(identity, at: file) { profile } == profile, "fresh capabilities repair a corrupt cache")
+    c.expect(profile.hasRoom(active: 12, headroom: 6 << 30, healthy: true) &&
+             !profile.hasRoom(active: 12, headroom: 6 << 30, healthy: false) &&
+             !profile.hasRoom(active: 12, headroom: 5 << 30, healthy: true) &&
+             !profile.hasRoom(active: 4, headroom: 6 << 30, healthy: true), "RAW reuse needs both CPU and live headroom")
+    c.expect(profile.workers(active: 12, headroom: 8 << 30, healthy: true) == 8, "bound the number of strips")
+    c.expect(profile.workers(active: 2, headroom: 8 << 30, healthy: true) == 1, "leave an active processor free")
+    c.expect(profile.workers(active: 12, headroom: 1 << 30, healthy: true) == 1, "no extra load on low memory")
+    c.expect(profile.workers(active: 12, headroom: 8 << 30, healthy: false) == 1, "pressure overrides a saved plan")
 }
