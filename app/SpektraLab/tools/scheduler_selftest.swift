@@ -537,6 +537,10 @@ func run(_ mutation: Mutation) async -> Checks {
     // ---- the cost model learns (R9) ----
     var learning = CostModel(policy: policy)
     let predicted = learning.estimate(full12, mode: .whole).seconds
+    // A kept full render or a cloned output records neither a new render
+    // duration nor a cold peak. Leave the first real observation at full weight.
+    learning.learn(full12, mode: .whole, measuredPeakBytes: 0, measuredSeconds: 0)
+    c.expect(learning.corrections.isEmpty, "learn: reusing an export is not a render sample")
     for _ in 0..<20 { learning.learn(full12, mode: .whole, measuredPeakBytes: 0, measuredSeconds: predicted * 1.25) }
     c.near(learning.estimate(full12, mode: .whole).seconds, predicted * 1.25, within: 0.10, "learn: after 20 jobs a 25 % slow engine is predicted within 10 %")
     c.expect(learning.estimate(full12, mode: .whole).peakBytes == CostModel(policy: policy).estimate(full12, mode: .whole).peakBytes,

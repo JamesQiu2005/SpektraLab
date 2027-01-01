@@ -412,7 +412,11 @@ struct CostModel: Sendable {
 
     /// Take a finished job's measurements. A measured peak of 0 (the simulated
     /// engine has none of its own) leaves the peak's correction alone.
-    mutating func learn(_ job: RenderJob, mode: RenderMode, measuredPeakBytes: UInt64, measuredSeconds: Double) {
+    /// A kept image can finish with neither a new render nor a measured
+    /// peak. It must not dilute the next sample or trigger a defaults write.
+    @discardableResult
+    mutating func learn(_ job: RenderJob, mode: RenderMode, measuredPeakBytes: UInt64, measuredSeconds: Double) -> Bool {
+        guard measuredPeakBytes > 0 || measuredSeconds > 0 else { return false }
         let s = seed(job, mode: mode)
         let k = Self.key(job, mode: mode)
         var c = corrections[k] ?? Correction()
@@ -429,6 +433,7 @@ struct CostModel: Sendable {
         }
         c.samples += 1
         corrections[k] = c
+        return true
     }
 
     // MARK: kept across launches

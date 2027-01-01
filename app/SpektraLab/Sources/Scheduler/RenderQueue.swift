@@ -712,8 +712,8 @@ final class RenderQueue {
             // Learned only from the job that was priced. One that opened or rendered more
             // pixels than its canvas is another job's cost, and says so in its record.
             if !job.isOverAsked(r.size), !(r.measured?.opened.map { job.tier != .full && job.isOverOpened($0) } ?? false) {
-                costModel.learn(job, mode: plan.mode, measuredPeakBytes: r.peakBytes, measuredSeconds: r.seconds)
-                if let defaults { costModel.save(to: defaults) }
+                let learned = costModel.learn(job, mode: plan.mode, measuredPeakBytes: r.peakBytes, measuredSeconds: r.seconds)
+                if learned, let defaults { costModel.save(to: defaults) }
             }
             record(job, plan, reading, outcome: "done", measured: r)
             if wasForced { log.notice("\(job.kind.rawValue, privacy: .public), started past the phone's headroom, finished") }
