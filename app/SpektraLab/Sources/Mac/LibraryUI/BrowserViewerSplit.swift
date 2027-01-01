@@ -354,7 +354,7 @@ private struct ExportProofMap: View {
         var rendered: CGImage?
         if let live, live.picture == picture {
             if live.isActive {
-                guard let current = live.shown, live.shownAdjustments == live.adjustments else { return nil }
+                guard let current = live.finishedImage else { return nil }
                 rendered = current
             }
         } else if frame.edit.finishedActs(isComposite: frame.isComposite) {

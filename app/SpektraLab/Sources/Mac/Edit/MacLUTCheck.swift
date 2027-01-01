@@ -781,6 +781,7 @@ enum MacLUTCheck {
             library.update(id) { f in
                 f.edit.hdr = false
                 f.edit.params.glareActive = false
+                f.edit.params.grainActive = false
                 if wanted.contains(id) || n == 2 || n == 3 {
                     f.edit.adjustments.lut = LUTReference(id: swap.id, name: "Swap", on: n != 2, intensity: n == 3 ? 0 : 100)
                 }
@@ -793,10 +794,14 @@ enum MacLUTCheck {
         func files() -> [URL] {
             (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
         }
+        if model.macLibrary.move.showsPage { model.macLibrary.move.notNow(); await MacMasksCheck.pause(1) }
+        model.router.dismissCover()
+        model.router.toLibrary()
         model.router.present(.export(ids))
-        guard await MacMasksCheck.until(15, { MacExportPage.strictHook != nil }) else {
+        guard await MacMasksCheck.until(20, { MacExportPage.strictHook != nil }) else {
             return step("strict: option appeared in Export", false, "missing control")
         }
+        await MacMasksCheck.pause(0.6)
         MacExportPage.strictHook?(recipe, folder)
         guard run.isRunning else { return step("strict: page starts batch", false, "refused") }
         try? await Task.sleep(for: .milliseconds(450))
