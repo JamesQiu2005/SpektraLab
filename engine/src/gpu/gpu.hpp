@@ -41,6 +41,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -488,6 +489,15 @@ public:
     // go away before the next frame can use either mapping.
     virtual void retire_device_frame(Buffer*, Buffer*) {}
     virtual bool can_reuse_frame_storage(size_t) { return false; }
+
+    // Finish the input copy synchronously. Metal can run host setup on the
+    // calling thread between commit and wait. Setup may allocate persistent
+    // constants, but must never encode work or depend on the image being copied.
+    virtual bool flush_upload(std::string& error, const std::function<void()>& prepare) {
+        if (!flush(error)) return false;
+        prepare();
+        return true;
+    }
 };
 
 // --- BufferRef, once Gpu is complete ---------------------------------------

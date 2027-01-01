@@ -1011,6 +1011,20 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
     session->params.settings.working_precision = "float32";
     if (!digest(session->params, engine->neutral_filters, error)) { g_error = error; return nullptr; }
 
+    // Building tables depends only on the parameters. Prepare them on this
+    // thread while the device copies the input, without extending the borrow.
+    bool built = false;
+    const auto prepare = [&]() noexcept {
+        try {
+            session->pipeline = std::make_unique<Pipeline>(engine->gpu, &engine->colour, &engine->blob,
+                                                           &engine->setup_cache);
+            built = session->pipeline->build(session->params, error);
+        } catch (...) {
+            // No unwind past an in-flight copy. Report the failure after the wait.
+            built = false;
+        }
+    };
+
     // Uploaded as handed over, alpha and all; `spk_take_rgb` drops the fourth
     // channel on device below. Stripping it on the host would be a full-frame
     // CPU pass -- 543 MB of loads and stores at 45 MP.
@@ -1052,7 +1066,8 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
                                        {gpu::Arg::buf(uploaded.buf), gpu::Arg::inline_bytes(meta, 2),
                                         gpu::Arg::buf(rgb.buf)},
                                        uploaded.pixels(), upload_error) ||
-                !engine->gpu->flush(upload_error)) {
+                !(frame.device ? engine->gpu->flush_upload(upload_error, prepare)
+                               : engine->gpu->flush(upload_error))) {
                 engine->gpu->end_frame();
                 g_error = upload_error;
                 return nullptr;
@@ -1063,9 +1078,8 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
         if (!session->source.buf) { g_error = upload_error; return nullptr; }
     }
 
-    session->pipeline = std::make_unique<Pipeline>(engine->gpu, &engine->colour, &engine->blob,
-                                                  &engine->setup_cache);
-    if (!session->pipeline->build(session->params, error)) { g_error = error; return nullptr; }
+    if (!frame.device) prepare();
+    if (!built) { g_error = error.empty() ? "failed to prepare the render pipeline" : error; return nullptr; }
 
     Json meta = Json::object();
     meta.set("width", Json(double(frame.width)));

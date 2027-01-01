@@ -76,6 +76,16 @@ static bool frame_switch(MTL::Device* device, const char* resources, bool requir
     auto* next = spk_open_device(engine, &small, nullptr, nullptr);
     ok = ok && next && memory().at("pool").at("total_bytes").as_double() == 0 && original == pixels(a);
     spk_session_release(next);
+    // Reject during table preparation, while the device is copying the input.
+    // Even on this path the call must finish the copy and return the borrow.
+    spk_device_image full{input.get(), w, h, 4};
+    const auto refs = input->retainCount();
+    auto* invalid = spk_open_device(engine, &full,
+        R"({"scene_latitude_active":true,"scene_latitude_highlight_room":1,"scene_latitude_shadow_room":1,)"
+        R"("scene_latitude_highlight_knee":0,"scene_latitude_shadow_knee":1})", nullptr);
+    ok = ok && !invalid && std::strstr(spk_last_error(engine), "shadow knee") &&
+         input->retainCount() == refs && memory().at("persistent").at("source_bytes").as_double() == 0;
+    spk_session_release(invalid);
     std::printf("device batch: issued %.0f/%.0f scratch allocations, %.0f retired bytes, %zu idle bytes trimmed, pixels %s, reuse %s\n",
                 allocations(closed), allocations(again) - allocations(closed), retired, freed,
                 ok ? "unchanged" : "FAILED", reused ? "yes" : "no");

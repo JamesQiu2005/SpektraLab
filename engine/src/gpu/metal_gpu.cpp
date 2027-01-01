@@ -742,7 +742,9 @@ public:
         return true;
     }
 
-    bool flush(std::string& error) override {
+    bool flush(std::string& error) override { return flush_upload(error, {}); }
+
+    bool flush_upload(std::string& error, const std::function<void()>& prepare) override {
         auto autorelease_pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
         // Anything held only for an encoded-but-unsubmitted dispatch can go
         // back to the pool once the work has run -- and it has run, or this
@@ -762,11 +764,20 @@ public:
             ~ReleaseInflight() { v->clear(); }
             void now() { v->clear(); }
         } inflight{&inflight_};
-        if (!command_buffer_) { inflight.now(); reclaim(); return true; }
+        if (!command_buffer_) {
+            // A timing probe may already have submitted the copy.
+            inflight.now();
+            reclaim();
+            if (prepare) prepare();
+            return true;
+        }
         if (encoder_) { encoder_->endEncoding(); encoder_->release(); encoder_ = nullptr; }
         const double committed = host_seconds();
         const auto wait_started = std::chrono::steady_clock::now();
         command_buffer_->commit();
+        // The input is borrowed. Even failed setup must wait for the copy
+        // before the caller gets the buffer back.
+        if (prepare) prepare();
         command_buffer_->waitUntilCompleted();
         note_timing(committed, std::chrono::duration<double, std::milli>(
                                    std::chrono::steady_clock::now() - wait_started).count());
