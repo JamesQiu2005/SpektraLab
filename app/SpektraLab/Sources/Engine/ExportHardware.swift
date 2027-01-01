@@ -45,6 +45,13 @@ enum ExportHardware {
             healthy && unified && identity.memory >= 24 << 30 && headroom >= 6 << 30 &&
             performanceCores >= 4 && active >= 5
         }
+
+        // An extra draft can coincide with a full render. Require a larger
+        // reserve than for the probes of a single frame on an idle Mac.
+        func canReadAhead(active: Int, headroom: UInt64, healthy: Bool) -> Bool {
+            healthy && unified && identity.memory >= 32 << 30 && headroom >= 8 << 30 &&
+            performanceCores >= 6 && active >= 7
+        }
     }
 
     /// Bound the read even if an interrupted write or another program left junk.
@@ -114,6 +121,12 @@ enum ExportHardware {
 
     nonisolated static var tiffWorkers: Int { workers }
     nonisolated static var tileReaders: Int { min(workers, 4) }
+
+    static var canReadAhead: Bool {
+        guard let profile else { return false }
+        return profile.canReadAhead(active: ProcessInfo.processInfo.activeProcessorCount,
+                                    headroom: MemoryProbe.read().phoneHeadroom, healthy: healthy)
+    }
 
     static var canOverlapProbes: Bool {
         guard let profile else { return false }

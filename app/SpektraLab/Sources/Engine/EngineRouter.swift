@@ -384,21 +384,61 @@ final class EngineRouter {
         return moved
     }
 
+    /// A draft of one upcoming source. Nothing here updates the library,
+    /// lens verdicts or black repair until that frame reaches its own turn.
+    struct ExportProbe: Sendable {
+        let id: LibraryFrame.ID
+        let revision: ExportRevision
+        let decode: DecodeSettings
+        let black: RawBlack.Reading
+        let lens: CoreImageVerdicts.Verdict?
+
+        func matches(_ id: LibraryFrame.ID, revision: ExportRevision, decode: DecodeSettings) -> Bool {
+            self.id == id && self.revision == revision && self.decode == decode
+        }
+    }
+
+    @concurrent static func readExportProbe(_ frame: LibraryFrame) async -> ExportProbe? {
+        #if SPK_ENGINE
+        guard !Task.isCancelled, !frame.isComposite, frame.developsFromRAW, !frame.readsFromPhotos,
+              frame.originalSize.megapixels <= 60, let url = frame.developSource,
+              frame.edit.decode.lensCorrection, frame.edit.decode.lensProfile == nil,
+              !RawBlack.resolved(url), ExportHardware.canReadAhead, ExportRevision.availableForDraft(url),
+              RawDecoderChoice.of(url) == .system, let revision = ExportRevision(url) else { return nil }
+        let decode = frame.edit.decode
+        // At most one extra draft filter at a time. Never decode or hold
+        // another full frame alongside the scheduler's render.
+        guard let black = autoreleasepool(invoking: { RawBlack.measure(url, settings: decode) }),
+              !Task.isCancelled, revision.current else { return nil }
+        var lens: CoreImageVerdicts.Verdict?
+        if ExportHardware.canReadAhead, CoreImageVerdicts.lookup(LensDatabase.Frame.read(url)) == nil {
+            lens = autoreleasepool { CoreImageVerdicts.inspect(url) }
+        }
+        guard !Task.isCancelled, revision.current else { return nil }
+        return ExportProbe(id: frame.id, revision: revision, decode: decode, black: black, lens: lens)
+        #else
+        return nil
+        #endif
+    }
+
     /// Before the first full export the same local RAW can need three
     /// independent probes. Each owns its own filters. Join every probe before
     /// planning the render, so the lens and black repair keys see both answers.
     /// A size correction still requires the caller to read the frame again.
-    func prepareExportSource(_ frame: LibraryFrame, idle: Bool) async -> Bool {
+    func prepareExportSource(_ frame: LibraryFrame, idle: Bool, proposed: ExportProbe? = nil) async -> Bool {
         #if SPK_ENGINE
         if idle, !frame.isComposite, frame.developsFromRAW, !frame.readsFromPhotos,
            frame.originalSize.megapixels <= 60, let url = frame.developSource,
            frame.edit.decode.lensCorrection, frame.edit.decode.lensProfile == nil,
            RawDecoderChoice.of(url) == .system, !RawBlack.resolved(url),
-           ExportRevision(url) != nil, ExportHardware.canOverlapProbes {
+           let revision = ExportRevision(url), ExportHardware.canOverlapProbes {
             let decode = frame.edit.decode
+            let sample = proposed.flatMap {
+                $0.matches(frame.id, revision: revision, decode: decode) ? $0 : nil
+            }
             async let size = holdToItsFile(frame)
-            async let black = RawBlack.resolve(url, decode: decode)
-            async let lens = LensResolver.resolve(url, decode: decode)
+            async let black = RawBlack.resolve(url, decode: decode, sample: sample?.black)
+            async let lens = LensResolver.resolve(url, decode: decode, sample: sample?.lens)
             let (changed, _, _) = await (size, black, lens)
             return changed
         }

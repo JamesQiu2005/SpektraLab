@@ -24,6 +24,7 @@
 //  rule broken on purpose, one at a time, and requires each run to fail.
 
 import CoreGraphics
+import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -1104,9 +1105,10 @@ func hardwareChecks(_ c: inout Checker, scratch: URL) {
     typealias Device = ExportHardware
     let file = scratch.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: file) }
-    func host(_ registryID: UInt64 = 20, schema: Int = 1, os: String = "A", build: String = "1") -> Device.Identity {
+    func host(_ registryID: UInt64 = 20, schema: Int = 1, os: String = "A", build: String = "1",
+              memory: UInt64 = 32 << 30) -> Device.Identity {
         Device.Identity(schema: schema, model: "Mac", registryID: registryID, gpu: "Metal", os: os,
-                        build: build, processors: 12, memory: 32 << 30)
+                        build: build, processors: 12, memory: memory)
     }
     func sample(_ identity: Device.Identity, cores: Int = 10, bytes: Int = 4 << 30) -> Device.Profile {
         Device.Profile(identity: identity, performanceCores: cores, unified: true, maxBufferLength: bytes)
@@ -1138,6 +1140,15 @@ func hardwareChecks(_ c: inout Checker, scratch: URL) {
     c.expect(profile.workers(active: 2, headroom: 8 << 30, healthy: true) == 1, "leave an active processor free")
     c.expect(profile.workers(active: 12, headroom: 1 << 30, healthy: true) == 1, "no extra load on low memory")
     c.expect(profile.workers(active: 12, headroom: 8 << 30, healthy: false) == 1, "pressure overrides a saved plan")
+    c.expect(profile.canReadAhead(active: 12, headroom: 8 << 30, healthy: true), "room for one RAW draft during an export")
+    c.expect(!profile.canReadAhead(active: 12, headroom: (8 << 30) - 1, healthy: true), "a full render needs its reserve")
+    c.expect(!profile.canReadAhead(active: 12, headroom: 16 << 30, healthy: false), "stop reading ahead on pressure")
+    c.expect(!profile.canReadAhead(active: 6, headroom: 16 << 30, healthy: true), "a busy smaller machine stays serial")
+    c.expect(!sample(identity, cores: 4).canReadAhead(active: 12, headroom: 16 << 30, healthy: true), "check performance cores")
+    for gib in [16, 24] {
+        c.expect(!sample(host(memory: UInt64(gib) << 30)).canReadAhead(active: 12, headroom: 10 << 30, healthy: true),
+                 "leave a smaller Mac's memory to the render")
+    }
 }
 
 func cloneChecks(_ c: inout Checker, scratch: URL) {
@@ -1157,6 +1168,13 @@ func cloneChecks(_ c: inout Checker, scratch: URL) {
             return
         }
         c.expect(revision.stamp == ExportRevision.fileStamp(input), "the zoom's stamp describes the same original")
+        c.expect(ExportRevision.availableForDraft(input), "a regular local APFS input is eligible for a draft")
+        var placeholder = stat()
+        placeholder.st_mode = mode_t(S_IFREG)
+        placeholder.st_size = 1234
+        c.expect(ExportRevision.isResident(placeholder), "a regular file is resident")
+        placeholder.st_flags |= UInt32(SF_DATALESS)
+        c.expect(!ExportRevision.isResident(placeholder), "a cloud placeholder must not be downloaded ahead of time")
         try Data("edited!".utf8).write(to: output)
         c.expect(copy.copy(to: next, from: revision) && (try? Data(contentsOf: next)) == bytes,
                  "the private file cannot be edited through the delivered file")
@@ -1182,6 +1200,7 @@ func cloneChecks(_ c: inout Checker, scratch: URL) {
         let link = dir.appending(path: "link")
         try fm.createSymbolicLink(at: link, withDestinationURL: input)
         c.expect(ExportRevision(link) == nil, "a symbolic link is never trusted as a regular original")
+        c.expect(!ExportRevision.availableForDraft(link), "a link cannot start a draft of the next file")
     } catch {
         c.expect(false, "APFS scratch check failed: \(error)")
     }

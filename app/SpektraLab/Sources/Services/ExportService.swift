@@ -394,8 +394,11 @@ final class ExportService {
         guard let count = batch?.items.count, let recipe = batch?.recipe else { return }
         let folder = batch?.folder
         var verifiedTables = Set<String>()
+        var nextProbe: EngineRouter.ExportProbe?
         for i in 0..<count {
             guard !Task.isCancelled, let item = batch?.items[i] else { return }
+            let proposed = nextProbe
+            nextProbe = nil
             batch?.index = i
             guard var frame = library.frame(item.id) else {
                 set(i, .notSaved("Nothing to develop it from"))
@@ -420,7 +423,7 @@ final class ExportService {
             // before 2026-10-12 took for its embedded preview's size was written at that size —
             // 1,616 x 1,080 of a 33 MP file — while the whole RAW was decoded with a plan for the
             // small one, 4 GB where half a gigabyte was planned (`Originals.holdToItsFile`).
-            if let darkroom, await darkroom.prepareExportSource(frame, idle: scheduler.isIdle) {
+            if let darkroom, await darkroom.prepareExportSource(frame, idle: scheduler.isIdle, proposed: proposed) {
                 guard !Task.isCancelled else { return }
                 if let now = library.frame(item.id) { frame = now }
                 // The corrected frame can carry different decode settings.
@@ -552,7 +555,23 @@ final class ExportService {
                 default: break
                 }
             }
-            let outcome = await scheduler.outcome(of: job.id)
+            let outcome: JobOutcome
+            // Only a single ordinary JPEG job already running whole. The child
+            // ends in this iteration. Stop cancels it with the batch, and the
+            // next iteration still reads that photo, edit and original afresh.
+            if !Task.isCancelled, i + 1 < count, folder != nil, darkroom != nil,
+               !picturesOnly, !requireLUTs, expectedEdits.isEmpty, sheet == nil,
+               recipe.destination == .files, recipe.size == .full, recipe.format == .jpeg,
+               !plannedHDR, !frame.isComposite, frame.edit.layers == nil,
+               frame.originalSize.megapixels <= 60, scheduler.snapshots.count == 1,
+               let active = scheduler.snapshots.first, active.id == job.id, active.mode == .whole,
+               case .running = active.state, let next = batch?.items[i + 1], let upcoming = library.frame(next.id) {
+                async let pending = EngineRouter.readExportProbe(upcoming)
+                outcome = await scheduler.outcome(of: job.id)
+                nextProbe = await pending
+            } else {
+                outcome = await scheduler.outcome(of: job.id)
+            }
             jobs[job.id] = nil
             let file = darkroom?.takeExport(job.id)
             darkroom?.forget(job.id)

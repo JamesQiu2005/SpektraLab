@@ -254,10 +254,10 @@ enum RawBlack {
     /// Measures `url` once (for `decode`'s white balance and exposure) and keeps whether it is found, and its pedestal
     /// for that decode. Heavy the first time a file is seen; kept after. Off the main actor.
     @discardableResult
-    static func resolve(_ url: URL, decode: DecodeSettings) -> Bool {
+    static func resolve(_ url: URL, decode: DecodeSettings, sample: Reading? = nil) -> Bool {
         let path = url.standardizedFileURL.path
         if let kept = verdicts.withLock({ $0[path] }) { return enabled && kept }
-        guard let reading = measure(url, settings: decode) else { return false }
+        guard let reading = sample ?? measure(url, settings: decode) else { return false }
         if reading.found { pedestals.withLock { $0[path + "|" + settingsWord(decode)] = reading.pedestal } }
         verdicts.withLock { $0[path] = reading.found }
         return enabled && reading.found

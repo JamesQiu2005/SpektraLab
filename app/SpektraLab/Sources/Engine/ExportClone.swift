@@ -9,6 +9,19 @@ struct ExportRevision: Equatable {
     let stamp: String
     private let generation: UInt32
 
+    static func isResident(_ s: stat) -> Bool {
+        s.st_mode & S_IFMT == S_IFREG && s.st_size > 0 && s.st_flags & UInt32(SF_DATALESS) == 0
+    }
+
+    /// Speculative reads must not bring down a placeholder. Check the mount
+    /// before opening the file. The initializer checks the open file again.
+    static func availableForDraft(_ source: URL) -> Bool {
+        var s = stat(), fs = statfs()
+        guard source.isFileURL, lstat(source.path, &s) == 0, isResident(s),
+              statfs(source.path, &fs) == 0, fs.f_flags & UInt32(MNT_LOCAL) != 0 else { return false }
+        return withUnsafeBytes(of: &fs.f_fstypename) { $0.starts(with: "apfs\0".utf8) }
+    }
+
     /// A zoom plan is also made while browsing. Stat only, without opening
     /// an original, downloading it or following a link. An export still
     /// needs a *readable* local file when the engine dequeues it.
@@ -31,7 +44,7 @@ struct ExportRevision: Equatable {
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var s = stat(), fs = statfs()
-        guard fstat(fd, &s) == 0, s.st_mode & S_IFMT == S_IFREG, s.st_size > 0,
+        guard fstat(fd, &s) == 0, Self.isResident(s),
               fstatfs(fd, &fs) == 0, fs.f_flags & UInt32(MNT_LOCAL) != 0,
               withUnsafeBytes(of: &fs.f_fstypename, { $0.starts(with: "apfs\0".utf8) }) else { return nil }
 

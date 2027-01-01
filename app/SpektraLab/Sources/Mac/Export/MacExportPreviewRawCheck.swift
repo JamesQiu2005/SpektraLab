@@ -51,6 +51,20 @@ enum MacExportPreviewRawCheck {
                               "libraw": LibRawDecode.version ?? "none"])
         r.check(LibRawDecode.isAvailable && LibRawDecode.version != nil, "R: the app bundles LibRaw's helper and it answers")
         guard LibRawDecode.isAvailable else { return }
+        // Exercise the same guard even on machines that opt out of reading ahead.
+        if let url = raw.developSource, let revision = ExportRevision(url) {
+            let decode = raw.edit.decode
+            let draft = EngineRouter.ExportProbe(id: raw.id, revision: revision, decode: decode,
+                                                  black: RawBlack.Reading(), lens: nil)
+            var edited = decode
+            edited.temperature += 250
+            r.check(draft.matches(raw.id, revision: revision, decode: decode), "R: accept the measured RAW")
+            r.check(!draft.matches(jpeg, revision: revision, decode: decode), "R: reject another frame's draft")
+            r.check(!draft.matches(raw.id, revision: revision, decode: edited), "R: reject a prior decode's draft")
+            if let file = model.library.frame(jpeg)?.developSource, let other = ExportRevision(file) {
+                r.check(!draft.matches(raw.id, revision: other, decode: decode), "R: reject a different original")
+            }
+        }
         let was = model.settings.rawDecoder
         defer { choose(model, was) }
         model.router.dismissAllSheets()

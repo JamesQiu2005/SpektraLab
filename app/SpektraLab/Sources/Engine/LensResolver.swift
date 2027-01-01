@@ -249,20 +249,22 @@ enum LensResolver {
     /// The whole answer for `decode` of `url`, kept for the session: what a page asks when it opens a frame. Off the
     /// main actor; the first time a camera, lens and focal length are seen, Core Image is measured (`measure`: false
     /// leaves that for later and answers provisionally where it would be needed).
-    static func resolve(_ url: URL, decode: DecodeSettings, isRAW: Bool = true, measure: Bool = true) async -> LensResolution {
-        var r = await lensResolved(url, decode: decode, isRAW: isRAW, measure: measure)
+    static func resolve(_ url: URL, decode: DecodeSettings, isRAW: Bool = true, measure: Bool = true,
+                        sample: CoreImageVerdicts.Verdict? = nil) async -> LensResolution {
+        var r = await lensResolved(url, decode: decode, isRAW: isRAW, measure: measure, sample: sample)
         r.rawBlack = isRAW && RawBlack.found(url)
         return r
     }
 
-    private static func lensResolved(_ url: URL, decode: DecodeSettings, isRAW: Bool, measure: Bool) async -> LensResolution {
+    private static func lensResolved(_ url: URL, decode: DecodeSettings, isRAW: Bool, measure: Bool,
+                                     sample: CoreImageVerdicts.Verdict?) async -> LensResolution {
         guard isRAW, decode.lensCorrection else { return .off(decode, isRAW: isRAW) }
         if let base = kept.withLock({ $0[keptKey(url, decode.lensProfile)] }), base.settled {
             return LensResolution(base: base, decode: decode)
         }
         // A chosen lens: the database's profile, read now (`current` keeps it).
         if decode.lensProfile != nil { return current(url, decode: decode) }
-        let base = await automatic(url, measure: measure)
+        let base = await automatic(url, measure: measure, sample: sample)
         if base.settled { keep(base, for: url, pick: nil) }
         return LensResolution(base: base, decode: decode)
     }
@@ -336,7 +338,8 @@ enum LensResolver {
     /// Automatic's order (the file's header comment). `frame`: the file's facts (its EXIF, by default; a check hands
     /// a camera and lens no sample is of). Under LibRaw's decode Core Image's correction is never the answer: nothing
     /// corrects LibRaw's pixels but the app's step, so the file's own (an ORF's among them), then the database.
-    static func automatic(_ url: URL, frame given: LensDatabase.Frame? = nil, measure: Bool) async -> LensResolution.Base {
+    static func automatic(_ url: URL, frame given: LensDatabase.Frame? = nil, measure: Bool,
+                          sample: CoreImageVerdicts.Verdict? = nil) async -> LensResolution.Base {
         if alreadyCorrected(url) { return .init(corrector: .nobody, why: .alreadyCorrected, settled: true) }
         let frame = given ?? facts(url)
         let libRaw = RawDecoderChoice.of(url) == .libraw
@@ -348,7 +351,7 @@ enum LensResolver {
         }
         var verdict: CoreImageVerdicts.Verdict?
         if !libRaw {
-            guard let v = CoreImageVerdicts.lookup(frame) ?? (measure ? CoreImageVerdicts.measure(url, frame) : nil) else {
+            guard let v = CoreImageVerdicts.lookup(frame) ?? (measure ? CoreImageVerdicts.measure(url, frame, sample: sample) : nil) else {
                 return provisional(url)
             }
             if v.supported && v.corrects {
@@ -464,12 +467,18 @@ enum CoreImageVerdicts {
     }
 
     /// Measures `url` (heavy: never on the main thread) and keeps the verdict for `f`. Nil: the file cannot be read.
-    static func measure(_ url: URL, _ f: LensDatabase.Frame) -> Verdict? {
+    static func measure(_ url: URL, _ f: LensDatabase.Frame, sample: Verdict? = nil) -> Verdict? {
+        guard let v = sample ?? inspect(url) else { return nil }
+        record(v, for: f)
+        return v
+    }
+
+    /// An export can inspect the next local file without publishing a verdict
+    /// for a cancelled batch, a different original or another lens choice.
+    static func inspect(_ url: URL) -> Verdict? {
         guard let filter = CIRAWFilter(imageURL: url) else { return nil }
         guard filter.isLensCorrectionSupported else {
-            let v = Verdict(supported: false, corrects: false, difference: 0)
-            record(v, for: f)
-            return v
+            return Verdict(supported: false, corrects: false, difference: 0)
         }
         // A single filter owns this measurement. Each draft finishes rendering
         // to its own bitmap before the correction setting changes. No filter
@@ -477,9 +486,7 @@ enum CoreImageVerdicts {
         defer { context.clearCaches() }
         guard let off = draft(filter, on: false), let on = draft(filter, on: true) else { return nil }
         let d = difference(off, on)
-        let v = Verdict(supported: true, corrects: d > bar, difference: d)
-        record(v, for: f)
-        return v
+        return Verdict(supported: true, corrects: d > bar, difference: d)
     }
 
     private static let context = CIContext(options: [.workingColorSpace: NSNull(), .cacheIntermediates: false])
