@@ -196,6 +196,7 @@ struct spk_session {
     // `spk_open` is documented not to retain the caller's pointer, so exactly
     // one copy is unavoidable; this makes that copy the upload.
     Image source;
+    bool device_input = false;
 
     Params params;
     std::unique_ptr<Pipeline> pipeline;
@@ -920,7 +921,7 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
     // come back immediately and the pool is exactly the right structure to
     // hold them; the change is that "keep it" stops meaning "keep it forever".
     {
-        bool trim = false;
+        bool trim = false, same_shape = false;
         {
             std::lock_guard<std::mutex> guard(engine->lock);
             const bool previous_session_gone = engine->pool_frame_valid && engine->sessions.empty();
@@ -928,13 +929,20 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
                                        engine->pool_frame_w != frame.width ||
                                        engine->pool_frame_h != frame.height;
             trim = previous_session_gone || frame_changed;
+            same_shape = !frame_changed || (engine->pool_frame_valid &&
+                engine->pool_frame_w == frame.height && engine->pool_frame_h == frame.width);
             engine->pool_frame_valid = true;
             engine->pool_frame_w = frame.width;
             engine->pool_frame_h = frame.height;
         }
         // Outside the lock: this releases GPU buffers, which is not work to
         // hold the session list across.
-        if (trim && engine->gpu) engine->gpu->trim_pool(0);
+        // Portrait and landscape use the same number of bytes in a packed
+        // plane. Keep compatible scratch only after a completed device frame,
+        // and only inside the backend's working-set budget.
+        if (trim && engine->gpu &&
+            !(frame.device && same_shape && engine->gpu->can_reuse_frame_storage(pixels * 3 * sizeof(float))))
+            engine->gpu->trim_pool(0);
     }
 
     Json delta = Json::object();
@@ -968,6 +976,7 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
 
     auto session = std::make_unique<spk_session>();
     session->engine = engine;
+    session->device_input = frame.device != nullptr;
     session->session_id = "s" + std::to_string(next_id());
 
     std::string film = "kodak_portra_400", print = "kodak_portra_endura";
@@ -3281,6 +3290,11 @@ void spk_session_release(spk_session* session) {
     // Every buffer the session held is a counted handle, so destroying it is
     // all the releasing there is.
     if (engine) engine->setup_cache.release_exposed(session->session_id);
+    if (session->device_input && !session->region && session->progress.done && !session->progress.cancelled) {
+        const auto full = session->tiers.find("full");
+        if (full != session->tiers.end() && full->second.has_negative)
+            engine->gpu->retire_device_frame(session->source.buf.get(), full->second.negative.buf.get());
+    }
     delete session;
 }
 

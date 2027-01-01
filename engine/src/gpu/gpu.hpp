@@ -93,8 +93,8 @@ struct PoolAudit {
     // Traffic. `reuses` are hand-outs served from the free set, `allocations`
     // are buffers made fresh; the two together are every buffer a node ever
     // got. `persistent_allocations` are the planes and tables that are never
-    // pooled and must never be a reuse: the session's source and its cached
-    // negatives.
+    // served out of the node pool. Device sessions may separately pass a
+    // retired file mapping to a new source or negative of the exact same size.
     uint64_t allocations = 0;
     uint64_t reuses = 0;
     uint64_t persistent_allocations = 0;
@@ -482,6 +482,12 @@ public:
     };
     // A backend that does not measure reports zeros.
     virtual FrameStats frame_stats() const { return {}; }
+
+    // A batch of full-size device frames can reuse storage, never contents.
+    // An offer at session teardown is only a hint. The handles must actually
+    // go away before the next frame can use either mapping.
+    virtual void retire_device_frame(Buffer*, Buffer*) {}
+    virtual bool can_reuse_frame_storage(size_t) { return false; }
 };
 
 // --- BufferRef, once Gpu is complete ---------------------------------------

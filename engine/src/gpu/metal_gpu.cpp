@@ -75,6 +75,9 @@ struct Buffer {
     // The host accounts for a borrowed decode plane. We retain its Metal
     // buffer, but never add its bytes to the engine's persistent ledger.
     bool borrowed = false;
+    // A completed device session may offer its two file mappings for the next
+    // full render. They are still live until the very last handle drops.
+    bool offered = false;
 };
 
 namespace {
@@ -95,7 +98,8 @@ class MetalGpu final : public Gpu {
 public:
     MetalGpu(MTL::Device* device, MTL::Library* library, MTL::CommandQueue* queue,
              const std::string& archive_path)
-        : archive_path_(archive_path), device_(device), library_(library), queue_(queue) {}
+        : archive_path_(archive_path), device_(device), library_(library), queue_(queue),
+          working_set_(device->hasUnifiedMemory() ? device->recommendedMaxWorkingSetSize() : 0) {}
 
     ~MetalGpu() override {
         // First, so no handler can be running (or start) while the pool below
@@ -105,6 +109,7 @@ public:
         // A rejected dispatch may still own uploaded inline arguments. Release
         // their BufferRefs while the pool and its lock are still alive.
         inflight_.clear();
+        drop_frame_storage_locked();
         for (Buffer* b : pool_) { if (b->mtl) b->mtl->release(); delete b; }
         for (MTL::Buffer* mtl : results_) mtl->release();
         pipelines_.clear();
@@ -298,6 +303,14 @@ public:
             if (buffer->file_backed) {
                 file_backed_bytes_ -= buffer->bytes;
                 --file_backed_buffers_;
+                // No session, node or outstanding Metal command may still
+                // own it. Only alloc_file_backed can take this storage.
+                if (buffer->offered && buffer->mtl->retainCount() == 1 && frame_storage_allowed()) {
+                    for (auto& slot : retired_) if (!slot) {
+                        slot = buffer;
+                        return;
+                    }
+                }
             }
             // A one-off size nothing else would want: give it back to the OS.
             if (buffer->mtl) buffer->mtl->release();
@@ -550,6 +563,20 @@ public:
 
     BufferRef alloc_file_backed(size_t bytes, std::string& error) override {
         if (bytes == 0) { error = "zero-length allocation"; return {}; }
+        {
+            std::lock_guard<std::mutex> guard(pool_lock_);
+            for (auto& slot : retired_) if (slot && slot->bytes == bytes && frame_storage_allowed()) {
+                Buffer* b = slot;
+                slot = nullptr;
+                b->refs = 1;
+                b->offered = false;
+                persistent_bytes_ += bytes;
+                file_backed_bytes_ += bytes;
+                ++persistent_buffers_;
+                ++file_backed_buffers_;
+                return BufferRef(this, b);
+            }
+        }
         // Metal requires a page-aligned pointer, which `mmap` gives, and a
         // length that is a multiple of the page, which it does not: 16 kB
         // pages here, so a 1,223,000,000-byte plane maps 1,223,008,256. What
@@ -610,6 +637,25 @@ public:
         BufferRef b = alloc_file_backed(bytes, error);
         if (b) std::memcpy(contents(b.get()), data, bytes);
         return b;
+    }
+
+    // A fresh render of a different picture was paying for first-touch of
+    // the same scratch and two file mappings on every open. Admit only a
+    // completed pair on a monitored unified-memory device with ample room.
+    // Count mappings at their full size even though the OS charges less.
+    void retire_device_frame(Buffer* source, Buffer* negative) override {
+        if (!source || !negative || source == negative || !source->file_backed || !negative->file_backed ||
+            source->bytes != negative->bytes || source->bytes < kBigPlane) return;
+        std::lock_guard<std::mutex> guard(pool_lock_);
+        if (retired_[0] || retired_[1] || !frame_storage_fits_locked(source->bytes)) return;
+        source->offered = true;
+        negative->offered = true;
+    }
+
+    bool can_reuse_frame_storage(size_t bytes) override {
+        std::lock_guard<std::mutex> guard(pool_lock_);
+        return retired_[0] && retired_[1] && retired_[0]->bytes == bytes && retired_[1]->bytes == bytes &&
+               frame_storage_fits_locked(bytes);
     }
 
     BufferRef borrow(void* mtl_buffer, size_t bytes, std::string& error) override {
@@ -810,6 +856,12 @@ public:
         s.total_bytes += idle;
         s.free_bytes += idle;
         s.buffers = pool_.size();
+        for (const auto* b : retired_) if (b) {
+            s.total_bytes += b->bytes;
+            s.free_bytes += b->bytes;
+            ++s.buffers;
+            ++s.free_buffers;
+        }
         s.frame_high_water_bytes = frame_high_water_;
         s.persistent_bytes = persistent_bytes_;
         s.persistent_buffers = persistent_buffers_;
@@ -832,6 +884,12 @@ public:
         size_t total = 0;
         for (const Buffer* b : pool_) total += b->bytes;
         size_t freed = keep_bytes == 0 ? idle_results_locked(true) : 0;
+        if (!keep_bytes || !frame_storage_allowed()) freed += drop_frame_storage_locked();
+        else {
+            size_t extra = 0;
+            for (const auto* b : retired_) if (b) extra += b->bytes;
+            if (total + extra > keep_bytes) freed += drop_frame_storage_locked();
+        }
         if (total <= keep_bytes) return freed;
 
         // Largest first. A render's pool is a handful of same-sized
@@ -870,6 +928,35 @@ public:
     }
 
 private:
+    // Fixed capacity. The cache owns only anonymous mappings with no live
+    // handles. Never hand them to the general pool, which accepts larger sizes.
+    Buffer* retired_[2] = {};
+    std::atomic<int64_t> last_pressure_ns_{0};
+    bool frame_storage_allowed() const {
+        const auto last = last_pressure_ns_.load(std::memory_order_relaxed);
+        return working_set_ && pressure_source_ && idle_source_ && !std::getenv("SPEKTRALAB_PLANE_DIR") &&
+               (!last || steady_ns() - last >= 60'000'000'000LL);
+    }
+    bool frame_storage_fits_locked(size_t bytes) const {
+        if (!frame_storage_allowed() || device_->currentAllocatedSize() > working_set_ / 2) return false;
+        size_t total = 2 * bytes;
+        for (const auto* b : pool_) total += b->bytes;
+        for (const auto* m : results_) total += m->length();
+        // The usual 45 MP render needs about 3 GiB including the result.
+        // Give back everything on smaller budgets or unusually large pools.
+        return total <= std::min<size_t>(working_set_ / 6, size_t(4) << 30);
+    }
+    size_t drop_frame_storage_locked() {
+        size_t freed = 0;
+        for (auto& b : retired_) if (b) {
+            freed += b->bytes;
+            b->mtl->release();
+            delete b;
+            b = nullptr;
+        }
+        return freed;
+    }
+
     static constexpr size_t kKeptResults = 3;
     std::vector<MTL::Buffer*> results_;   // one reference each; guarded by `pool_lock_`
 
@@ -1041,6 +1128,7 @@ private:
     // what takes it, and this is not called from under it), and it must never
     // free a buffer with `refs > 0`, which is `trim_pool`'s own rule.
     void handle_pressure(unsigned long flags) {
+        last_pressure_ns_.store(steady_ns(), std::memory_order_relaxed);
         if (flags & DISPATCH_MEMORYPRESSURE_CRITICAL) {
             pressure_critical_.fetch_add(1, std::memory_order_relaxed);
             critical_pending_.store(true, std::memory_order_relaxed);
@@ -1290,6 +1378,7 @@ private:
     MTL::Device* device_ = nullptr;
     MTL::Library* library_ = nullptr;
     MTL::CommandQueue* queue_ = nullptr;
+    const uint64_t working_set_;
     MTL::CommandBuffer* command_buffer_ = nullptr;
     MTL::ComputeCommandEncoder* encoder_ = nullptr;
     std::unordered_map<std::string, PipelineEntry> pipelines_;
