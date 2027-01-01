@@ -107,8 +107,8 @@ final class ExportReuse: @unchecked Sendable {
     }
 
     /// File data is APFS copy-on-write, never a hard link to the user's
-    /// destination. At most eight private descriptors and 512 MiB for one
-    /// minute, with earlier eviction on pressure or an explicit trim. The
+    /// destination. Keep at most a minute of files within the process and
+    /// volume budgets, with earlier eviction on pressure or a trim. The
     /// queue's five-second idle trim still releases every GPU buffer.
     func keep(_ job: RenderJob, written: ExportWriter.Written) {
         guard let pending, pending.job == job.id, let key = pending.key, written.hdr == nil,
@@ -119,8 +119,9 @@ final class ExportReuse: @unchecked Sendable {
             guard generation == pending.generation else { return }
             files.removeAll { $0.key == key }
             files.append(Entry(key: key, copy: copy, size: written.size, expires: expires))
-            while files.count > 8 || files.reduce(Int64(0), { $0 + $1.copy.bytes }) > 512 << 20 {
-                files.removeFirst()
+            var total = files.reduce(Int64(0)) { $0 + $1.copy.bytes }
+            while !copy.budget.allows(count: files.count, size: total) {
+                total -= files.removeFirst().copy.bytes
             }
         }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: expires) { [weak self, weak copy] in

@@ -378,8 +378,11 @@ stopped batch cannot fulfill a newer request.
   copied it. Reuse after an edit requires the same input and decode. A purged buffer is discarded.
 - An ordinary Files export with unchanged input, variant, edit, wire and recipe may use an
   anonymous copy of its finished JPEG or TIFF. Grain, glare, external LUTs, watermarks, layers,
-  byte limits, HDR and print layouts bypass this shortcut. Up to eight copies share 512 MiB
-  for at most a minute. The idle trim releases GPU storage, and an explicit trim or memory
+  byte limits, HDR and print layouts bypass this shortcut. Copies expire after one minute.
+  At most 32 copies use up to one eighth of the process's file descriptor limit, sampled
+  once per launch. Their combined size is capped at 2 GiB and one sixty-fourth of the
+  scratch volume's available space when a copy is admitted. A single file over 512 MiB
+  is never retained. The idle trim releases GPU storage, and an explicit trim or memory
   pressure releases copies too. A clone failure returns the job to the normal render path.
   Delivery always uses the destination’s file placement and conflict rules.
 - `ExportTIFF` lets ImageIO encode independent LZW strips of large RGB16 TIFFs. It verifies

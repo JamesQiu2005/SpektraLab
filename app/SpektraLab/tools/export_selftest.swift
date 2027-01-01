@@ -1152,6 +1152,20 @@ func hardwareChecks(_ c: inout Checker, scratch: URL) {
 }
 
 func cloneChecks(_ c: inout Checker, scratch: URL) {
+    let burst = ExportClone.Budget(descriptorLimit: 256, availableBytes: 160 << 30)
+    c.expect(burst.allows(count: 23, size: 110 << 20), "fit a repeat batch of distinct JPEGs")
+    c.expect(burst.allows(count: 6, size: 1200 << 20), "fit several full 16-bit TIFFs when space permits")
+    c.expect(burst.allows(count: 32, size: 2 << 30) && !burst.allows(count: 33, size: 1) &&
+             !burst.allows(count: 1, size: (2 << 30) + 1), "bound descriptor count and bytes independently")
+    let small = ExportClone.Budget(descriptorLimit: 64, availableBytes: 8 << 30)
+    c.expect(small.entries == 8 && small.bytes == 128 << 20, "reserve space and descriptors on limited systems")
+    c.expect(!small.allows(count: 9, size: 1) && !small.allows(count: 1, size: (128 << 20) + 1),
+             "a smaller budget cannot use spare bytes to borrow extra descriptors or vice versa")
+    c.expect(!ExportClone.Budget(descriptorLimit: 0, availableBytes: .max).allows(count: 1, size: 1) &&
+             !ExportClone.Budget(descriptorLimit: .max, availableBytes: 0).allows(count: 1, size: 1),
+             "unavailable limits disable reuse")
+    let unlimited = ExportClone.Budget(descriptorLimit: .max, availableBytes: .max)
+    c.expect(unlimited.entries == 32 && unlimited.bytes == 2 << 30, "unlimited reports still respect both caps")
     let fm = FileManager.default
     let dir = scratch.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? fm.removeItem(at: dir) }

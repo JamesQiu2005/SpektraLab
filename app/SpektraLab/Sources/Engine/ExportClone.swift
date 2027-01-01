@@ -68,8 +68,33 @@ struct ExportRevision: Equatable {
 /// of either a batch file or a delivered file cannot alter this copy. If the
 /// volume cannot clone, the ordinary full render and encode remain available.
 final class ExportClone {
+    // Ask once per process. A descriptor limit belongs to this launch, so
+    // it must not be restored from another launch's hardware profile.
+    private static let descriptorLimit: UInt64 = {
+        var limit = rlimit()
+        return getrlimit(RLIMIT_NOFILE, &limit) == 0 ? limit.rlim_cur : 0
+    }()
+
+    /// APFS clones share their blocks until a write. Charge their full size
+    /// in case the delivered files are edited or removed. Leave room for
+    /// the rest of the app, even on a nearly full scratch volume.
+    struct Budget {
+        let entries: Int
+        let bytes: Int64
+
+        init(descriptorLimit: UInt64, availableBytes: UInt64) {
+            entries = Int(min(32, descriptorLimit / 8))
+            bytes = Int64(min(2 << 30, availableBytes / 64))
+        }
+
+        func allows(count: Int, size: Int64) -> Bool {
+            count <= entries && size <= bytes
+        }
+    }
+
     private let descriptor: Int32
     let bytes: Int64
+    let budget: Budget
 
     init?(_ written: URL, bytes: Int64) {
         let copy = written.deletingLastPathComponent().appending(path: "." + UUID().uuidString)
@@ -77,9 +102,14 @@ final class ExportClone {
         let fd = open(copy.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         let removed = unlink(copy.path) == 0
         guard fd >= 0 else { return nil }
-        var s = stat()
-        guard removed, fstat(fd, &s) == 0, s.st_mode & S_IFMT == S_IFREG,
-              s.st_size == bytes, s.st_nlink == 0 else { close(fd); return nil }
+        var s = stat(), fs = statfs()
+        guard removed, fstat(fd, &s) == 0, s.st_mode & S_IFMT == S_IFREG, s.st_size == bytes, s.st_nlink == 0,
+              UInt64(fd) + 32 < Self.descriptorLimit, fstatfs(fd, &fs) == 0,
+              fs.f_flags & UInt32(MNT_LOCAL) != 0 else { close(fd); return nil }
+        let (free, overflow) = fs.f_bavail.multipliedReportingOverflow(by: UInt64(fs.f_bsize))
+        let limit = Budget(descriptorLimit: Self.descriptorLimit, availableBytes: free)
+        guard !overflow, limit.allows(count: 1, size: bytes) else { close(fd); return nil }
+        budget = limit
         descriptor = fd
         self.bytes = bytes
     }
